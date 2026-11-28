@@ -24,14 +24,29 @@ func configurationTargetShape(kind, id string) bool {
 	return configurationObjectID.MatchString(id) && (kind == "template" || kind == "group" || kind == "user" || kind == "device")
 }
 
-func validateProposalShape(ctx context.Context, p LayerProposal, now time.Time) error {
+func validProposalEnvelope(p LayerProposal, now time.Time) bool {
 	if !configurationTargetShape(p.TargetKind, p.TargetID) || !configurationObjectID.MatchString(p.DraftID) || p.DraftRevision < 1 || p.DraftRevision > 9007199254740991 || p.ApprovalUntilMs <= now.UnixMilli() || p.ApprovalUntilMs-now.UnixMilli() > 366*24*time.Hour.Milliseconds() || !networkMode(p.Mode) {
-		return enrollment.ErrDenied
+		return false
 	}
 	for _, b := range p.Bundles {
 		if !configurationObjectID.MatchString(b.Device) || b.BaseRevision < 0 || b.BaseRevision > 9007199254740991 || b.BaseRevision == 0 && b.BaseHash != "" || b.BaseRevision > 0 && !configurationBodyHash.MatchString(b.BaseHash) {
-			return enrollment.ErrDenied
+			return false
 		}
+	}
+	return true
+}
+
+func validateProposalShape(ctx context.Context, p LayerProposal, now time.Time) error {
+	if !validProposalEnvelope(p, now) {
+		return enrollment.ErrDenied
+	}
+	_, e := effectiveProposalHash(ctx, p)
+	return e
+}
+
+func validatePublicationProposal(ctx context.Context, p LayerProposal, now time.Time) error {
+	if !validProposalEnvelope(p, now) {
+		return enrollment.ErrDenied
 	}
 	e := configuration.ValidateNetworkPlanProposal(ctx, p.Bundles)
 	if e != nil && !errors.Is(e, configuration.ErrDNSRuleConflict) {
@@ -267,7 +282,7 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 		if identity.DecodeConfiguration(envelope.Payload, &input) != nil {
 			return nil, enrollment.ErrDenied
 		}
-		admissionErr = validateProposalShape(ctx, input.Proposal, now)
+		admissionErr = validatePublicationProposal(ctx, input.Proposal, now)
 		if admissionErr != nil && !errors.Is(admissionErr, configuration.ErrDNSRuleConflict) {
 			return nil, admissionErr
 		}
@@ -313,7 +328,8 @@ func (c *ConfigurationControl) queue(ctx context.Context, actor, kind, target st
 	if envelope.Action == "configuration.publish" {
 		action = "configuration.publish"
 	}
-	if e = layerACL(ctx, tx, actor, action, kind, target, current().Unix()); e != nil {
+	grantUntil, e := layerACLUntil(ctx, tx, actor, action, kind, target, current().Unix())
+	if e != nil {
 		return result, e
 	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "configuration-requests/"+actor); e != nil {
@@ -356,6 +372,9 @@ func (c *ConfigurationControl) queue(ctx context.Context, actor, kind, target st
 	// Exact older receipts remain replayable; only new jobs must satisfy the
 	// current selector admission check.
 	if admissionErr != nil {
+		if current().Unix() >= min(authorityUntil, grantUntil) {
+			return result, enrollment.ErrDenied
+		}
 		return result, admissionErr
 	}
 	var total, pending int

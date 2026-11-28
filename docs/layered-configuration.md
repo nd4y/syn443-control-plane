@@ -567,6 +567,7 @@ Distinct conditions may overlap. For example, a rule for A and AAAA may
 precede a rule for AAAA and TXT that sends the extra type to another resolver.
 An exact retry can still retrieve an older queued receipt. Existing stored
 configurations retain their original ordering and remain readable and usable
-until corrected in a new revision. This covers the DNS conflict check. The
+until corrected in a new revision. An administrator can save a draft while
+repairing conflicting DNS rules. This covers the DNS conflict check. The
 independent signed update, retention and rate limits for portable rule sets
 remain to be implemented.

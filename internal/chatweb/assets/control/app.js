@@ -1899,10 +1899,10 @@ $('route-explanation-form').onsubmit=event=>{
    const result=await request('/control/route-explanation',{
     query,routeFinal:value.graph.final,dnsFinal:network.dnsFinal,rules:network.rules||[],dnsRules:network.dnsRules||[]
    });
-   if(authenticated&&explanationEpoch===epoch){showExplanation(result,value);status('');}
+   if(authenticated&&explanationEpoch===epoch)showExplanation(result,value);
   }catch(error){
    if(error.message!=='dns_rule_conflict')throw error;
-   if(authenticated&&explanationEpoch===epoch)status('Правила DNS с одинаковыми условиями выбирают разные серверы. Измените условия или оставьте один сервер.','danger');
+   if(authenticated&&explanationEpoch===epoch)$('explain-result').textContent='Правила DNS с одинаковыми условиями выбирают разные серверы. Измените условия или оставьте один сервер.';
   }
  });
 };

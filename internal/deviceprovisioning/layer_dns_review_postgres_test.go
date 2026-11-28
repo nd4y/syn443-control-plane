@@ -80,6 +80,14 @@ func TestConfigurationHTTPDNSConflictPreservesExistingReceipts(t *testing.T) {
 	if operationCount(t, "managed_configuration_operations") != 0 || operationCount(t, "managed_configuration_requests") != 0 {
 		t.Fatal("rejected admission wrote a durable effect")
 	}
+	draft := ConfigurationDraft{ID: proposal.DraftID, Proposal: proposal}
+	draftRaw, draftToken, draftProof := configurationCall(t, n, control, "configuration.layers.draft.put",
+		identity.Hash([]byte("repairable-DNS-draft")), map[string]any{"draft": draft})
+	var saved ConfigurationDraft
+	savedReply := send(draftRaw, draftToken, draftProof)
+	if savedReply.Code != http.StatusOK || json.Unmarshal(savedReply.Body.Bytes(), &saved) != nil || saved.Revision != 1 {
+		t.Fatal("conflicting DNS draft could not be saved for repair", savedReply.Code)
+	}
 
 	// Seed the exact signed receipt through the former admission contract.
 	// The newly deployed worker exercises its actual independent validation.
@@ -94,6 +102,14 @@ func TestConfigurationHTTPDNSConflictPreservesExistingReceipts(t *testing.T) {
 	if err != nil || legacy.State != "queued" {
 		t.Fatal("seed legacy queued receipt", err)
 	}
+	freshAuth := n.f.v.p.AuthTime
+	n.f.v.p.AuthTime = n.f.now.Add(-time.Hour).Unix()
+	staleRaw, staleToken, staleProof := configurationCall(t, n, control, action, op, configurationPreviewInput{proposal})
+	challenge := send(staleRaw, staleToken, staleProof)
+	if challenge.Code != http.StatusForbidden || !bytes.Contains(challenge.Body.Bytes(), []byte(`"code":"catalog_reauthentication_required"`)) {
+		t.Fatal("old preview retry lost the scoped MFA challenge", challenge.Code)
+	}
+	n.f.v.p.AuthTime = freshAuth
 	replayRaw, replayToken, replayProof := configurationCall(t, n, control, action, op, configurationPreviewInput{proposal})
 	replay := send(replayRaw, replayToken, replayProof)
 	var retained ConfigurationRequestView

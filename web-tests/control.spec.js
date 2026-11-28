@@ -318,8 +318,11 @@ test('manual route preview explains identical DNS conflicts and keeps the draft 
  await page.locator('#plan').fill(text);
  await page.getByText('Как сработают правила черновика',{exact:true}).click();
  const domain=page.getByLabel('Домен',{exact:true}),run=page.locator('#explain-run'),result=page.locator('#explain-result');
+ let arrived,release,calls=0;
+ const started=new Promise(resolve=>{arrived=resolve;}),hold=new Promise(resolve=>{release=resolve;});
  await page.route('**/control/route-explanation',async route=>{
   const input=route.request().postDataJSON().dnsRules;
+  if(++calls===2){arrived();await hold;}
   if(input[1].queryTypes.includes('A')){
    await route.fulfill({status:400,json:{code:'dns_rule_conflict'}});
   }else{
@@ -327,14 +330,16 @@ test('manual route preview explains identical DNS conflicts and keeps the draft 
   }
  });
  await domain.fill('dns.example.invalid');await run.click();
- await expect(page.locator('#status')).toContainText('Правила DNS с одинаковыми условиями выбирают разные серверы.');
- await expect(result).toBeEmpty();
+ await expect(result).toContainText('Правила DNS с одинаковыми условиями выбирают разные серверы.');
  await expect(page.locator('#plan')).toHaveValue(text);
+ await domain.fill('later.example.invalid');await expect(result).toBeEmpty();
+ await run.click();await started;await domain.fill('edited.example.invalid');release();
+ await expect(run).toBeEnabled();await expect(result).toBeEmpty();
  value.network.dnsRules[1].queryTypes=['AAAA','TXT'];
  await page.locator('#plan').fill(JSON.stringify(value,null,2));
  await domain.fill('dns.example.invalid');await run.click();
  await expect(result).toContainText('Правило other · secure');
- await expect(page.locator('#status')).not.toContainText('Правила DNS с одинаковыми условиями');
+ await expect(result).not.toContainText('Правила DNS с одинаковыми условиями');
  expect((await(await request.post(origin+'/fixture/state',{data:{}})).json()).operations).toBe(0);
 });
 test('phone route preview distinguishes an unavailable hostname on a shared IP from an IP literal',async({page,request})=>{
