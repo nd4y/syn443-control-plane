@@ -457,14 +457,21 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
-	bundle, e := a.Store.Publication(ctx, binding, token, proof, now)
+	optIn := r.Header.Values(acceptMeasurementScope)
+	bundle, witness, e := a.Store.publication(ctx, binding, token, proof, now, len(optIn) == 1 && optIn[0] == "1")
 	if e != nil {
 		failure(w, e)
 		return
 	}
-	if _, e = policy.VerifyBound(bundle, a.Roots, binding.Device, binding.Jkt, now); e != nil {
+	assigned, e := policy.VerifyBound(bundle, a.Roots, binding.Device, binding.Jkt, now)
+	if e != nil {
 		failure(w, ErrUnavailable)
 		return
+	}
+	if witness != "" {
+		if _, err := policy.VerifyMeasurementScope(witness, bundle, assigned, a.Roots, now); err == nil {
+			w.Header().Set(measurementScopeHeader, witness)
+		}
 	}
 	w.Header().Set("ETag", `"`+identity.Hash([]byte(bundle))+`"`)
 	if a.DeviceFetch != nil {

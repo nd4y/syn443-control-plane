@@ -19,12 +19,14 @@ import (
 // immutable layer revisions, assignments and actual recipient authorization.
 // A private saved draft is deliberately not an implementation of this reader.
 type ApprovedNetworkLayers struct {
-	Target  enrollment.ConfigurationTarget
-	Layers  []configuration.Layer
-	Mode    string
-	UntilMs int64
-	Fence   enrollment.ApprovalFence
-	Source  enrollment.ConfigurationSource
+	Target       enrollment.ConfigurationTarget
+	Layers       []configuration.Layer
+	Mode         string
+	UntilMs      int64
+	Fence        enrollment.ApprovalFence
+	Source       enrollment.ConfigurationSource
+	approvalKind string
+	approvalID   string
 }
 
 func (ApprovedNetworkLayers) String() string   { return "ApprovedNetworkLayers([redacted])" }
@@ -150,7 +152,7 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 	if approved == nil || approved.Fence == nil || !sameNetworkTarget(target, approved.Target) || approved.UntilMs <= now.UnixMilli() || approved.UntilMs > now.Add(7*24*time.Hour).UnixMilli() || !networkMode(approved.Mode) {
 		return nil, enrollment.ErrDenied
 	}
-	_, plan, e := configuration.MergeNetworkPlan(ctx, approved.Layers)
+	effective, plan, e := configuration.MergeNetworkPlan(ctx, approved.Layers)
 	if e != nil {
 		return nil, e
 	}
@@ -279,7 +281,12 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 		}
 		required = append(required, "overlay.credentials.v1")
 	}
+	var measurements string
+	if decisionProgram != nil && plan.Graph.NetBird == nil {
+		measurements = confirmedMeasurementContext(approved, effective, plan, rolloutEnabled)
+	}
 	return &enrollment.PreparedConfiguration{EngineConfig: compiled.EngineConfig, Activation: compiled.Activation,
+		MeasurementContext:   measurements,
 		RequiredCapabilities: required, AlgorithmRevision: algorithmRevision, DecisionProgram: decisionProgram, UntilMs: until, Source: approved.Source,
 		Fence: &networkFence{layers: approved.Fence, sources: selection, untilMs: until}}, nil
 }

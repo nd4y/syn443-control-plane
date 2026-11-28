@@ -108,6 +108,11 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
+          jq -es '
+            map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/policy" and .Action != "output")) as $events
+            | all(["TestMeasurementScopeBindsExactPolicyAndSameTrustedSigner","TestMeasurementScopeRejectsChangedFieldsPurposeShapeAndLease","TestMeasurementScopeRejectsIneligiblePolicyAndUnboundedInputs"][];
+                . as $name | [$events[] | select(.Test == $name) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
           python3 tools/check_exit_country_evidence.py exit-country-core-tests.jsonl --stage core
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleResourceEditsKeepCredentialsAndRequireReviewedExistingRevision" and .Action == "pass")' exit-country-core-tests.jsonl
           python3 tools/check_adaptive_runtime_evidence.py exit-country-core-tests.jsonl --stage core
@@ -802,6 +807,7 @@ jobs:
           python3 tools/check_exit_country_evidence.py exit-country-postgres-tests.jsonl --stage postgres
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action == "pass")) | map(.Test) | contains(["TestSQLPublishedReferencesProtectSourceUntilRouteReplacement","TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal/static","TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal/adaptive","TestConfigurationPublisherRollsBackFailureAtEveryPersistentBoundary/managed_configuration_profile_refs"])' exit-country-postgres-tests.jsonl
           python3 tools/check_adaptive_runtime_evidence.py exit-country-postgres-tests.jsonl --stage postgres
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestSQLInternalFailoverCannotUseProfilesApprovedForAnotherMode/measurements_follow_approved_program_and_actual_cohort" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/check_operation_reconcile_evidence.py exit-country-postgres-tests.jsonl --stage provisioning
           python3 tools/check_operation_version_evidence.py exit-country-postgres-tests.jsonl --stage provisioning
           python3 tools/check_check_plan_evidence.py exit-country-postgres-tests.jsonl --stage postgres
@@ -869,6 +875,7 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_enrollment.sh | tee session-boundary-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSQLMeasurementScopePolicyOptInAndBinding" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestTelemetryLateBatchesPreserveFirstReceiptAndObservation" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestTelemetryRetryAdviceEndsAtTheActualSQLQuotaWindow" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestStandaloneTelemetryProcessReceivesBoundEvents/unread_receipt_survives_restart_and_newer_batch" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl

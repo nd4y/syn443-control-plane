@@ -186,7 +186,9 @@ func (s *Store) RuntimeRole(ctx context.Context, publisher bool) error {
  OR has_schema_privilege(current_user,'public','CREATE')
  OR has_column_privilege(current_user,'identity_accounts','grant_hash','UPDATE')
  OR has_table_privilege(current_user,'identity_accounts','INSERT')
- FROM pg_roles WHERE rolname=current_user`).Scan(&current, &session, &unsafe)
+ OR has_column_privilege(current_user,'identity_devices','publication_measurement_scope','INSERT')
+ OR has_column_privilege(current_user,'identity_devices','publication_measurement_scope','UPDATE') <> $1::boolean
+ FROM pg_roles WHERE rolname=current_user`, publisher).Scan(&current, &session, &unsafe)
 	if e != nil || unsafe || current != expected || session != expected {
 		return ErrDenied
 	}

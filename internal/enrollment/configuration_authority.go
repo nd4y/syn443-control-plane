@@ -29,10 +29,12 @@ type PreparedConfiguration struct {
 	Activation           policy.Gate
 	RequiredCapabilities []string
 	DecisionProgram      *policy.FailoverProgram
-	AlgorithmRevision    string
-	UntilMs              int64
-	Fence                ApprovalFence
-	Source               ConfigurationSource
+	// Present only for the independently approved, compatible measurement scope.
+	MeasurementContext string
+	AlgorithmRevision  string
+	UntilMs            int64
+	Fence              ApprovalFence
+	Source             ConfigurationSource
 }
 
 // ConfigurationSource identifies the approved desired snapshot that the

@@ -330,6 +330,57 @@ func TestSQLInternalFailoverCannotUseProfilesApprovedForAnotherMode(t *testing.T
 		t.Fatal("supported device did not receive the algorithm with the original graph", err)
 	}
 	explicitDecision := bytes.Clone(changes[2].Value)
+	t.Run("measurements_follow_approved_program_and_actual_cohort", func(t *testing.T) {
+		oldApproved := *n.approved
+		t.Cleanup(func() { *n.approved = oldApproved; changes[2].Value = explicitDecision })
+		n.approved.Source = enrollment.ConfigurationSource{Revision: 1, Hash: strings.Repeat("a", 64)}
+		n.approved.approvalKind, n.approved.approvalID = "device", target.Device
+		compatible := target
+		compatible.Capabilities = append(slices.Clone(target.Capabilities), policy.DecisionBundleCapability)
+		prepare := func(device enrollment.ConfigurationTarget, revision, confirmations int, rollout string) *enrollment.PreparedConfiguration {
+			t.Helper()
+			const selector = `"decisionRevision":"m4-confirmed-v1"`
+			program := fmt.Sprintf(`,"decisionProgram":{"revision":%d,"confirmations":%d,"minSwitchIntervalMs":120000}`, revision, confirmations)
+			changes[2].Value = bytes.Replace(explicitDecision, []byte(selector), []byte(selector+program+rollout), 1)
+			got, err := n.authority.Prepare(ctx, device, n.f.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		direct := prepare(compatible, 7, 4, "")
+		n.approved.Source = enrollment.ConfigurationSource{Revision: 2, Hash: strings.Repeat("b", 64)}
+		next := prepare(compatible, 8, 5, "")
+		if len(direct.MeasurementContext) != 64 || next.MeasurementContext != direct.MeasurementContext ||
+			next.DecisionProgram == nil || next.DecisionProgram.Revision != 8 || next.DecisionProgram.Confirmations != 5 {
+			t.Fatal("threshold-only revision lost compatible observations or changed the program sent for signing")
+		}
+		rollout := `,"decisionRollout":{"id":"fixture-program","basisPoints":10000}`
+		treatment := prepare(compatible, 8, 5, rollout)
+		another := prepare(compatible, 8, 5, strings.Replace(rollout, "fixture-program", "fixture-second", 1))
+		if treatment.MeasurementContext == "" || another.MeasurementContext == "" || treatment.MeasurementContext == direct.MeasurementContext ||
+			treatment.MeasurementContext == another.MeasurementContext || !bytes.Equal(direct.EngineConfig, treatment.EngineConfig) {
+			t.Fatal("different assignments with identical engine bytes shared a scope")
+		}
+		for _, got := range []*enrollment.PreparedConfiguration{
+			prepare(target, 8, 5, rollout),
+			prepare(compatible, 8, 5, strings.Replace(rollout, "10000", "0", 1)),
+			prepare(compatible, 8, 5, strings.Replace(rollout, "10000", `10000,"controlBasisPoints":10000`, 1)),
+			prepare(compatible, 8, 5, strings.Replace(rollout, "10000", `10000,"paused":true`, 1)),
+		} {
+			if got.DecisionProgram != nil || got.MeasurementContext != "" {
+				t.Fatal("baseline or unsupported device received a treatment scope")
+			}
+		}
+		n.approved.approvalKind, n.approved.approvalID = "group", "fixture-group"
+		if prepare(compatible, 8, 5, rollout).MeasurementContext == treatment.MeasurementContext {
+			t.Fatal("approval target change was ignored")
+		}
+		n.approved.approvalID = ""
+		if prepare(compatible, 8, 5, rollout).MeasurementContext != "" {
+			t.Fatal("missing assignment lineage granted a scope")
+		}
+	})
 	t.Run("program_requires_negotiated_capability_and_rollout", func(t *testing.T) {
 		defer func() { changes[2].Value = explicitDecision }()
 		const decision = `"decisionRevision":"m4-confirmed-v1"`

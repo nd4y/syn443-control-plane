@@ -1342,8 +1342,13 @@
     {
       "id": "BAD-09",
       "text": "Новая decision policy не стирает все наблюдения автоматически, но её derived decisions/cooldown не загрязняют контрольную группу. Для совместимых raw observations возможен reuse; несовместимые версии evidence/health plan требуют пересчёта. Telemetry upload failure сам по себе не ухудшает proxy health.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/deviceprovisioning/measurement_context.go",
+        "internal/enrollment/measurement_scope_postgres_test.go",
+        "internal/policy/measurement_scope_test.go",
+        "docs/managed-policy.md"
+      ]
     },
     {
       "id": "BAD-10",
