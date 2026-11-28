@@ -321,7 +321,6 @@ func (c *ConfigurationControl) queue(ctx context.Context, actor, kind, target st
 	var priorResult []byte
 	e = tx.QueryRowContext(ctx, `SELECT body_hash,state,error_code,result FROM managed_configuration_requests WHERE id=$1 AND actor=$2`, result.ID, actor).Scan(&previous, &result.State, &result.Error, &priorResult)
 	if e == nil {
-		result.Result = append(json.RawMessage(nil), priorResult...)
 		if previous != hash {
 			return result, enrollment.ErrConflict
 		}
@@ -333,6 +332,10 @@ func (c *ConfigurationControl) queue(ctx context.Context, actor, kind, target st
 		}
 		if current().Unix() >= authorityUntil {
 			return result, enrollment.ErrDenied
+		}
+		result.Result, _, e = splitConfigurationReview(envelope.Action, priorResult)
+		if e != nil {
+			return result, e
 		}
 		if e = tx.Commit(); e != nil {
 			return result, enrollment.ErrUnavailable
@@ -381,22 +384,30 @@ func (c *ConfigurationControl) queue(ctx context.Context, actor, kind, target st
 
 func (c *ConfigurationControl) get(ctx context.Context, actor, id string, authorityUntil int64, now time.Time) (ConfigurationRequestView, error) {
 	started := time.Now()
+	current := func() time.Time { return now.Add(time.Since(started)) }
 	tx, e := c.Store.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return ConfigurationRequestView{}, enrollment.ErrUnavailable
 	}
 	defer tx.Rollback()
 	r := ConfigurationRequestView{ID: id}
-	var kind, target string
+	var kind, target, action string
 	var rawResult []byte
-	if e = tx.QueryRowContext(ctx, `SELECT target_kind,target_id,state,error_code,result FROM managed_configuration_requests WHERE id=$1 AND actor=$2`, id, actor).Scan(&kind, &target, &r.State, &r.Error, &rawResult); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT target_kind,target_id,action,state,error_code,result FROM managed_configuration_requests WHERE id=$1 AND actor=$2`, id, actor).Scan(&kind, &target, &action, &r.State, &r.Error, &rawResult); e != nil {
 		return r, enrollment.ErrDenied
 	}
-	r.Result = append(json.RawMessage(nil), rawResult...)
-	if e = layerACL(ctx, tx, actor, "configuration.requests.read", kind, target, now.Add(time.Since(started)).Unix()); e != nil {
+	if e = layerACL(ctx, tx, actor, "configuration.requests.read", kind, target, current().Unix()); e != nil {
 		return r, e
 	}
-	if now.Add(time.Since(started)).Unix() >= authorityUntil {
+	base, stored, e := splitConfigurationReview(action, rawResult)
+	if e != nil {
+		return r, e
+	}
+	r.Result = base
+	if stored != nil && r.State == "ready" && catalog.ConfigurationReviewRequested(ctx) && stored.visible(ctx, tx, actor, id, kind, target, current) {
+		r.Result = rawResult
+	}
+	if current().Unix() >= authorityUntil {
 		return r, enrollment.ErrDenied
 	}
 	if e = tx.Commit(); e != nil {

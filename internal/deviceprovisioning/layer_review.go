@@ -1,18 +1,82 @@
 package deviceprovisioning
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
+	"github.com/nd4y/syn443-control-plane/internal/enrollment"
+	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
 
 const (
-	publicationReviewLayerLimit = 16
-	publicationReviewFieldLimit = 24
+	configurationWorkResultLimit = 100000
+	publicationReviewLayerLimit  = 16
+	publicationReviewFieldLimit  = 24
 )
+
+type storedConfigurationPreview struct {
+	ConfigurationPreviewResult
+	Review *publicationReview `json:"review"`
+}
+
+func storeConfigurationPreview(base ConfigurationPreviewResult, review *publicationReview) (json.RawMessage, error) {
+	if review != nil {
+		raw, e := json.Marshal(storedConfigurationPreview{base, review})
+		if e != nil {
+			return nil, e
+		}
+		if len(raw) <= configurationWorkResultLimit {
+			return raw, nil
+		}
+	}
+	return json.Marshal(base)
+}
+
+// Historical receipts are opaque and keep their exact bytes. Extract the new
+// sidecar only when present on a ready preview, and project the original shape.
+func splitConfigurationReview(action string, raw []byte) (json.RawMessage, *storedConfigurationPreview, error) {
+	if action != "configuration.preview.request" || len(raw) == 0 {
+		return raw, nil, nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields["review"] == nil {
+		return raw, nil, nil
+	}
+	var stored storedConfigurationPreview
+	if identity.DecodeConfiguration(raw, &stored) != nil || stored.Review == nil {
+		return nil, nil, enrollment.ErrUnavailable
+	}
+	base, e := json.Marshal(stored.ConfigurationPreviewResult)
+	if e != nil {
+		return nil, nil, enrollment.ErrUnavailable
+	}
+	return base, &stored, nil
+}
+
+func (r *storedConfigurationPreview) visible(ctx context.Context, tx *sql.Tx, actor, id, kind, target string, now func() time.Time) bool {
+	if r.PreviewID != id || r.Preview.Actor != actor || r.Preview.TargetKind != kind || r.Preview.TargetID != target ||
+		now().UnixMilli() >= r.Preview.ExpiresAtMs ||
+		layerACL(ctx, tx, actor, "configuration.preview", kind, target, now().Unix()) != nil {
+		return false
+	}
+	for _, layer := range r.Review.Layers {
+		if layerACL(ctx, tx, actor, "configuration.layers.read", layer.Kind, layer.ID, now().Unix()) != nil {
+			return false
+		}
+	}
+	for _, assignment := range r.Review.Assignments {
+		if layerACL(ctx, tx, actor, "configuration.assignments.write", "device", assignment.Device, now().Unix()) != nil {
+			return false
+		}
+	}
+	return now().UnixMilli() < r.Preview.ExpiresAtMs
+}
 
 // This is display metadata for the existing authorized preview receipt.
 // The publisher's signed ticket and dependency fences remain independent.
@@ -38,6 +102,12 @@ type publicationLayerReview struct {
 	AfterRevision  int64                    `json:"afterRevision"`
 	Fields         []publicationFieldReview `json:"fields"`
 	OmittedFields  int                      `json:"omittedFields"`
+	Priority       *publicationPriority     `json:"priority,omitempty"`
+}
+
+type publicationPriority struct {
+	Before int `json:"before"`
+	After  int `json:"after"`
 }
 
 type publicationFieldReview struct {
@@ -77,6 +147,9 @@ func (r *publicationReview) add(before, after configuration.Layer) {
 	review := publicationLayerReview{
 		Kind: after.Kind, ID: after.ID, BeforeRevision: before.Revision,
 		AfterRevision: after.Revision, Fields: []publicationFieldReview{},
+	}
+	if before.Revision > 0 && before.Priority != after.Priority {
+		review.Priority = &publicationPriority{Before: before.Priority, After: after.Priority}
 	}
 	for _, changes := range []bool{true, false} {
 		prior := publicationEntries(before, changes)

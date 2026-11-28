@@ -125,7 +125,8 @@ jobs:
             . as $stream | all([
               "TestPublicationReviewShowsOnlyChangedSafeFields",
               "TestPublicationReviewBoundsUnsupportedPathsAndValues",
-              "TestPublicationReviewReportsAssignmentsWithoutDetachedLayerIdentifiers"
+              "TestPublicationReviewReportsAssignmentsWithoutDetachedLayerIdentifiers",
+              "TestPublicationReviewPreservesOriginalShapeWithinExistingResultBudget"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
@@ -789,6 +790,7 @@ jobs:
                 "TestSQLInvitationToPublisherToNormalSessionAndCancellation",
                  "TestSQLExistingKeyCannotBeReassignedByInvitation",
                  "TestHistoricalConfigurationRestorePreservesDraftReplayAndFencesOldWriter",
+                 "TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll",
                  "TestConfigurationPublisherSharedUpdateAndAssignmentReplacement"
               ])
           ' exit-country-postgres-tests.jsonl

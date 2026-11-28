@@ -204,10 +204,12 @@ func TestConsoleUsesSeparateCookieAudienceAndOnlyClosedControlActions(t *testing
 	underlying := s.client.Transport
 	var mu sync.Mutex
 	var forwarded []string
+	var reviews []string
 	s.client.Transport = consoleTransportFunc(func(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			mu.Lock()
 			forwarded = append(forwarded, r.URL.Path)
+			reviews = append(reviews, r.Header.Get("X-SYN443-Configuration-Review"))
 			mu.Unlock()
 		}
 		return underlying.RoundTrip(r)
@@ -221,8 +223,18 @@ func TestConsoleUsesSeparateCookieAudienceAndOnlyClosedControlActions(t *testing
 		t.Fatal("control forwarding", w.Code)
 	}
 	mu.Lock()
-	if len(forwarded) != 2 || forwarded[0] != "/v1/control/action" || forwarded[1] != "/v1/control/action" {
+	if len(forwarded) != 2 || forwarded[0] != "/v1/control/action" || forwarded[1] != "/v1/control/action" ||
+		reviews[0] != "" || reviews[1] != "" {
 		t.Fatal("proxy URI/nonce retry changed authority")
+	}
+	mu.Unlock()
+	job := `{"version":1,"action":"configuration.request.get","requestId":"synthetic-poll-request","payload":{"id":"synthetic-preview-request"}}`
+	if w := webCall(s, "/control/action", job, cookie); w.Code != 200 {
+		t.Fatal("configuration job did not reach the control API", w.Code)
+	}
+	mu.Lock()
+	if reviews[len(reviews)-1] != "1" {
+		t.Fatal("configuration job did not request web review")
 	}
 	mu.Unlock()
 	history := `{"version":1,"action":"job.list","requestId":"synthetic-history-request","payload":{"sourceId":"source-a","after":""}}`

@@ -2354,15 +2354,21 @@ function checkPublicationReview(review,proposal){
      !count(assignment.removed,assignment.before)||!count(assignment.changed,assignment.after-assignment.added)||
      assignment.before+assignment.added-assignment.removed!==assignment.after)throw Error('invalid');
  }
- const proposed=new Map(proposal.bundles.flatMap(bundle=>bundle.layers.map(layer=>[layer.kind+'/'+layer.id,layer.revision])));
+ const proposed=new Map(proposal.bundles.flatMap(bundle=>bundle.layers.map(layer=>[layer.kind+'/'+layer.id,layer])));
  const seen=new Set();
  for(const layer of review.layers){
   if(!layer||!Object.hasOwn(publicationLayerLabels,layer.kind)||typeof layer.id!=='string')throw Error('invalid');
   const key=layer.kind+'/'+layer.id;
-  if(seen.has(key)||!proposed.has(key)||proposed.get(key)!==layer.afterRevision||
+  if(seen.has(key)||proposed.get(key)?.revision!==layer.afterRevision||
      !count(layer.beforeRevision,Number.MAX_SAFE_INTEGER)||layer.afterRevision!==layer.beforeRevision+1||
      !Array.isArray(layer.fields)||layer.fields.length>24||!count(layer.omittedFields,1024))throw Error('invalid');
   seen.add(key);
+  if(layer.priority!==undefined){
+   const priority=value=>Number.isInteger(value)&&Math.abs(value)<=10000;
+   const change=layer.priority;
+   if(layer.kind!=='group'||!change||!priority(change.before)||!priority(change.after)||
+      change.before===change.after||proposed.get(key).priority!==change.after||!layer.beforeRevision)throw Error('invalid');
+  }
   for(const field of layer.fields){
    if(!field||!publicationSectionLabel(field.section)||typeof field.permission!=='boolean'||
       !Object.hasOwn(publicationValueLabels,field.before)||!Object.hasOwn(publicationValueLabels,field.after)||
@@ -2387,7 +2393,8 @@ function showPublicationReview(container,review,element){
   const kind=publicationLayerLabels[layer.kind];
   const before=layer.beforeRevision?'версия '+layer.beforeRevision:'слой отсутствовал';
   element(group,'h5',kind+' '+layer.id+' · '+before+' → версия '+layer.afterRevision);
-  if(!layer.fields.length)element(group,'p','Значения и ограничения не изменились.');
+  if(layer.priority)element(group,'p','Приоритет группы: '+layer.priority.before+' → '+layer.priority.after);
+  if(!layer.fields.length&&!layer.priority)element(group,'p','Значения и ограничения не изменились.');
   if(layer.fields.length){
    const rows=element(group,'ul','');
    for(const field of layer.fields){

@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/contracts"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
 
@@ -400,13 +401,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		nonce = &v.nonce
 	}
 	responseLimit := int64(524288)
+	forwardReview := false
 	if control && r.URL.Path == "/control/action" {
 		var kind struct {
 			Action string `json:"action"`
 		}
-		if json.Unmarshal(raw, &kind) == nil && kind.Action == "source.get" {
-			// Up to 5,000 bounded profile IDs plus the existing source metadata.
-			responseLimit = 704 * 1024
+		if json.Unmarshal(raw, &kind) == nil {
+			switch kind.Action {
+			case "source.get":
+				// Up to 5,000 bounded profile IDs plus the existing source metadata.
+				responseLimit = 704 * 1024
+			case "configuration.request.get":
+				forwardReview = true
+			}
 		}
 	}
 	for attempt := 0; attempt < 2; attempt++ {
@@ -423,6 +430,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "DPoP "+v.access)
 		req.Header.Set("DPoP", proof)
+		if forwardReview {
+			req.Header.Set(contracts.ConfigurationReviewHeader, "1")
+		}
 		res, e := s.client.Do(req)
 		if e != nil {
 			fail(w, 503)

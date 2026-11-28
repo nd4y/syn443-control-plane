@@ -50,6 +50,13 @@ type Verifier interface {
 }
 type ExternalAction func(context.Context, string, string, []byte, time.Time) (any, error)
 
+type configurationReviewContextKey struct{}
+
+func ConfigurationReviewRequested(ctx context.Context) bool {
+	requested, _ := ctx.Value(configurationReviewContextKey{}).(bool)
+	return requested
+}
+
 type API struct {
 	Invitations            ExternalAction
 	Configurations         ExternalAction
@@ -251,6 +258,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.Configurations == nil {
 			apiFailure(w, ErrDenied)
 			return
+		}
+		if headers := r.Header.Values(contracts.ConfigurationReviewHeader); action.Action == "configuration.request.get" && len(headers) == 1 && headers[0] == "1" {
+			ctx = context.WithValue(ctx, configurationReviewContextKey{}, true)
 		}
 		value, e = a.Configurations(ctx, token, r.Header.Get("DPoP"), raw, now)
 	} else {

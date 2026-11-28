@@ -23,6 +23,7 @@ func TestPublicationReviewShowsOnlyChangedSafeFields(t *testing.T) {
 	}
 	next := previous
 	next.Revision++
+	next.Priority = 12
 	next.Permissions = []configuration.Permission{{Path: "/network/dnsStrategy", Mode: "locked"}}
 	next.Changes = []configuration.Change{
 		{Path: "/graph/profiles/privateBefore", Operation: "set", Value: json.RawMessage(`"private-after-value"`)},
@@ -44,12 +45,42 @@ func TestPublicationReviewShowsOnlyChangedSafeFields(t *testing.T) {
 		{Section: "network/dnsStrategy", Permission: true, Before: "free", After: "locked"},
 	}
 	if only.Kind != "group" || only.ID != "fixture-group" || only.BeforeRevision != 4 ||
-		only.AfterRevision != 5 || only.OmittedFields != 0 || !slices.Equal(only.Fields, want) {
+		only.AfterRevision != 5 || only.OmittedFields != 0 || !slices.Equal(only.Fields, want) ||
+		only.Priority == nil || *only.Priority != (publicationPriority{Before: 0, After: 12}) {
 		t.Fatal("incorrect publication diff")
 	}
 	body, err := json.Marshal(review)
 	if err != nil || strings.Contains(string(body), "private") || strings.Contains(string(body), "system") {
 		t.Fatal("publication display exposed a raw path or value")
+	}
+}
+
+func TestPublicationReviewPreservesOriginalShapeWithinExistingResultBudget(t *testing.T) {
+	base := ConfigurationPreviewResult{PreviewID: "fixture-preview", Ticket: strings.Repeat("a", 87900)}
+	original, err := json.Marshal(base)
+	if err != nil || len(original) > configurationWorkResultLimit {
+		t.Fatal("fixture does not fit the original result budget")
+	}
+	field := publicationFieldReview{Section: "network/routeFailover", Before: "redacted", After: "absent"}
+	layer := publicationLayerReview{Kind: "device", ID: "fixture-device", Fields: make([]publicationFieldReview, publicationReviewFieldLimit)}
+	for i := range layer.Fields {
+		layer.Fields[i] = field
+	}
+	review := &publicationReview{Layers: []publicationLayerReview{layer}}
+	small, err := storeConfigurationPreview(base, review)
+	if err != nil {
+		t.Fatal("small review failed")
+	}
+	current, sidecar, err := splitConfigurationReview("configuration.preview.request", small)
+	if err != nil || sidecar == nil || string(current) != string(original) {
+		t.Fatal("legacy reader received an altered payload")
+	}
+	for range publicationReviewLayerLimit - 1 {
+		review.Layers = append(review.Layers, layer)
+	}
+	large, err := storeConfigurationPreview(base, review)
+	if err != nil || string(large) != string(original) {
+		t.Fatal("oversized review changed an otherwise valid legacy preview")
 	}
 }
 

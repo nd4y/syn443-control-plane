@@ -542,6 +542,10 @@ up to 16 layers and 24 field changes per layer, with counts for omitted changes.
 
 Changing the draft or allowing the preview to expire clears the review.
 Confirmation and publication still use the same signed ticket and authority
-checks. The additional display is optional in old preview receipts. This
+checks. The web console opts in on its authenticated job read. The API checks
+current preview, assignment and displayed-layer grants and the preview deadline
+before returning the display. Direct Android job reads, original operation
+retries and reconciliation retain the original preview result shape. The
+display is optional for old receipts and at the existing result size limit. This
 change covers web publication review. The Android editor and general
 shared-target draft authoring remain separate acceptance work.
