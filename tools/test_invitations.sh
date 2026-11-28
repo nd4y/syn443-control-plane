@@ -37,3 +37,6 @@ GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 2 -tags postgres -race -count=1 -timeo
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=3m \
   -coverpkg=./internal/invitation,./internal/deviceprovisioning,./internal/enrollment \
   -coverprofile=provisioning-coverage.out ./internal/deviceprovisioning
+
+GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=2m \
+  -run '^TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations$' ./cmd/enrollment-admin

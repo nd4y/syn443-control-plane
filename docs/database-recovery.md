@@ -66,3 +66,21 @@ the same custom-format dump into two empty databases. The current owner
 schema and roles are applied twice to one database. The test verifies the
 original key and bytes, the new column defaults and the aggregate reader's
 access. The second restore preserves the previous schema and data for rollback.
+
+### Upgrading an existing control plane
+
+Use the released `enrollment-admin upgrade-control-plane` with the existing
+private owner configuration in `SYN443_ENROLLMENT_CONFIG`. The command requires
+the database owner, the existing identity, catalog and managed configuration
+tables, and the separately provisioned runtime roles. It installs the bundled
+identity, catalog, invitation and configuration definitions and their SQL grants
+in one transaction. A late failure rolls back earlier DDL and grants. The
+command takes a transaction-scoped upgrade lock and has a two-minute deadline.
+It leaves operator assignments, device keys and revocations in place.
+
+Rehearse with a restored copy first. Before cutover, stop all application
+writers, verify that their database connections have drained and take a final
+encrypted checkpoint. Use the same owner command on the live database, verify
+existing records and role boundaries, then admit matching runtime binaries.
+After writes resume, recover forward or reconcile changes made since the
+checkpoint, including revocations, before considering any restore.
