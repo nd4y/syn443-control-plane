@@ -39,7 +39,8 @@ export function Invitations() {
       <p id="invite-detail" />
       <div id="invite-pair" hidden>
         <label htmlFor="invite-pair-code">Код с экрана нового устройства</label>
-        <TextInput id="invite-pair-code" autoComplete="off" inputMode="numeric" maxLength={6} />
+        <TextInput id="invite-pair-code" aria-describedby="invite-pair-limit" autoComplete="off" inputMode="numeric" maxLength={6} />
+        <p id="invite-pair-limit">После пяти неверных попыток потребуется новое приглашение.</p>
         <Button id="invite-approve" type="button" variant="primary">Подтвердить привязку</Button>
       </div>
       <Button id="invite-revoke" type="button" variant="secondary">Отозвать приглашение</Button>

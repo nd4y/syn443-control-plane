@@ -48,6 +48,7 @@ test('mobile invitation QR decodes to the exact local link and pairing needs the
  await expect(page.getByLabel('Одноразовая ссылка')).toHaveValue('');
  await expect(page.locator('#invite-detail')).toContainText(deviceKey);
  expect(await page.locator('#invite-view').innerText()).not.toContain('204681');
+ await expect(page.getByLabel('Код с экрана нового устройства')).toHaveAccessibleDescription('После пяти неверных попыток потребуется новое приглашение.');
  await page.getByLabel('Код с экрана нового устройства').fill('99999');
  await expect(page.getByRole('button',{name:'Подтвердить привязку'})).toBeDisabled();
  await page.getByLabel('Код с экрана нового устройства').fill('999999');
