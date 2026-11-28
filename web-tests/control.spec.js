@@ -305,6 +305,43 @@ test('manual route preview sends only on request and shows DNS and proxy dial or
  await page.locator('#target-id').fill('other-device');
  await expect(result).toBeEmpty();await expect(page.locator('#explain-domain')).toHaveValue('');await expect(run).toBeDisabled();
 });
+test('manual route preview explains identical DNS conflicts and keeps the draft editable',async({page,request})=>{
+ await reset(request);await page.setViewportSize({width:393,height:852});
+ await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);
+ const value=structuredClone(plan);
+ value.network.dnsServers={secure:{transport:'tls',address:'192.0.2.53',port:853,serverName:'dns.example.invalid',path:'',outbound:''}};
+ value.network.dnsRules=[
+  {id:'primary',match:{domainSuffixes:['example.invalid']},queryTypes:['A','AAAA'],server:'system'},
+  {id:'other',match:{domainSuffixes:['example.invalid']},queryTypes:['AAAA','A'],server:'secure'},
+ ];
+ const text=JSON.stringify(value,null,2);
+ await page.locator('#plan').fill(text);
+ await page.getByText('Как сработают правила черновика',{exact:true}).click();
+ const domain=page.getByLabel('Домен',{exact:true}),run=page.locator('#explain-run'),result=page.locator('#explain-result');
+ let arrived,release,calls=0;
+ const started=new Promise(resolve=>{arrived=resolve;}),hold=new Promise(resolve=>{release=resolve;});
+ await page.route('**/control/route-explanation',async route=>{
+  const input=route.request().postDataJSON().dnsRules;
+  if(++calls===2){arrived();await hold;}
+  if(input[1].queryTypes.includes('A')){
+   await route.fulfill({status:400,json:{code:'dns_rule_conflict'}});
+  }else{
+   await route.fulfill({json:{route:{status:'default',target:'proxy'},dns:{status:'matched',rule:'other',target:'secure'}}});
+  }
+ });
+ await domain.fill('dns.example.invalid');await run.click();
+ await expect(result).toContainText('Правила DNS с одинаковыми условиями выбирают разные серверы.');
+ await expect(page.locator('#plan')).toHaveValue(text);
+ await domain.fill('later.example.invalid');await expect(result).toBeEmpty();
+ await run.click();await started;await domain.fill('edited.example.invalid');release();
+ await expect(run).toBeEnabled();await expect(result).toBeEmpty();
+ value.network.dnsRules[1].queryTypes=['AAAA','TXT'];
+ await page.locator('#plan').fill(JSON.stringify(value,null,2));
+ await domain.fill('dns.example.invalid');await run.click();
+ await expect(result).toContainText('Правило other · secure');
+ await expect(result).not.toContainText('Правила DNS с одинаковыми условиями');
+ expect((await(await request.post(origin+'/fixture/state',{data:{}})).json()).operations).toBe(0);
+});
 test('phone route preview distinguishes an unavailable hostname on a shared IP from an IP literal',async({page,request})=>{
  await page.setViewportSize({width:393,height:852});await reset(request);await page.goto(origin+'/#draft-title');
  await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);

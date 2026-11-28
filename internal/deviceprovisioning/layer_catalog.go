@@ -57,7 +57,7 @@ func configurationConflict(cause string) error {
 // is private publisher input, never proof that an API draft was approved. All
 // network/IdP work stays outside this short account/device/config transaction.
 func prepareConfigurationLayers(ctx context.Context, store *enrollment.Store, actor, action string, p LayerProposal, now time.Time) (*configurationLayerSnapshot, error) {
-	if ctx == nil || store == nil || !configurationRequestID.MatchString(actor) || action != "configuration.preview" && action != "configuration.publish" || validateProposalShape(ctx, p, now) != nil {
+	if ctx == nil || store == nil || !configurationRequestID.MatchString(actor) || action != "configuration.preview" && action != "configuration.publish" || validatePublicationProposal(ctx, p, now) != nil {
 		return nil, enrollment.ErrDenied
 	}
 	raw, e := json.Marshal(p)

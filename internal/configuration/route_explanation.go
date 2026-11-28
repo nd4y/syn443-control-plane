@@ -180,12 +180,16 @@ func ExplainTraffic(s NetworkSettings, final string, q TrafficQuery) (TrafficExp
 		}
 	}
 	clear(seen)
+	selectors := make(map[string]string, len(s.DNSRules))
 	for _, rule := range s.DNSRules {
 		_, err := dnsConditions(rule)
 		if err != nil || seen[rule.ID] || !id.MatchString(rule.Server) {
 			return TrafficExplanation{}, ErrInvalid
 		}
 		seen[rule.ID] = true
+		if err := recordDNSSelector(selectors, rule); err != nil {
+			return TrafficExplanation{}, err
+		}
 		if result.DNS.Status != "" {
 			continue
 		}
