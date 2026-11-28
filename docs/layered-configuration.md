@@ -528,3 +528,27 @@ carrier ranges. A default route, a broad overlapping prefix or a block rule
 does not count. Domain names require their own validation. The response
 contains two Boolean fields for this optional review. Addresses and route
 prefixes stay out of the response.
+
+## Before and after in web publication review
+
+The current publisher returns a before/after review with its authorized preview
+receipt. Changed layer revisions are compared with their stored immutable
+predecessors. The console shows the recipient scope, recipient count, and the
+number of assignments added, removed or changed for each device. Fields show
+their configuration section and the difference between an absent entry, a
+deletion, or a changed value. Only fixed DNS strategy and permission choices
+appear as values. Other values and free-form paths stay hidden. A review shows
+up to 16 layers and 24 field changes per layer, with counts for omitted changes.
+
+Changing the draft or allowing the preview to expire clears the review.
+Confirmation and publication still use the same signed ticket and authority
+checks. The web console opts in on its authenticated job read. The API checks
+current preview, assignment and displayed-layer grants and the preview deadline
+before returning the display. Direct Android job reads, original operation
+retries and reconciliation retain the original preview result shape. An
+additive, encrypted field on the immutable preview row stores the display
+separately from the original job result, including during mixed-version rollout
+and API rollback. The display is optional for old receipts and at the existing
+result size limit. This
+change covers web publication review. The Android editor and general
+shared-target draft authoring remain separate acceptance work.

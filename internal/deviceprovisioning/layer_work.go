@@ -174,7 +174,7 @@ func (s *configurationWorkStore) commitGuarded(ctx context.Context, w configurat
 	if e != nil {
 		return e
 	}
-	if len(result) == 0 || len(result) > 100000 || !json.Valid(result) {
+	if len(result) == 0 || len(result) > configurationWorkResultLimit || !json.Valid(result) {
 		return enrollment.ErrDenied
 	}
 	if e = ctx.Err(); e != nil {

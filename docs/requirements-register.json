@@ -1944,8 +1944,15 @@
     {
       "id": "EDIT-04",
       "text": "Публикация предлагает адресата: это устройство, пользователь со всеми его устройствами, выбранная группа либо общий шаблон. По умолчанию выбрано текущее устройство. Видны diff, затронутые объекты и число адресатов; широкая область не выбирается молча.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/layered-configuration.md",
+        "internal/deviceprovisioning/layer_review.go",
+        "internal/deviceprovisioning/layer_review_test.go",
+        "internal/deviceprovisioning/layer_publisher_postgres_test.go",
+        "internal/chatweb/assets/control/app.js",
+        "web-tests/control-layer.spec.js"
+      ]
     },
     {
       "id": "EDIT-05",
