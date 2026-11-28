@@ -25,7 +25,7 @@ func upgradeControlPlane(ctx context.Context, db *sql.DB) error {
 
 	var owned bool
 	err = tx.QueryRowContext(ctx, `SELECT current_user = session_user
-		AND d.datdba = current_user::regrole
+		AND pg_catalog.pg_get_userbyid(d.datdba) = current_user
 		AND (SELECT count(*) = 4 FROM pg_catalog.pg_class c
 			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 			WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relowner = d.datdba

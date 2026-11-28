@@ -30,8 +30,26 @@ func TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { admin.Close() })
+	const owner = "Syn443 Upgrade CI"
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		t.Fatal(err)
+	}
+	password := base64.RawURLEncoding.EncodeToString(secret)
+	var createRole string
+	if err := admin.QueryRow(`SELECT format('CREATE ROLE %I LOGIN PASSWORD %L',$1::text,$2::text)`, owner, password).Scan(&createRole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(createRole); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(`DROP ROLE "Syn443 Upgrade CI"`); err != nil {
+			t.Error(err)
+		}
+	})
 	const database = "syn443_ci_atomic_owner_upgrade"
-	if _, err := admin.Exec("CREATE DATABASE " + database + " TEMPLATE template0"); err != nil {
+	if _, err := admin.Exec("CREATE DATABASE " + database + ` OWNER "Syn443 Upgrade CI" TEMPLATE template0`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -40,6 +58,7 @@ func TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations(t *testing.T) {
 		}
 	})
 	dsn.Path = "/" + database
+	dsn.User = url.UserPassword(owner, password)
 	db, err := sql.Open("pgx", dsn.String())
 	if err != nil {
 		t.Fatal(err)
