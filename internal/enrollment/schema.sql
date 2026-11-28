@@ -80,6 +80,9 @@ CREATE TABLE IF NOT EXISTS identity_owner_revocations (
 );
 -- Credential-free snapshot of the same signed publication and revision.
 ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS publication_view jsonb;
+-- Optional encrypted diagnostic scope bound to the exact signed publication.
+ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS publication_measurement_scope bytea
+ CHECK (octet_length(publication_measurement_scope) BETWEEN 29 AND 2076);
 -- The API can insert an unapproved enrollment and revoke it, never revive it or change identity.
 CREATE OR REPLACE FUNCTION identity_device_invariants() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -87,6 +90,8 @@ BEGIN
     OR (NOT OLD.active AND NEW.active) OR (OLD.approved AND NOT NEW.approved)
     OR (OLD.approved AND (NEW.request_body,NEW.receipt) IS DISTINCT FROM (OLD.request_body,OLD.receipt))
     OR NEW.revision<OLD.revision
+    OR (NEW.publication_measurement_scope IS DISTINCT FROM OLD.publication_measurement_scope
+        AND (NEW.revision<=OLD.revision OR NEW.publication IS NOT DISTINCT FROM OLD.publication))
     OR (NEW.publication_view IS DISTINCT FROM OLD.publication_view
         AND (NEW.revision<=OLD.revision OR NEW.publication IS NOT DISTINCT FROM OLD.publication
              OR (NEW.publication_view IS NOT NULL

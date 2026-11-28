@@ -283,6 +283,7 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 	var configurationFence ApprovalFence
 	var configurationSource ConfigurationSource
 	var decisionProgram *policy.FailoverProgram
+	var measurementContext string
 	if p.Configurations != nil {
 		prepared, prepareErr := p.Configurations.Prepare(ctx, ConfigurationTarget{Device: id, Owner: s.Owner, Thumbprint: s.Jkt, GrantHash: s.Grant, CurrentRevision: s.Revision, Capabilities: append([]string(nil), request.Capabilities...)}, now)
 		if prepareErr != nil {
@@ -306,6 +307,9 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 			}
 			program := *prepared.DecisionProgram
 			decisionProgram = &program
+			if prepared.Source.Revision > 0 && !hasCapability(payload.RequiredCapabilities, "overlay.credentials.v1") {
+				measurementContext = prepared.MeasurementContext
+			}
 		}
 	}
 	var brokerFence ApprovalFence
@@ -329,6 +333,13 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 	bundle, e := policy.Sign(raw, p.KeyID, p.Key, id, payload.Revision, now)
 	if e != nil {
 		return e
+	}
+	var encryptedScope []byte
+	if measurementContext != "" && !hasCapability(payload.RequiredCapabilities, "overlay.credentials.v1") {
+		scope := p.Store.measurementScope(id, s.Jkt, s.Grant, measurementContext)
+		if witness, err := policy.IssueMeasurementScope(bundle, payload, scope, p.KeyID, p.Key); err == nil {
+			encryptedScope = p.Store.Seal([]byte(witness), measurementAAD(id, payload.Revision, bundle))
+		}
 	}
 	tx, e := p.Store.DB.BeginTx(ctx, nil)
 	if e != nil {
@@ -414,9 +425,9 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 		sourcePolicyRevision = payload.Revision
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE identity_devices SET approved=true,publication=$2,revision=$3,refresh_after=$4,offline_until=$5,publication_error='',retry_after=0,publication_grant_hash=$6,publication_source_policy_revision=$7,publication_source_revision=$8,publication_source_hash=$9,publication_view=CASE WHEN $10::jsonb<>'null'::jsonb
-			THEN jsonb_build_object('settings',$10::jsonb,'envelopeHash',encode(sha256($2::bytea),'hex')) END WHERE id=$1`,
+			THEN jsonb_build_object('settings',$10::jsonb,'envelopeHash',encode(sha256($2::bytea),'hex')) END,publication_measurement_scope=$11 WHERE id=$1`,
 		id, encrypted, payload.Revision, payload.RefreshAfterMs/1000, payload.OfflineUntilMs/1000, s.Grant,
-		sourcePolicyRevision, configurationSource.Revision, configurationSource.Hash, view)
+		sourcePolicyRevision, configurationSource.Revision, configurationSource.Hash, view, encryptedScope)
 	if e != nil {
 		return e
 	}

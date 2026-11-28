@@ -421,6 +421,13 @@
         ],
         "parameters": [
           {
+            "name": "X-SYN443-Accept-Measurement-Scope",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "enum": ["1"] },
+            "description": "A single value of 1 opts in to a signed diagnostic measurement scope on this delivery. Other or duplicate values leave the ordinary policy response intact."
+          },
+          {
             "name": "DPoP",
             "in": "header",
             "required": true,
@@ -478,6 +485,12 @@
           },
           "200": {
             "description": "Device/key-scoped payload version2: ES256/JCS policy binds targetDevice and keyThumbprint to the client-owned P-256 key. A registration response device ID alone is insufficient.",
+            "headers": {
+              "X-SYN443-Measurement-Scope": {
+                "description": "Optional compact ES256 JWS of type syn443-measurement-scope+jws issued by the same policy signer. Binds an opaque diagnostic scope to the SHA-256 of these exact response body bytes, target device, key thumbprint, revision and validity interval. Absence or a failed verification leaves historical measurements unavailable for reuse.",
+                "schema": { "type": "string", "minLength": 1, "maxLength": 2048 }
+              }
+            },
             "content": {
               "application/jose": {
                 "schema": {

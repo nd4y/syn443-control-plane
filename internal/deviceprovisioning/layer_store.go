@@ -225,6 +225,7 @@ func (a *SQLNetworkLayers) PrepareLayers(ctx context.Context, target enrollment.
 		return nil, enrollment.ErrUnavailable
 	}
 	return &ApprovedNetworkLayers{Target: target, Layers: selected.Layers, Mode: proposal.Mode, UntilMs: fence.until,
+		approvalKind: proposal.TargetKind, approvalID: proposal.TargetID,
 		Fence: fence, Source: enrollment.ConfigurationSource{Revision: r.revision, Hash: r.hash}}, nil
 }
 

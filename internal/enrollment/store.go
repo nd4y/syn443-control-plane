@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"encoding/base64"
@@ -103,6 +105,7 @@ type Store struct {
 	Reservations         ReservationCounter
 	DB                   *sql.DB
 	box                  cipher.AEAD
+	measurementKey       []byte
 	telemetryOnly        bool
 }
 
@@ -118,7 +121,11 @@ func NewStore(db *sql.DB, key []byte) (*Store, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Store{DB: db, box: box}, nil
+	measurementKey, e := hkdf.Key(sha256.New, key, nil, "syn443/decision-observation-scope/v1", 32)
+	if e != nil {
+		return nil, e
+	}
+	return &Store{DB: db, box: box, measurementKey: measurementKey}, nil
 }
 func (s *Store) Now(ctx context.Context, wall time.Time) (time.Time, error) {
 	var n int64
@@ -501,43 +508,56 @@ func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash stri
 	return result, tx.Commit()
 }
 func (s *Store) Publication(ctx context.Context, b Binding, token string, proof identity.Proof, now time.Time) (string, error) {
+	bundle, _, err := s.publication(ctx, b, token, proof, now, false)
+	return bundle, err
+}
+
+func (s *Store) publication(ctx context.Context, b Binding, token string, proof identity.Proof, now time.Time, withScope bool) (string, string, error) {
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		return "", e
+		return "", "", e
 	}
 	defer tx.Rollback()
 	_, _, e = s.lockSession(ctx, tx, b, proof, now.Unix(), false)
 	if e != nil {
-		return "", e
+		return "", "", e
 	}
 	var hash string
 	if e = tx.QueryRowContext(ctx, `SELECT access_hash FROM identity_sessions WHERE id=$1`, b.Session).Scan(&hash); e != nil {
-		return "", e
+		return "", "", e
 	}
 	if hash != identity.Hash([]byte(token)) {
-		return "", ErrDenied
+		return "", "", ErrDenied
 	}
-	var raw []byte
+	var raw, sealedScope []byte
 	var revision int64
 	var problem string
-	e = tx.QueryRowContext(ctx, `SELECT publication,revision,publication_error FROM identity_devices WHERE id=$1`, b.Device).Scan(&raw, &revision, &problem)
+	e = tx.QueryRowContext(ctx, `SELECT publication,revision,publication_error,
+		CASE WHEN $2::boolean THEN publication_measurement_scope END FROM identity_devices WHERE id=$1`, b.Device, withScope).Scan(&raw, &revision, &problem, &sealedScope)
 	if e != nil {
-		return "", e
+		return "", "", e
 	}
 	if e = tx.Commit(); e != nil {
-		return "", e
+		return "", "", e
 	}
 	if raw == nil {
 		if problem == "reauthentication_required" {
-			return "", ErrReauth
+			return "", "", ErrReauth
 		}
-		return "", ErrPending
+		return "", "", ErrPending
 	}
 	raw, e = s.Open(raw, "publication/v1/"+b.Device+"/"+formatInt(revision))
 	if e != nil {
-		return "", ErrUnavailable
+		return "", "", ErrUnavailable
 	}
-	return string(raw), nil
+	bundle := string(raw)
+	var witness string
+	if len(sealedScope) != 0 {
+		if opened, err := s.Open(sealedScope, measurementAAD(b.Device, revision, bundle)); err == nil {
+			witness = string(opened)
+		}
+	}
+	return bundle, witness, nil
 }
 func (s *Store) Revoke(ctx context.Context, b Binding, token, id, bodyHash string, proof identity.Proof, now time.Time) error {
 	if !idPattern.MatchString(id) {
