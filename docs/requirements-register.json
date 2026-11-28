@@ -3053,8 +3053,13 @@
     {
       "id": "ENG-04",
       "text": "Миграции БД/identity state транзакционны, с проверенным encrypted checkpoint и forward recovery. Android downgrade старого APK не считается универсальным rollback: для плохого engine необходим совместимый forward hotfix с большим versionCode либо заранее предусмотренный разрешённый recovery artifact. Отзыв ключей/данных не отменяется восстановлением старой резервной копии.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/database-recovery.md",
+        "cmd/enrollment-admin/upgrade_postgres_test.go"
+      ],
+      "implementationScope": "One owner transaction upgrades the database of an existing installation. A PostgreSQL regression checks rollback of DDL and runtime privileges after a late failure, preservation of revoked access, and retry.",
+      "remainingScope": "Recovery of authority changes made after a backup, independent key recovery and Android forward recovery across supported versions."
     },
     {
       "id": "ENG-05",
