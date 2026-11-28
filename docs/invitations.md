@@ -16,6 +16,21 @@ follow publication and completion. Revocation requires the currently displayed
 version and a separate confirmation. Completed devices have their own revocation
 workflow.
 
+The pending phone displays the six-digit pairing code. Administrative responses
+contain the device fingerprint. The operator obtains the code from the phone
+and enters it in the console for server-side verification.
+
+Five incorrect six-digit confirmations revoke that pending invitation. A retry
+of the same failed request counts once. After checking the phone, refresh the
+invitation and submit a new confirmation. A stale version, a different key,
+or insufficient authority does not consume an attempt. Revocation releases the
+pending seat. The database retains at most five hashes of actor and request ID
+per invitation and discards the digits entered in error.
+
+Deploy the updated web console before or together with the API. A browser tab
+running the previous console needs a reload to confirm a pending invitation.
+The device claim and completion APIs keep the same response format.
+
 The link and QR disappear on expiry, tab hiding, leaving the section or ending
 the session. An ambiguous issue reply can be retried in the same active session
 with the original request ID, recipient and expiry. The invitation API enforces

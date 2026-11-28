@@ -31,8 +31,9 @@ test('mobile invitation QR decodes to the exact local link and pairing needs the
    expires=body.payload.expires;expect(body.payload).toEqual({owner,grantHash:grant,serviceId:'Fixture_1',bootstrapRevision:2,expires});
    return route.fulfill({json:{id,version:1,expires,link}});
   }
+  if(body.action==='invite.approve'&&body.payload.pairCode!=='204681')return route.fulfill({status:409,json:{error:'conflict'}});
   const state=body.action==='invite.approve'?'provisioning':'pending_approval';
-  await route.fulfill({json:{id,owner,version:state==='provisioning'?3:2,expires,state,thumbprint:deviceKey,pairCode:'204681',device:''}});
+  await route.fulfill({json:{id,owner,version:state==='provisioning'?3:2,expires,state,thumbprint:deviceKey,device:''}});
  });
  await propose(page);expect(calls).toHaveLength(0);
  await page.getByRole('button',{name:'Подтвердить действие'}).click();await expect(page.getByLabel('Одноразовая ссылка')).toHaveValue(link);
@@ -47,8 +48,15 @@ test('mobile invitation QR decodes to the exact local link and pairing needs the
  await expect(page.getByLabel('Одноразовая ссылка')).toHaveValue('');
  await expect(page.locator('#invite-detail')).toContainText(deviceKey);
  expect(await page.locator('#invite-view').innerText()).not.toContain('204681');
+ await page.getByLabel('Код с экрана нового устройства').fill('99999');
+ await expect(page.getByRole('button',{name:'Подтвердить привязку'})).toBeDisabled();
  await page.getByLabel('Код с экрана нового устройства').fill('999999');
  await page.getByRole('button',{name:'Подтвердить привязку'}).click();expect(calls).toHaveLength(2);
+ await page.getByRole('button',{name:'Подтвердить действие'}).click();
+ await expect(page.locator('#invite-status')).toContainText('сверьте код на телефоне');
+ expect(calls.at(-1).payload.pairCode).toBe('999999');
+ await page.getByRole('button',{name:'Проверить состояние'}).click();
+ await expect(page.getByLabel('Код с экрана нового устройства')).toHaveValue('');
  await page.getByLabel('Код с экрана нового устройства').fill('204681');
  await page.getByRole('button',{name:'Подтвердить привязку'}).click();
  await page.getByRole('button',{name:'Подтвердить действие'}).click();

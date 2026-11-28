@@ -4,7 +4,7 @@ GRANT SELECT ON identity_devices TO syn443_control_api;
 GRANT SELECT,UPDATE(guard) ON catalog_acl TO syn443_identity_publisher;
 GRANT SELECT ON managed_invitations TO syn443_control_api,syn443_identity_api,syn443_identity_publisher;
 GRANT INSERT(id,owner,service_id,bootstrap_revision,grant_hash,actor,request_id,body_hash,code_hash,
- issue_receipt,issue_reply,created_at,expires),UPDATE(revoked,version,approval_actor,approval_request,
+ issue_receipt,issue_reply,created_at,expires),UPDATE(revoked,version,pair_failure_requests,approval_actor,approval_request,
  approval_hash,approval_receipt,approved_at) ON managed_invitations TO syn443_control_api;
 GRANT UPDATE(claim_jkt,claim_request,claim_hash,claim_payload,claim_receipt,claim_nonce,pair_code,
  claimed_at,revoked,version,final_request,final_hash,final_session,finalized_at)

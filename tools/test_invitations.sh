@@ -10,9 +10,10 @@ PGPASSWORD="$POSTGRES_PASSWORD"
 SYN443_TEST_DATABASE="postgres://postgres@127.0.0.1:$port/postgres?sslmode=disable"
 container_id=''
 previous_configuration=$(mktemp)
+previous_invitation=$(mktemp)
 cleanup() {
   if [ -n "$container_id" ]; then docker rm -f -v "$container_id" >/dev/null; fi
-  rm -f -- "$previous_configuration"
+  rm -f -- "$previous_configuration" "$previous_invitation"
   unset POSTGRES_PASSWORD PGPASSWORD SYN443_TEST_DATABASE SYN443_RESTORE_FIXTURE_CONTAINER SYN443_TEST_PREVIOUS_CONFIGURATION_SQL
 }
 trap cleanup EXIT
@@ -21,6 +22,8 @@ for schema in internal/deviceprovisioning/layer_schema.sql internal/deviceprovis
   git show "$baseline:$schema" >> "$previous_configuration"
 done
 export SYN443_TEST_PREVIOUS_CONFIGURATION_SQL="$previous_configuration"
+git show 1c0475db803b7d7f75b1fddf29380e57355b59c2:internal/invitation/schema.sql > "$previous_invitation"
+export SYN443_TEST_PREVIOUS_INVITATION_SQL="$previous_invitation"
 container_id=$(docker run -d --cpus=0.5 --memory=256m --shm-size=32m \
   -p "127.0.0.1:$port:5432" -e POSTGRES_PASSWORD \
   postgres@sha256:afc7e2d441324c0388fa80c3d24f733b4194a4eb7f47dd8ee2b08eb1a24a647c)

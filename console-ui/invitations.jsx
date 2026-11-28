@@ -132,11 +132,11 @@ export function connectInvitations(send) {
     if(result?.id!==id||!opaque.test(result.owner)||!Number.isSafeInteger(result.version)||result.version<1||
       !Number.isSafeInteger(result.expires)||!Object.hasOwn(states,result.state))throw Error('invalid_reply');
     const canPair=result.state==='pending_approval'&&result.expires>now();
-    if(canPair&&(!opaque.test(result.thumbprint)||!/^\d{6}$/.test(result.pairCode)))throw Error('invalid_reply');
+    if(canPair&&!opaque.test(result.thumbprint))throw Error('invalid_reply');
     const completed=result.state==='completed';
     if(completed&&(typeof result.device!=='string'||!opaque.test(result.device)))throw Error('invalid_reply');
     view={id,version:result.version,state:result.state,expires:result.expires,owner:result.owner,
-      thumbprint:canPair?result.thumbprint:'',pairCode:canPair?result.pairCode:''};
+      thumbprint:canPair?result.thumbprint:''};
     $('view').hidden=false;$('pair').hidden=!canPair;$('pair-code').value='';
     $('detail').textContent=states[result.state]+' · Получатель '+result.owner+(canPair?' · Отпечаток устройства '+result.thumbprint:'')+
       (completed?' · ID устройства '+result.device:'');
@@ -173,7 +173,7 @@ export function connectInvitations(send) {
       if(!uncertain)pending=null;
       clearView();conceal();
       message(({reauth:'Подтвердите вход и повторите запрос.',denied:'Недостаточно прав.',scope:'Недостаточно прав.',
-        conflict:'Состояние изменилось. Запросите его ещё раз.',invalid:'Проверьте поля приглашения.'})[error.message]||
+        conflict:operation.action==='invite.approve'?'Обновите состояние приглашения и сверьте код на телефоне.':'Состояние изменилось. Запросите его ещё раз.',invalid:'Проверьте поля приглашения.'})[error.message]||
         'Операция не подтверждена. Проверьте состояние приглашения.');
     }finally{if(start===epoch){active=null;controls();}}
   }
@@ -201,7 +201,7 @@ export function connectInvitations(send) {
   $('id').oninput=()=>{clearView();conceal();controls();};
   $('pair-code').oninput=controls;
   $('approve').onclick=()=>{
-    if(!view||view.state!=='pending_approval'||view.expires<=now()||$('pair-code').value!==view.pairCode){
+    if(!view||view.state!=='pending_approval'||view.expires<=now()||!/^\d{6}$/.test($('pair-code').value)){
       message('Сверьте код на новом устройстве и обновите состояние.');return;
     }
     ask(body('approve',{id:view.id,version:view.version,thumbprint:view.thumbprint,pairCode:$('pair-code').value}),

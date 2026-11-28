@@ -65,7 +65,7 @@ func TestClaimBoundsAndProtectedDataDomains(t *testing.T) {
 	if _, e = NewStore(&sql.DB{}, make([]byte, 31)); e == nil {
 		t.Fatal("invalid envelope key")
 	}
-	for _, value := range []any{store, base, Receipt{Token: "synthetic-secret"}, Issued{Link: "syn443://synthetic-secret"}, ClaimState{Nonce: "synthetic-secret"}, View{PairCode: "synthetic-secret"}} {
+	for _, value := range []any{store, base, Receipt{Token: "synthetic-secret"}, Issued{Link: "syn443://synthetic-secret"}, ClaimState{Nonce: "synthetic-secret"}, View{Thumbprint: "synthetic-secret"}} {
 		if strings.Contains(fmt.Sprintf("%v %#v", value, value), "synthetic-secret") {
 			t.Fatal("secret formatter")
 		}
