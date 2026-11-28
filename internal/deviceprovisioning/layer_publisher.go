@@ -165,6 +165,7 @@ type ConfigurationPreviewResult struct {
 	PreviewID string                `json:"previewId"`
 	Ticket    string                `json:"ticket"`
 	Preview   configuration.Preview `json:"preview"`
+	Review    *publicationReview    `json:"review,omitempty"`
 }
 
 func (ConfigurationPreviewResult) String() string   { return "ConfigurationPreviewResult([redacted])" }
@@ -242,7 +243,9 @@ func (p *ConfigurationPublisher) process(ctx context.Context, s *configurationWo
 			if _, e := tx.ExecContext(ctx, `INSERT INTO managed_configuration_previews(id,actor,request_id,body_hash,body,ticket,issued_at_ms,expires_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, w.id, w.actor, w.request, c.draftHash, protected, ticket, preview.IssuedAtMs, preview.ExpiresAtMs); e != nil {
 				return nil, enrollment.ErrUnavailable
 			}
-			return json.Marshal(ConfigurationPreviewResult{w.id, ticket, preview})
+			return json.Marshal(ConfigurationPreviewResult{
+				PreviewID: w.id, Ticket: ticket, Preview: preview, Review: c.snapshot.review,
+			})
 		})
 	}
 	var input configurationPublishInput

@@ -166,6 +166,16 @@ const server=http.createServer(async(req,res)=>{
   const old=operations.get(body.requestId);if(old){send(old.raw===raw?200:409,old.value);break;}
   const id=body.requestId,value={id,state:'queued'},proposal=p.proposal;
   const result={previewId:'synthetic-preview-'+id,ticket:'synthetic-ticket-for-browser-fixture',preview:{schemaVersion:1,draftId:options.previewMismatch?'different-draft':proposal.draftId,draftRevision:proposal.draftRevision,targetKind:proposal.targetKind,targetId:proposal.targetId,mode:proposal.mode,expiresAtMs:Date.now()+(options.previewExpired?-1000:120000),recipients:proposal.bundles.map(b=>({device:b.device,owner:b.device==='device-b'?'synthetic-second':'synthetic-user',baseRevision:b.baseRevision,baseHash:b.baseHash})),effectiveHash:'b'.repeat(64),dependencyHash:'c'.repeat(64)}};
+  if(options.publicationReview){
+   const layer=proposal.bundles[0].layers.find(l=>l.kind==='device');
+   result.review={omittedLayers:0,assignments:proposal.bundles.map(b=>({device:b.device,before:b.layers.length,after:b.layers.length,added:0,removed:0,changed:1})),layers:[{
+    kind:'device',id:options.invalidPublicationReview?'another-device':layer.id,beforeRevision:layer.revision-1,afterRevision:layer.revision,omittedFields:2,
+    fields:[
+     {section:'network/dnsStrategy',permission:false,before:'prefer_ipv4',after:'ipv4_only'},
+     {section:'graph/profiles',permission:false,before:'redacted',after:'redacted'},
+    ],
+   }]};
+  }
   configurationJobs.set(id,{id,state:options.previewConflict?'rejected':'ready',error:options.previewConflict?'configuration_conflict':'',result});operations.set(id,{raw,value});send(200,value);break;
  }
  case 'configuration.publish':{

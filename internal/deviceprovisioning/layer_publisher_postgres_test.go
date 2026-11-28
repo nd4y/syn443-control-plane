@@ -359,6 +359,16 @@ func TestConfigurationPublisherSharedUpdateAndAssignmentReplacement(t *testing.T
 	// Unchanged template rows are reused, not illegally UPDATEd in place.
 	p.Bundles[0].Layers = append(p.Bundles[0].Layers, configuration.Layer{Kind: "device", ID: n.target.Device, Revision: 1, Changes: []configuration.Change{{Path: "/network/dnsStrategy", Operation: "set", Value: json.RawMessage(`"ipv4_only"`)}}})
 	r = prepareLayerPreview(t, n, c, p, publisher, "device override preview")
+	if r.Review == nil || len(r.Review.Layers) != 1 || r.Review.Layers[0].Kind != "device" ||
+		r.Review.Layers[0].BeforeRevision != 0 || r.Review.Layers[0].AfterRevision != 1 ||
+		len(r.Review.Layers[0].Fields) != 1 ||
+		r.Review.Layers[0].Fields[0] != (publicationFieldReview{Section: "network/dnsStrategy", Before: "absent", After: "ipv4_only"}) {
+		t.Fatal("first override preview included unchanged inherited layers or omitted its diff")
+	}
+	if len(r.Review.Assignments) != 1 ||
+		r.Review.Assignments[0] != (publicationAssignmentReview{Device: n.target.Device, Before: 1, After: 2, Added: 1}) {
+		t.Fatal("first override preview did not report its new assignment")
+	}
 	queueLayerPublish(t, n, c, r, "device override publish")
 	if e := publisher.RunOnce(context.Background(), n.f.now.Add(time.Second)); e != nil {
 		t.Fatal(e)
@@ -371,6 +381,16 @@ func TestConfigurationPublisherSharedUpdateAndAssignmentReplacement(t *testing.T
 	p.Bundles[0].Layers[0].Revision = 2
 	p.Bundles[0].Layers[0].Permissions = []configuration.Permission{{Path: "/graph", Mode: "locked"}}
 	r = prepareLayerPreview(t, n, c, p, publisher, "template next preview")
+	if r.Review == nil || len(r.Review.Layers) != 1 || r.Review.Layers[0].Kind != "template" ||
+		r.Review.Layers[0].BeforeRevision != 1 || r.Review.Layers[0].AfterRevision != 2 ||
+		len(r.Review.Layers[0].Fields) != 1 ||
+		r.Review.Layers[0].Fields[0] != (publicationFieldReview{Section: "graph", Permission: true, Before: "absent", After: "locked"}) {
+		t.Fatal("template preview did not compare against the persisted layer revision")
+	}
+	if len(r.Review.Assignments) != 1 ||
+		r.Review.Assignments[0] != (publicationAssignmentReview{Device: n.target.Device, Before: 2, After: 2, Changed: 1}) {
+		t.Fatal("template preview did not report its assigned revision change")
+	}
 	queueLayerPublish(t, n, c, r, "template next publish")
 	if e := publisher.RunOnce(context.Background(), n.f.now.Add(time.Second)); e != nil {
 		t.Fatal(e)

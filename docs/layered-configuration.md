@@ -528,3 +528,20 @@ carrier ranges. A default route, a broad overlapping prefix or a block rule
 does not count. Domain names require their own validation. The response
 contains two Boolean fields for this optional review. Addresses and route
 prefixes stay out of the response.
+
+## Before and after in web publication review
+
+The current publisher returns a before/after review with its authorized preview
+receipt. Changed layer revisions are compared with their stored immutable
+predecessors. The console shows the recipient scope, recipient count, and the
+number of assignments added, removed or changed for each device. Fields show
+their configuration section and the difference between an absent entry, a
+deletion, or a changed value. Only fixed DNS strategy and permission choices
+appear as values. Other values and free-form paths stay hidden. A review shows
+up to 16 layers and 24 field changes per layer, with counts for omitted changes.
+
+Changing the draft or allowing the preview to expire clears the review.
+Confirmation and publication still use the same signed ticket and authority
+checks. The additional display is optional in old preview receipts. This
+change covers web publication review. The Android editor and general
+shared-target draft authoring remain separate acceptance work.

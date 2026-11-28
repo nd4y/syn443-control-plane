@@ -16,6 +16,36 @@ async function start(page,request,options={}){
 async function save(page){await page.locator('#layer-save').click();await expect(page.locator('#layer-version')).toHaveText('Сохранённая версия слоёв: 1');}
 async function preview(page){await page.locator('#layer-preview').click();await expect(page.locator('#layer-poll')).toBeEnabled();await page.locator('#layer-poll').click();}
 
+test('publication preview shows server reviewed before and after and clears on editing',async({page,request})=>{
+ await page.setViewportSize({width:390,height:844});
+ await start(page,request,{publicationReview:true});
+ await save(page);await preview(page);
+ const diff=page.getByRole('region',{name:'До и после публикации'});
+ await expect(diff.getByRole('heading',{name:/Устройство device-a .*версия/})).toBeVisible();
+ await expect(diff.getByText('До: Предпочитать IPv4 · После: Только IPv4')).toBeVisible();
+ await expect(diff.getByText('Значение изменилось и скрыто.')).toBeVisible();
+ await expect(diff.getByText('Не показано изменений полей: 2')).toBeVisible();
+ await expect(page.locator('#layer-impact')).toContainText('Назначенные слои: 2 → 2 · добавлено 0 · снято 0 · изменена версия или порядок 1');
+ await expect(diff).not.toContainText('template-a');
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ await page.locator('#layer-confirm').check();
+ await expect(page.locator('#layer-publish')).toBeEnabled();
+ const editor=page.locator('#layer-proposal');
+ await editor.fill((await editor.inputValue())+' ');
+ await expect(diff).toHaveCount(0);
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ expect((await state(request)).calls).not.toContain('configuration.publish');
+});
+
+test('publication preview rejects before and after for a different layer',async({page,request})=>{
+ await start(page,request,{publicationReview:true,invalidPublicationReview:true});
+ await save(page);await preview(page);
+ await expect(page.locator('#layer-review')).toBeHidden();
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ await expect(page.getByRole('region',{name:'До и после публикации'})).toHaveCount(0);
+ expect((await state(request)).calls).not.toContain('configuration.publish');
+});
+
 test('starting a layer edit for another device preserves the unsaved draft',async({page,request})=>{
  await page.setViewportSize({width:390,height:844});
  await start(page,request,{runtimeSecondDevice:true});

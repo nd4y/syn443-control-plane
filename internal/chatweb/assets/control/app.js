@@ -2319,6 +2319,7 @@ function checkedLayerPreview(result){
  const p=result&&result.preview,saved=layerSaved?.proposal;
  if(!saved||!result||!p||!Object.hasOwn(layerKindLabels,p.targetKind)||!Object.hasOwn(networkModeLabels,p.mode)||typeof result.previewId!=='string'||typeof result.ticket!=='string'||result.ticket.length<24||p.schemaVersion!==1||p.draftId!==saved.draftId||p.draftRevision!==saved.draftRevision||p.targetKind!==saved.targetKind||p.targetId!==saved.targetId||p.mode!==saved.mode||!Number.isSafeInteger(p.expiresAtMs)||p.expiresAtMs<=Date.now()||p.expiresAtMs>Date.now()+180000||!Array.isArray(p.recipients)||p.recipients.length!==saved.bundles.length||!/^([0-9a-f]{64})$/.test(p.effectiveHash)||!/^([0-9a-f]{64})$/.test(p.dependencyHash))throw Error('invalid');
  const seen=new Set();for(const r of p.recipients){const bundle=saved.bundles.find(b=>b.device===r.device);if(!bundle||seen.has(r.device)||typeof r.owner!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(r.owner)||r.baseRevision!==bundle.baseRevision||r.baseHash!==bundle.baseHash)throw Error('invalid');seen.add(r.device);}
+ if(result.review!==undefined)checkPublicationReview(result.review,saved);
  return result;
 }
 const layerKindLabels={template:'Шаблон',group:'Группа',user:'Пользователь',device:'Устройство'};
@@ -2327,6 +2328,78 @@ const layerSectionLabels={
  network:{dnsServers:'DNS-серверы',dnsRules:'Правила DNS',dnsFinal:'DNS по умолчанию',dnsStrategy:'Стратегия DNS',homeProof:'Признаки домашней сети',rules:'Правила маршрутизации',routeChecks:'Проверки маршрутов',routeFailover:'Резервные маршруты',modeSelection:'Выбор сети'},
 };
 const layerRootLabels={graph:'Маршруты и профили',network:'Сетевые настройки',adaptive:'Адаптивный выбор маршрута',activation:'Условия применения'};
+const publicationLayerLabels={...layerKindLabels,local:'Локальный слой'};
+const publicationValueLabels={
+ absent:'Не задано в этом слое',delete:'Удаляет значение',redacted:'Значение скрыто',
+ free:'Разрешено менять',locked:'Запрещено менять',
+ prefer_ipv4:'Предпочитать IPv4',prefer_ipv6:'Предпочитать IPv6',ipv4_only:'Только IPv4',ipv6_only:'Только IPv6',
+};
+function publicationSectionLabel(section){
+ if(typeof section!=='string')return null;
+ if(section==='other')return 'Другие настройки';
+ const [root,field,...extra]=section.split('/');
+ if(extra.length)return null;
+ if(field===undefined)return Object.hasOwn(layerRootLabels,root)?layerRootLabels[root]:null;
+ const fields=Object.hasOwn(layerSectionLabels,root)?layerSectionLabels[root]:null;
+ return fields&&Object.hasOwn(fields,field)?fields[field]:null;
+}
+function checkPublicationReview(review,proposal){
+ const count=(value,limit)=>Number.isSafeInteger(value)&&value>=0&&value<=limit;
+ if(!review||!Array.isArray(review.layers)||review.layers.length>16||!count(review.omittedLayers,1280)||
+    !Array.isArray(review.assignments)||review.assignments.length!==proposal.bundles.length)throw Error('invalid');
+ for(const [index,assignment] of review.assignments.entries()){
+  const bundle=proposal.bundles[index];
+  if(!assignment||assignment.device!==bundle.device||assignment.after!==bundle.layers.length||
+     !count(assignment.before,20)||!count(assignment.added,assignment.after)||
+     !count(assignment.removed,assignment.before)||!count(assignment.changed,assignment.after-assignment.added)||
+     assignment.before+assignment.added-assignment.removed!==assignment.after)throw Error('invalid');
+ }
+ const proposed=new Map(proposal.bundles.flatMap(bundle=>bundle.layers.map(layer=>[layer.kind+'/'+layer.id,layer.revision])));
+ const seen=new Set();
+ for(const layer of review.layers){
+  if(!layer||!Object.hasOwn(publicationLayerLabels,layer.kind)||typeof layer.id!=='string')throw Error('invalid');
+  const key=layer.kind+'/'+layer.id;
+  if(seen.has(key)||!proposed.has(key)||proposed.get(key)!==layer.afterRevision||
+     !count(layer.beforeRevision,Number.MAX_SAFE_INTEGER)||layer.afterRevision!==layer.beforeRevision+1||
+     !Array.isArray(layer.fields)||layer.fields.length>24||!count(layer.omittedFields,1024))throw Error('invalid');
+  seen.add(key);
+  for(const field of layer.fields){
+   if(!field||!publicationSectionLabel(field.section)||typeof field.permission!=='boolean'||
+      !Object.hasOwn(publicationValueLabels,field.before)||!Object.hasOwn(publicationValueLabels,field.after)||
+      field.before==='absent'&&field.after==='absent')throw Error('invalid');
+  }
+ }
+}
+function showPublicationReview(container,review,element){
+ const group=element(container,'section','');
+ const title=element(group,'h4','До и после публикации');
+ title.id='layer-publication-diff-title';
+ group.setAttribute('aria-labelledby',title.id);
+ if(!review){
+  element(group,'p','Для этого предварительного просмотра сравнение недоступно.');
+  return;
+ }
+ if(!review.layers.length){
+  element(group,'p','Новых версий слоёв в предложении нет.');
+  return;
+ }
+ for(const layer of review.layers){
+  const kind=publicationLayerLabels[layer.kind];
+  const before=layer.beforeRevision?'версия '+layer.beforeRevision:'слой отсутствовал';
+  element(group,'h5',kind+' '+layer.id+' · '+before+' → версия '+layer.afterRevision);
+  if(!layer.fields.length)element(group,'p','Значения и ограничения не изменились.');
+  if(layer.fields.length){
+   const rows=element(group,'ul','');
+   for(const field of layer.fields){
+    const item=textItem(rows,publicationSectionLabel(field.section)+(field.permission?' · ограничение':''));
+    if(field.before==='redacted'&&field.after==='redacted')element(item,'p','Значение изменилось и скрыто.');
+    else element(item,'p','До: '+publicationValueLabels[field.before]+' · После: '+publicationValueLabels[field.after]);
+   }
+  }
+  if(layer.omittedFields)element(group,'p','Не показано изменений полей: '+layer.omittedFields);
+ }
+ if(review.omittedLayers)element(group,'p','Не показано версий слоёв: '+review.omittedLayers);
+}
 function reviewLayerSections(layer){
  const labels=new Set();
  for(const entry of [...(layer.changes||[]),...(layer.permissions||[])]){
@@ -2367,8 +2440,14 @@ function showLayerImpact(result,proposal,impacts){
  element(container,'h4','Затронутые устройства ('+p.recipients.length+')');
  const list=element(container,'ul','');
  const byDevice=new Map(proposal.bundles.map(bundle=>[bundle.device,bundle]));
+ const assignmentByDevice=new Map((result.review?.assignments||[]).map(assignment=>[assignment.device,assignment]));
  for(const recipient of p.recipients){
   const item=textItem(list,recipient.device+' · владелец '+recipient.owner+' · '+(recipient.baseRevision?'исходная версия '+recipient.baseRevision:'первая конфигурация'));
+  const assignment=assignmentByDevice.get(recipient.device);
+  if(assignment){
+   element(item,'p','Назначенные слои: '+assignment.before+' → '+assignment.after+
+    ' · добавлено '+assignment.added+' · снято '+assignment.removed+' · изменена версия или порядок '+assignment.changed);
+  }
   if(impacts){
    const impact=impacts.get(recipient.device);
    const names=[];
@@ -2390,6 +2469,7 @@ function showLayerImpact(result,proposal,impacts){
    textItem(sections,layerKindLabels[layer.kind]+' '+layer.id+' · версия '+layer.revision+(labels.length?' · '+labels.join(', '):''));
   }
  }
+ showPublicationReview(container,result.review,element);
  const until=new Date(p.expiresAtMs);
  const time=element(container,'time','Проверка действует до '+until.toLocaleTimeString('ru-RU'));
  time.dateTime=until.toISOString();
