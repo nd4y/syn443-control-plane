@@ -196,7 +196,7 @@ func TestConfigurationWorkerPostgresActualQueueAndUnassignedRenewalRemainIndepen
 	if e := fixtureOwner.QueryRow(`SELECT state,result FROM managed_configuration_requests WHERE id=$1`, queued.ID).Scan(&state, &raw); e != nil || state != "ready" {
 		t.Fatal("actual preview receipt missing", e)
 	}
-	var preview storedConfigurationPreview
+	var preview ConfigurationPreviewResult
 	if identity.DecodeConfiguration(raw, &preview) != nil || preview.Preview.Actor != f.n.actor.ID || len(preview.Preview.Recipients) != 1 || preview.Preview.Recipients[0].Owner != owner || preview.Preview.Recipients[0].Thumbprint != ownKey {
 		t.Fatal("preview substituted administrative identity for the enrolled device")
 	}

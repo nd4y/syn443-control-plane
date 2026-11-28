@@ -44,27 +44,73 @@ func prepareLayerPreview(t *testing.T, n networkFixture, c *ConfigurationControl
 	if e := fixtureOwner.QueryRow(`SELECT state,result FROM managed_configuration_requests WHERE id=$1`, q.ID).Scan(&state, &raw); e != nil || state != "ready" {
 		t.Fatal("preview result", e)
 	}
-	var r storedConfigurationPreview
+	var r ConfigurationPreviewResult
 	if identity.DecodeConfiguration(raw, &r) != nil || r.PreviewID != q.ID {
 		t.Fatal("preview output")
 	}
 	if _, e := configuration.VerifyPreview(context.Background(), r.Ticket, publisher.Roots, c.Origin, n.actor.ID, n.f.now.Add(time.Second)); e != nil {
 		t.Fatal("independent signature", e)
 	}
-	return r.ConfigurationPreviewResult
+	return r
 }
 
-func requireStoredPublicationReview(t *testing.T, id string) *publicationReview {
+func requireStoredPublicationReview(t *testing.T, store *enrollment.Store, id string) *publicationReview {
 	t.Helper()
-	var raw []byte
-	if err := fixtureOwner.QueryRow(`SELECT result FROM managed_configuration_requests WHERE id=$1`, id).Scan(&raw); err != nil {
+	var encrypted []byte
+	if err := fixtureOwner.QueryRow(`SELECT review FROM managed_configuration_previews WHERE id=$1`, id).Scan(&encrypted); err != nil {
 		t.Fatal("read stored publication review", err)
 	}
-	var stored storedConfigurationPreview
-	if identity.DecodeConfiguration(raw, &stored) != nil || stored.Review == nil {
+	var review publicationReview
+	raw, err := store.Open(encrypted, publicationReviewAAD(id))
+	if err != nil || identity.DecodeConfiguration(raw, &review) != nil || json.Valid(encrypted) {
 		t.Fatal("missing stored publication review")
 	}
-	return stored.Review
+	return &review
+}
+
+func TestConfigurationPreviewReviewSupportsPreviousSchema(t *testing.T) {
+	n, c, proposal, publisher := layerPublisherFixture(t)
+	if _, err := fixtureOwner.Exec(`ALTER TABLE managed_configuration_previews DROP COLUMN review`); err != nil {
+		t.Fatal("prepare preceding disposable schema", err)
+	}
+	restored := false
+	restore := func() {
+		if !restored {
+			if _, err := fixtureOwner.Exec(ConfigurationSchema); err != nil {
+				t.Fatal("restore latest disposable schema", err)
+			}
+			restored = true
+		}
+	}
+	t.Cleanup(restore)
+
+	old := prepareLayerPreview(t, n, c, proposal, publisher, "previous schema preview")
+	raw, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readWeb := func() {
+		t.Helper()
+		ctx := context.Background()
+		tx, err := c.Store.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		view := ConfigurationRequestView{ID: old.PreviewID, State: "ready", Result: raw}
+		review, err := c.webReview(ctx, tx, n.actor.ID, view, proposal.TargetKind, proposal.TargetID, func() time.Time { return n.f.now })
+		if err != nil || len(review) != 0 {
+			t.Fatal("legacy preview should stay readable without the optional review", err)
+		}
+	}
+	readWeb()
+	restore()
+	readWeb()
+
+	fresh := prepareLayerPreview(t, n, c, proposal, publisher, "current schema preview")
+	if review := requireStoredPublicationReview(t, publisher.Store, fresh.PreviewID); len(review.Assignments) != 1 {
+		t.Fatal("adding the review column did not enable new opt-in previews")
+	}
 }
 
 func queueLayerPublish(t *testing.T, n networkFixture, c *ConfigurationControl, r ConfigurationPreviewResult, operation string) ConfigurationRequestView {
@@ -221,7 +267,7 @@ func TestConfigurationPublisherCrossRealmAdminPreservesDeviceIdentity(t *testing
 	if e = fixtureOwner.QueryRow(`SELECT state,result FROM managed_configuration_requests WHERE id=$1`, queued.ID).Scan(&state, &raw); e != nil || state != "ready" {
 		t.Fatal("independent admin preview did not complete", e)
 	}
-	var preview storedConfigurationPreview
+	var preview ConfigurationPreviewResult
 	if identity.DecodeConfiguration(raw, &preview) != nil || preview.Preview.Actor != actor || len(preview.Preview.Recipients) != 1 || preview.Preview.Recipients[0].Owner != originalOwner || preview.Preview.Recipients[0].Thumbprint != originalKey || preview.Preview.Recipients[0].GrantHash != originalGrant {
 		t.Fatal("admin identity substituted device recipient authority")
 	}
@@ -372,7 +418,7 @@ func TestConfigurationPublisherSharedUpdateAndAssignmentReplacement(t *testing.T
 	// Unchanged template rows are reused, not illegally UPDATEd in place.
 	p.Bundles[0].Layers = append(p.Bundles[0].Layers, configuration.Layer{Kind: "device", ID: n.target.Device, Revision: 1, Changes: []configuration.Change{{Path: "/network/dnsStrategy", Operation: "set", Value: json.RawMessage(`"ipv4_only"`)}}})
 	r = prepareLayerPreview(t, n, c, p, publisher, "device override preview")
-	review := requireStoredPublicationReview(t, r.PreviewID)
+	review := requireStoredPublicationReview(t, publisher.Store, r.PreviewID)
 	if len(review.Layers) != 1 || review.Layers[0].Kind != "device" ||
 		review.Layers[0].BeforeRevision != 0 || review.Layers[0].AfterRevision != 1 ||
 		len(review.Layers[0].Fields) != 1 ||
@@ -395,7 +441,7 @@ func TestConfigurationPublisherSharedUpdateAndAssignmentReplacement(t *testing.T
 	p.Bundles[0].Layers[0].Revision = 2
 	p.Bundles[0].Layers[0].Permissions = []configuration.Permission{{Path: "/graph", Mode: "locked"}}
 	r = prepareLayerPreview(t, n, c, p, publisher, "template next preview")
-	review = requireStoredPublicationReview(t, r.PreviewID)
+	review = requireStoredPublicationReview(t, publisher.Store, r.PreviewID)
 	if len(review.Layers) != 1 || review.Layers[0].Kind != "template" ||
 		review.Layers[0].BeforeRevision != 1 || review.Layers[0].AfterRevision != 2 ||
 		len(review.Layers[0].Fields) != 1 ||

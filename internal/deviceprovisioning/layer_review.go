@@ -20,62 +20,93 @@ const (
 	publicationReviewFieldLimit  = 24
 )
 
-type storedConfigurationPreview struct {
-	ConfigurationPreviewResult
-	Review *publicationReview `json:"review"`
+type webConfigurationPreview struct {
+	PreviewID string                `json:"previewId"`
+	Ticket    string                `json:"ticket"`
+	Preview   configuration.Preview `json:"preview"`
+	Review    *publicationReview    `json:"review"`
 }
 
-func storeConfigurationPreview(base ConfigurationPreviewResult, review *publicationReview) (json.RawMessage, error) {
-	if review != nil {
-		raw, e := json.Marshal(storedConfigurationPreview{base, review})
-		if e != nil {
-			return nil, e
-		}
-		if len(raw) <= configurationWorkResultLimit {
-			return raw, nil
-		}
+func publicationReviewAAD(id string) string { return "configuration-preview-review/v1/" + id }
+
+func marshalWebConfigurationPreview(base ConfigurationPreviewResult, review *publicationReview) (json.RawMessage, error) {
+	if review == nil {
+		return nil, nil
 	}
-	return json.Marshal(base)
+	raw, e := json.Marshal(webConfigurationPreview{base.PreviewID, base.Ticket, base.Preview, review})
+	if e != nil || len(raw) > configurationWorkResultLimit {
+		return nil, e
+	}
+	return raw, nil
 }
 
-// Historical receipts are opaque and keep their exact bytes. Extract the new
-// sidecar only when present on a ready preview, and project the original shape.
-func splitConfigurationReview(action string, raw []byte) (json.RawMessage, *storedConfigurationPreview, error) {
-	if action != "configuration.preview.request" || len(raw) == 0 {
-		return raw, nil, nil
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || fields["review"] == nil {
-		return raw, nil, nil
-	}
-	var stored storedConfigurationPreview
-	if identity.DecodeConfiguration(raw, &stored) != nil || stored.Review == nil {
-		return nil, nil, enrollment.ErrUnavailable
-	}
-	base, e := json.Marshal(stored.ConfigurationPreviewResult)
+// Old-schema workers and API replicas can still write and read original jobs.
+// Deployment of the additive column can be independent of the optional view.
+func configurationPreviewReviewColumn(ctx context.Context, tx *sql.Tx, privilege string) (bool, error) {
+	var present bool
+	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_attribute
+		WHERE attrelid='public.managed_configuration_previews'::regclass AND attname='review' AND NOT attisdropped
+		AND has_column_privilege(current_user,attrelid,attnum,$1::text))`, privilege).Scan(&present)
 	if e != nil {
-		return nil, nil, enrollment.ErrUnavailable
+		return false, enrollment.ErrUnavailable
 	}
-	return base, &stored, nil
+	return present, nil
 }
 
-func (r *storedConfigurationPreview) visible(ctx context.Context, tx *sql.Tx, actor, id, kind, target string, now func() time.Time) bool {
-	if r.PreviewID != id || r.Preview.Actor != actor || r.Preview.TargetKind != kind || r.Preview.TargetID != target ||
-		now().UnixMilli() >= r.Preview.ExpiresAtMs ||
-		layerACL(ctx, tx, actor, "configuration.preview", kind, target, now().Unix()) != nil {
+func (c *ConfigurationControl) webReview(ctx context.Context, tx *sql.Tx, actor string, view ConfigurationRequestView, kind, target string, now func() time.Time) (json.RawMessage, error) {
+	var base ConfigurationPreviewResult
+	if identity.DecodeConfiguration(view.Result, &base) != nil || base.PreviewID != view.ID || now().UnixMilli() >= base.Preview.ExpiresAtMs {
+		return nil, nil
+	}
+	present, e := configurationPreviewReviewColumn(ctx, tx, "SELECT")
+	if e != nil || !present {
+		return nil, e
+	}
+	var protected []byte
+	e = tx.QueryRowContext(ctx, `SELECT review FROM managed_configuration_previews WHERE id=$1 AND actor=$2 AND ticket=$3`,
+		view.ID, actor, base.Ticket).Scan(&protected)
+	if e == sql.ErrNoRows || e == nil && len(protected) == 0 {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, enrollment.ErrUnavailable
+	}
+	raw, e := c.Store.Open(protected, publicationReviewAAD(view.ID))
+	var review publicationReview
+	if e != nil || identity.DecodeConfiguration(raw, &review) != nil {
+		return nil, nil
+	}
+	if !review.visible(ctx, tx, base.Preview, actor, kind, target, now) {
+		return nil, nil
+	}
+	return marshalWebConfigurationPreview(base, &review)
+}
+
+func (r *publicationReview) visible(ctx context.Context, tx *sql.Tx, preview configuration.Preview, actor, kind, target string, now func() time.Time) bool {
+	if preview.Actor != actor || preview.TargetKind != kind || preview.TargetID != target ||
+		now().UnixMilli() >= preview.ExpiresAtMs {
 		return false
 	}
-	for _, layer := range r.Review.Layers {
-		if layerACL(ctx, tx, actor, "configuration.layers.read", layer.Kind, layer.ID, now().Unix()) != nil {
+	grantUntil, e := layerACLUntil(ctx, tx, actor, "configuration.preview", kind, target, now().Unix())
+	if e != nil {
+		return false
+	}
+	for _, layer := range r.Layers {
+		until, e := layerACLUntil(ctx, tx, actor, "configuration.layers.read", layer.Kind, layer.ID, now().Unix())
+		if e != nil {
 			return false
 		}
+		grantUntil = min(grantUntil, until)
 	}
-	for _, assignment := range r.Review.Assignments {
-		if layerACL(ctx, tx, actor, "configuration.assignments.write", "device", assignment.Device, now().Unix()) != nil {
+	for _, assignment := range r.Assignments {
+		until, e := layerACLUntil(ctx, tx, actor, "configuration.assignments.write", "device", assignment.Device, now().Unix())
+		if e != nil {
 			return false
 		}
+		grantUntil = min(grantUntil, until)
 	}
-	return now().UnixMilli() < r.Preview.ExpiresAtMs
+	at := now()
+	return at.UnixMilli() < preview.ExpiresAtMs && at.Unix() < grantUntil
 }
 
 // This is display metadata for the existing authorized preview receipt.

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
+	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
 
 func TestPublicationReviewShowsOnlyChangedSafeFields(t *testing.T) {
@@ -67,19 +68,19 @@ func TestPublicationReviewPreservesOriginalShapeWithinExistingResultBudget(t *te
 		layer.Fields[i] = field
 	}
 	review := &publicationReview{Layers: []publicationLayerReview{layer}}
-	small, err := storeConfigurationPreview(base, review)
+	small, err := marshalWebConfigurationPreview(base, review)
 	if err != nil {
 		t.Fatal("small review failed")
 	}
-	current, sidecar, err := splitConfigurationReview("configuration.preview.request", small)
-	if err != nil || sidecar == nil || string(current) != string(original) {
-		t.Fatal("legacy reader received an altered payload")
+	var projection webConfigurationPreview
+	if identity.DecodeConfiguration(small, &projection) != nil || projection.Review == nil || projection.Ticket != base.Ticket {
+		t.Fatal("small opt-in result did not include the review")
 	}
 	for range publicationReviewLayerLimit - 1 {
 		review.Layers = append(review.Layers, layer)
 	}
-	large, err := storeConfigurationPreview(base, review)
-	if err != nil || string(large) != string(original) {
+	large, err := marshalWebConfigurationPreview(base, review)
+	if err != nil || len(large) != 0 {
 		t.Fatal("oversized review changed an otherwise valid legacy preview")
 	}
 }

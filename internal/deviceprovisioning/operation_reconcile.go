@@ -202,10 +202,7 @@ func (c *ConfigurationControl) operationOutcome(ctx context.Context, tx *sql.Tx,
 		if e != nil || hash != o.Hash || action != o.Action || kind != o.Kind || target != o.Target || len(body) > configurationWorkResultLimit || len(body) > 0 && !json.Valid(body) {
 			return r, enrollment.ErrUnavailable
 		}
-		job.Result, _, e = splitConfigurationReview(action, body)
-		if e != nil {
-			return r, e
-		}
+		job.Result = append(json.RawMessage(nil), body...)
 		r.Job = job
 		return r, nil
 	}

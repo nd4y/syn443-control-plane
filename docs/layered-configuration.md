@@ -545,7 +545,10 @@ Confirmation and publication still use the same signed ticket and authority
 checks. The web console opts in on its authenticated job read. The API checks
 current preview, assignment and displayed-layer grants and the preview deadline
 before returning the display. Direct Android job reads, original operation
-retries and reconciliation retain the original preview result shape. The
-display is optional for old receipts and at the existing result size limit. This
+retries and reconciliation retain the original preview result shape. An
+additive, encrypted field on the immutable preview row stores the display
+separately from the original job result, including during mixed-version rollout
+and API rollback. The display is optional for old receipts and at the existing
+result size limit. This
 change covers web publication review. The Android editor and general
 shared-target draft authoring remain separate acceptance work.

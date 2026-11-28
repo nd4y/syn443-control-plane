@@ -333,10 +333,7 @@ func (c *ConfigurationControl) queue(ctx context.Context, actor, kind, target st
 		if current().Unix() >= authorityUntil {
 			return result, enrollment.ErrDenied
 		}
-		result.Result, _, e = splitConfigurationReview(envelope.Action, priorResult)
-		if e != nil {
-			return result, e
-		}
+		result.Result = append(json.RawMessage(nil), priorResult...)
 		if e = tx.Commit(); e != nil {
 			return result, enrollment.ErrUnavailable
 		}
@@ -396,18 +393,21 @@ func (c *ConfigurationControl) get(ctx context.Context, actor, id string, author
 	if e = tx.QueryRowContext(ctx, `SELECT target_kind,target_id,action,state,error_code,result FROM managed_configuration_requests WHERE id=$1 AND actor=$2`, id, actor).Scan(&kind, &target, &action, &r.State, &r.Error, &rawResult); e != nil {
 		return r, enrollment.ErrDenied
 	}
-	if e = layerACL(ctx, tx, actor, "configuration.requests.read", kind, target, current().Unix()); e != nil {
-		return r, e
-	}
-	base, stored, e := splitConfigurationReview(action, rawResult)
+	grantUntil, e := layerACLUntil(ctx, tx, actor, "configuration.requests.read", kind, target, current().Unix())
 	if e != nil {
 		return r, e
 	}
-	r.Result = base
-	if stored != nil && r.State == "ready" && catalog.ConfigurationReviewRequested(ctx) && stored.visible(ctx, tx, actor, id, kind, target, current) {
-		r.Result = rawResult
+	r.Result = append(json.RawMessage(nil), rawResult...)
+	if action == "configuration.preview.request" && r.State == "ready" && catalog.ConfigurationReviewRequested(ctx) {
+		review, e := c.webReview(ctx, tx, actor, r, kind, target, current)
+		if e != nil {
+			return r, e
+		}
+		if len(review) > 0 {
+			r.Result = review
+		}
 	}
-	if current().Unix() >= authorityUntil {
+	if current().Unix() >= min(authorityUntil, grantUntil) {
 		return r, enrollment.ErrDenied
 	}
 	if e = tx.Commit(); e != nil {

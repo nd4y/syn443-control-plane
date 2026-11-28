@@ -235,14 +235,41 @@ func (p *ConfigurationPublisher) process(ctx context.Context, s *configurationWo
 			return enrollment.ErrDenied
 		}
 		protected := p.Store.Seal(raw, layerProposalAAD(w.id))
+		base := ConfigurationPreviewResult{w.id, ticket, preview}
+		result, e := json.Marshal(base)
+		if e != nil {
+			return enrollment.ErrUnavailable
+		}
+		var review []byte
+		if projected, e := marshalWebConfigurationPreview(base, c.snapshot.review); e != nil {
+			return enrollment.ErrUnavailable
+		} else if len(projected) > 0 {
+			review, e = json.Marshal(c.snapshot.review)
+			if e != nil {
+				return enrollment.ErrUnavailable
+			}
+			review = p.Store.Seal(review, publicationReviewAAD(w.id))
+		}
 		return s.commitGuarded(ctx, w, current(), preview.ExpiresAtMs, func(ctx context.Context, tx *sql.Tx, at time.Time, _ invitation.Envelope) (json.RawMessage, error) {
 			if e := c.lock(ctx, tx, at); e != nil {
 				return nil, e
 			}
-			if _, e := tx.ExecContext(ctx, `INSERT INTO managed_configuration_previews(id,actor,request_id,body_hash,body,ticket,issued_at_ms,expires_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, w.id, w.actor, w.request, c.draftHash, protected, ticket, preview.IssuedAtMs, preview.ExpiresAtMs); e != nil {
+			args := []any{w.id, w.actor, w.request, c.draftHash, protected, ticket, preview.IssuedAtMs, preview.ExpiresAtMs}
+			query := `INSERT INTO managed_configuration_previews(id,actor,request_id,body_hash,body,ticket,issued_at_ms,expires_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`
+			if len(review) > 0 {
+				present, e := configurationPreviewReviewColumn(ctx, tx, "INSERT")
+				if e != nil {
+					return nil, e
+				}
+				if present {
+					query = `INSERT INTO managed_configuration_previews(id,actor,request_id,body_hash,body,ticket,issued_at_ms,expires_at_ms,review) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`
+					args = append(args, review)
+				}
+			}
+			if _, e := tx.ExecContext(ctx, query, args...); e != nil {
 				return nil, enrollment.ErrUnavailable
 			}
-			return storeConfigurationPreview(ConfigurationPreviewResult{w.id, ticket, preview}, c.snapshot.review)
+			return result, nil
 		})
 	}
 	var input configurationPublishInput

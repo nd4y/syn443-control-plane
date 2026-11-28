@@ -80,6 +80,13 @@ func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
 	if identity.DecodeConfiguration(ready.Result, &result) != nil {
 		t.Fatal("HTTP preview result")
 	}
+	// The previous Control API returned this SQL value verbatim. Verify the
+	// exact installed Android shape even when only the publisher is upgraded.
+	var priorAPIResult []byte
+	if e = fixtureOwner.QueryRow(`SELECT result FROM managed_configuration_requests WHERE id=$1`, queued.ID).
+		Scan(&priorAPIResult); e != nil || !bytes.Equal(priorAPIResult, ready.Result) {
+		t.Fatal("old reader received a changed raw result from the new publisher", e)
+	}
 	assertNativeResult := func(data []byte) {
 		t.Helper()
 		var view ConfigurationRequestView
@@ -93,7 +100,7 @@ func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
 	}
 	read := map[string]string{"id": queued.ID}
 	var web ConfigurationRequestView
-	var extended storedConfigurationPreview
+	var extended webConfigurationPreview
 	if json.Unmarshal(call("configuration.request.get", "HTTP web preview", read, 200, "1"), &web) != nil ||
 		web.State != "ready" || identity.DecodeConfiguration(web.Result, &extended) != nil ||
 		extended.PreviewID != result.PreviewID || extended.Ticket != result.Ticket ||
