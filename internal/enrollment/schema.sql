@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS identity_sessions (
 CREATE TABLE IF NOT EXISTS identity_refresh_history (
  hash text PRIMARY KEY, session text NOT NULL REFERENCES identity_sessions(id), expires bigint NOT NULL
 );
+-- Owner-only recovery receipts. A retry after normal service has resumed
+-- must not retire the fresh sessions established after this operation.
+CREATE TABLE IF NOT EXISTS identity_restore_session_retirements (
+ operation uuid PRIMARY KEY, retired_count bigint NOT NULL CHECK(retired_count >= 0)
+);
+REVOKE ALL ON identity_restore_session_retirements FROM PUBLIC;
 -- A row lock requires UPDATE privilege on one column. These fixed zero
 -- columns let the ingest login lock rows without changing their authority.
 ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS ingest_lock_guard integer NOT NULL DEFAULT 0 CHECK (ingest_lock_guard=0);

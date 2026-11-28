@@ -84,3 +84,29 @@ encrypted checkpoint. Use the same owner command on the live database, verify
 existing records and role boundaries, then admit matching runtime binaries.
 After writes resume, recover forward or reconcile changes made since the
 checkpoint, including revocations, before considering any restore.
+
+### Retiring device sessions after a restore
+
+An older backup may contain a device session that was replaced or revoked
+later. When session continuity cannot be established, keep the restored
+database isolated and the API and workers stopped. Apply the current owner
+schema first. Set `SYN443_ENROLLMENT_CONFIG` to the restored database's owner
+configuration. Record a fresh lowercase UUIDv4 for this recovery operation
+in the incident record. Run the packaged command with that UUID and the
+exact target database name.
+
+```sh
+enrollment-admin retire-restored-device-sessions "$restore_database" "$recovery_operation_id"
+```
+
+The command checks the database name and owner. It closes every active
+device session in that database and records the count in a single transaction.
+Use the same operation ID after a lost response. A retry returns the original
+count and preserves sessions opened since that transaction. Each separate
+recovery needs a fresh ID. Device keys, approvals, assignments and chat data
+are preserved. An eligible device signs in again with its existing key.
+
+Also reconcile account and device withdrawals, console grants, invitations
+and external provider state against a trusted record newer than the backup
+before admitting clients. Closing old sessions cannot identify a withdrawn
+account or device whose binding still appears eligible in the backup.
