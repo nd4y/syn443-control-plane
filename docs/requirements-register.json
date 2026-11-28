@@ -1501,8 +1501,17 @@
     {
       "id": "ROUTE-05",
       "text": "Обновление rule sets имеет подпись/хеш, версию и последнюю рабочую копию. На сервере ограничиваются размер, число правил, используемые поля и частота обновления. Циклы цепочек, противоречивые DNS-зависимости и ссылки на отсутствующие профили запрещены.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/layered-configuration.md",
+        "internal/configuration/graph_test.go",
+        "internal/configuration/route_explanation_test.go",
+        "internal/deviceprovisioning/layer_dns_review_postgres_test.go",
+        "internal/chatweb/route_explanation_test.go",
+        "web-tests/control.spec.js"
+      ],
+      "implementationScope": "The server bounds graph and DNS compilation and rejects identical DNS predicates with conflicting resolver targets in new configurations. Ordered partial overlaps stay valid. The console explains the conflict without losing the draft, and existing issued configurations and exact receipts remain usable.",
+      "remainingScope": "Independently signed portable rule sets, rule-set-specific size and field limits, update rates and last-known-good reuse require implementation and acceptance."
     },
     {
       "id": "ROUTE-06",

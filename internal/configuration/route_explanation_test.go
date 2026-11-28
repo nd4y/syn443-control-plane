@@ -1,10 +1,54 @@
 package configuration
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 )
+
+func TestIdenticalDNSSelectorsConflictWithoutChangingOrderedOverlaps(t *testing.T) {
+	s := networkBase()
+	s.DNSServers = map[string]DNSServer{
+		"secure": {Transport: "tls", Address: "192.0.2.53", Port: 853, ServerName: "dns.example.invalid"},
+	}
+	s.DNSRules = []DNSRule{
+		{ID: "main", HostMatch: HostMatch{Domains: []string{"b.example.invalid", "a.example.invalid"}}, QueryTypes: []string{"AAAA", "A"}, Server: "system"},
+		{ID: "other", HostMatch: HostMatch{Domains: []string{"a.example.invalid", "b.example.invalid"}}, QueryTypes: []string{"A", "AAAA"}, Server: "secure"},
+	}
+	q := TrafficQuery{Domain: "a.example.invalid", DNSType: "AAAA"}
+	if err := validateDNSRuleSelectors(s.DNSRules); !errors.Is(err, ErrDNSRuleConflict) {
+		t.Fatal("different resolvers for identical selectors were accepted", err)
+	}
+	if result, err := ExplainTraffic(s, "direct", q); !errors.Is(err, ErrDNSRuleConflict) || result != (TrafficExplanation{}) {
+		t.Fatal("the preview explained a contradictory DNS decision", err)
+	}
+	if s.DNSRules[0].Domains[0] != "b.example.invalid" || s.DNSRules[0].QueryTypes[0] != "AAAA" {
+		t.Fatal("validation mutated its input")
+	}
+	// The existing runtime compiler can still refresh an older accepted plan.
+	if _, err := CompileNetwork(networkGraph(t), s); err != nil {
+		t.Fatal("previously accepted configuration no longer compiles", err)
+	}
+	s.DNSRules[1].QueryTypes = []string{"AAAA", "TXT"}
+	if err := validateDNSRuleSelectors(s.DNSRules); err != nil {
+		t.Fatal("partially overlapping strategies were rejected", err)
+	}
+	result, err := ExplainTraffic(s, "direct", q)
+	if err != nil || result.DNS != (RuleDecision{Status: "matched", Rule: "main", Target: "system"}) {
+		t.Fatal("ordered overlap lost its first match", err)
+	}
+	q.DNSType = "TXT"
+	result, err = ExplainTraffic(s, "direct", q)
+	if err != nil || result.DNS != (RuleDecision{Status: "matched", Rule: "other", Target: "secure"}) {
+		t.Fatal("narrower rule failed to serve its nonoverlapping query type", err)
+	}
+	s.DNSRules[1].QueryTypes = []string{"A", "AAAA"}
+	s.DNSRules[1].Server = "system"
+	if err := validateDNSRuleSelectors(s.DNSRules); err != nil {
+		t.Fatal("matching targets are not contradictory", err)
+	}
+}
 
 func TestManualTrafficExplanationMatchesOrderedDNSAndDestinationGroups(t *testing.T) {
 	home := HostMatch{DomainSuffixes: []string{"home.example.invalid"}}
