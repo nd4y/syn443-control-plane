@@ -77,8 +77,10 @@ func TestConfigurationHTTPDNSConflictPreservesExistingReceipts(t *testing.T) {
 	if got := send(raw, token, proof); got.Code != http.StatusBadRequest {
 		t.Fatal("new contradictory scope was not rejected", got.Code)
 	}
-	if operationCount(t, "managed_configuration_operations") != 0 || operationCount(t, "managed_configuration_requests") != 0 {
-		t.Fatal("rejected admission wrote a durable effect")
+	var requests, operations int
+	if err = fixtureOwner.QueryRow(`SELECT (SELECT count(*) FROM managed_configuration_requests),
+		(SELECT count(*) FROM managed_configuration_operations)`).Scan(&requests, &operations); err != nil || requests != 0 || operations != 0 {
+		t.Fatal("rejected admission wrote a durable effect", err)
 	}
 	draft := ConfigurationDraft{ID: proposal.DraftID, Proposal: proposal}
 	draftRaw, draftToken, draftProof := configurationCall(t, n, control, "configuration.layers.draft.put",
@@ -125,8 +127,10 @@ func TestConfigurationHTTPDNSConflictPreservesExistingReceipts(t *testing.T) {
 		Scan(&state); err != nil || state != "rejected" {
 		t.Fatal("contradictory legacy job did not reach a terminal rejection", err)
 	}
-	if operationCount(t, "managed_configuration_previews") != 0 || operationCount(t, "managed_configuration_heads") != 0 {
-		t.Fatal("rejected DNS rules created a preview or published a head")
+	var previews, heads int
+	if err = fixtureOwner.QueryRow(`SELECT (SELECT count(*) FROM managed_configuration_previews),
+		(SELECT count(*) FROM managed_configuration_heads)`).Scan(&previews, &heads); err != nil || previews != 0 || heads != 0 {
+		t.Fatal("rejected DNS rules created a preview or published a head", err)
 	}
 
 	setDNS([]string{"AAAA", "TXT"})
