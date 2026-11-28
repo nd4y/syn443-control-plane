@@ -239,15 +239,20 @@ func (*storedLayerFence) String() string   { return "ApprovedLayerFence([redacte
 func (*storedLayerFence) GoString() string { return "ApprovedLayerFence([redacted])" }
 
 func layerACL(ctx context.Context, tx *sql.Tx, actor, action, kind, id string, now int64) error {
-	var allowed string
-	e := tx.QueryRowContext(ctx, `SELECT target_id FROM catalog_acl WHERE actor=$1 AND (action=$2 OR action='*') AND (target_kind=$3 OR target_kind='*') AND (target_id=$4 OR target_id='*') AND expires>$5 ORDER BY target_id LIMIT 1 FOR SHARE`, actor, action, kind, id, now).Scan(&allowed)
+	_, e := layerACLUntil(ctx, tx, actor, action, kind, id, now)
+	return e
+}
+
+func layerACLUntil(ctx context.Context, tx *sql.Tx, actor, action, kind, id string, now int64) (int64, error) {
+	var expires int64
+	e := tx.QueryRowContext(ctx, `SELECT expires FROM catalog_acl WHERE actor=$1 AND (action=$2 OR action='*') AND (target_kind=$3 OR target_kind='*') AND (target_id=$4 OR target_id='*') AND expires>$5 ORDER BY target_id LIMIT 1 FOR SHARE`, actor, action, kind, id, now).Scan(&expires)
 	if e == sql.ErrNoRows {
-		return enrollment.ErrDenied
+		return 0, enrollment.ErrDenied
 	}
 	if e != nil {
-		return enrollment.ErrUnavailable
+		return 0, enrollment.ErrUnavailable
 	}
-	return nil
+	return expires, nil
 }
 
 func (f *storedLayerFence) Lock(ctx context.Context, tx *sql.Tx, now time.Time) error {

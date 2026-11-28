@@ -54,6 +54,65 @@ func prepareLayerPreview(t *testing.T, n networkFixture, c *ConfigurationControl
 	return r
 }
 
+func requireStoredPublicationReview(t *testing.T, store *enrollment.Store, id string) *publicationReview {
+	t.Helper()
+	var encrypted []byte
+	if err := fixtureOwner.QueryRow(`SELECT review FROM managed_configuration_previews WHERE id=$1`, id).Scan(&encrypted); err != nil {
+		t.Fatal("read stored publication review", err)
+	}
+	var review publicationReview
+	raw, err := store.Open(encrypted, publicationReviewAAD(id))
+	if err != nil || identity.DecodeConfiguration(raw, &review) != nil || json.Valid(encrypted) {
+		t.Fatal("missing stored publication review")
+	}
+	return &review
+}
+
+func TestConfigurationPreviewReviewSupportsPreviousSchema(t *testing.T) {
+	n, c, proposal, publisher := layerPublisherFixture(t)
+	if _, err := fixtureOwner.Exec(`ALTER TABLE managed_configuration_previews DROP COLUMN review`); err != nil {
+		t.Fatal("prepare preceding disposable schema", err)
+	}
+	restored := false
+	restore := func() {
+		if !restored {
+			if _, err := fixtureOwner.Exec(ConfigurationSchema); err != nil {
+				t.Fatal("restore latest disposable schema", err)
+			}
+			restored = true
+		}
+	}
+	t.Cleanup(restore)
+
+	old := prepareLayerPreview(t, n, c, proposal, publisher, "previous schema preview")
+	raw, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readWeb := func() {
+		t.Helper()
+		ctx := context.Background()
+		tx, err := c.Store.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		view := ConfigurationRequestView{ID: old.PreviewID, State: "ready", Result: raw}
+		review, err := c.webReview(ctx, tx, n.actor.ID, view, proposal.TargetKind, proposal.TargetID, func() time.Time { return n.f.now })
+		if err != nil || len(review) != 0 {
+			t.Fatal("legacy preview should stay readable without the optional review", err)
+		}
+	}
+	readWeb()
+	restore()
+	readWeb()
+
+	fresh := prepareLayerPreview(t, n, c, proposal, publisher, "current schema preview")
+	if review := requireStoredPublicationReview(t, publisher.Store, fresh.PreviewID); len(review.Assignments) != 1 {
+		t.Fatal("adding the review column did not enable new opt-in previews")
+	}
+}
+
 func queueLayerPublish(t *testing.T, n networkFixture, c *ConfigurationControl, r ConfigurationPreviewResult, operation string) ConfigurationRequestView {
 	t.Helper()
 	raw, token, proof := configurationCall(t, n, c, "configuration.publish", identity.Hash([]byte(operation)), configurationPublishInput{r.PreviewID, r.Ticket})
@@ -359,6 +418,17 @@ func TestConfigurationPublisherSharedUpdateAndAssignmentReplacement(t *testing.T
 	// Unchanged template rows are reused, not illegally UPDATEd in place.
 	p.Bundles[0].Layers = append(p.Bundles[0].Layers, configuration.Layer{Kind: "device", ID: n.target.Device, Revision: 1, Changes: []configuration.Change{{Path: "/network/dnsStrategy", Operation: "set", Value: json.RawMessage(`"ipv4_only"`)}}})
 	r = prepareLayerPreview(t, n, c, p, publisher, "device override preview")
+	review := requireStoredPublicationReview(t, publisher.Store, r.PreviewID)
+	if len(review.Layers) != 1 || review.Layers[0].Kind != "device" ||
+		review.Layers[0].BeforeRevision != 0 || review.Layers[0].AfterRevision != 1 ||
+		len(review.Layers[0].Fields) != 1 ||
+		review.Layers[0].Fields[0] != (publicationFieldReview{Section: "network/dnsStrategy", Before: "absent", After: "ipv4_only"}) {
+		t.Fatal("first override preview included unchanged inherited layers or omitted its diff")
+	}
+	if len(review.Assignments) != 1 ||
+		review.Assignments[0] != (publicationAssignmentReview{Device: n.target.Device, Before: 1, After: 2, Added: 1}) {
+		t.Fatal("first override preview did not report its new assignment")
+	}
 	queueLayerPublish(t, n, c, r, "device override publish")
 	if e := publisher.RunOnce(context.Background(), n.f.now.Add(time.Second)); e != nil {
 		t.Fatal(e)
@@ -371,6 +441,17 @@ func TestConfigurationPublisherSharedUpdateAndAssignmentReplacement(t *testing.T
 	p.Bundles[0].Layers[0].Revision = 2
 	p.Bundles[0].Layers[0].Permissions = []configuration.Permission{{Path: "/graph", Mode: "locked"}}
 	r = prepareLayerPreview(t, n, c, p, publisher, "template next preview")
+	review = requireStoredPublicationReview(t, publisher.Store, r.PreviewID)
+	if len(review.Layers) != 1 || review.Layers[0].Kind != "template" ||
+		review.Layers[0].BeforeRevision != 1 || review.Layers[0].AfterRevision != 2 ||
+		len(review.Layers[0].Fields) != 1 ||
+		review.Layers[0].Fields[0] != (publicationFieldReview{Section: "graph", Permission: true, Before: "absent", After: "locked"}) {
+		t.Fatal("template preview did not compare against the persisted layer revision")
+	}
+	if len(review.Assignments) != 1 ||
+		review.Assignments[0] != (publicationAssignmentReview{Device: n.target.Device, Before: 2, After: 2, Changed: 1}) {
+		t.Fatal("template preview did not report its assigned revision change")
+	}
 	queueLayerPublish(t, n, c, r, "template next publish")
 	if e := publisher.RunOnce(context.Background(), n.f.now.Add(time.Second)); e != nil {
 		t.Fatal(e)

@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS managed_configuration_previews(
  CHECK(octet_length(body) BETWEEN 29 AND 524316),
  CHECK(octet_length(ticket) BETWEEN 128 AND 90000)
 );
+-- Keep web display metadata outside the legacy job result. The immutable preview
+-- row owns both the sealed proposal and its optional separately sealed review.
+ALTER TABLE managed_configuration_previews ADD COLUMN IF NOT EXISTS review bytea
+ CHECK(octet_length(review) BETWEEN 29 AND 100028);
 CREATE TABLE IF NOT EXISTS managed_configuration_versions(
  device text NOT NULL REFERENCES identity_devices(id),revision bigint NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
  owner text NOT NULL REFERENCES identity_accounts(owner),jkt text NOT NULL,grant_hash text NOT NULL,

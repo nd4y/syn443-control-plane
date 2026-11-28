@@ -7,3 +7,7 @@ import "embed"
 //
 //go:embed v1/*.json
 var Files embed.FS
+
+// ConfigurationReviewHeader opts into display metadata on the existing
+// authenticated configuration job read. It grants no additional access.
+const ConfigurationReviewHeader = "X-SYN443-Configuration-Review"

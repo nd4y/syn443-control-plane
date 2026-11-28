@@ -199,7 +199,7 @@ func (c *ConfigurationControl) operationOutcome(ctx context.Context, tx *sql.Tx,
 			r.Outcome = "RECORDED_RESULT_UNAVAILABLE"
 			return r, nil
 		}
-		if e != nil || hash != o.Hash || action != o.Action || kind != o.Kind || target != o.Target || len(body) > 100000 || len(body) > 0 && !json.Valid(body) {
+		if e != nil || hash != o.Hash || action != o.Action || kind != o.Kind || target != o.Target || len(body) > configurationWorkResultLimit || len(body) > 0 && !json.Valid(body) {
 			return r, enrollment.ErrUnavailable
 		}
 		job.Result = append(json.RawMessage(nil), body...)

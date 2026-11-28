@@ -16,6 +16,36 @@ async function start(page,request,options={}){
 async function save(page){await page.locator('#layer-save').click();await expect(page.locator('#layer-version')).toHaveText('Сохранённая версия слоёв: 1');}
 async function preview(page){await page.locator('#layer-preview').click();await expect(page.locator('#layer-poll')).toBeEnabled();await page.locator('#layer-poll').click();}
 
+test('publication preview shows server reviewed before and after and clears on editing',async({page,request})=>{
+ await page.setViewportSize({width:390,height:844});
+ await start(page,request,{publicationReview:true});
+ await save(page);await preview(page);
+ const diff=page.getByRole('region',{name:'До и после публикации'});
+ await expect(diff.getByRole('heading',{name:/Устройство device-a .*версия/})).toBeVisible();
+ await expect(diff.getByText('До: Предпочитать IPv4 · После: Только IPv4')).toBeVisible();
+ await expect(diff.getByText('Значение изменилось и скрыто.')).toBeVisible();
+ await expect(diff.getByText('Не показано изменений полей: 2')).toBeVisible();
+ await expect(page.locator('#layer-impact')).toContainText('Назначенные слои: 2 → 2 · добавлено 0 · снято 0 · изменена версия или порядок 1');
+ await expect(diff).not.toContainText('template-a');
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ await page.locator('#layer-confirm').check();
+ await expect(page.locator('#layer-publish')).toBeEnabled();
+ const editor=page.locator('#layer-proposal');
+ await editor.fill((await editor.inputValue())+' ');
+ await expect(diff).toHaveCount(0);
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ expect((await state(request)).calls).not.toContain('configuration.publish');
+});
+
+test('publication preview rejects before and after for a different layer',async({page,request})=>{
+ await start(page,request,{publicationReview:true,invalidPublicationReview:true});
+ await save(page);await preview(page);
+ await expect(page.locator('#layer-review')).toBeHidden();
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ await expect(page.getByRole('region',{name:'До и после публикации'})).toHaveCount(0);
+ expect((await state(request)).calls).not.toContain('configuration.publish');
+});
+
 test('starting a layer edit for another device preserves the unsaved draft',async({page,request})=>{
  await page.setViewportSize({width:390,height:844});
  await start(page,request,{runtimeSecondDevice:true});
@@ -164,7 +194,7 @@ test('empty private layer draft inventory preserves an unsaved proposal and does
 });
 
 test('group publication review shows each owner and the network dependencies declared for that device',async({page,request})=>{
- const proposal=await start(page,request);
+ const proposal=await start(page,request,{publicationReview:true});
  await page.route('**/control/group-network-impact',route=>{
   const {effectiveHash,bundles,includeLiteralNetworks}=route.request().postDataJSON();
   expect(includeLiteralNetworks).toBe(true);
@@ -177,6 +207,7 @@ test('group publication review shows each owner and the network dependencies dec
  await page.setViewportSize({width:360,height:800});
  proposal.targetKind='group';proposal.targetId='guest-group';
  const first=proposal.bundles[0];
+ first.layers.splice(1,0,{id:'guest-group',kind:'group',priority:12,revision:2,changes:[],permissions:[]});
  const second=structuredClone(first);second.device='device-b';second.baseRevision=0;second.baseHash='';
  first.layers[0].changes=[{path:'/graph/profiles',operation:'set',value:{entry:{sourceId:'synthetic-source',profileId:'synthetic-private-profile'}}}];
  second.layers[0].changes=[{path:'/graph/netbird',operation:'delete'},
@@ -186,6 +217,7 @@ test('group publication review shows each owner and the network dependencies dec
  await save(page);await preview(page);
  const review=page.locator('#layer-impact');
  await expect(review.getByRole('heading',{name:'Затронутые устройства (2)'})).toBeVisible();
+ await expect(review.getByRole('region',{name:'До и после публикации'}).getByText('Приоритет группы: 0 → 12')).toBeVisible();
  const rows=review.locator(':scope > ul > li');
  await expect(rows).toHaveCount(2);
  await expect(rows.nth(0)).toContainText('В этих категориях частные зависимости не заданы.');

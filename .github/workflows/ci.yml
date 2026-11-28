@@ -121,6 +121,16 @@ jobs:
           python3 tools/check_grant_fingerprint_evidence.py exit-country-core-tests.jsonl
           python3 tools/check_operation_version_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_check_plan_evidence.py exit-country-core-tests.jsonl --stage core
+          jq -es '
+            . as $stream | all([
+              "TestPublicationReviewShowsOnlyChangedSafeFields",
+              "TestPublicationReviewBoundsUnsupportedPathsAndValues",
+              "TestPublicationReviewReportsAssignmentsWithoutDetachedLayerIdentifiers",
+              "TestPublicationReviewPreservesOriginalShapeWithinExistingResultBudget"
+            ][];
+              . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
+                and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
+          ' exit-country-core-tests.jsonl
       - name: Require actual ordinary signed-service discovery outcomes
         run: |
           set -euo pipefail
@@ -779,7 +789,10 @@ jobs:
               ]) and passed("deviceprovisioning"; [
                 "TestSQLInvitationToPublisherToNormalSessionAndCancellation",
                  "TestSQLExistingKeyCannotBeReassignedByInvitation",
-                 "TestHistoricalConfigurationRestorePreservesDraftReplayAndFencesOldWriter"
+                 "TestHistoricalConfigurationRestorePreservesDraftReplayAndFencesOldWriter",
+                 "TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll",
+                 "TestConfigurationPreviewReviewSupportsPreviousSchema",
+                 "TestConfigurationPublisherSharedUpdateAndAssignmentReplacement"
               ])
           ' exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations" and (.Action == "run" or .Action == "pass" or .Action == "skip" or .Action == "fail")) | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl

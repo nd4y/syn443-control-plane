@@ -33,6 +33,7 @@ type configurationLayerSnapshot struct {
 	Assignments   []configurationAssignment
 	Changes       []configurationLayerChange
 	Hash          string
+	review        *publicationReview
 }
 
 func (*configurationLayerSnapshot) String() string   { return "ConfigurationLayerSnapshot([redacted])" }
@@ -185,6 +186,9 @@ func resolveConfigurationLayers(ctx context.Context, tx *sql.Tx, store *enrollme
 		return nil, configurationConflict("recipient_impact_changed")
 	}
 	s := &configurationLayerSnapshot{store: store, actor: actor, action: action, proposal: p}
+	if action == "configuration.preview" {
+		s.review = &publicationReview{Layers: []publicationLayerReview{}}
+	}
 	shared := map[string]configurationLayerChange{}
 	for i, id := range ids {
 		bundle := p.Bundles[i]
@@ -232,6 +236,7 @@ func resolveConfigurationLayers(ctx context.Context, tx *sql.Tx, store *enrollme
 		if e = layerACL(ctx, tx, actor, "configuration.assignments.write", "device", id, current().Unix()); e != nil {
 			return nil, e
 		}
+		beforeAssignments := len(s.Assignments)
 		rows, e := tx.QueryContext(ctx, `SELECT position,kind,id,revision,body_hash,configuration_revision FROM managed_configuration_assignments WHERE device=$1 ORDER BY position FOR SHARE`, id)
 		if e != nil {
 			return nil, enrollment.ErrUnavailable
@@ -253,6 +258,9 @@ func resolveConfigurationLayers(ctx context.Context, tx *sql.Tx, store *enrollme
 		if e != nil {
 			return nil, enrollment.ErrUnavailable
 		}
+		if s.review != nil {
+			s.review.addAssignments(id, s.Assignments[beforeAssignments:], bundle.Layers)
+		}
 		for _, layer := range bundle.Layers {
 			if (layer.Kind == "user" && layer.ID != target.Owner) || ((layer.Kind == "device" || layer.Kind == "local") && layer.ID != id) {
 				return nil, enrollment.ErrDenied
@@ -273,6 +281,7 @@ func resolveConfigurationLayers(ctx context.Context, tx *sql.Tx, store *enrollme
 				continue
 			}
 			var protected []byte
+			var before configuration.Layer
 			e = tx.QueryRowContext(ctx, `SELECT h.revision,h.body_hash,v.body FROM managed_configuration_layer_heads h JOIN managed_configuration_layer_versions v ON v.kind=h.kind AND v.id=h.id AND v.revision=h.revision AND v.body_hash=h.body_hash WHERE h.kind=$1 AND h.id=$2 FOR SHARE OF h`, layer.Kind, layer.ID).Scan(&change.OldRevision, &change.OldHash, &protected)
 			if e == nil {
 				old, e := store.Open(protected, globalLayerAAD(layer.Kind, layer.ID, change.OldRevision))
@@ -287,6 +296,10 @@ func resolveConfigurationLayers(ctx context.Context, tx *sql.Tx, store *enrollme
 				if !isTarget || change.Revision != change.OldRevision+1 {
 					return nil, configurationConflict("parent_or_revision_changed")
 				}
+				if s.review != nil && len(s.review.Layers) < publicationReviewLayerLimit &&
+					(json.Unmarshal(old, &before) != nil || before.Revision != change.OldRevision) {
+					return nil, enrollment.ErrUnavailable
+				}
 			} else if e == sql.ErrNoRows {
 				if change.Revision != 1 {
 					return nil, configurationConflict("initial_layer_revision")
@@ -296,6 +309,9 @@ func resolveConfigurationLayers(ctx context.Context, tx *sql.Tx, store *enrollme
 				}
 			} else {
 				return nil, enrollment.ErrUnavailable
+			}
+			if s.review != nil {
+				s.review.add(before, layer)
 			}
 			shared[key] = change
 		}
