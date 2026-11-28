@@ -2,6 +2,7 @@ package configuration
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/netip"
 	"regexp"
@@ -497,6 +498,48 @@ func dnsConditions(rule DNSRule) (map[string]any, error) {
 		return nil, ErrInvalid
 	}
 	return node, nil
+}
+
+// ErrDNSRuleConflict means identical first-match predicates target different resolvers.
+var ErrDNSRuleConflict = errors.New("configuration_dns_rule_conflict")
+
+func validateDNSRuleSelectors(rules []DNSRule) error {
+	if len(rules) > 64 {
+		return ErrInvalid
+	}
+	seen := make(map[string]string, len(rules))
+	for _, rule := range rules {
+		if _, err := dnsConditions(rule); err != nil {
+			return err
+		}
+		if err := recordDNSSelector(seen, rule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Values within a condition are alternatives. Their order cannot distinguish
+// otherwise identical first-match rules. Preserve the order of the rules
+// themselves and leave partial overlaps to their explicit precedence.
+func recordDNSSelector(seen map[string]string, rule DNSRule) error {
+	selector := struct {
+		HostMatch
+		QueryTypes []string `json:"queryTypes,omitempty"`
+	}{rule.HostMatch, rule.QueryTypes}
+	for _, field := range []*[]string{
+		&selector.Domains, &selector.DomainSuffixes, &selector.DomainKeywords, &selector.DomainRegex, &selector.QueryTypes,
+	} {
+		*field = slices.Clone(*field)
+		slices.Sort(*field)
+	}
+	encoded, _ := json.Marshal(selector) // The selector contains only strings and slices.
+	key := string(encoded)
+	if previous, ok := seen[key]; ok && previous != rule.Server {
+		return ErrDNSRuleConflict
+	}
+	seen[key] = rule.Server
+	return nil
 }
 
 // A final outbound with a single application transport gets an explicit drop

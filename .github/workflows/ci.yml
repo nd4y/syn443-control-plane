@@ -121,6 +121,8 @@ jobs:
           python3 tools/check_grant_fingerprint_evidence.py exit-country-core-tests.jsonl
           python3 tools/check_operation_version_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_check_plan_evidence.py exit-country-core-tests.jsonl --stage core
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == "TestIdenticalDNSSelectorsConflictWithoutChangingOrderedOverlaps" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestManualRouteExplanationDoesNotForwardOrRetainTheDestination" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '
             . as $stream | all([
               "TestPublicationReviewShowsOnlyChangedSafeFields",
@@ -791,6 +793,7 @@ jobs:
                  "TestSQLExistingKeyCannotBeReassignedByInvitation",
                  "TestHistoricalConfigurationRestorePreservesDraftReplayAndFencesOldWriter",
                  "TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll",
+                 "TestConfigurationHTTPDNSConflictPreservesExistingReceipts",
                  "TestConfigurationPreviewReviewSupportsPreviousSchema",
                  "TestConfigurationPublisherSharedUpdateAndAssignmentReplacement"
               ])

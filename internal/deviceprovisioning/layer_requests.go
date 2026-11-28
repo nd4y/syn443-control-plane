@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/catalog"
+	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
@@ -24,7 +25,7 @@ func configurationTargetShape(kind, id string) bool {
 }
 
 func validateProposalShape(ctx context.Context, p LayerProposal, now time.Time) error {
-	if !configurationTargetShape(p.TargetKind, p.TargetID) || !configurationObjectID.MatchString(p.DraftID) || p.DraftRevision < 1 || p.DraftRevision > 9007199254740991 || p.ApprovalUntilMs <= now.UnixMilli() || p.ApprovalUntilMs-now.UnixMilli() > 366*24*time.Hour.Milliseconds() {
+	if !configurationTargetShape(p.TargetKind, p.TargetID) || !configurationObjectID.MatchString(p.DraftID) || p.DraftRevision < 1 || p.DraftRevision > 9007199254740991 || p.ApprovalUntilMs <= now.UnixMilli() || p.ApprovalUntilMs-now.UnixMilli() > 366*24*time.Hour.Milliseconds() || !networkMode(p.Mode) {
 		return enrollment.ErrDenied
 	}
 	for _, b := range p.Bundles {
@@ -32,7 +33,10 @@ func validateProposalShape(ctx context.Context, p LayerProposal, now time.Time) 
 			return enrollment.ErrDenied
 		}
 	}
-	_, e := effectiveProposalHash(ctx, p)
+	e := configuration.ValidateNetworkPlanProposal(ctx, p.Bundles)
+	if e != nil && !errors.Is(e, configuration.ErrDNSRuleConflict) {
+		return enrollment.ErrDenied
+	}
 	return e
 }
 
@@ -105,6 +109,8 @@ func (c *ConfigurationControl) ControlAction(ctx context.Context, token, proof s
 		return nil, catalog.ErrQuota
 	case errors.Is(e, catalog.ErrReauthentication):
 		return nil, catalog.ErrReauthentication
+	case errors.Is(e, configuration.ErrDNSRuleConflict):
+		return nil, catalog.ErrInvalid
 	case errors.Is(e, enrollment.ErrDenied):
 		return nil, catalog.ErrDenied
 	case errors.Is(e, enrollment.ErrConflict):
@@ -255,13 +261,15 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 		return c.get(ctx, actor, input.ID, authorityUntil, now)
 	}
 	kind, id := "", ""
+	var admissionErr error
 	if envelope.Action == "configuration.preview.request" {
 		var input configurationPreviewInput
 		if identity.DecodeConfiguration(envelope.Payload, &input) != nil {
 			return nil, enrollment.ErrDenied
 		}
-		if e = validateProposalShape(ctx, input.Proposal, now); e != nil {
-			return nil, e
+		admissionErr = validateProposalShape(ctx, input.Proposal, now)
+		if admissionErr != nil && !errors.Is(admissionErr, configuration.ErrDNSRuleConflict) {
+			return nil, admissionErr
 		}
 		kind, id = input.Proposal.TargetKind, input.Proposal.TargetID
 	} else {
@@ -289,10 +297,10 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	if !configurationObjectID.MatchString(id) {
 		return nil, enrollment.ErrDenied
 	}
-	return c.queue(ctx, actor, kind, id, envelope, receipt, authorityUntil, now)
+	return c.queue(ctx, actor, kind, id, envelope, receipt, authorityUntil, now, admissionErr)
 }
 
-func (c *ConfigurationControl) queue(ctx context.Context, actor, kind, target string, envelope invitation.Envelope, receipt invitation.Receipt, authorityUntil int64, now time.Time) (ConfigurationRequestView, error) {
+func (c *ConfigurationControl) queue(ctx context.Context, actor, kind, target string, envelope invitation.Envelope, receipt invitation.Receipt, authorityUntil int64, now time.Time, admissionErr error) (ConfigurationRequestView, error) {
 	started := time.Now()
 	current := func() time.Time { return now.Add(time.Since(started)) }
 	result := ConfigurationRequestView{ID: identity.Hash([]byte(actor + "\x00" + envelope.RequestID))}
@@ -344,6 +352,11 @@ func (c *ConfigurationControl) queue(ctx context.Context, actor, kind, target st
 	}
 	if previousOperation != nil {
 		return result, enrollment.ErrConflict
+	}
+	// Exact older receipts remain replayable; only new jobs must satisfy the
+	// current selector admission check.
+	if admissionErr != nil {
+		return result, admissionErr
 	}
 	var total, pending int
 	if e = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE state IN('queued','running')) FROM managed_configuration_requests WHERE actor=$1`, actor).Scan(&total, &pending); e != nil {

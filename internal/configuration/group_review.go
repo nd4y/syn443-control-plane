@@ -26,7 +26,16 @@ func EffectiveNetworkPlanHash(ctx context.Context, bundles []LayerBundle) (strin
 	return inspectEffectivePlans(ctx, bundles, nil)
 }
 
-func inspectEffectivePlans(ctx context.Context, bundles []LayerBundle, inspect func(string, NetworkPlan)) (string, error) {
+// ValidateNetworkPlanProposal applies admission checks to new publications.
+// Historical hashes and already-issued plans still use their original rules.
+func ValidateNetworkPlanProposal(ctx context.Context, bundles []LayerBundle) error {
+	_, err := inspectEffectivePlans(ctx, bundles, func(_ string, plan NetworkPlan) error {
+		return validateDNSRuleSelectors(plan.Network.DNSRules)
+	})
+	return err
+}
+
+func inspectEffectivePlans(ctx context.Context, bundles []LayerBundle, inspect func(string, NetworkPlan) error) (string, error) {
 	if ctx == nil || len(bundles) < 1 || len(bundles) > 64 {
 		return "", ErrInvalid
 	}
@@ -44,7 +53,9 @@ func inspectEffectivePlans(ctx context.Context, bundles []LayerBundle, inspect f
 		}
 		values = append(values, value{bundle.Device, effectiveDigest(effective.Document)})
 		if inspect != nil {
-			inspect(bundle.Device, plan)
+			if err := inspect(bundle.Device, plan); err != nil {
+				return "", err
+			}
 		}
 	}
 	raw, err := json.Marshal(values)
@@ -76,7 +87,7 @@ func ReviewGroupNetworkImpact(ctx context.Context, bundles []LayerBundle, expect
 		}
 	}
 	var impacts []GroupNetworkImpact
-	digest, err := inspectEffectivePlans(ctx, bundles, func(device string, plan NetworkPlan) {
+	digest, err := inspectEffectivePlans(ctx, bundles, func(device string, plan NetworkPlan) error {
 		impact := GroupNetworkImpact{Device: device, NetBird: plan.Graph.NetBird != nil, HomeProof: plan.Network.HomeProof != nil}
 		for _, server := range plan.Network.DNSServers {
 			if server.Transport == "netbird" {
@@ -89,6 +100,7 @@ func ReviewGroupNetworkImpact(ctx context.Context, bundles []LayerBundle, expect
 			impact.LiteralNetworks = &literal
 		}
 		impacts = append(impacts, impact)
+		return nil
 	})
 	if err != nil || digest != expected {
 		return nil, ErrInvalid

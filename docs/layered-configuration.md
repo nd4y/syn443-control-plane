@@ -552,3 +552,21 @@ and API rollback. The display is optional for old receipts and at the existing
 result size limit. This
 change covers web publication review. The Android editor and general
 shared-target draft authoring remain separate acceptance work.
+
+## DNS rules in new publications
+
+DNS rules are evaluated in their configured order. Two rules with the same
+host conditions and query types cannot select different resolvers. Changing
+the order of values within one condition does not distinguish the rules.
+The console's route explanation reports this conflict and keeps the draft
+editable. Control Plane checks every recipient's effective layers before
+queuing a new preview. The publisher repeats the check before previewing or
+publishing a new revision.
+
+Distinct conditions may overlap. For example, a rule for A and AAAA may
+precede a rule for AAAA and TXT that sends the extra type to another resolver.
+An exact retry can still retrieve an older queued receipt. Existing stored
+configurations retain their original ordering and remain readable and usable
+until corrected in a new revision. This covers the DNS conflict check. The
+independent signed update, retention and rate limits for portable rule sets
+remain to be implemented.

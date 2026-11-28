@@ -669,6 +669,11 @@ async function request(path,body,signal){
  }
  if(response.status===401||response.status===403){authenticated=false;erase();throw Error(response.status===401?'login':'denied');}
  if(response.status===413)throw Error(path===sourceImportPath?'importSize':'size');
+ if(response.status===400&&path==='/control/route-explanation'){
+  let data;
+  try{const text=await response.text();if(text.length<=128)data=JSON.parse(text);}catch{}
+  if(data?.code==='dns_rule_conflict'&&Object.keys(data).length===1)throw Error('dns_rule_conflict');
+ }
  if(!response.ok)throw Error(response.status===409?'conflict':response.status===400?'invalid':response.status===404?'not_found':'network');
  return await response.json();
  }catch(error){if(timedOut)throw Error('timeout');throw error;}
@@ -1890,10 +1895,15 @@ $('route-explanation-form').onsubmit=event=>{
    if(text)query[field]=field==='port'?Number(text):text;
   }
   if($('explain-address-context').value==='unknown'&&query.address&&!query.domain)query.domainUnavailable=true;
-  const result=await request('/control/route-explanation',{
-   query,routeFinal:value.graph.final,dnsFinal:network.dnsFinal,rules:network.rules||[],dnsRules:network.dnsRules||[]
-  });
-  if(authenticated&&explanationEpoch===epoch)showExplanation(result,value);
+  try{
+   const result=await request('/control/route-explanation',{
+    query,routeFinal:value.graph.final,dnsFinal:network.dnsFinal,rules:network.rules||[],dnsRules:network.dnsRules||[]
+   });
+   if(authenticated&&explanationEpoch===epoch){showExplanation(result,value);status('');}
+  }catch(error){
+   if(error.message!=='dns_rule_conflict')throw error;
+   if(authenticated&&explanationEpoch===epoch)status('Правила DNS с одинаковыми условиями выбирают разные серверы. Измените условия или оставьте один сервер.','danger');
+  }
  });
 };
 function resetReplay(clearInputs=true){

@@ -1,6 +1,7 @@
 package chatweb
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
@@ -26,6 +27,12 @@ func explainDraftRoute(w http.ResponseWriter, raw []byte) {
 	result, err := configuration.ExplainTraffic(configuration.NetworkSettings{
 		SchemaVersion: 1, Rules: input.Rules, DNSRules: input.DNSRules, DNSFinal: input.DNSFinal,
 	}, input.RouteFinal, input.Query)
+	if errors.Is(err, configuration.ErrDNSRuleConflict) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		reply(w, map[string]string{"code": "dns_rule_conflict"})
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusBadRequest)
 		return

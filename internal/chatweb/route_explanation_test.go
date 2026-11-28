@@ -36,6 +36,13 @@ func TestManualRouteExplanationDoesNotForwardOrRetainTheDestination(t *testing.T
 			t.Fatal("invalid shape accepted")
 		}
 	}
+	conflict := strings.Replace(raw, `"dnsRules":[]`, `"dnsRules":[{"id":"main","match":{"domains":["manual.example.invalid"]},"server":"system"},{"id":"duplicate","match":{"domains":["manual.example.invalid"]},"server":"secure"}]`, 1)
+	rejected := webCall(s, path, conflict, cookie)
+	if rejected.Code != 400 || !strings.Contains(rejected.Header().Get("Content-Type"), "application/json") ||
+		strings.TrimSpace(rejected.Body.String()) != `{"code":"dns_rule_conflict"}` ||
+		!strings.Contains(rejected.Header().Get("Cache-Control"), "no-store") {
+		t.Fatal("conflicting DNS preview did not return a bounded, noncacheable reason")
+	}
 	if w := webCall(s, path, strings.Repeat("x", routeExplanationLimit+1), cookie); w.Code != 413 {
 		t.Fatal("request limit missing")
 	}
