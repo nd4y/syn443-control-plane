@@ -6,9 +6,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -191,6 +194,66 @@ func TestSQLMeasurementScopePolicyOptInAndBinding(t *testing.T) {
 	expect(t, revoked, http.StatusForbidden)
 	if len(revoked.Header().Values(measurementScopeHeader)) != 0 {
 		t.Fatal("revoked binding received the persisted witness")
+	}
+	writeMeasurementScopeInterop(t, publisher.KeyID, &f.key.PublicKey, f.now, assigned, scope, exactEnvelope, witness)
+}
+
+func writeMeasurementScopeInterop(t *testing.T, keyID string, root *ecdsa.PublicKey, now time.Time, assigned policy.Payload, scope, envelope, witness string) {
+	t.Helper()
+	stage := os.Getenv("SYN443_MEASUREMENT_INTEROP_OUTPUT")
+	if stage == "" {
+		return
+	}
+	spki, err := x509.MarshalPKIXPublicKey(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type compactDocument struct {
+		HeaderHex    string `json:"headerHex"`
+		PayloadHex   string `json:"payloadHex"`
+		SignatureHex string `json:"signatureHex"`
+	}
+	components := func(compact string) compactDocument {
+		parts := strings.Split(compact, ".")
+		if len(parts) != 3 {
+			t.Fatal("expected an issued compact document")
+		}
+		for i, part := range parts {
+			raw, err := b64.Strict().DecodeString(part)
+			if err != nil || b64.EncodeToString(raw) != part {
+				t.Fatal("invalid compact document component", err)
+			}
+			parts[i] = hex.EncodeToString(raw)
+		}
+		return compactDocument{HeaderHex: parts[0], PayloadHex: parts[1], SignatureHex: parts[2]}
+	}
+	vector := struct {
+		SchemaVersion int             `json:"schemaVersion"`
+		KeyID         string          `json:"keyId"`
+		SPKIHex       string          `json:"spkiHex"`
+		NowMs         int64           `json:"nowMs"`
+		Device        string          `json:"device"`
+		KeyThumbprint string          `json:"keyThumbprint"`
+		Scope         string          `json:"scope"`
+		Policy        compactDocument `json:"policy"`
+		Witness       compactDocument `json:"witness"`
+	}{
+		SchemaVersion: 1, KeyID: keyID, SPKIHex: hex.EncodeToString(spki), NowMs: now.UnixMilli(),
+		Device: assigned.TargetDevice, KeyThumbprint: assigned.KeyThumbprint, Scope: scope,
+		Policy: components(envelope), Witness: components(witness),
+	}
+	raw, err := json.MarshalIndent(vector, "", "  ")
+	if err != nil || len(raw)+1 > 64*1024 {
+		t.Fatal("invalid or oversized public interop vector", err)
+	}
+	file, err := os.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.Write(append(raw, '\n'))
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		t.Fatal("could not save the public interop vector", writeErr, closeErr)
 	}
 }
 
