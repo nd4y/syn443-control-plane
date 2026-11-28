@@ -2,6 +2,7 @@
 -- syn443_identity_api and syn443_identity_publisher. Passwords are operator-managed, not in SQL.
 -- These roles must have no membership in each other, the owner or any privileged role.
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON identity_restore_session_retirements FROM syn443_identity_api,syn443_identity_publisher;
 GRANT USAGE ON SCHEMA public TO syn443_identity_api,syn443_identity_publisher;
 GRANT SELECT,UPDATE(second) ON identity_clock TO syn443_identity_api,syn443_identity_publisher;
 -- PostgreSQL row locks require UPDATE on a column; the harmless guard grants no assignment authority.

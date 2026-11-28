@@ -3056,10 +3056,11 @@
       "status": "partial",
       "evidence": [
         "docs/database-recovery.md",
-        "cmd/enrollment-admin/upgrade_postgres_test.go"
+        "cmd/enrollment-admin/upgrade_postgres_test.go",
+        "internal/enrollment/restore_sessions_postgres_test.go"
       ],
-      "implementationScope": "One owner transaction upgrades the database of an existing installation. A PostgreSQL regression checks rollback of DDL and runtime privileges after a late failure, preservation of revoked access, and retry.",
-      "remainingScope": "Recovery of authority changes made after a backup, independent key recovery and Android forward recovery across supported versions."
+      "implementationScope": "One owner transaction upgrades the database with tested late rollback. An owner can retire device sessions on a restored database. A real restore fixture checks old-token denial, operation retry, and fresh sign-in with the same key and issued policy.",
+      "remainingScope": "Reconciliation of post-backup account, device, console and external provider withdrawals, independent key recovery and Android forward recovery across supported versions."
     },
     {
       "id": "ENG-05",
