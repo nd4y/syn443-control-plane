@@ -47,7 +47,9 @@ func runRestoreSessionRetirement(database, operation string) error {
 }
 
 func retireRestoredDeviceSessions(ctx context.Context, db *sql.DB, database, operation string) (int64, error) {
-	tx, err := db.BeginTx(ctx, nil)
+	// A caller that lost the insert race must see the winner's receipt in
+	// its following SELECT, even when the owner's default is repeatable read.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return 0, err
 	}

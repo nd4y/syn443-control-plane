@@ -39,6 +39,9 @@ func TestRestoredDeviceSessionsRequireFreshLoginAndReplayRetainsNewFamily(t *tes
 			t.Fatal("disposable restore fixture required")
 		}
 		uri.Path = "/" + restoreDatabase
+		options := uri.Query()
+		options.Set("default_transaction_isolation", "serializable")
+		uri.RawQuery = options.Encode()
 		if _, ok := uri.User.Password(); !ok {
 			uri.User = url.UserPassword(uri.User.Username(), os.Getenv("PGPASSWORD"))
 		}
