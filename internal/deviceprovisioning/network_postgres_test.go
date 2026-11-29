@@ -22,6 +22,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/invitation"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
@@ -39,21 +40,23 @@ func (f networkFenceFunc) Lock(ctx context.Context, tx *sql.Tx, now time.Time) e
 }
 
 type networkFixture struct {
-	f         *fixture
-	api       *catalog.Store
-	actor     catalog.Actor
-	source    catalog.Source
-	ref       configuration.ProfileReference
-	authority *NetworkAuthority
-	target    enrollment.ConfigurationTarget
-	approved  *ApprovedNetworkLayers
-	publisher enrollment.Publisher
+	f           *fixture
+	api         *catalog.Store
+	actor       catalog.Actor
+	source      catalog.Source
+	ref         configuration.ProfileReference
+	authority   *NetworkAuthority
+	target      enrollment.ConfigurationTarget
+	approved    *ApprovedNetworkLayers
+	publisher   enrollment.Publisher
+	claim       invitation.ClaimState
+	deviceStore *enrollment.Store
 }
 
 func newNetworkFixture(t *testing.T) networkFixture {
 	t.Helper()
 	f := newFixture(t)
-	bridge, _, _ := f.bridge(t)
+	bridge, _, deviceStore := f.bridge(t)
 	state := f.approved(t)
 	if e := bridge.Prepare(context.Background(), f.now); e != nil {
 		t.Fatal(e)
@@ -123,7 +126,8 @@ func newNetworkFixture(t *testing.T) networkFixture {
 		return approved, nil
 	})}
 	publisher := enrollment.Publisher{Store: bridge.Identity, Verifier: f.v, Grants: bridge.Grants, Key: f.key, KeyID: "fixture-root", Origin: "https://api.example.invalid", InvitationApproval: bridge, Configurations: authority}
-	return networkFixture{f, api, actor, source, ref, authority, target, approved, publisher}
+	return networkFixture{f: f, api: api, actor: actor, source: source, ref: ref, authority: authority,
+		target: target, approved: approved, publisher: publisher, claim: state, deviceStore: deviceStore}
 }
 
 func TestSQLNetworkAuthorityCompilesApprovedLayersAuthorizedSnapshotsAndSignsActualDevice(t *testing.T) {

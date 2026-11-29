@@ -6,15 +6,20 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/contracts"
 	"github.com/nd4y/syn443-control-plane/internal/catalog"
+	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/invitation"
+	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
 func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
@@ -186,6 +191,171 @@ func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
 		t.Fatal(e)
 	}
 	call("configuration.request.get", "HTTP revoked read", map[string]string{"id": publish.ID}, 403)
+}
+
+func TestConfigurationHTTPPublishedPolicyRollbackAppearsOnScopedDeviceCard(t *testing.T) {
+	n, control, proposal, publisher := layerPublisherFixture(t)
+	device := n.target.Device
+	body, code := n.f.deviceCall(t, n.deviceStore, "/v1/invitations/complete", n.claim,
+		identity.Hash([]byte("AC32 synthetic device completion")))
+	var completed invitation.Completion
+	if code != http.StatusOK || json.Unmarshal(body, &completed) != nil || completed.Session.DeviceID != device {
+		t.Fatal("the authorized fixture did not complete the original device binding", code)
+	}
+	session := completed.Session
+	deviceAPI := n.f.invitationAPI(t, n.deviceStore)
+	deviceCall := func(method, path string, raw []byte, want int) []byte {
+		t.Helper()
+		target := deviceAPI.Origin + path
+		request := httptest.NewRequest(method, target, bytes.NewReader(raw))
+		request.RemoteAddr = "127.0.0.1:12345"
+		if len(raw) > 0 {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		request.Header.Set("Authorization", "DPoP "+session.AccessToken)
+		request.Header.Set("DPoP", signedMethod(t, n.f.phone, method, target, session.AccessToken, session.Nonce, raw, n.f.now))
+		response := httptest.NewRecorder()
+		deviceAPI.ServeHTTP(response, request)
+		if response.Code != want {
+			t.Fatalf("device %s %s: status %d, expected %d", method, path, response.Code, want)
+		}
+		return response.Body.Bytes()
+	}
+	readPolicy := func(revision int64) ([]byte, policy.Payload) {
+		t.Helper()
+		envelope := deviceCall(http.MethodGet, "/v1/device/policy", nil, http.StatusOK)
+		value, err := policy.VerifyBound(string(envelope), publisher.Roots, device, n.target.Thumbprint, n.f.now)
+		if err != nil || value.Operation != "configure" || value.Revision != revision {
+			t.Fatal("issued policy did not verify for the original device and key", err)
+		}
+		return envelope, value
+	}
+	report := func(value enrollment.ActivationReport, want int) {
+		t.Helper()
+		body, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deviceCall(http.MethodPost, "/v1/device/policy/status", body, want)
+	}
+	baselineEnvelope, baseline := readPolicy(1)
+	previous := enrollment.ActivationReport{Version: 1, PolicyRevision: baseline.Revision,
+		EnvelopeHash: identity.Hash(baselineEnvelope), ActivationGeneration: 1, Outcome: "committed", ActivePolicyRevision: baseline.Revision}
+	report(previous, http.StatusNoContent)
+
+	proposal.Bundles[0].Layers = append(proposal.Bundles[0].Layers, configuration.Layer{
+		Kind: "device", ID: device, Revision: 1,
+		Changes: []configuration.Change{{Path: "/network/dnsStrategy", Operation: "set", Value: json.RawMessage(`"ipv4_only"`)}},
+	})
+	preview := prepareLayerPreview(t, n, control, proposal, publisher, "AC32 preview change")
+	queued := queueLayerPublish(t, n, control, preview, "AC32 confirmed change")
+	if err := publisher.RunOnce(t.Context(), n.f.now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	n.f.now = n.f.now.Add(2 * time.Second)
+	n.publisher.Configurations = &NetworkAuthority{Sources: publisher.Sources,
+		Layers: &SQLNetworkLayers{Store: publisher.Store, ControlOrigin: control.Origin, Roots: publisher.Roots}}
+	if err := n.publisher.RunOnce(t.Context(), n.f.now); err != nil {
+		t.Fatal(err)
+	}
+	issuedEnvelope, issued := readPolicy(2)
+	var engine struct {
+		DNS struct {
+			Strategy string `json:"strategy"`
+		} `json:"dns"`
+	}
+	engineBytes, err := base64.RawURLEncoding.Strict().DecodeString(issued.EngineConfigB64)
+	if err != nil || json.Unmarshal(engineBytes, &engine) != nil || engine.DNS.Strategy != "ipv4_only" || issued.ContentHash == baseline.ContentHash {
+		t.Fatal("actual issuance did not include the approved DNS change")
+	}
+
+	controlAPI, err := catalog.NewAPI(n.api, n.f.v, control.Origin, control.AssuranceACR, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlAPI.Clock = func() time.Time { return n.f.now }
+	controlAPI.Configurations = control.ControlAction
+	if _, err := fixtureOwner.Exec(`DELETE FROM catalog_acl WHERE actor=$1`, n.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires)
+		VALUES($1,'configuration.drafts.read','device',$2,$3)`, n.actor.ID, device, n.f.now.Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	readInventory := func(label string, want int) ConfigurationInventory {
+		t.Helper()
+		raw, token, proof := configurationCall(t, n, control, "configuration.inventory.get", identity.Hash([]byte(label)), map[string]string{"id": device})
+		request := httptest.NewRequest(http.MethodPost, control.Origin+"/v1/control/action", bytes.NewReader(raw))
+		request.RemoteAddr = "127.0.0.1:8000"
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "DPoP "+token)
+		request.Header.Set("DPoP", proof)
+		response := httptest.NewRecorder()
+		controlAPI.ServeHTTP(response, request)
+		if response.Code != want {
+			t.Fatal("scoped device card returned the wrong status", label, response.Code, want)
+		}
+		var view ConfigurationInventory
+		if want != http.StatusOK {
+			return view
+		}
+		if json.Unmarshal(response.Body.Bytes(), &view) != nil || view.Activation == nil ||
+			view.Revision != 1 || view.Hash != preview.Preview.DraftHash || view.PolicyRevision != issued.Revision ||
+			view.Device != device || view.PublicationSource != "matches_desired" {
+			t.Fatal("scoped device card lost the desired revision or its matching issued policy", label, response.Code)
+		}
+		if bytes.Contains(response.Body.Bytes(), []byte(identity.Hash(issuedEnvelope))) {
+			t.Fatal("control response exposed a private policy envelope digest")
+		}
+		return view
+	}
+	layers := proposal.Bundles[0].Layers
+	for i, layer := range layers {
+		if i == len(layers)-1 {
+			readInventory("AC32 missing one layer read scope", http.StatusForbidden)
+		}
+		if _, err := fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires)
+			VALUES($1,'configuration.layers.read',$2,$3,$4)`, n.actor.ID, layer.Kind, layer.ID, n.f.now.Add(time.Hour).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := readInventory("AC32 historical activation", http.StatusOK)
+	if old.Activation.State != "historical" || old.Activation.Outcome != "committed" ||
+		old.Activation.PolicyRevision != baseline.Revision || old.Activation.ActivePolicyRevision != baseline.Revision {
+		t.Fatal("prior activation was presented as observed for the newly issued policy")
+	}
+	rollback := enrollment.ActivationReport{Version: 1, PolicyRevision: issued.Revision, EnvelopeHash: identity.Hash(issuedEnvelope),
+		ActivationGeneration: 2, Outcome: "rolled_back", ActivePolicyRevision: baseline.Revision}
+	wrongEnvelope := rollback
+	wrongEnvelope.EnvelopeHash = previous.EnvelopeHash
+	report(wrongEnvelope, http.StatusConflict)
+	report(rollback, http.StatusNoContent)
+	view := readInventory("AC32 current rollback", http.StatusOK)
+	if view.Activation.State != "reported" || view.Activation.Outcome != "rolled_back" ||
+		view.Activation.PolicyRevision != issued.Revision || view.Activation.ActivePolicyRevision != baseline.Revision {
+		t.Fatal("scoped device card conflated rollout with the prior active policy after rollback")
+	}
+	if current, _ := readPolicy(issued.Revision); !bytes.Equal(current, issuedEnvelope) {
+		t.Fatal("device observation changed the signed issuance")
+	}
+	var state string
+	var revisions, assignments int
+	if err := fixtureOwner.QueryRow(`SELECT state,(SELECT count(*) FROM managed_configuration_versions WHERE device=$2),
+		(SELECT count(*) FROM managed_configuration_assignments WHERE device=$2)
+		FROM managed_configuration_requests WHERE id=$1`, queued.ID, device).Scan(&state, &revisions, &assignments); err != nil {
+		t.Fatal(err)
+	}
+	if state != "published" || revisions != 1 || assignments != len(layers) {
+		t.Fatalf("rollback changed the confirmed publication: state=%s revisions=%d layer assignments=%d", state, revisions, assignments)
+	}
+	for _, layer := range layers {
+		var exists bool
+		if err := fixtureOwner.QueryRow(`SELECT EXISTS(SELECT 1 FROM managed_configuration_assignments
+			WHERE device=$1 AND kind=$2 AND id=$3 AND revision=$4 AND configuration_revision=$5)`,
+			device, layer.Kind, layer.ID, layer.Revision, view.Revision).Scan(&exists); err != nil || !exists {
+			t.Fatal("the confirmed revision lost an assigned layer", err)
+		}
+	}
 }
 
 func TestConfigurationRuntimeStoresPreserveActualRestrictedProcessRoles(t *testing.T) {
