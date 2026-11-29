@@ -23,7 +23,8 @@ const reportExpiries=new Map();
 let reportExpiryTimer;
 const deviceFavorites=new Set();
 let reauthenticationAvailable=false,reauthenticationNeeded=false,reauthenticationIssuer='',reauthenticationFocus=false;
-let runtimeReport=null,runtimeDeadline=0,runtimeTimer=null,runtimeEpoch=0;
+let runtimeReport=null,runtimeClock=null,runtimeTimer=null,runtimeEpoch=0;
+let legacyRuntimeRead=false;
 let runtimeRefreshTimer=null,runtimeRequest=null,runtimePolling=false,runtimeLastStarted=0;
 let boundsDraft=null,boundsEpoch=0;
 let cohortRequest=null,cohortInputs=null;
@@ -623,6 +624,7 @@ function controls(){
  drawRouteChecks();
 }
 function clearInventory(){
+ legacyRuntimeRead=false;
  inventoryEpoch++;clearTimeout(cardReceiptTimer);cardReceipt=null;
  historyRequest?.abort();historyRequest=null;
  $('inventory-history').open=false;$('inventory-history').hidden=true;$('inventory-history-load').disabled=false;
@@ -1290,30 +1292,75 @@ async function loadInventory(){
 function clearRuntime(){
  runtimePolling=false;clearTimeout(runtimeRefreshTimer);runtimeRefreshTimer=null;
  const prior=runtimeRequest;runtimeRequest=null;prior?.controller.abort();
- runtimeEpoch++;runtimeReport=null;runtimeDeadline=0;clearTimeout(runtimeTimer);runtimeTimer=null;
- for(const id of ['inventory-runtime','inventory-runtime-detail','inventory-runtime-time'])$(id).replaceChildren();
+ runtimeEpoch++;runtimeReport=null;runtimeClock=null;clearTimeout(runtimeTimer);runtimeTimer=null;
+ for(const id of ['inventory-runtime','inventory-runtime-detail','inventory-runtime-selector','inventory-runtime-time'])$(id).replaceChildren();
+ $('inventory-runtime-selector').hidden=true;
  $('inventory-runtime-time').hidden=true;$('inventory-runtime-time').removeAttribute('datetime');delete $('inventory-runtime').dataset.tone;
  $('inventory-runtime-engines').hidden=true;
 }
 function checkedRuntime(view,device){
  const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join('|')===[...keys].sort().join('|');
  const integer=(n,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
- if(!view||!['none','recent','stale'].includes(view.state)||!exact(view,view.state==='none'?['device','observedAtMs','state']:['device','observedAtMs','state','report'])||view.device!==device||!integer(view.observedAtMs,1))throw Error('invalid');
+ if(!view||!['none','recent','stale'].includes(view.state)||view.device!==device||!integer(view.observedAtMs,1))throw Error('invalid');
+ const viewFields=['device','observedAtMs','state'];
+ if(view.state!=='none')viewFields.push('report');
+ if(view.report?.version===2)viewFields.push('selectedRouteValidUntilMs');
+ if(!exact(view,viewFields))throw Error('invalid');
  if(view.state==='none')return null;
  const r=view.report;
- if(!exact(r,['version','sequence','build','phase','policyRevision','engineKnown','engineActive','network','sampledAtMs','receivedAtMs'])||r.version!==1||!integer(r.sequence,1)||!integer(r.build,1,2100000000)||!integer(r.policyRevision)||typeof r.engineKnown!=='boolean'||typeof r.engineActive!=='boolean'||!integer(r.sampledAtMs,1)||!integer(r.receivedAtMs,1)||r.receivedAtMs>view.observedAtMs||r.sampledAtMs<r.receivedAtMs-120000||r.sampledAtMs>r.receivedAtMs+30000)throw Error('invalid');
+ const fields=['version','sequence','build','phase','policyRevision','engineKnown','engineActive','network','sampledAtMs','receivedAtMs'];
+ if(r?.version===2)fields.push('selectedRoute');
+ if(!exact(r,fields)||![1,2].includes(r.version)||!integer(r.sequence,1)||!integer(r.build,1,2100000000)||!integer(r.policyRevision)||typeof r.engineKnown!=='boolean'||typeof r.engineActive!=='boolean'||!integer(r.sampledAtMs,1)||!integer(r.receivedAtMs,1)||r.receivedAtMs>view.observedAtMs||r.sampledAtMs<r.receivedAtMs-120000||r.sampledAtMs>r.receivedAtMs+30000)throw Error('invalid');
  if(!['off','starting','online','recovering','no_network','blocked','unknown'].includes(r.phase)||!['none','wifi','cellular','unknown'].includes(r.network)||!r.engineKnown&&r.engineActive||r.phase==='online'&&(!r.engineKnown||!r.engineActive||r.policyRevision===0)||r.phase==='off'&&(!r.engineKnown||r.engineActive))throw Error('invalid');
  const remaining=Math.min(r.sampledAtMs,r.receivedAtMs)+180000-view.observedAtMs;
  if((remaining>0)!==(view.state==='recent'))throw Error('invalid');
  inventoryDate(r.receivedAtMs);
- return {report:r,remaining:Math.max(0,Math.min(180000,remaining))};
+ let routeRemaining=0;
+ if(r.version===2){
+  const route=r.selectedRoute;
+  if(r.phase!=='online'||!exact(route,['selectorIndex','memberIndex','observedAtMs'])||
+    !integer(route.selectorIndex,0,255)||!integer(route.memberIndex,0,255)||route.selectorIndex===route.memberIndex||
+    !integer(route.observedAtMs,1)||route.observedAtMs>r.sampledAtMs||r.sampledAtMs-route.observedAtMs>60000)throw Error('invalid');
+  const latest=Math.min(route.observedAtMs,r.receivedAtMs)+60000;
+  if(!integer(view.selectedRouteValidUntilMs,1,latest))throw Error('invalid');
+  routeRemaining=Math.max(0,view.selectedRouteValidUntilMs-view.observedAtMs);
+ }
+ return {report:r,remaining:Math.max(0,Math.min(180000,remaining)),routeRemaining};
+}
+function runtimeTimeLeft(lifetime){
+ if(!runtimeClock)return 0;
+ // A suspended browser can pause monotonic time. An observed expiry stays expired.
+ runtimeClock.elapsed=Math.max(runtimeClock.elapsed,performance.now()-runtimeClock.mono,Date.now()-runtimeClock.wall);
+ return Math.max(0,lifetime-runtimeClock.elapsed);
+}
+function renderSelectedRoute(report,issued,recent){
+ const node=$('inventory-runtime-selector');
+ node.hidden=true;node.replaceChildren();
+ const route=report.selectedRoute;
+ if(!recent||!route||!runtimeTimeLeft(runtimeClock.routeRemaining)||issued?.revision!==report.policyRevision)return;
+ const rows=issued.outbounds;
+ if(!Array.isArray(rows)||rows.length>256)return;
+ const validTag=tag=>typeof tag==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(tag);
+ const tags=new Set(rows.map(row=>row?.tag));
+ if(tags.size!==rows.length||![...tags].every(validTag))return;
+ const group=rows[route.selectorIndex],member=rows[route.memberIndex];
+ if(group?.type!=='selector'||!member||!Array.isArray(group.outbounds)||
+   group.outbounds.length>256||!group.outbounds.includes(member.tag))return;
+ node.textContent='При проверке на устройстве селектор '+group.tag+' выбрал '+member.tag+'.';
+ node.hidden=false;
 }
 function renderRuntime(){
  clearTimeout(runtimeTimer);runtimeTimer=null;
  const engines=$('inventory-runtime-engines');
  engines.hidden=true;
- if(!runtimeReport){$('inventory-runtime').textContent='Нет отчёта';$('inventory-runtime-detail').textContent='Клиент ещё не присылал состояние.';return;}
- const r=runtimeReport,recent=performance.now()<runtimeDeadline;
+ if(!runtimeReport){
+  $('inventory-runtime').textContent='Нет отчёта';delete $('inventory-runtime').dataset.tone;
+  $('inventory-runtime-detail').textContent='Клиент ещё не присылал состояние.';
+  const time=$('inventory-runtime-time');time.hidden=true;time.removeAttribute('datetime');time.replaceChildren();
+  const selected=$('inventory-runtime-selector');selected.hidden=true;selected.replaceChildren();
+  return;
+ }
+ const r=runtimeReport,remaining=runtimeTimeLeft(runtimeClock.remaining),recent=remaining>0;
  engines.hidden=!recent||String(r.build)!==$('android-engine-build').dataset.buildCode;
  const phase={off:'VPN выключен',starting:'Запуск VPN',online:'VPN включён',recovering:'Восстановление VPN',no_network:'Нет сети',blocked:'VPN заблокирован',unknown:'Состояние неизвестно'}[r.phase];
  const engine=!r.engineKnown?'состояние движка неизвестно':r.engineActive?'движок активен':'движок остановлен';
@@ -1321,12 +1368,16 @@ function renderRuntime(){
  $('inventory-runtime').dataset.tone=recent?'info':'warning';
  $('inventory-runtime-detail').textContent=`${recent?'По данным клиента':'Последнее сообщение: '+phase} · ${ {none:'Без сети',wifi:'Wi-Fi',cellular:'Мобильная сеть',unknown:'Сеть неизвестна'}[r.network]} · сборка ${r.build} · политика ${r.policyRevision} · ${engine}`;
  const issued=layerInventory?.issuedSettings;
+ renderSelectedRoute(r,issued,recent);
  if(recent&&r.engineKnown&&r.engineActive&&issued?.revision===r.policyRevision&&supportedPolicyAlgorithms.has(issued.algorithmRevision)){
   const program=r.phase==='online'?issuedProgramSuffix(issued):'';
   $('inventory-runtime-detail').append(' · алгоритм политики '+issued.algorithmRevision+program);
  }
  const time=$('inventory-runtime-time');time.dateTime=inventoryDate(r.receivedAtMs);time.textContent='Получен сервером: '+new Date(r.receivedAtMs).toLocaleString('ru-RU');time.hidden=false;
- if(recent&&!document.hidden&&$('inventory-view').getClientRects().length)runtimeTimer=setTimeout(renderRuntime,Math.max(1,runtimeDeadline-performance.now()));
+ if(recent&&!document.hidden&&$('inventory-view').getClientRects().length){
+  const next=runtimeTimeLeft(runtimeClock.routeRemaining);
+  runtimeTimer=setTimeout(renderRuntime,Math.max(1,next>0?Math.min(next,remaining):remaining));
+ }
 }
 function runtimeVisible(){return authenticated&&!!layerInventory&&!document.hidden&&$('inventory-view').getClientRects().length>0;}
 function scheduleRuntimeRefresh(){
@@ -1353,15 +1404,25 @@ function loadRuntime(background=false){
  const device=layerInventory?.device;if(!deviceID.test(device||''))throw Error('invalid');
  if(runtimeRequest?.device===device)return runtimeRequest.promise;
  if(!background)clearRuntime();
- const epoch=runtimeEpoch,started=performance.now();runtimeLastStarted=started;runtimePolling=true;
+ const epoch=runtimeEpoch,started=performance.now(),wall=Date.now();runtimeLastStarted=started;runtimePolling=true;
  const owner={device,background,controller:new AbortController(),timedOut:false,promise:null,timeout:null};runtimeRequest=owner;
  owner.timeout=setTimeout(()=>{owner.timedOut=true;owner.controller.abort();},15000);
  if(!background)$('inventory-runtime').textContent='Загружаем состояние…';
  controls();
  owner.promise=(async()=>{try{
-   const value=await action('configuration.runtime.get',{id:device},owner.controller.signal);
+   let value;
+   const payload=legacyRuntimeRead?{id:device}:{id:device,includeSelectedRoute:true};
+   try{value=await action('configuration.runtime.get',payload,owner.controller.signal);}
+   catch(error){
+    if(!payload.includeSelectedRoute||error.message!=='invalid'||epoch!==runtimeEpoch||!authenticated||layerInventory?.device!==device||owner.controller.signal.aborted)throw error;
+    value=await action('configuration.runtime.get',{id:device},owner.controller.signal);
+    if(epoch===runtimeEpoch&&layerInventory?.device===device)legacyRuntimeRead=true;
+   }
    if(epoch!==runtimeEpoch||!authenticated||layerInventory?.device!==device)return;
-   const checked=checkedRuntime(value,device);runtimeReport=checked?.report||null;runtimeDeadline=started+(checked?.remaining||0);renderRuntime();
+   const checked=checkedRuntime(value,device);
+   runtimeReport=checked?.report||null;
+   runtimeClock={mono:started,wall,elapsed:0,remaining:checked?.remaining||0,routeRemaining:checked?.routeRemaining||0};
+   renderRuntime();
   }catch(error){
    if(['login','denied'].includes(error.message))throw error;
    if(epoch!==runtimeEpoch||owner.controller.signal.aborted&&!owner.timedOut)return;
@@ -1789,12 +1850,13 @@ $('reauthentication-start').onclick=()=>work(beginReauthentication);
 $('reauthentication-check').onclick=()=>work(checkReauthentication);
 $('refresh-runtime').onclick=()=>work(loadRuntime);
 $('inventory-runtime-engines').onclick=()=>{
- if(!runtimeVisible()||performance.now()>=runtimeDeadline)return;
+ if(!runtimeVisible()||!runtimeTimeLeft(runtimeClock?.remaining||0))return;
  const catalogue=$('android-engine-build');
  catalogue.open=true;
  catalogue.querySelector('summary').focus();
 };
 document.addEventListener('visibilitychange',syncRuntimeVisibility);
+window.addEventListener('pageshow',syncRuntimeVisibility);
 document.addEventListener('visibilitychange',expireDeviceReports);
 document.addEventListener('visibilitychange',expireCardReceipt);
 window.addEventListener('pageshow',expireCardReceipt);

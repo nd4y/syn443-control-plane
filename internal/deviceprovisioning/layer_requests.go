@@ -178,12 +178,17 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	}
 	if envelope.Action == "configuration.runtime.get" {
 		var input struct {
-			ID string `json:"id"`
+			ID                   string          `json:"id"`
+			IncludeSelectedRoute json.RawMessage `json:"includeSelectedRoute"`
 		}
 		if identity.DecodeConfiguration(envelope.Payload, &input) != nil || !configurationObjectID.MatchString(input.ID) {
 			return nil, enrollment.ErrDenied
 		}
-		return c.runtimeObservation(ctx, actor, input.ID, envelope.RequestID, authorityUntil, now)
+		include := string(input.IncludeSelectedRoute)
+		if include != "" && include != "true" && include != "false" {
+			return nil, enrollment.ErrDenied
+		}
+		return c.runtimeObservation(ctx, actor, input.ID, envelope.RequestID, authorityUntil, now, include == "true")
 	}
 	if envelope.Action == "configuration.layers.draft.get" {
 		var input struct {

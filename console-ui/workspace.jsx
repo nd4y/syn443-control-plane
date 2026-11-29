@@ -179,6 +179,7 @@ function Devices() {
             <CardBody>
               <p id="inventory-runtime"></p>
               <small id="inventory-runtime-detail"></small>
+              <small id="inventory-runtime-selector" hidden></small>
               <time id="inventory-runtime-time" hidden></time>
               <Button id="inventory-runtime-engines" variant="link" isInline hidden>
                 Версии движков сборки

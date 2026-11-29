@@ -3,6 +3,7 @@ package enrollment
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -72,6 +73,7 @@ func TestRuntimeObservationClosedShapeAndTruthfulEngineBounds(t *testing.T) {
 
 func FuzzRuntimeObservation(f *testing.F) {
 	f.Add([]byte(`{"version":1,"sequence":1,"build":74,"phase":"off","policyRevision":0,"engineKnown":true,"engineActive":false,"network":"none","sampledAtMs":1800000000000}`))
+	f.Add([]byte(`{"version":2,"sequence":1,"build":74,"phase":"online","policyRevision":1,"engineKnown":true,"engineActive":true,"network":"wifi","sampledAtMs":1800000000000,"selectedRoute":{"selectorIndex":1,"memberIndex":0,"observedAtMs":1800000000000}}`))
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		value, e := DecodeRuntimeObservation(raw)
 		if e == nil {
@@ -79,7 +81,7 @@ func FuzzRuntimeObservation(f *testing.F) {
 			if err != nil {
 				t.Fatal("canonical encoding")
 			}
-			if again, err := DecodeRuntimeObservation(canonical); err != nil || again != value {
+			if again, err := DecodeRuntimeObservation(canonical); err != nil || !reflect.DeepEqual(again, value) {
 				t.Fatal("accepted observation did not round trip")
 			}
 		}

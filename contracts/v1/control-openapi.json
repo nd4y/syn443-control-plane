@@ -2267,6 +2267,10 @@
                     "minLength": 1,
                     "maxLength": 64,
                     "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "includeSelectedRoute": {
+                    "type": "boolean",
+                    "description": "Opt in to a live version 2 selector member. Omit or set false for the legacy version 1 projection."
                   }
                 },
                 "required": [
@@ -3657,7 +3661,10 @@
             "additionalProperties": false,
             "properties": {
               "version": {
-                "const": 1
+                "enum": [
+                  1,
+                  2
+                ]
               },
               "sequence": {
                 "type": "integer",
@@ -3708,6 +3715,9 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 9007199254740991
+              },
+              "selectedRoute": {
+                "$ref": "#/components/schemas/RuntimeRouteSelection"
               }
             },
             "required": [
@@ -3721,7 +3731,50 @@
               "network",
               "sampledAtMs",
               "receivedAtMs"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "version": {
+                      "const": 2
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "selectedRoute"
+                  ],
+                  "properties": {
+                    "phase": {
+                      "const": "online"
+                    },
+                    "engineKnown": {
+                      "const": true
+                    },
+                    "engineActive": {
+                      "const": true
+                    },
+                    "policyRevision": {
+                      "minimum": 1
+                    }
+                  }
+                },
+                "else": {
+                  "not": {
+                    "required": [
+                      "selectedRoute"
+                    ]
+                  }
+                }
+              }
             ]
+          },
+          "selectedRouteValidUntilMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Present only for a version 2 report. Upper bound of selected route display, capped by the selected route lifetime, current issued policy and current operator, account and object grants."
           }
         },
         "required": [
@@ -3729,7 +3782,45 @@
           "observedAtMs",
           "state"
         ],
-        "description": "Same live scoped read ACL as the card. No independent traffic attestation. None omits report; recent/stale requires report. Freshness ends at min(sampledAtMs,receivedAtMs)+180000."
+        "description": "Same live scoped read ACL as the card. No independent traffic attestation. None omits report; recent/stale requires report. Freshness ends at min(sampledAtMs,receivedAtMs)+180000. The optional request flag includeSelectedRoute permits version 2 only while the current selection is bound to the current issued policy and younger than 60000 ms from min(receivedAtMs,selectedRoute.observedAtMs). Otherwise the report is version 1, including for older readers.",
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "report"
+              ],
+              "properties": {
+                "report": {
+                  "required": [
+                    "version"
+                  ],
+                  "properties": {
+                    "version": {
+                      "const": 2
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "selectedRouteValidUntilMs"
+              ],
+              "properties": {
+                "state": {
+                  "const": "recent"
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "selectedRouteValidUntilMs"
+                ]
+              }
+            }
+          }
+        ]
       },
       "RouteCheckProfileV2": {
         "title": "Bounded sequential route check profile v2",
@@ -4033,6 +4124,33 @@
             ]
           }
         ]
+      },
+      "RuntimeRouteSelection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "selectorIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "memberIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "observedAtMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "selectorIndex",
+          "memberIndex",
+          "observedAtMs"
+        ],
+        "description": "One engine-confirmed selector member in the exact currently issued redacted outbounds order. Indices are different, and the member is declared by the referenced selector. The observation is at most 60000 ms older than sampledAtMs and never after it."
       }
     }
   }

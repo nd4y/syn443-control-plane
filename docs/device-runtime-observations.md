@@ -66,3 +66,39 @@ section shows the numeric program revision. The runtime line can associate it
 with a tunnel only while the client reports an online, active engine with that
 same policy revision. As the observation expires, the program number stays in
 issued settings. Older publications have no program number.
+
+## Measured selector member
+
+The optional version 2 report identifies one choice the native engine observed
+during a successful route check. For example, two phones can run the same policy
+while its regional selector uses a different member on each phone. The device
+card identifies the selector and the member in the client's runtime section.
+The issued-settings section continues to list all configured members.
+
+A successful authenticated policy response advertises support with
+`X-SYN443-Runtime-Observation: 2`. Clients use version 1 with older servers.
+A version 2 body adds exactly one `selectedRoute` object to the original report.
+Its `selectorIndex` and `memberIndex` refer to the outbound order in the
+issued, credential-free settings for this exact device policy revision.
+`observedAtMs` timestamps the engine observation. The upload contains integer
+indexes only alongside the observation time. Sending this detail requires
+technical telemetry consent and a current native result for the same configuration
+and network. Missing evidence leaves the ordinary version 1 report available.
+
+The server checks the current publication grant, revision, selector type and
+membership. A fresh selection requires an online, active and known engine. The
+choice expires 60 seconds after the earlier of native observation and server
+receipt. The engine report has its own 180-second lifetime. A later sample,
+duplicate delivery or an open browser tab cannot extend the lifetime of a
+particular native observation. Each device retains its single latest report.
+
+The current console requests `includeSelectedRoute: true` on the existing
+device-scoped, audited read. Older consoles receive the version 1 view.
+The browser resolves both indexes against the same issued revision and removes
+the member name when its evidence expires. The `selectedRouteValidUntilMs`
+readback can shorten that period to the remaining authorization or publication
+lifetime. It is returned only alongside the extended report. The card can
+still show the engine state within its own observation period.
+A selector check describes the member that served that check. Other selectors,
+application flows and individual overlay peer connections can take different
+paths.
