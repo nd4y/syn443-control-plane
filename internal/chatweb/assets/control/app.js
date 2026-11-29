@@ -678,7 +678,11 @@ async function request(path,body,signal){
  }
  if(!response.ok)throw Error(response.status===409?'conflict':response.status===400?'invalid':response.status===404?'not_found':'network');
  return await response.json();
- }catch(error){if(timedOut)throw Error('timeout');throw error;}
+ }catch(error){
+  // A deadline while reading a denial body does not erase the status already received.
+  if(timedOut&&!['anonymous','login','denied','reauth'].includes(error.message))throw Error('timeout');
+  throw error;
+ }
  finally{clearTimeout(deadline);signal?.removeEventListener('abort',abort);}
 }
 const envelope=(action,payload)=>JSON.stringify({version:1,action,requestId:crypto.randomUUID(),payload});
@@ -1283,7 +1287,7 @@ async function loadInventory(){
  }catch(error){
   if(epoch!==inventoryEpoch&&authenticated)return;
   clearInventory();
-  if(error.message==='timeout'){
+  if(error.message==='timeout'&&authenticated){
    $('inventory-status').textContent='Сервер не ответил вовремя. Откройте карточку ещё раз.';
    return;
   }
