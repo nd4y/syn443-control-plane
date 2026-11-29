@@ -31,6 +31,7 @@ var ErrExpired = errors.New("invitation_expired")
 var ErrUnavailable = errors.New("invitation_unavailable")
 var ErrPending = errors.New("invitation_pending")
 var opaque = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+var phoneCode = regexp.MustCompile(`^[0-9]{6}$`)
 var capabilityID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var requestID = regexp.MustCompile(`^[A-Za-z0-9_-]{24,128}$`)
 
@@ -129,7 +130,6 @@ type View struct {
 	Expires    int64  `json:"expires"`
 	State      string `json:"state"`
 	Thumbprint string `json:"thumbprint"`
-	PairCode   string `json:"pairCode"`
 	Device     string `json:"device"`
 }
 
@@ -139,6 +139,7 @@ func (View) GoString() string { return "InvitationView([redacted])" }
 type record struct {
 	CreatedAt int64
 	View
+	PairCode                                         string
 	Grant, Actor, Request, Hash, CodeHash, ServiceID string
 	BootstrapRevision                                int64
 	Issue, Reply                                     []byte

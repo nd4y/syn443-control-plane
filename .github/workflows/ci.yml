@@ -792,7 +792,12 @@ jobs:
                 "TestSQLRevokedUncompletedDeviceReleasesItsSeatBeforeExpiry",
                 "TestSQLInvitationReservesOneKeyAndNeedsSeparateApprovalBeforeSessions",
                 "TestSQLInvitationWrongKeyExpiryMFAAndRevocation",
-                "TestSQLCompetingClaimCannotChangeKeyDuringApproval"
+                "TestSQLCompetingClaimCannotChangeKeyDuringApproval",
+                "TestSQLInvitationPairCodeVisibleOnlyToClaimant",
+                "TestSQLInvitationPairCodeLockoutIsIdempotentAndReleasesOnlyItsSeat",
+                "TestSQLInvitationPairCodeValidFreshRequestWorksBeforeLockout",
+                "TestSQLInvitationPairCodeMFAExpiryWhileWaitingNeverCharges",
+                "TestSQLPendingPhoneCodeSurvivesOwnerUpgrade"
               ]) and passed("deviceprovisioning"; [
                 "TestSQLInvitationToPublisherToNormalSessionAndCancellation",
                  "TestSQLExistingKeyCannotBeReassignedByInvitation",

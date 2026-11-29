@@ -18,18 +18,31 @@ CREATE TABLE IF NOT EXISTS managed_invitations(
 ALTER TABLE managed_invitations ADD COLUMN IF NOT EXISTS retired boolean NOT NULL DEFAULT false;
 ALTER TABLE managed_invitations ADD COLUMN IF NOT EXISTS retry_after bigint NOT NULL DEFAULT 0;
 ALTER TABLE managed_invitations ADD COLUMN IF NOT EXISTS publication_error text NOT NULL DEFAULT '';
+ALTER TABLE managed_invitations ADD COLUMN IF NOT EXISTS pair_failure_requests text[] NOT NULL DEFAULT '{}'
+ CHECK (cardinality(pair_failure_requests)<=5);
 CREATE INDEX IF NOT EXISTS managed_invitation_owner ON managed_invitations(owner,expires);
 CREATE UNIQUE INDEX IF NOT EXISTS managed_invitation_one_pending_key ON managed_invitations(claim_jkt)
  WHERE claim_jkt IS NOT NULL AND NOT revoked AND final_session IS NULL;
 CREATE TABLE IF NOT EXISTS managed_invitation_replays(jkt text NOT NULL,jti text NOT NULL,expires bigint NOT NULL,PRIMARY KEY(jkt,jti));
 CREATE INDEX IF NOT EXISTS managed_invitation_proof_expiry ON managed_invitation_replays(expires);
 CREATE OR REPLACE FUNCTION managed_invitation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE failure_count integer; latest_request text;
 BEGIN
  IF ROW(NEW.id,NEW.owner,NEW.service_id,NEW.bootstrap_revision,NEW.grant_hash,NEW.actor,NEW.request_id,
  NEW.body_hash,NEW.code_hash,NEW.issue_receipt,NEW.issue_reply,NEW.created_at,NEW.expires)
  IS DISTINCT FROM ROW(OLD.id,OLD.owner,OLD.service_id,OLD.bootstrap_revision,OLD.grant_hash,OLD.actor,OLD.request_id,
  OLD.body_hash,OLD.code_hash,OLD.issue_receipt,OLD.issue_reply,OLD.created_at,OLD.expires)
  OR OLD.revoked AND NOT NEW.revoked OR OLD.retired AND NOT NEW.retired OR NEW.version<OLD.version THEN RAISE EXCEPTION 'immutable invitation authority'; END IF;
+ IF NEW.pair_failure_requests IS DISTINCT FROM OLD.pair_failure_requests THEN
+  failure_count := cardinality(NEW.pair_failure_requests);
+  latest_request := NEW.pair_failure_requests[failure_count];
+  IF OLD.claim_jkt IS NULL OR OLD.revoked OR OLD.approval_receipt IS NOT NULL OR NEW.approval_receipt IS NOT NULL
+   OR latest_request IS NULL OR latest_request !~ '^[A-Za-z0-9_-]{43}$'
+   OR latest_request = ANY(OLD.pair_failure_requests)
+   OR NEW.pair_failure_requests IS DISTINCT FROM array_append(OLD.pair_failure_requests,latest_request)
+   OR (failure_count=5 AND NOT NEW.revoked)
+  THEN RAISE EXCEPTION 'invalid invitation pairing attempt'; END IF;
+ END IF;
  IF OLD.claim_jkt IS NOT NULL AND ROW(NEW.claim_jkt,NEW.claim_request,NEW.claim_hash,NEW.claim_payload,
  NEW.claim_receipt,NEW.claim_nonce,NEW.pair_code,NEW.claimed_at) IS DISTINCT FROM ROW(OLD.claim_jkt,
  OLD.claim_request,OLD.claim_hash,OLD.claim_payload,OLD.claim_receipt,OLD.claim_nonce,OLD.pair_code,OLD.claimed_at)

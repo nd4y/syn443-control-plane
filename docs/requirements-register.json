@@ -2954,8 +2954,15 @@
     {
       "id": "SEC-05",
       "text": "Invite claim/approval/consume - атомарный автомат с CAS; approval связан с inviteId, claimId и точным device key fingerprint. Параллельные претенденты не могут заменить ключ после одобрения. Refresh/retry тем же ключом идемпотентен; переустановка/утрата ключа не восстанавливает доступ по старому ID. Коды имеют ограниченные попытки и безопасные ошибки без перечисления пользователей.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/invitations.md",
+        "internal/invitation/phone_code_postgres_test.go",
+        "internal/invitation/store_postgres_test.go",
+        "internal/deviceprovisioning/invitations_postgres_test.go",
+        "web-tests/invitations.spec.js"
+      ],
+      "remainingScope": "Physical key-loss and reinstall acceptance requires a disposable device. Production enrollment and external peer lifecycle have separate acceptance."
     },
     {
       "id": "SEC-06",

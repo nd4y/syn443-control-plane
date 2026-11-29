@@ -92,7 +92,7 @@ func (s *AdminService) Dispatch(ctx context.Context, token, proof string, raw []
 		return nil, ErrUnavailable
 	}
 	receipt := Receipt{token, proof, s.ControlOrigin + "/v1/control/action", raw, now.Unix()}
-	actor, request, e := VerifyAdmin(ctx, s.Verifier, receipt, s.ControlOrigin, s.AssuranceACR, now)
+	actor, request, authorityUntil, e := verifyAdmin(ctx, s.Verifier, receipt, s.ControlOrigin, s.AssuranceACR, now)
 	if e != nil {
 		return nil, e
 	}
@@ -108,7 +108,7 @@ func (s *AdminService) Dispatch(ctx context.Context, token, proof string, raw []
 		if identity.Decode(request.Payload, &approval, true) != nil {
 			return nil, ErrDenied
 		}
-		return s.approve(ctx, actor, request.RequestID, approval, receipt, now)
+		return s.approve(ctx, actor, request.RequestID, approval, receipt, now, authorityUntil)
 	case "invite.revoke", "invite.get":
 		var mutation Mutation
 		if identity.Decode(request.Payload, &mutation, true) != nil {
@@ -207,7 +207,7 @@ func (s *AdminService) issue(ctx context.Context, actor, request string, issue I
 	}
 	return reply, tx.Commit()
 }
-func (s *AdminService) approve(ctx context.Context, actor, request string, approval Approval, receipt Receipt, now time.Time) (View, error) {
+func (s *AdminService) approve(ctx context.Context, actor, request string, approval Approval, receipt Receipt, now time.Time, authorityUntil int64) (View, error) {
 	if !opaque.MatchString(approval.ID) || !opaque.MatchString(approval.Thumbprint) || len(approval.PairCode) != 6 || approval.Version < 1 {
 		return View{}, ErrDenied
 	}
@@ -232,7 +232,29 @@ func (s *AdminService) approve(ctx context.Context, actor, request string, appro
 	if e != nil {
 		return View{}, e
 	}
-	if r.Revoked || r.Expires <= now.Unix() || !account.Enabled || account.Until <= now.Unix() || account.Grant != r.Grant {
+	// A lost reply can resend a failed request with a fresh DPoP proof.
+	// Only its actor and request ID are remembered, never the entered digits.
+	attempt := identity.Hash([]byte(actor + "\x00" + request))
+	var seen bool
+	var checkedAt int64
+	e = tx.QueryRowContext(ctx, `SELECT $2 = ANY(pair_failure_requests),
+		GREATEST($3::bigint,floor(extract(epoch FROM clock_timestamp()))::bigint)
+		FROM managed_invitations WHERE id=$1`, r.ID, attempt, now.Unix()).Scan(&seen, &checkedAt)
+	if e != nil {
+		return View{}, ErrUnavailable
+	}
+	if checkedAt >= authorityUntil || !account.Enabled || account.Until <= checkedAt || account.Grant != r.Grant || r.Expires <= checkedAt {
+		return View{}, ErrDenied
+	}
+	if checkedAt > now.Unix() {
+		if e = authorize(ctx, tx, actor, "invitations.approve", owner, checkedAt); e != nil {
+			return View{}, e
+		}
+	}
+	if seen {
+		return View{}, ErrConflict
+	}
+	if r.Revoked {
 		return View{}, ErrDenied
 	}
 	if len(r.ApprovalReceipt) > 0 {
@@ -241,7 +263,20 @@ func (s *AdminService) approve(ctx context.Context, actor, request string, appro
 		}
 		return View{}, ErrConflict
 	}
-	if r.Version != approval.Version || r.Thumbprint != approval.Thumbprint || r.PairCode != approval.PairCode || r.Thumbprint == "" {
+	if r.Version != approval.Version || r.Thumbprint != approval.Thumbprint || r.Thumbprint == "" || !phoneCode.MatchString(approval.PairCode) {
+		return View{}, ErrConflict
+	}
+	if r.PairCode != approval.PairCode {
+		// The row is locked. The fifth distinct request revokes this pending
+		// invitation; the normal revoke/expiry lifecycle releases its reservation.
+		_, e = tx.ExecContext(ctx, `UPDATE managed_invitations
+			SET pair_failure_requests=array_append(pair_failure_requests,$2),
+			    revoked=(cardinality(pair_failure_requests)=4),
+			    version=version+CASE WHEN cardinality(pair_failure_requests)=4 THEN 1 ELSE 0 END
+			WHERE id=$1`, r.ID, attempt)
+		if e != nil || tx.Commit() != nil {
+			return View{}, ErrUnavailable
+		}
 		return View{}, ErrConflict
 	}
 	protected, e := protect(s.Store, receipt, "invitation/approval-receipt/"+r.ID)
