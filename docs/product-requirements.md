@@ -66,4 +66,4 @@ Download `product-requirements` from the CI run for this Control Plane revision.
 - [Technical specification](spec/TECHNICAL_SPEC_RU.md)
 - [Live and release acceptance records](implementation-status.md)
 
-To refresh Android coverage, update `docs/android-register-revision.txt` to a reviewed revision. Regenerate this page with `python3 tools/product_requirements.py /path/to/android/docs/requirements-register.json --write`. The documents job compares it with the pinned source on every run.
+To refresh Android coverage, set the reviewed revision in `docs/android-register-revision.txt` and `evidenceSnapshot.androidSource` in the Control Plane register. Check out that exact Android revision, then regenerate this page with `python3 tools/product_requirements.py /path/to/android/docs/requirements-register.json --write` and the console inventory with `python3 tools/android_engine_build.py /path/to/android --write`. The documents job checks both outputs against the pinned source.
