@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,13 +22,26 @@ func TestRuntimeRouteViewOptInAgesAndBindsExactPublication(t *testing.T) {
 	device := n.target.Device
 	start := n.f.now
 	installSelectorFixture(t, &n)
+	publicationRevision := func() int64 {
+		t.Helper()
+		var rev int64
+		if err := fixtureOwner.QueryRow(`SELECT revision FROM identity_devices WHERE id=$1`, device).Scan(&rev); err != nil {
+			t.Fatal(err)
+		}
+		return rev
+	}
 	publish := func(now time.Time) {
 		t.Helper()
+		prior := publicationRevision()
+		n.target.CurrentRevision = prior
 		if _, err := fixtureOwner.Exec(`UPDATE identity_devices SET refresh_after=0 WHERE id=$1`, device); err != nil {
 			t.Fatal(err)
 		}
 		if err := n.publisher.RunOnce(t.Context(), now); err != nil {
 			t.Fatal(err)
+		}
+		if publicationRevision() != prior+1 {
+			t.Fatal("fixture publisher did not advance the target device revision")
 		}
 	}
 	publish(start)
@@ -120,6 +134,10 @@ func TestRuntimeRouteViewOptInAgesAndBindsExactPublication(t *testing.T) {
 
 	thresh := time.UnixMilli(expected.ObservedAtMs + 60_000)
 	requireLegacyRouteView(t, view("runtime-selector-aged-out", thresh, thresh.Add(time.Minute).Unix(), true), "recent")
+	var originalGrant string
+	if err := fixtureOwner.QueryRow(`SELECT grant_hash FROM identity_accounts WHERE owner=$1`, n.target.Owner).Scan(&originalGrant); err != nil {
+		t.Fatal(err)
+	}
 	changeGrant := func(grant string) {
 		t.Helper()
 		if _, err := fixtureOwner.Exec(`UPDATE identity_accounts SET grant_hash=$1 WHERE owner=$2`, grant, n.target.Owner); err != nil {
@@ -128,7 +146,7 @@ func TestRuntimeRouteViewOptInAgesAndBindsExactPublication(t *testing.T) {
 	}
 	changeGrant(identity.Hash([]byte("synthetic-next-grant")))
 	requireLegacyRouteView(t, view("runtime-selector-old-grant", start, start.Add(time.Minute).Unix(), true), "recent")
-	changeGrant(n.target.GrantHash)
+	changeGrant(originalGrant)
 
 	newPolicy := start.Add(31 * time.Second)
 	n.f.v.p = admin
@@ -190,7 +208,14 @@ func installSelectorFixture(t *testing.T, n *networkFixture) {
 	}
 	n.authority.Layers = networkLayersFunc(func(_ context.Context, target enrollment.ConfigurationTarget, _ time.Time) (*ApprovedNetworkLayers, error) {
 		expected := n.target
-		expected.CurrentRevision = target.CurrentRevision
+		if expected.Device != target.Device {
+			return nil, enrollment.ErrConfigurationUnassigned
+		}
+		if expected.CurrentRevision > 0 {
+			// The published-device refresh reads canonical effective capabilities.
+			expected.Capabilities = slices.Clone(expected.Capabilities)
+			slices.Sort(expected.Capabilities)
+		}
 		if !sameNetworkTarget(expected, target) {
 			t.Fatal("the current published binding changed")
 		}
