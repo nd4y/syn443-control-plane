@@ -4,7 +4,7 @@ Specification 0.9. Each item appears once. The columns show which component regi
 
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Requirements | 292 | 127 | 56 | 85 | 24 |
+| Requirements | 292 | 128 | 57 | 84 | 23 |
 | Acceptance scenarios | 98 | 21 | 14 | 29 | 34 |
 
 ## Component acceptance
@@ -13,7 +13,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Requirements | Android | 109 | 183 | 0 | 0 |
+| Requirements | Android | 107 | 185 | 0 | 0 |
 | Requirements | Control Plane | 80 | 212 | 0 | 0 |
 | Acceptance scenarios | Android | 63 | 34 | 0 | 1 |
 | Acceptance scenarios | Control Plane | 48 | 45 | 0 | 5 |
@@ -36,8 +36,8 @@ Each cell counts items at that exact status in the component register. Scenarios
 | MODE | 5 | 2 | 3 | 0 | 0 |
 | AUTO | 10 | 0 | 9 | 0 | 1 |
 | REC | 6 | 6 | 0 | 0 | 0 |
-| ALG | 24 | 1 | 17 | 1 | 5 |
-| BAD | 10 | 0 | 8 | 1 | 1 |
+| ALG | 24 | 1 | 18 | 1 | 4 |
+| BAD | 10 | 1 | 8 | 0 | 1 |
 | RLP | 10 | 4 | 0 | 4 | 2 |
 | ROUTE | 6 | 1 | 2 | 3 | 0 |
 | CHECK | 7 | 2 | 4 | 1 | 0 |
@@ -62,8 +62,8 @@ Each cell counts items at that exact status in the component register. Scenarios
 Download `product-requirements` from the CI run for this Control Plane revision. The CSV lists every requirement and acceptance scenario with both original status values. Look up the item ID in its component register for evidence and remaining scope.
 
 - [Control Plane register](requirements-register.json)
-- [Android register at f708b202d2d6](https://github.com/nd4y/syn443-android/blob/f708b202d2d6dc3ae15965a568d399ac3a4b3652/docs/requirements-register.json)
+- [Android register at 65787d9f7885](https://github.com/nd4y/syn443-android/blob/65787d9f7885b8600add093a75025d8d13f19587/docs/requirements-register.json)
 - [Technical specification](spec/TECHNICAL_SPEC_RU.md)
 - [Live and release acceptance records](implementation-status.md)
 
-To refresh Android coverage, update `docs/android-register-revision.txt` to a reviewed revision. Regenerate this page with `python3 tools/product_requirements.py /path/to/android/docs/requirements-register.json --write`. The documents job compares it with the pinned source on every run.
+To refresh Android coverage, set the reviewed revision in `docs/android-register-revision.txt` and `evidenceSnapshot.androidSource` in the Control Plane register. Check out that exact Android revision, then regenerate this page with `python3 tools/product_requirements.py /path/to/android/docs/requirements-register.json --write` and the console inventory with `python3 tools/android_engine_build.py /path/to/android --write`. The documents job checks both outputs against the pinned source.
