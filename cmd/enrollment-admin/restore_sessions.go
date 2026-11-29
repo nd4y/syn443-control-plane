@@ -17,14 +17,21 @@ import (
 
 var recoveryOperationID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
-func runRestoreSessionRetirement(database, operation string) error {
-	if len(database) == 0 || len(database) > 63 || !utf8.ValidString(database) || !recoveryOperationID.MatchString(operation) {
-		return identity.ErrInvalid
+func validRestoreDatabase(database string) bool {
+	if len(database) == 0 || len(database) > 63 || !utf8.ValidString(database) {
+		return false
 	}
 	for _, ch := range database {
 		if unicode.IsControl(ch) {
-			return identity.ErrInvalid
+			return false
 		}
+	}
+	return true
+}
+
+func runRestoreSessionRetirement(database, operation string) error {
+	if !validRestoreDatabase(database) || !recoveryOperationID.MatchString(operation) {
+		return identity.ErrInvalid
 	}
 	config, err := enrollment.ReadConfig(os.Getenv("SYN443_ENROLLMENT_CONFIG"))
 	if err != nil {
@@ -54,22 +61,8 @@ func retireRestoredDeviceSessions(ctx context.Context, db *sql.DB, database, ope
 		return 0, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SET LOCAL search_path TO pg_catalog, pg_temp`); err != nil {
+	if err := requireRestoreDatabaseOwner(ctx, tx, database, "identity_sessions", "identity_restore_session_retirements"); err != nil {
 		return 0, err
-	}
-	var owned bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM pg_database d WHERE d.datname = current_database()
-		AND d.datname::text = $1 AND current_user = session_user AND pg_get_userbyid(d.datdba) = current_user
-		AND (SELECT count(*) = 2 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		     WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relowner = d.datdba
-		     AND c.relname IN ('identity_sessions','identity_restore_session_retirements'))
-	)`, database).Scan(&owned)
-	if err != nil {
-		return 0, err
-	}
-	if !owned {
-		return 0, errors.New("named recovery database and its owner required")
 	}
 	claim, err := tx.ExecContext(ctx, `INSERT INTO public.identity_restore_session_retirements(operation, retired_count)
 		VALUES ($1,0) ON CONFLICT (operation) DO NOTHING`, operation)
@@ -102,4 +95,25 @@ func retireRestoredDeviceSessions(ctx context.Context, db *sql.DB, database, ope
 		return 0, err
 	}
 	return retired, nil
+}
+
+func requireRestoreDatabaseOwner(ctx context.Context, tx *sql.Tx, database, firstTable, secondTable string) error {
+	if _, err := tx.ExecContext(ctx, `SET LOCAL search_path TO pg_catalog, pg_temp`); err != nil {
+		return err
+	}
+	var owned bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pg_database d WHERE d.datname = current_database()
+		AND d.datname::text = $1 AND current_user = session_user AND pg_get_userbyid(d.datdba) = current_user
+		AND (SELECT count(*) = 2 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		     WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relowner = d.datdba
+		     AND c.relname::text IN ($2,$3))
+	)`, database, firstTable, secondTable).Scan(&owned)
+	if err != nil {
+		return err
+	}
+	if !owned {
+		return errors.New("named recovery database and its owner required")
+	}
+	return nil
 }

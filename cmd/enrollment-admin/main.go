@@ -29,11 +29,17 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		return identity.ErrInvalid
 	}
 	command := args[0]
-	if command == "retire-restored-device-sessions" {
+	switch command {
+	case "retire-restored-device-sessions":
 		if len(args) != 3 {
 			return identity.ErrInvalid
 		}
 		return runRestoreSessionRetirement(args[1], args[2])
+	case "revoke-restored-device":
+		if len(args) != 2 {
+			return identity.ErrInvalid
+		}
+		return runRestoredDeviceRevocation(args[1])
 	}
 	if command == "telemetry-aggregate" || command == "telemetry-summary" {
 		hour, err := parseTelemetryHour(args[1:])
