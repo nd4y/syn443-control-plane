@@ -376,7 +376,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failure(w, identity.ErrInvalid)
 			return
 		}
-		e = a.Store.RecordRuntimeObservation(ctx, binding, token, proof, raw, now)
+		e = a.Store.RecordRuntimeObservation(ctx, binding, token, proof, raw, now, a.TelemetryStore != nil || a.ExternalTelemetry)
 		if errors.Is(e, ErrRuntimeObservationBudget) {
 			w.Header().Set("Retry-After", "30")
 			http.Error(w, "runtime_observation_budget_exhausted", http.StatusTooManyRequests)
@@ -480,6 +480,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.TelemetryStore != nil || a.ExternalTelemetry {
 		w.Header().Set("X-SYN443-Telemetry", "1")
+		w.Header().Set(runtimeObservationVersionHeader, "2")
 	}
 	w.Header().Set("Content-Type", "application/jose")
 	_, _ = w.Write([]byte(bundle))

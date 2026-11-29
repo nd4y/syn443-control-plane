@@ -16,7 +16,7 @@ GRANT SELECT ON managed_configuration_layer_versions,managed_configuration_layer
 GRANT SELECT,UPDATE(lock_guard) ON identity_accounts TO syn443_control_api;
 GRANT SELECT,UPDATE(configuration_guard) ON identity_devices TO syn443_control_api;
 GRANT SELECT(device,policy_revision,outcome,active_policy_revision,received_at_ms) ON identity_policy_activation TO syn443_control_api;
-GRANT SELECT(device,key_thumbprint,sequence,build,phase,policy_revision,engine_known,engine_active,network,sampled_at_ms,received_at_ms)
+GRANT SELECT(device,key_thumbprint,sequence,build,phase,policy_revision,engine_known,engine_active,network,sampled_at_ms,received_at_ms,selected_route)
  ON identity_runtime_observations TO syn443_control_api;
 GRANT SELECT,INSERT,UPDATE,DELETE ON managed_configuration_drafts TO syn443_control_api;
 GRANT SELECT,INSERT,DELETE ON managed_configuration_draft_ops TO syn443_control_api;

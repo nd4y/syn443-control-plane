@@ -1731,8 +1731,8 @@
         "internal/telemetry/report.go",
         "web-tests/control.spec.js"
       ],
-      "implementationScope": "Closed envelope, authenticated device scope and receipt timestamp. Bounded current-key runtime observation ingestion and scoped audited web readback with explicit sample/receipt age and no inferred online attestation. New64-browser/SQL/fuzz Actions evidence pending.",
-      "remainingScope": "Full build/core/algorithm/policy/cohort/decision metadata and clock-skew analysis. Android durable sender, actual phone/server runtime readback and full normative telemetry/native administration remain open."
+      "implementationScope": "The device-scoped runtime API and console distinguish receipt, sample and policy revision. An optional online observation identifies a measured selector member by two indexes in the current issued settings. Older clients retain the version 1 projection. The card expires selector evidence separately from engine status.",
+      "remainingScope": "Physical verification of the optional selector evidence across a real member change, full build/core/algorithm/policy/cohort/decision metadata and clock-skew analysis remain open."
     },
     {
       "id": "TEL-03",

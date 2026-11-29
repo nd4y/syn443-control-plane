@@ -13,21 +13,23 @@ import (
 
 const runtimeObservationPath = "/v1/device/runtime"
 const maxRuntimeObservationBody = 1024
+const runtimeObservationVersionHeader = "X-SYN443-Runtime-Observation"
 
 var ErrRuntimeObservationBudget = errors.New("runtime_observation_budget_exhausted")
 
 // No identity, endpoint, free-form label or device clock is accepted here.
 // The report is a client observation, not an independent traffic attestation.
 type RuntimeObservation struct {
-	Version        int    `json:"version"`
-	Sequence       int64  `json:"sequence"`
-	Build          int    `json:"build"`
-	Phase          string `json:"phase"`
-	PolicyRevision int64  `json:"policyRevision"`
-	EngineKnown    bool   `json:"engineKnown"`
-	EngineActive   bool   `json:"engineActive"`
-	Network        string `json:"network"`
-	SampledAtMs    int64  `json:"sampledAtMs"`
+	Version        int                    `json:"version"`
+	Sequence       int64                  `json:"sequence"`
+	Build          int                    `json:"build"`
+	Phase          string                 `json:"phase"`
+	PolicyRevision int64                  `json:"policyRevision"`
+	EngineKnown    bool                   `json:"engineKnown"`
+	EngineActive   bool                   `json:"engineActive"`
+	Network        string                 `json:"network"`
+	SampledAtMs    int64                  `json:"sampledAtMs"`
+	SelectedRoute  *RuntimeRouteSelection `json:"selectedRoute,omitempty"`
 }
 
 func (RuntimeObservation) String() string   { return "RuntimeObservation([redacted])" }
@@ -37,7 +39,7 @@ func DecodeRuntimeObservation(raw []byte) (RuntimeObservation, error) {
 	var r RuntimeObservation
 	var fields map[string]json.RawMessage
 	if len(raw) == 0 || len(raw) > maxRuntimeObservationBody || identity.Decode(raw, &r, true) != nil ||
-		json.Unmarshal(raw, &fields) != nil || len(fields) != 9 || r.Version != 1 ||
+		json.Unmarshal(raw, &fields) != nil ||
 		r.Sequence < 1 || r.Sequence > 9007199254740991 || r.Build < 1 || r.Build > 2100000000 ||
 		r.PolicyRevision < 0 || r.PolicyRevision > 9007199254740991 || r.SampledAtMs < 1 || r.SampledAtMs > 9007199254740991 {
 		return RuntimeObservation{}, identity.ErrInvalid
@@ -46,6 +48,30 @@ func DecodeRuntimeObservation(raw []byte) (RuntimeObservation, error) {
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			return RuntimeObservation{}, identity.ErrInvalid
 		}
+	}
+	switch r.Version {
+	case 1:
+		if len(fields) != 9 || r.SelectedRoute != nil {
+			return RuntimeObservation{}, identity.ErrInvalid
+		}
+	case 2:
+		for _, field := range []string{"version", "sequence", "build", "phase", "policyRevision", "engineKnown", "engineActive", "network", "sampledAtMs", "selectedRoute"} {
+			if _, present := fields[field]; !present {
+				return RuntimeObservation{}, identity.ErrInvalid
+			}
+		}
+		var selected map[string]json.RawMessage
+		if len(fields) != 10 || r.SelectedRoute == nil || json.Unmarshal(fields["selectedRoute"], &selected) != nil ||
+			len(selected) != 3 || !r.SelectedRoute.validFor(r) {
+			return RuntimeObservation{}, identity.ErrInvalid
+		}
+		for _, field := range []string{"selectorIndex", "memberIndex", "observedAtMs"} {
+			if value, present := selected[field]; !present || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return RuntimeObservation{}, identity.ErrInvalid
+			}
+		}
+	default:
+		return RuntimeObservation{}, identity.ErrInvalid
 	}
 	if !r.EngineKnown && r.EngineActive {
 		return RuntimeObservation{}, identity.ErrInvalid
@@ -71,10 +97,13 @@ func DecodeRuntimeObservation(raw []byte) (RuntimeObservation, error) {
 	return r, nil
 }
 
-func (s *Store) RecordRuntimeObservation(ctx context.Context, binding Binding, token string, proof identity.Proof, raw []byte, now time.Time) error {
+func (s *Store) RecordRuntimeObservation(ctx context.Context, binding Binding, token string, proof identity.Proof, raw []byte, now time.Time, allowSelectedRoute bool) error {
 	report, e := DecodeRuntimeObservation(raw)
 	if e != nil {
 		return e
+	}
+	if report.SelectedRoute != nil && !allowSelectedRoute {
+		return ErrDenied
 	}
 	started := time.Now()
 	current := func() int64 { return now.Add(time.Since(started)).UnixMilli() }
@@ -92,6 +121,24 @@ func (s *Store) RecordRuntimeObservation(ctx context.Context, binding Binding, t
 		result := DeviceResult{UntilMs: authority.AccountUntilMs}
 		if report.EngineActive {
 			result.UntilMs = min(result.UntilMs, offline*1000)
+		}
+		var publicationHash sql.NullString
+		if report.SelectedRoute != nil {
+			if report.PolicyRevision != revision {
+				return DeviceResult{}, ErrDenied
+			}
+			var issued []byte
+			e := tx.QueryRowContext(ctx, `SELECT publication_view->>'envelopeHash',publication_view->'settings'
+				FROM identity_devices WHERE id=$1
+				AND publication_view->>'envelopeHash'=encode(sha256(publication),'hex')`,
+				authority.Binding.Device).Scan(&publicationHash, &issued)
+			if errors.Is(e, sql.ErrNoRows) || e == nil && (!publicationHash.Valid ||
+				!report.SelectedRoute.inIssuedSettings(issued, revision)) {
+				return DeviceResult{}, ErrDenied
+			}
+			if e != nil {
+				return DeviceResult{}, ErrUnavailable
+			}
 		}
 		var sequence, received int64
 		var priorHash, priorKey string
@@ -113,14 +160,27 @@ func (s *Store) RecordRuntimeObservation(ctx context.Context, binding Binding, t
 		}
 		// Old exact acknowledgements above never renew freshness. A new sample
 		// must still be recent after all authorization/observation lock waits.
-		if report.SampledAtMs > current()+30_000 || report.SampledAtMs < current()-120_000 {
+		receivedAtMs := current()
+		if report.SampledAtMs > receivedAtMs+30_000 || report.SampledAtMs < receivedAtMs-120_000 {
 			return DeviceResult{}, ErrConflict
 		}
 		result.UntilMs = min(result.UntilMs, report.SampledAtMs+180_000)
-		_, e = tx.ExecContext(ctx, `INSERT INTO identity_runtime_observations(device,key_thumbprint,sequence,report_hash,build,phase,policy_revision,engine_known,engine_active,network,sampled_at_ms,received_at_ms)
-		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(device) DO UPDATE SET key_thumbprint=EXCLUDED.key_thumbprint,sequence=EXCLUDED.sequence,report_hash=EXCLUDED.report_hash,
-		 build=EXCLUDED.build,phase=EXCLUDED.phase,policy_revision=EXCLUDED.policy_revision,engine_known=EXCLUDED.engine_known,engine_active=EXCLUDED.engine_active,network=EXCLUDED.network,sampled_at_ms=EXCLUDED.sampled_at_ms,received_at_ms=EXCLUDED.received_at_ms`,
-			authority.Binding.Device, authority.Binding.Jkt, report.Sequence, hash, report.Build, report.Phase, report.PolicyRevision, report.EngineKnown, report.EngineActive, report.Network, report.SampledAtMs, current())
+		var selected []byte
+		if report.SelectedRoute != nil {
+			expires := min(receivedAtMs, report.SelectedRoute.ObservedAtMs) + runtimeRouteTTL
+			if receivedAtMs >= expires {
+				return DeviceResult{}, ErrConflict
+			}
+			result.UntilMs = min(result.UntilMs, expires)
+			selected, e = report.SelectedRoute.stored(report, receivedAtMs, publicationHash.String)
+			if e != nil {
+				return DeviceResult{}, ErrUnavailable
+			}
+		}
+		_, e = tx.ExecContext(ctx, `INSERT INTO identity_runtime_observations(device,key_thumbprint,sequence,report_hash,build,phase,policy_revision,engine_known,engine_active,network,sampled_at_ms,received_at_ms,selected_route)
+		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb) ON CONFLICT(device) DO UPDATE SET key_thumbprint=EXCLUDED.key_thumbprint,sequence=EXCLUDED.sequence,report_hash=EXCLUDED.report_hash,
+		 build=EXCLUDED.build,phase=EXCLUDED.phase,policy_revision=EXCLUDED.policy_revision,engine_known=EXCLUDED.engine_known,engine_active=EXCLUDED.engine_active,network=EXCLUDED.network,sampled_at_ms=EXCLUDED.sampled_at_ms,received_at_ms=EXCLUDED.received_at_ms,selected_route=EXCLUDED.selected_route`,
+			authority.Binding.Device, authority.Binding.Jkt, report.Sequence, hash, report.Build, report.Phase, report.PolicyRevision, report.EngineKnown, report.EngineActive, report.Network, report.SampledAtMs, receivedAtMs, selected)
 		if e != nil {
 			return DeviceResult{}, ErrUnavailable
 		}

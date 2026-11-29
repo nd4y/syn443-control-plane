@@ -201,3 +201,128 @@ test('unknown or unavailable runtime keeps its configuration card and narrow key
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  expect((await state(request)).operations).toBe(0);
 });
+
+const selectorRows=[
+ {tag:'region',type:'selector',outbounds:['west','east']},
+ {tag:'west',type:'vless'},
+ {tag:'east',type:'socks'},
+ {tag:'local',type:'direct'}
+];
+async function selectedRouteFixture(page,change){
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(!['configuration.inventory.get','configuration.runtime.get'].includes(op.action))return route.fallback();
+  const response=await route.fetch(),view=await response.json();
+  if(op.action==='configuration.inventory.get'){
+   view.issuedSettings.outbounds=selectorRows;
+   view.issuedSettings.routeFinal='region';
+  }else if(view.report){
+   expect(op.payload.includeSelectedRoute).toBe(true);
+   view.report.version=2;
+   view.report.selectedRoute={selectorIndex:0,memberIndex:1,observedAtMs:view.report.sampledAtMs};
+   change(view);
+   if(!Object.hasOwn(view,'selectedRouteValidUntilMs')){
+    view.selectedRouteValidUntilMs=Math.min(view.report.selectedRoute.observedAtMs,view.report.receivedAtMs)+60000;
+   }
+  }
+  return route.fulfill({response,json:view});
+ });
+}
+
+test('phone card shows the measured selector member and expires it before the engine observation',async({page,request})=>{
+ await page.setViewportSize({width:320,height:900});
+ await page.clock.install();
+ let index=1;
+ await selectedRouteFixture(page,view=>{
+  view.report.selectedRoute.memberIndex=index;
+  view.report.selectedRoute.observedAtMs-=49000;
+ });
+ await open(page,request,{runtime:'recent'});
+ const choice=page.locator('#inventory-runtime-selector');
+ await expect(choice).toHaveText('При проверке на устройстве селектор region выбрал west.');
+ index=2;
+ const next=await request.post(origin+'/fixture/runtime-update',{data:{device:'device-a',phase:'online'}});
+ expect(next.ok()).toBe(true);
+ await page.locator('#refresh-runtime').click();
+ await expect(choice).toHaveText('При проверке на устройстве селектор region выбрал east.');
+ const receipt=await page.locator('#inventory-runtime-time').getAttribute('datetime');
+ await page.clock.pauseAt(new Date(Date.now()+1000));
+ await page.clock.runFor(12000);
+ await expect(choice).toBeHidden();
+ await expect(choice).toHaveText('');
+ await expect(page.locator('#inventory-runtime')).toHaveText('Сообщено: VPN включён');
+ await expect(page.locator('#inventory-runtime-time')).toHaveAttribute('datetime',receipt);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ expect((await state(request)).operations).toBe(0);
+});
+
+test('selector choices require exact revision, current membership, and well-formed measured evidence',async({page,request})=>{
+ let alter=()=>{};
+ await selectedRouteFixture(page,v=>alter(v));
+ const choice=page.locator('#inventory-runtime-selector'),status=page.locator('#inventory-runtime');
+ for(const change of [
+  v=>{v.report.policyRevision--;},
+  v=>{v.report.selectedRoute.memberIndex=3;},
+  v=>{v.report.selectedRoute.selectorIndex=3;},
+  v=>{v.report.selectedRoute.observedAtMs-=60000;}
+ ]){
+  alter=change;await open(page,request,{runtime:'recent'});
+  await expect(status).toHaveText('Сообщено: VPN включён');await expect(choice).toBeHidden();
+ }
+ for(const change of [
+  v=>{v.report.selectedRoute.memberIndex='1';},
+  v=>{v.report.selectedRoute.memberIndex=0;},
+  v=>{v.report.selectedRoute.secret='synthetic-untrusted';},
+  v=>{v.report.selectedRoute.observedAtMs++;},
+  v=>{v.report.selectedRoute.observedAtMs-=60001;},
+  v=>{v.selectedRouteValidUntilMs=v.report.receivedAtMs+60001;},
+  v=>{v.report.phase='recovering';}
+ ]){
+  alter=change;await open(page,request,{runtime:'recent'});
+  await expect(status).toHaveText('Состояние недоступно');await expect(choice).toBeHidden();
+  await expect(page.locator('#inventory-view')).not.toContainText('synthetic-untrusted');
+ }
+});
+
+test('the selector name disappears at an earlier access deadline when the tab resumes',async({page,request})=>{
+ await page.clock.install();
+ await selectedRouteFixture(page,v=>{v.selectedRouteValidUntilMs=v.observedAtMs+10000;});
+ await open(page,request,{runtime:'recent'});
+ const choice=page.locator('#inventory-runtime-selector');
+ await expect(choice).toBeVisible();
+ await page.clock.setSystemTime(new Date(Date.now()+30000));
+ await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+ await expect(choice).toBeHidden();await expect(choice).toHaveText('');
+ await expect(page.locator('#inventory-runtime')).toHaveText('Сообщено: VPN включён');
+ await page.clock.setSystemTime(new Date(Date.now()));
+ await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+ await expect(choice).toBeHidden();
+});
+
+test('older server supplies the original engine report and a denied read cannot trigger a fallback',async({page,request})=>{
+ const calls=[];
+ let denied=false,legacy=true;
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action!=='configuration.runtime.get')return route.fallback();
+  calls.push(Object.keys(op.payload).sort());
+  if(denied)return route.fulfill({status:403,json:{}});
+  if(legacy&&op.payload.includeSelectedRoute)return route.fulfill({status:400,json:{}});
+  return route.fallback();
+ });
+ await open(page,request,{runtime:'recent'});
+ await expect(page.locator('#inventory-runtime')).toHaveText('Сообщено: VPN включён');
+ await expect(page.locator('#inventory-runtime-selector')).toBeHidden();
+ expect(calls).toEqual([['id','includeSelectedRoute'],['id']]);
+ await page.locator('#refresh-runtime').click();
+ await expect(page.locator('#inventory-runtime')).toHaveText('Сообщено: VPN включён');
+ expect(calls.at(-1)).toEqual(['id']);
+ legacy=false;
+ await open(page,request,{runtime:'recent'});
+ expect(calls.at(-1)).toEqual(['id','includeSelectedRoute']);
+ const before=calls.length;
+ denied=true;
+ await page.locator('#refresh-runtime').click();
+ await expect(page.locator('#workspace')).toBeHidden();
+ expect(calls.slice(before)).toEqual([['id','includeSelectedRoute']]);
+});

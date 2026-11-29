@@ -269,6 +269,7 @@ pre:not(:empty) {
 }
 .inventory-summary h3 { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .inventory-summary small { display: block; margin-block-start: 0.5rem; color: var(--muted); }
+#inventory-runtime-selector { overflow-wrap: anywhere; }
 .device-actions { text-align: end; }
 .device-actions .pf-v6-c-button { margin-block: 0; }
 .inventory-summary p {

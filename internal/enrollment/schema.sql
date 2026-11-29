@@ -164,6 +164,10 @@ CREATE TABLE IF NOT EXISTS identity_runtime_observations (
  CHECK (phase<>'online' OR (engine_known AND engine_active AND policy_revision>0)),
  CHECK (phase<>'off' OR (engine_known AND NOT engine_active))
 );
+-- Optional latest-route evidence. Old writers can continue replacing the
+-- base row. Route anchors are checked on read rather than denying v1 writes.
+ALTER TABLE identity_runtime_observations ADD COLUMN IF NOT EXISTS selected_route jsonb
+ CHECK (jsonb_typeof(selected_route)='object' AND octet_length(selected_route::text)<=512);
 REVOKE ALL ON identity_runtime_observations FROM PUBLIC;
 CREATE OR REPLACE FUNCTION identity_runtime_observation_invariants() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

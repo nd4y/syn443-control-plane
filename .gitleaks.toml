@@ -398,3 +398,19 @@ condition = "AND"
 paths = ['''^contracts/lock\.json$''']
 regexTarget = "line"
 regexes = ['''^\s*"control-openapi\.json": "2559f3731780ab973151e7cd85e7df650f2a82aacd5aa0ae526524c63d1723c5",?\s*$''']
+
+# Exact published API digests of the versioned runtime observation contract.
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public enrollment-openapi.json runtime-observation contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"enrollment-openapi[.]json": "6a4adb2a23879b3a7d6ef6206217d4b3a316c532849a4b4a100982a1d7e33dba",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public control-openapi.json runtime-observation contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "640844ac3df0c3408158496aaf47f20fea6321b55504349e23ba349a2f295442",?\s*$''']

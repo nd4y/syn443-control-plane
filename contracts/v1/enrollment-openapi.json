@@ -488,7 +488,18 @@
             "headers": {
               "X-SYN443-Measurement-Scope": {
                 "description": "Optional compact ES256 JWS of type syn443-measurement-scope+jws issued by the same policy signer. Binds an opaque diagnostic scope to the SHA-256 of these exact response body bytes, target device, key thumbprint, revision and validity interval. Absence or a failed verification leaves historical measurements unavailable for reuse.",
-                "schema": { "type": "string", "minLength": 1, "maxLength": 2048 }
+                "schema": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                }
+              },
+              "X-SYN443-Runtime-Observation": {
+                "description": "The enrollment API accepts runtime observation version 2. Present with the existing Technical Telemetry admission indication only on an authenticated successful policy response. This does not grant consent or alter the exact signed body.",
+                "schema": {
+                  "type": "string",
+                  "const": "2"
+                }
               }
             },
             "content": {
@@ -1086,6 +1097,7 @@
     "/v1/device/runtime": {
       "post": {
         "operationId": "runtimeObservation",
+        "description": "Version 2 requires the advertised Technical Telemetry intake, the exact current unexpired issued policy and one confirmed selector member.",
         "security": [
           {
             "deviceDPoP": []
@@ -1710,7 +1722,10 @@
         "additionalProperties": false,
         "properties": {
           "version": {
-            "const": 1
+            "enum": [
+              1,
+              2
+            ]
           },
           "sequence": {
             "type": "integer",
@@ -1756,6 +1771,9 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "selectedRoute": {
+            "$ref": "#/components/schemas/RuntimeRouteSelection"
           }
         },
         "required": [
@@ -1826,8 +1844,70 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "version": {
+                  "const": 2
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "selectedRoute"
+              ],
+              "properties": {
+                "phase": {
+                  "const": "online"
+                },
+                "engineKnown": {
+                  "const": true
+                },
+                "engineActive": {
+                  "const": true
+                },
+                "policyRevision": {
+                  "minimum": 1
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "selectedRoute"
+                ]
+              }
+            }
           }
         ]
+      },
+      "RuntimeRouteSelection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "selectorIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "memberIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "observedAtMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "selectorIndex",
+          "memberIndex",
+          "observedAtMs"
+        ],
+        "description": "One engine-confirmed selector member in the exact currently issued redacted outbounds order. Indices are different, and the member is declared by the referenced selector. The observation is at most 60000 ms older than sampledAtMs and never after it."
       },
       "DeviceActivationReport": {
         "type": "object",

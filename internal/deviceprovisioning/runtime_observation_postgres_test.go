@@ -32,12 +32,12 @@ func runtimeSeed(t *testing.T, n networkFixture, key string, received int64) {
 }
 func TestRuntimeViewSeparatesUnknownRecentStaleAndPreviousKeysWithoutNewMFA(t *testing.T) {
 	n, c := runtimeViewFixture(t)
-	view, e := c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-empty", n.f.now.Unix()+600, n.f.now)
+	view, e := c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-empty", n.f.now.Unix()+600, n.f.now, false)
 	if e != nil || view.State != "none" || view.Report != nil {
 		t.Fatal("empty observation invented online state", e)
 	}
 	runtimeSeed(t, n, n.target.Thumbprint, n.f.now.UnixMilli())
-	view, e = c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-recent", n.f.now.Unix()+600, n.f.now)
+	view, e = c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-recent", n.f.now.Unix()+600, n.f.now, false)
 	if e != nil || view.State != "recent" || view.Report == nil || view.Report.Phase != "online" {
 		t.Fatal("scoped current-key view", e)
 	}
@@ -47,14 +47,14 @@ func TestRuntimeViewSeparatesUnknownRecentStaleAndPreviousKeysWithoutNewMFA(t *t
 		t.Fatal("metadata incorrectly requested fresh MFA", e)
 	}
 	later := n.f.now.Add(181 * time.Second)
-	view, e = c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-stale", later.Unix()+60, later)
+	view, e = c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-stale", later.Unix()+60, later, false)
 	if e != nil || view.State != "stale" || view.Report == nil || view.Report.ReceivedAtMs != n.f.now.UnixMilli() {
 		t.Fatal("old report remained current", e)
 	}
 	if _, e = fixtureOwner.Exec(`UPDATE identity_runtime_observations SET key_thumbprint=$1,sequence=2,sampled_at_ms=sampled_at_ms+30000,received_at_ms=received_at_ms+30000 WHERE device=$2`, identity.Hash([]byte("previous-public-key")), n.target.Device); e != nil {
 		t.Fatal(e)
 	}
-	view, e = c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-previous-key", later.Unix()+60, later)
+	view, e = c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-previous-key", later.Unix()+60, later, false)
 	if e != nil || view.State != "none" || view.Report != nil {
 		t.Fatal("previous-key observation leaked into current binding", e)
 	}
@@ -71,7 +71,7 @@ func TestRuntimeViewRequiresItsLiveDeviceGrantAndCannotWriteObservations(t *test
 		if target == n.target.Device {
 			actor = identity.Hash([]byte("foreign-actor"))
 		}
-		if _, e := c.runtimeObservation(context.Background(), actor, target, "runtime-denied", n.f.now.Unix()+60, n.f.now); !errors.Is(e, enrollment.ErrDenied) {
+		if _, e := c.runtimeObservation(context.Background(), actor, target, "runtime-denied", n.f.now.Unix()+60, n.f.now, false); !errors.Is(e, enrollment.ErrDenied) {
 			t.Fatal("foreign runtime disclosed", e)
 		}
 	}
@@ -133,7 +133,7 @@ func TestRuntimeViewRejectsInactiveUnapprovedDisabledExpiredAndCorruptedRows(t *
 			if kind == "cancelled" {
 				cancel()
 			}
-			if _, e := c.runtimeObservation(ctx, n.actor.ID, n.target.Device, "runtime-boundary", n.f.now.Unix()+60, n.f.now); e == nil {
+			if _, e := c.runtimeObservation(ctx, n.actor.ID, n.target.Device, "runtime-boundary", n.f.now.Unix()+60, n.f.now, false); e == nil {
 				t.Fatal("invalid runtime view succeeded")
 			}
 		})
@@ -154,7 +154,7 @@ func TestRuntimeViewGrantExpiryWhileAuditIsLockedCannotEscape(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, e := c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-lock-expiry", n.f.now.Unix()+60, n.f.now)
+		_, e := c.runtimeObservation(context.Background(), n.actor.ID, n.target.Device, "runtime-lock-expiry", n.f.now.Unix()+60, n.f.now, false)
 		done <- e
 	}()
 	time.Sleep(1200 * time.Millisecond)
