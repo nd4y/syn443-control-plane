@@ -3961,8 +3961,8 @@
   "evidenceSnapshot": {
     "date": "2026-11-23",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "65787d9f7885b8600add093a75025d8d13f19587",
+    "androidSource": "66c545080bd16ef2c40e7a5a4efc8f79033e27e8",
     "controlPlaneSource": "24748cca60fa4a3a691e4c782fbdb7df7b28d035",
-    "scope": "Reviewed Android v157 has an exact successful eight-job source report, one matching merged tree and 676 emulator cases on each of API 29, 35 and 37. Android v156 has a completed protected CI and actual historical APK migration. Protected v157 acceptance and physical traffic remain separate."
+    "scope": "Protected Android v161 passed GitHub Actions run 46297178218 with eight successful jobs and 708 emulator cases on each of API 29, 35 and 37.0. Physical device checks and later changes have separate acceptance records."
   }
 }
