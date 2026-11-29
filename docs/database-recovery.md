@@ -110,3 +110,33 @@ Also reconcile account and device withdrawals, console grants, invitations
 and external provider state against a trusted record newer than the backup
 before admitting clients. Closing old sessions cannot identify a withdrawn
 account or device whose binding still appears eligible in the backup.
+
+### Reconciling a confirmed device withdrawal
+
+A device withdrawal recorded after the backup can be replayed against the
+isolated database. Obtain the exact `deviceId`, `owner` and `keyThumbprint`
+from a trusted post-backup record. The `owner` is the SYN443 account identifier.
+Put those three JSON string fields in an owner-only file and set
+`SYN443_RESTORE_DEVICE_WITHDRAWAL` to its path. Keep
+`SYN443_ENROLLMENT_CONFIG` pointed at the restored database with its owner
+credentials.
+
+```sh
+enrollment-admin revoke-restored-device "$restore_database"
+```
+
+The command checks that the connected database has the exact name supplied.
+It also checks that the current login owns the database and the identity
+tables it modifies. The matching device and its sessions become inactive
+in one transaction. The original device identifier, enrolled key, approval
+and policy are retained. Enrollment with the withdrawn key is denied, even
+if the device signed in again after the backup was restored.
+
+The JSON result contains only an `outcome`. Both `revoked` and
+`already_revoked` are successful. `not_found` means the device identifier
+is absent from the restored snapshot. `binding_mismatch` means the found
+device has a different owner or key. Both mismatches exit with an error
+and leave the database unchanged. Investigate either outcome before opening
+access. This step covers one confirmed device withdrawal. Reconcile account
+and console grants, invitations and external peer or proxy credentials
+separately.
