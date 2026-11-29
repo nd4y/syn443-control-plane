@@ -13,6 +13,24 @@ import (
 	"testing"
 )
 
+func restoreAdminConfig(t *testing.T, dsn string, encryption []byte) string {
+	t.Helper()
+	uri, err := url.Parse(dsn)
+	if err != nil || uri.Hostname() != "127.0.0.1" || uri.User == nil {
+		t.Fatal("disposable restore fixture required")
+	}
+	uri.Path = "/" + restoreDatabase
+	options := uri.Query()
+	options.Set("default_transaction_isolation", "serializable")
+	uri.RawQuery = options.Encode()
+	if _, ok := uri.User.Password(); !ok {
+		uri.User = url.UserPassword(uri.User.Username(), os.Getenv("PGPASSWORD"))
+	}
+	config := filepath.Join(t.TempDir(), "recovery.json")
+	privateJSON(t, config, Config{Database: uri.String(), EncryptionKey: base64.StdEncoding.EncodeToString(encryption)})
+	return config
+}
+
 func TestRestoredDeviceSessionsRequireFreshLoginAndReplayRetainsNewFamily(t *testing.T) {
 	f := newFixture(t, 2)
 	k := key(t)
@@ -32,25 +50,8 @@ func TestRestoredDeviceSessionsRequireFreshLoginAndReplayRetainsNewFamily(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	formConfig := func(dsn string) string {
-		t.Helper()
-		uri, err := url.Parse(dsn)
-		if err != nil || uri.Hostname() != "127.0.0.1" {
-			t.Fatal("disposable restore fixture required")
-		}
-		uri.Path = "/" + restoreDatabase
-		options := uri.Query()
-		options.Set("default_transaction_isolation", "serializable")
-		uri.RawQuery = options.Encode()
-		if _, ok := uri.User.Password(); !ok {
-			uri.User = url.UserPassword(uri.User.Username(), os.Getenv("PGPASSWORD"))
-		}
-		config := filepath.Join(t.TempDir(), "recovery.json")
-		privateJSON(t, config, Config{Database: uri.String(), EncryptionKey: base64.StdEncoding.EncodeToString(f.encryption)})
-		return config
-	}
-	owner := formConfig(os.Getenv("SYN443_TEST_DATABASE"))
-	restricted := formConfig(fixtureAPIDSN)
+	owner := restoreAdminConfig(t, os.Getenv("SYN443_TEST_DATABASE"), f.encryption)
+	restricted := restoreAdminConfig(t, fixtureAPIDSN, f.encryption)
 	command := func(config, target string) *exec.Cmd {
 		cmd := exec.CommandContext(t.Context(), filepath.Join(os.Getenv("SYN443_TEST_BINARY_DIR"), "enrollment-admin"),
 			"retire-restored-device-sessions", target, "0aa00000-0000-4000-a000-000000000001")
