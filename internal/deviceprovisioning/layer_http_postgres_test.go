@@ -339,10 +339,22 @@ func TestConfigurationHTTPPublishedPolicyRollbackAppearsOnScopedDeviceCard(t *te
 		t.Fatal("device observation changed the signed issuance")
 	}
 	var state string
-	var assignments int
-	if err := fixtureOwner.QueryRow(`SELECT state,(SELECT count(*) FROM managed_configuration_assignments WHERE device=$2)
-		FROM managed_configuration_requests WHERE id=$1`, queued.ID, device).Scan(&state, &assignments); err != nil || state != "published" || assignments != 1 {
-		t.Fatal("rollback observation changed the confirmed publication", err)
+	var revisions, assignments int
+	if err := fixtureOwner.QueryRow(`SELECT state,(SELECT count(*) FROM managed_configuration_versions WHERE device=$2),
+		(SELECT count(*) FROM managed_configuration_assignments WHERE device=$2)
+		FROM managed_configuration_requests WHERE id=$1`, queued.ID, device).Scan(&state, &revisions, &assignments); err != nil {
+		t.Fatal(err)
+	}
+	if state != "published" || revisions != 1 || assignments != len(layers) {
+		t.Fatalf("rollback changed the confirmed publication: state=%s revisions=%d layer assignments=%d", state, revisions, assignments)
+	}
+	for _, layer := range layers {
+		var exists bool
+		if err := fixtureOwner.QueryRow(`SELECT EXISTS(SELECT 1 FROM managed_configuration_assignments
+			WHERE device=$1 AND kind=$2 AND id=$3 AND revision=$4 AND configuration_revision=$5)`,
+			device, layer.Kind, layer.ID, layer.Revision, view.Revision).Scan(&exists); err != nil || !exists {
+			t.Fatal("the confirmed revision lost an assigned layer", err)
+		}
 	}
 }
 
