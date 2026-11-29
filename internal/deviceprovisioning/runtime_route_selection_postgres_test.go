@@ -111,10 +111,10 @@ func TestRuntimeRouteViewOptInAgesAndBindsExactPublication(t *testing.T) {
 	requireSelectedRouteView(t, wire.(ConfigurationRuntimeObservation), expected, expected.ObservedAtMs+60_000)
 	short := start.Add(10 * time.Second).Unix()
 	requireSelectedRouteView(t, view("runtime-selector-operator-limit", start, short, true), expected, short*1000)
-	if _, err := call("runtime-selector-header-shape", map[string]any{"includeSelectedRoute": nil}); !errors.Is(err, enrollment.ErrDenied) {
+	if _, err := call("runtime-selector-header-shape", map[string]any{"includeSelectedRoute": nil}); !errors.Is(err, catalog.ErrDenied) {
 		t.Fatal("invalid opt-in altered the existing authorization boundary", err)
 	}
-	if _, err := call("runtime-selector-extra", map[string]any{"includeSelectedRoute": true, "selector": 0}); !errors.Is(err, enrollment.ErrDenied) {
+	if _, err := call("runtime-selector-extra", map[string]any{"includeSelectedRoute": true, "selector": 0}); !errors.Is(err, catalog.ErrDenied) {
 		t.Fatal("request supplied its own selection metadata", err)
 	}
 
