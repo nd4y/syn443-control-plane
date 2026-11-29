@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
@@ -20,7 +21,8 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
 )
 
-func TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations(t *testing.T) {
+func newControlPlaneUpgradeFixture(t *testing.T, database string) (*sql.DB, func() error) {
+	t.Helper()
 	dsn, err := url.Parse(os.Getenv("SYN443_TEST_DATABASE"))
 	if err != nil || dsn.Scheme != "postgres" || dsn.Hostname() != "127.0.0.1" || os.Getenv("SYN443_RESTORE_FIXTURE_CONTAINER") == "" {
 		t.Fatal("disposable owner fixture required")
@@ -48,12 +50,12 @@ func TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	const database = "syn443_ci_atomic_owner_upgrade"
-	if _, err := admin.Exec("CREATE DATABASE " + database + ` OWNER "Syn443 Upgrade CI" TEMPLATE template0`); err != nil {
+	quotedDatabase := pgx.Identifier{database}.Sanitize()
+	if _, err := admin.Exec("CREATE DATABASE " + quotedDatabase + ` OWNER "Syn443 Upgrade CI" TEMPLATE template0`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := admin.Exec("DROP DATABASE " + database + " WITH (FORCE)"); err != nil {
+		if _, err := admin.Exec("DROP DATABASE " + quotedDatabase + " WITH (FORCE)"); err != nil {
 			t.Error(err)
 		}
 	})
@@ -77,8 +79,11 @@ func TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("SYN443_ENROLLMENT_CONFIG", path)
-	upgrade := func() error { return runArguments([]string{"upgrade-control-plane"}, nil, nil) }
+	return db, func() error { return runArguments([]string{"upgrade-control-plane"}, nil, nil) }
+}
 
+func TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations(t *testing.T) {
+	db, upgrade := newControlPlaneUpgradeFixture(t, "syn443_ci_atomic_owner_upgrade")
 	if err := upgrade(); err == nil {
 		t.Fatal("empty, unrecognized database accepted")
 	}
