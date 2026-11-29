@@ -95,7 +95,7 @@ func TestRuntimeRouteObservationV2NeedsIntakeAndExactCurrentPolicy(t *testing.T)
 	f.now = f.now.Add(2 * time.Second)
 	post(body, http.StatusNoContent)
 	duplicate := strings.Replace(string(body), `"selectorIndex":2`, `"selectorIndex":2,"selectorIndex":2`, 1)
-	post([]byte(duplicate), http.StatusBadRequest)
+	post([]byte(duplicate), http.StatusUnauthorized)
 	f.now = f.now.Add(61 * time.Second)
 	stale := report
 	stale.Sequence, stale.SampledAtMs = 3, f.now.UnixMilli()-1_000
