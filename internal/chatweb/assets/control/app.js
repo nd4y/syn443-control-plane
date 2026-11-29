@@ -1283,6 +1283,10 @@ async function loadInventory(){
  }catch(error){
   if(epoch!==inventoryEpoch&&authenticated)return;
   clearInventory();
+  if(error.message==='timeout'){
+   $('inventory-status').textContent='Сервер не ответил вовремя. Откройте карточку ещё раз.';
+   return;
+  }
   $('inventory-status').textContent=error.message==='invalid'?'Карточка не соответствует выбранному устройству.':
    error.message==='denied'?'Проверьте права доступа и повторите вход.':
    error.message==='login'?'Сессия завершена. Войдите снова.':'Не удалось загрузить карточку. Повторите попытку.';

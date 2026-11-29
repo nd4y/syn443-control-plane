@@ -40,6 +40,32 @@ test('stalled sign-in releases controls at its deadline and only an explicit ret
  }finally{release();}
 });
 
+test('a device card timeout stays with the card and clears when the explicit retry succeeds',async({page,request})=>{
+ let attempts=0,release,firstFinished=false;
+ const gate=new Promise(resolve=>{release=resolve;});
+ await page.route('**/control/action',async route=>{
+  if(route.request().postDataJSON().action!=='configuration.inventory.get'){await route.continue();return;}
+  attempts++;
+  if(attempts!==1){await route.continue();return;}
+  await gate;
+  try{await route.abort();}catch{/* The browser has already cancelled this request. */}finally{firstFinished=true;}
+ });
+ try{
+  await page.clock.install();await request.post(origin+'/fixture/reset',{data:{}});await page.goto(origin+'/#inventory-title');
+  const input=page.locator('#inventory-device'),open=page.locator('#load-inventory'),view=page.locator('#inventory-view');
+  const feedback=page.locator('#inventory-status'),banner=page.locator('#status');
+  await expect(open).toBeEnabled();await input.fill('device-a');await page.clock.pauseAt(new Date(Date.now()+1000));
+  await open.click();await expect.poll(()=>attempts).toBe(1);await expect(view).toBeHidden();
+  await page.clock.runFor(15001);
+  await expect(open).toBeEnabled();await expect(feedback).toHaveText('Сервер не ответил вовремя. Откройте карточку ещё раз.');
+  await expect(banner).toBeEmpty();await expect(view).toBeHidden();await expect(input).toHaveValue('device-a');
+  release();await expect.poll(()=>firstFinished).toBe(true);
+  expect(attempts).toBe(1);await open.click();
+  await expect(feedback).toHaveText('Конфигурация загружена.');await expect(view).toBeVisible();
+  await expect(banner).toBeEmpty();expect(attempts).toBe(2);
+ }finally{release();}
+});
+
 test('a committed save with a stalled response keeps its exact pending request for manual retry',async({page,request})=>{
  let release,committed=0,released=false;const bodies=[];
  const gate=new Promise(resolve=>{release=resolve;});

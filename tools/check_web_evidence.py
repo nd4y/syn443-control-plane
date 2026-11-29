@@ -111,6 +111,7 @@ expected.update({
 expected.update({
     'stalled initial session never blocks sign-in indefinitely or paints a late identity',
     'stalled sign-in releases controls at its deadline and only an explicit retry navigates',
+    'a device card timeout stays with the card and clears when the explicit retry succeeds',
     'a committed save with a stalled response keeps its exact pending request for manual retry',
 })
 expected.update({
