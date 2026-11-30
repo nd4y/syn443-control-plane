@@ -13,7 +13,7 @@ let layerInventory=null,layerRevision=0,layerOpened=null,layerSaved=null,layerJo
 let layerPublishedEditor=null;
 let layerComparison=null;
 let layerDraftInventory=null;
-let inventoryEpoch=0,cardReceipt=null,cardReceiptTimer;
+let inventoryEpoch=0,cardExpiries=[],cardReceiptTimer;
 let historyRequest=null,historyDecisionRollback=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
 let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
@@ -628,7 +628,7 @@ function controls(){
 }
 function clearInventory(){
  legacyRuntimeRead=false;
- inventoryEpoch++;clearTimeout(cardReceiptTimer);cardReceipt=null;
+ inventoryEpoch++;clearTimeout(cardReceiptTimer);cardExpiries=[];
  historyRequest?.abort();historyRequest=null;
  historyDecisionRollback=null;
  $('inventory-history').open=false;$('inventory-history').hidden=true;$('inventory-history-load').disabled=false;
@@ -904,14 +904,65 @@ function inventoryOrigin(origin){return origin&&typeof origin==='object'&&!Array
 function inventoryDate(milliseconds){const date=new Date(milliseconds);if(!Number.isFinite(date.getTime()))throw Error('invalid');return date.toISOString();}
 function expireCardReceipt(){
  clearTimeout(cardReceiptTimer);
- if(!cardReceipt)return;
- const remaining=Math.min(cardReceipt.mono-performance.now(),cardReceipt.wall-Date.now());
- if(remaining<=0){
-  inventoryBadge('inventory-report',cardReceipt.historical,'warning');
-  cardReceipt.detail.textContent=cardReceipt.historical;cardReceipt=null;
- }else if(!document.hidden){
+ let remaining=Infinity;
+ const mono=performance.now(),wall=Date.now();
+ cardExpiries=cardExpiries.filter(expiry=>{
+  const delay=Math.min(expiry.mono-mono,expiry.wall-wall);
+  if(delay<=0){expiry.apply();return false;}
+  remaining=Math.min(remaining,delay);
+  return true;
+ });
+ if(Number.isFinite(remaining)&&!document.hidden){
   cardReceiptTimer=setTimeout(expireCardReceipt,Math.min(2147483647,Math.ceil(remaining)));
  }
+}
+function watchCardExpiry(startMono,startWall,duration,apply){
+ cardExpiries.push({mono:startMono+duration,wall:startWall+duration,apply});
+ expireCardReceipt();
+}
+function showDecisionPause(meta,view,startMono,startWall){
+ const failover=view.effective?.document?.network?.routeFailover,rollout=failover?.decisionRollout;
+ if(view.state!=='assigned'||view.mode!=='wifi'||failover?.networkMode!=='wifi'||
+   failover.decisionRevision!==confirmedDecision||!rollout||typeof rollout!=='object'||Array.isArray(rollout)||
+   typeof rollout.id!=='string'||!/^[a-z0-9][a-z0-9._-]{0,47}$/.test(rollout.id)||
+   !Number.isInteger(rollout.basisPoints)||rollout.basisPoints<0||rollout.basisPoints>10000||
+   (Object.hasOwn(rollout,'controlBasisPoints')&&(!Number.isInteger(rollout.controlBasisPoints)||
+     rollout.controlBasisPoints<0||rollout.controlBasisPoints>10000))||
+   (Object.hasOwn(rollout,'paused')&&typeof rollout.paused!=='boolean')||
+   (rollout.paused!==true&&rollout.basisPoints!==0))return;
+ const desired=inventoryPair(meta,'Пауза тестового алгоритма','Пауза утверждена · конфигурация '+view.revision);
+ const issuance=inventoryPair(meta,'Выдача базового алгоритма','Ожидается политика из утверждённой конфигурации.');
+ const application=inventoryPair(meta,'Применение паузы на устройстве','Подтверждение пока недоступно.');
+ const {issuedSettings:issued,activation:report,reportTiming:timing,policyRevision}=view;
+ const observed=timing?.observedAtMs??startWall;
+ const current=observed+Math.max(0,performance.now()-startMono,Date.now()-startWall);
+ watchCardExpiry(startMono,startWall,view.approvalUntilMs-observed,()=>{
+  desired.textContent='Срок утверждения паузы истёк.';
+  issuance.textContent='Нужна новая утверждённая конфигурация.';
+  application.textContent='Действующего подтверждения паузы нет.';
+ });
+ if(view.approvalUntilMs<=current||view.publicationSource!=='matches_desired')return;
+ issuance.textContent='Выдача базового алгоритма не подтверждена.';
+ if(policyRevision<1||issued?.revision!==policyRevision||issued.algorithmRevision!=='m1-local-v1'||
+   Object.hasOwn(issued,'decisionProgramRevision')||!Number.isSafeInteger(issued.offlineUntilMs)||
+   issued.offlineUntilMs<=current)return;
+ issuance.textContent='Базовый алгоритм выдан · политика '+policyRevision;
+ if(timing&&timing.validUntilMs>current&&report?.state==='reported'&&report.policyRevision===policyRevision&&
+   report.receivedAtMs<=timing.observedAtMs){
+  if(report.outcome==='rolled_back')application.textContent='Устройство откатило выданную политику.';
+  else if(report.activePolicyRevision===policyRevision){
+   if(report.outcome==='committed')application.textContent='Пауза подтверждена · политика '+policyRevision;
+   if(report.outcome==='degraded')application.textContent='Базовая политика применена с ограничениями.';
+  }
+  if(timing.validUntilMs<Math.min(view.approvalUntilMs,issued.offlineUntilMs))
+   watchCardExpiry(startMono,startWall,timing.validUntilMs-observed,()=>{
+    application.textContent='Действующего подтверждения паузы нет.';
+   });
+ }
+ if(issued.offlineUntilMs<view.approvalUntilMs)watchCardExpiry(startMono,startWall,issued.offlineUntilMs-observed,()=>{
+  issuance.textContent='Срок выданной базовой политики истёк.';
+  application.textContent='Действующего подтверждения паузы нет.';
+ });
 }
 function showInventory(view,startMono,startWall){
  if(!view||typeof view!=='object'||Array.isArray(view)||view.historical)throw Error('invalid');
@@ -958,9 +1009,10 @@ function showInventory(view,startMono,startWall){
    time.hidden=false;
    const detail=inventoryPair(meta,'Отчёт устройства',summary);
    if(timing){
-    const duration=timing.validUntilMs-timing.observedAtMs;
-    cardReceipt={mono:startMono+duration,wall:startWall+duration,historical,detail};
-    expireCardReceipt();
+    watchCardExpiry(startMono,startWall,timing.validUntilMs-timing.observedAtMs,()=>{
+     inventoryBadge('inventory-report',historical,'warning');
+     detail.textContent=historical;
+    });
    }
    inventoryPair(meta,'Версия по отчёту',report.activePolicyRevision?String(report.activePolicyRevision):'Нет');
    inventoryPair(meta,'Получен',inventoryDate(report.receivedAtMs));
@@ -991,6 +1043,7 @@ function showInventory(view,startMono,startWall){
   showIssuedPaths(issued);
   $('inventory-issued-settings').hidden=false;
  }
+ showDecisionPause(meta,view,startMono,startWall);
  if(state==='unassigned'&&policyRevision>0){
   const note=$('inventory-assignment-note');
   note.textContent=`Сервер выдал политику версии ${policyRevision}.`+(issued?' Подробнее в разделе «Настройки выданной политики».':'');
