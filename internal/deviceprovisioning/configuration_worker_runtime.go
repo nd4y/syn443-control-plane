@@ -208,6 +208,13 @@ func (w *ConfigurationWorker) RunOnce(ctx context.Context, now time.Time) error 
 	return w.publisher.RunOnce(ctx, now)
 }
 
+func (w *ConfigurationWorker) RunDiagnosticApprovalOnce(ctx context.Context, now time.Time) error {
+	if w == nil || w.publisher == nil {
+		return enrollment.ErrDenied
+	}
+	return w.publisher.RunDiagnosticApprovalOnce(ctx, now)
+}
+
 func (w *ConfigurationWorker) Close() error {
 	if w == nil || w.publisher == nil || w.publisher.Store == nil || w.publisher.Store.DB == nil {
 		return nil

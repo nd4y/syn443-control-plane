@@ -19,6 +19,47 @@ func (w loopWorker) Now(ctx context.Context, wall time.Time) (time.Time, error) 
 }
 func (w loopWorker) RunOnce(ctx context.Context, now time.Time) error { return w.step(ctx, now) }
 
+type loopWithDiagnosticApproval struct {
+	loopWorker
+	approve func(context.Context, time.Time) error
+}
+
+func (w loopWithDiagnosticApproval) RunDiagnosticApprovalOnce(ctx context.Context, now time.Time) error {
+	return w.approve(ctx, now)
+}
+
+func TestDiagnosticApprovalRunsAfterOrdinaryWorkWithSeparateDeadline(t *testing.T) {
+	var output bytes.Buffer
+	var ordinaryContext context.Context
+	clockCalls, ordinaryCalls, diagnosticCalls := 0, 0, 0
+	worker := loopWithDiagnosticApproval{
+		loopWorker: loopWorker{
+			now: func(_ context.Context, _ time.Time) (time.Time, error) {
+				clockCalls++
+				return time.Unix(int64(1800000000+clockCalls), 0), nil
+			},
+			step: func(ctx context.Context, _ time.Time) error {
+				ordinaryContext = ctx
+				ordinaryCalls++
+				return nil
+			},
+		},
+		approve: func(ctx context.Context, now time.Time) error {
+			diagnosticCalls++
+			deadline, ok := ctx.Deadline()
+			if ordinaryContext == nil || ordinaryContext.Err() == nil || !ok || time.Until(deadline) > 4*time.Second ||
+				now.Unix() != 1800000002 || ordinaryCalls != 1 {
+				t.Fatal("diagnostic approval shared ordinary publication context or clock")
+			}
+			return errors.New("synthetic internal diagnostic failure")
+		},
+	}
+	if err := runLoop(context.Background(), worker, &output, func(context.Context) bool { return false }); err != nil ||
+		ordinaryCalls != 1 || diagnosticCalls != 1 || clockCalls != 2 || output.String() != "diagnostic_approval_step_unavailable\n" {
+		t.Fatal("diagnostic failure changed the ordinary publication tick", err, ordinaryCalls, diagnosticCalls)
+	}
+}
+
 func TestConfigurationWorkerLoopUsesOnlyBoundedDatabaseClockAndSerialTicks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

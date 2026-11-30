@@ -508,26 +508,32 @@ func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash stri
 	return result, tx.Commit()
 }
 func (s *Store) Publication(ctx context.Context, b Binding, token string, proof identity.Proof, now time.Time) (string, error) {
-	bundle, _, err := s.publication(ctx, b, token, proof, now, false)
-	return bundle, err
+	value, err := s.publication(ctx, b, token, proof, now, false, false)
+	return value.bundle, err
 }
 
-func (s *Store) publication(ctx context.Context, b Binding, token string, proof identity.Proof, now time.Time, withScope bool) (string, string, error) {
+type policyPublication struct{ bundle, witness, diagnostic string }
+
+func (policyPublication) String() string   { return "PolicyPublication([redacted])" }
+func (policyPublication) GoString() string { return "PolicyPublication([redacted])" }
+
+func (s *Store) publication(ctx context.Context, b Binding, token string, proof identity.Proof, now time.Time, withScope, withDiagnostic bool) (policyPublication, error) {
+	started := time.Now()
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		return "", "", e
+		return policyPublication{}, e
 	}
 	defer tx.Rollback()
-	_, _, e = s.lockSession(ctx, tx, b, proof, now.Unix(), false)
+	account, session, e := s.lockSession(ctx, tx, b, proof, now.Unix(), false)
 	if e != nil {
-		return "", "", e
+		return policyPublication{}, e
 	}
 	var hash string
 	if e = tx.QueryRowContext(ctx, `SELECT access_hash FROM identity_sessions WHERE id=$1`, b.Session).Scan(&hash); e != nil {
-		return "", "", e
+		return policyPublication{}, e
 	}
 	if hash != identity.Hash([]byte(token)) {
-		return "", "", ErrDenied
+		return policyPublication{}, ErrDenied
 	}
 	var raw, sealedScope []byte
 	var revision int64
@@ -535,20 +541,34 @@ func (s *Store) publication(ctx context.Context, b Binding, token string, proof 
 	e = tx.QueryRowContext(ctx, `SELECT publication,revision,publication_error,
 		CASE WHEN $2::boolean THEN publication_measurement_scope END FROM identity_devices WHERE id=$1`, b.Device, withScope).Scan(&raw, &revision, &problem, &sealedScope)
 	if e != nil {
-		return "", "", e
+		return policyPublication{}, e
+	}
+	var permit string
+	diagAuthUntil := min(account.Until, session.AccessUntil, session.RefreshUntil)
+	if withDiagnostic && len(raw) > 0 {
+		at := now.Add(time.Since(started))
+		if at.Unix() < diagAuthUntil {
+			permit, e = optionalDeviceDiagnosticPermit(ctx, tx, session.Device, session.Jkt, account.Grant, at)
+			if e != nil {
+				return policyPublication{}, e
+			}
+		}
 	}
 	if e = tx.Commit(); e != nil {
-		return "", "", e
+		return policyPublication{}, e
+	}
+	if now.Add(time.Since(started)).Unix() >= diagAuthUntil {
+		permit = ""
 	}
 	if raw == nil {
 		if problem == "reauthentication_required" {
-			return "", "", ErrReauth
+			return policyPublication{}, ErrReauth
 		}
-		return "", "", ErrPending
+		return policyPublication{}, ErrPending
 	}
 	raw, e = s.Open(raw, "publication/v1/"+b.Device+"/"+formatInt(revision))
 	if e != nil {
-		return "", "", ErrUnavailable
+		return policyPublication{}, ErrUnavailable
 	}
 	bundle := string(raw)
 	var witness string
@@ -557,7 +577,7 @@ func (s *Store) publication(ctx context.Context, b Binding, token string, proof 
 			witness = string(opened)
 		}
 	}
-	return bundle, witness, nil
+	return policyPublication{bundle: bundle, witness: witness, diagnostic: permit}, nil
 }
 func (s *Store) Revoke(ctx context.Context, b Binding, token, id, bodyHash string, proof identity.Proof, now time.Time) error {
 	if !idPattern.MatchString(id) {
