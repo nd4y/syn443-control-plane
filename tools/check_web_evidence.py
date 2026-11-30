@@ -21,6 +21,7 @@ expected = {
     'administrator sends text and hostile content remains text',
     '25 MiB upload and authenticated verified download',
     'lost send acknowledgment retries exactly one message',
+    'offline support avoids polling and preserves an unconfirmed send for explicit retry',
     'oversize file is rejected locally and session expiry erases contents',
     'role withdrawal clears the visible thread without deleting server history',
     'console safely renders source metadata and saves/reopens its private draft',
