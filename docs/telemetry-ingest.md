@@ -283,5 +283,25 @@ The approval belongs to the server and conveys no device authorization. The
 stage has its own bounded execution after ordinary configuration work and
 does not rewrite the VPN policy or trigger renewal. Existing requests created
 before this migration have no original receipt and cannot be approved by
-this worker. Policy-key issuance, authenticated delivery and Android consent
-are separate stages.
+this worker.
+
+### Policy-key issuance and explicit device read
+
+The enrollment publisher verifies that approval using the configured
+configuration public roots. It rechecks the exact enrolled key and grant,
+the creator's current device ACL, cancellation and the current signed VPN
+policy. The worker signs one permit per window and fixes its original expiry.
+It does not advance the VPN policy, change its content or trigger renewal.
+
+An authenticated DPoP `GET /v1/device/policy` can request the optional permit
+using one `X-SYN443-Accept-Diagnostic-Window` header with value `1`. When the
+window is valid for that device and currently delivered security epoch,
+revocation floor and policy content hash, the API returns the stored compact
+`syn443-diagnostic-window+jws` in `X-SYN443-Diagnostic-Window`. The ordinary
+policy response and ETag are identical with or without a permit. Repeated
+reads do not re-sign or extend the permit. A changed binding, canceled
+window or expired authority suppresses delivery.
+
+The permit requests only the `technical-counters.v1` scope. It contains no
+diagnostic destinations or event data. Local device consent, capture and
+upload remain separate from issuance.

@@ -43,3 +43,8 @@ GRANT INSERT(window_id,expires_at_ms,receipt) ON managed_diagnostic_window_admis
 GRANT SELECT(window_id,expires_at_ms),DELETE ON managed_diagnostic_window_admissions TO syn443_identity_publisher;
 GRANT INSERT(window_id,approval) ON managed_diagnostic_window_approvals TO syn443_identity_publisher;
 GRANT EXECUTE ON FUNCTION diagnostic_window_approval_candidates(bigint,text) TO syn443_identity_publisher;
+
+REVOKE ALL ON managed_diagnostic_window_permits FROM PUBLIC;
+GRANT INSERT(window_id,expires_at_ms,signed_permit) ON managed_diagnostic_window_permits TO syn443_identity_publisher;
+GRANT EXECUTE ON FUNCTION diagnostic_window_issue_candidates(bigint,text) TO syn443_identity_publisher;
+GRANT EXECUTE ON FUNCTION diagnostic_window_device_permit(bigint,text,text) TO syn443_identity_api;
