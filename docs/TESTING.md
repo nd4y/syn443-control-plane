@@ -107,6 +107,46 @@ Physical-only release gates: real restricted LTE, RF handover, vendor power mana
 CI must list these as pending rather than skip them and report success.
 Coverage applies to implemented code; line coverage alone is not behavioral coverage.
 
+## Backend executable SBOM
+
+The `control-plane-sbom` Actions artifact contains a CycloneDX 1.6 JSON BOM for
+the exact nine executables in that run's scanned `control-plane-linux-amd64`
+package. The runtime package remains nine executables plus `SOURCE.txt` and
+`SHA256SUMS`. The existing whole-module `dependency-inventory.json` is retained.
+
+`tools/release-sbom` reads each bounded regular file once. The SHA-256, static
+ELF64 AMD64 check and Go `debug/buildinfo` inspection use the same bytes. It
+requires canonical source/checksums, exact command/module identity, the pinned
+Go toolchain, Linux/AMD64 without CGO, and VCS revision matching the workflow's
+explicit checkout revision. Local or versioned module replacements, missing
+build information and modules outside the exact `go.mod` version/`go.sum`
+checksum allowlist are rejected. Extra files and redirected inputs are rejected.
+Tracked source changes and untracked Go/module inputs fail before runtime builds.
+An evidence-induced `vcs.modified=true` is valid and does not establish a clean
+source tree. Raw settings, compiler flags, file paths and environment values are
+never copied into the BOM or error messages.
+
+The BOM uses the standard `post-build` lifecycle and explicitly marks its
+composition `incomplete`. Executable components have actual SHA-256 hashes;
+linked modules have their observed version and `h1` checksum in a named property.
+The Go `h1` value is a module-content checksum, not the executable or archive
+SHA-256. Binary-to-module edges are the flat set reported by Go, not a claimed
+transitive dependency graph. The Go runtime version is represented separately.
+All license statuses remain `unknown`: module names are not license evidence.
+The existing font/QR license texts do not establish Go module or project licenses.
+Embedded frontend assets, container CA layers, other separately packaged tools,
+Android/native modules, license compatibility and complete product release
+acceptance remain outside this bounded artifact.
+
+The regular race suite runs the generator's positive, substitution, malformed,
+size and symlink tests. The generator validates the actual output against pinned
+official CycloneDX schemas with no network schema resolution; schema integrity
+and negative conformance cases are tested in Actions. The real post-build step
+must then inspect all nine scanned executables and pass the existing public-data
+and Gitleaks gates before publishing the separate BOM. This is artifact evidence,
+not an installed-version or deployment acceptance result. Schema provenance and
+the upstream license are in [the schema directory](../tools/release-sbom/schema/README.md).
+
 Portable managed NetBird adds required Go compilation and PostgreSQL publication
 cases described in [its scope and limits](portable-netbird.md). The regular race,
 fuzz and configuration85% gates remain unchanged. These cases exercise direct and

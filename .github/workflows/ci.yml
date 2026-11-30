@@ -512,6 +512,14 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: |
+          # Test JSONL and generated console assets may make the VCS stamp dirty.
+          # Tracked sources and untracked Go/module inputs must remain unchanged.
+          git diff --quiet
+          git diff --cached --quiet
+          if test -n "$(git ls-files --others --exclude-standard -- '*.go' 'go.mod' 'go.sum' 'go.work' 'go.work.sum')"; then
+            echo 'Unexpected untracked Go build input' >&2
+            exit 1
+          fi
           mkdir -p dist/control-plane
           for binary in enrollment-api enrollment-worker enrollment-admin support-chat-web resource-inspect control-api source-worker overlay-worker telemetry-ingest; do
             go build -trimpath -ldflags='-s -w -buildid=' -o "dist/control-plane/$binary" "./cmd/$binary"
@@ -529,6 +537,27 @@ jobs:
         with:
           name: control-plane-linux-amd64
           path: dist/control-plane/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Inventory the exact scanned runtime bytes as CycloneDX
+        id: runtime-sbom-scan
+        env:
+          SYN443_RELEASE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SYN443_RELEASE_SOURCE_SHA"
+          # The generator verifies the pinned official schema offline, ELF/build
+          # metadata and every existing package checksum without executing payloads.
+          mkdir -p dist/control-plane-sbom
+          go run ./tools/release-sbom dist/control-plane dist/control-plane-sbom/bom.cdx.json "$SYN443_RELEASE_SOURCE_SHA"
+          go run ./tools/release-sbom dist/control-plane "$RUNNER_TEMP/control-plane-repeat.cdx.json" "$SYN443_RELEASE_SOURCE_SHA"
+          cmp dist/control-plane-sbom/bom.cdx.json "$RUNNER_TEMP/control-plane-repeat.cdx.json"
+          python3 tools/check_public_data.py dist/control-plane-sbom
+          bash tools/scan_secrets.sh dist/control-plane-sbom
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.runtime-sbom-scan.outcome == 'success'
+        with:
+          name: control-plane-sbom
+          path: dist/control-plane-sbom/bom.cdx.json
           if-no-files-found: error
           retention-days: 14
       - name: Build and scan the separate temporary LAN fixture
