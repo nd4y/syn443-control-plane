@@ -233,7 +233,28 @@ function Devices() {
             <Button id="diagnostic-window-create" variant="secondary" isDisabled>Создать запрос</Button>
             <Button id="diagnostic-window-cancel" variant="danger" isDisabled hidden>Отменить запрос</Button>
             <Button id="diagnostic-window-retry" variant="secondary" isDisabled hidden>Повторить действие</Button>
+            <Button id="diagnostic-window-result-load" variant="secondary" aria-controls="diagnostic-window-result" isDisabled hidden>Загрузить результат</Button>
           </div>
+          <p id="diagnostic-window-result-status" role="status" aria-atomic="true"></p>
+          <section id="diagnostic-window-result" aria-label="Результат диагностического окна" hidden>
+            <p>Принято сервером <time id="diagnostic-window-result-time"></time></p>
+            <DescriptionList isCompact>
+              {[
+                ['lifecycle','Жизненный цикл'],
+                ['recovery','Восстановление'],
+                ['network','Сеть'],
+                ['dns','DNS'],
+                ['transport','Транспорт'],
+                ['engine','VPN-движок'],
+                ['engine_failure','Ошибки VPN-движка'],
+              ].map(([key,label])=>(
+                <DescriptionListGroup key={key}>
+                  <DescriptionListTerm>{label}</DescriptionListTerm>
+                  <DescriptionListDescription id={'diagnostic-counter-'+key}></DescriptionListDescription>
+                </DescriptionListGroup>
+              ))}
+            </DescriptionList>
+          </section>
         </details>
         <details id="inventory-history" hidden>
           <summary>Последние изменения конфигурации</summary>

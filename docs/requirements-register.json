@@ -1789,10 +1789,12 @@
       "status": "partial",
       "evidence": [
         "docs/diagnostic-window-results.md",
-        "internal/deviceprovisioning/diagnostic_window_permit_postgres_test.go"
+        "internal/deviceprovisioning/diagnostic_window_permit_postgres_test.go",
+        "internal/deviceprovisioning/diagnostic_result_read_postgres_test.go",
+        "web-tests/control-diagnostic-window.spec.js"
       ],
-      "implementationScope": "An exact-device request and signed permit authorize one bounded seven-counter result with a transactional receipt and short SQL retention.",
-      "remainingScope": "Integrated Android consent and submission, authorized support readback, cross-component and physical-device acceptance, and live abuse and retention verification."
+      "implementationScope": "An exact-device request and signed permit authorize one bounded seven-counter result with a transactional receipt and short SQL retention. The PatternFly device card explicitly reads one retained result using MFA and a distinct exact-device ACL.",
+      "remainingScope": "Integrated Android consent and submission, deployed console acceptance, cross-component and physical-device acceptance, and live abuse and retention verification."
     },
     {
       "id": "TEL-09",

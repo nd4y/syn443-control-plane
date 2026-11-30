@@ -68,7 +68,7 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 	case "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", "configuration.layers.drafts.list", "configuration.protocol.get":
 		requiresFreshMFA = false
 	case "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.draft.discard", "configuration.history.get":
-	case diagnosticWindowCreate, diagnosticWindowGet, diagnosticWindowCancel:
+	case diagnosticWindowCreate, diagnosticWindowGet, diagnosticWindowCancel, diagnosticWindowResultRead:
 	default:
 		return "", envelope, 0, enrollment.ErrDenied
 	}
@@ -125,6 +125,8 @@ func (c *ConfigurationControl) ControlAction(ctx context.Context, token, proof s
 		return nil, catalog.ErrQuota
 	case errors.Is(e, catalog.ErrReauthentication):
 		return nil, catalog.ErrReauthentication
+	case errors.Is(e, catalog.ErrDiagnosticResultUnavailable):
+		return nil, catalog.ErrDiagnosticResultUnavailable
 	case errors.Is(e, configuration.ErrDNSRuleConflict):
 		return nil, catalog.ErrInvalid
 	case errors.Is(e, enrollment.ErrDenied):
@@ -167,6 +169,7 @@ func decodeConfigurationHistory(raw json.RawMessage) (configurationHistoryReques
 
 func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string, raw []byte, now time.Time) (any, error) {
 	started := time.Now()
+	current := func() time.Time { return now.Add(time.Since(started)) }
 	if c == nil || c.Store == nil {
 		return nil, enrollment.ErrDenied
 	}
@@ -177,6 +180,12 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	actor, envelope, authorityUntil, e := verifyConfigurationReceipt(ctx, c.Verifier, receipt, c.Origin, c.AssuranceACR, now)
 	if e != nil {
 		if errors.Is(e, catalog.ErrReauthentication) {
+			if envelope.Action == diagnosticWindowResultRead {
+				if _, denied := c.diagnosticResult(ctx, actor, envelope, authorityUntil, current, false); denied != nil {
+					return nil, denied
+				}
+				return nil, e
+			}
 			if diagnosticWindowAction(envelope.Action) {
 				if _, denied := c.diagnosticWindow(ctx, actor, envelope, authorityUntil, now, nil); denied != nil {
 					return nil, denied
@@ -188,6 +197,9 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 			}
 		}
 		return nil, e
+	}
+	if envelope.Action == diagnosticWindowResultRead {
+		return c.diagnosticResult(ctx, actor, envelope, authorityUntil, current, true)
 	}
 	if diagnosticWindowAction(envelope.Action) {
 		return c.diagnosticWindow(ctx, actor, envelope, authorityUntil, now, &receipt)

@@ -402,3 +402,27 @@ AS $$
  SELECT count(*) FROM removed
 $$;
 REVOKE ALL ON FUNCTION diagnostic_window_prune_results() FROM PUBLIC;
+
+-- Project the receipt time and counters. Body digests and policy signing
+-- material remain unavailable through this administrative read function.
+CREATE OR REPLACE FUNCTION diagnostic_window_support_result(at_ms bigint, reader text, exact_device text, exact_window text)
+RETURNS TABLE(received_at_ms bigint,lifecycle integer,recovery integer,network integer,dns integer,
+ transport integer,engine integer,engine_failure integer)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp
+AS $$
+ SELECT r.received_at_ms,r.counters[1],r.counters[2],r.counters[3],r.counters[4],r.counters[5],r.counters[6],r.counters[7]
+ FROM public.managed_diagnostic_window_results r
+ JOIN public.managed_diagnostic_windows w ON w.id=r.window_id
+ JOIN public.identity_devices d ON d.id=w.device
+ JOIN public.identity_accounts a ON a.owner=d.owner
+ JOIN public.catalog_acl acl ON acl.actor=reader AND acl.action='diagnostics.window.result.read'
+   AND acl.target_kind='device' AND acl.target_id=w.device
+ WHERE session_user='syn443_control_api' AND w.id=exact_window AND w.device=exact_device
+   AND w.canceled_at_ms IS NULL AND d.active AND d.approved AND a.enabled
+   AND a.valid_until>at_ms/1000 AND acl.expires>at_ms/1000
+   AND w.binding_hash=translate(encode(sha256(convert_to(d.jkt,'UTF8') || decode('00','hex') ||
+     convert_to(a.grant_hash,'UTF8')),'base64'),'+/=','-_')
+   AND r.received_at_ms<=at_ms AND r.received_at_ms>at_ms-86400000
+ FOR SHARE OF w,r
+$$;
+REVOKE ALL ON FUNCTION diagnostic_window_support_result(bigint,text,text,text) FROM PUBLIC;

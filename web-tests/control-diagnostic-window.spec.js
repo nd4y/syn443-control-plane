@@ -3,8 +3,12 @@ import {expect,test} from '@playwright/test';
 const origin='http://127.0.0.1:17851';
 const windowId='D'.repeat(42)+'A';
 const diagnosticAction='diagnostics.window.';
+const resultAction=diagnosticAction+'result.read';
 const state=page=>page.locator('#diagnostic-window-status');
 const button=(page,action)=>page.locator('#diagnostic-window-'+action);
+const resultView=page=>page.locator('#diagnostic-window-result');
+const resultNotice=page=>page.locator('#diagnostic-window-result-status');
+const counters={lifecycle:1,recovery:2,network:3,dns:4,transport:5,engine:6,engine_failure:7};
 function response(device,state,from,duration){
  return {device,state,windowId,requestedAtMs:from,expiresAtMs:from+duration};
 }
@@ -138,4 +142,111 @@ test('diagnostic window refuses a substituted device and discards an in-flight r
  await expect(page.locator('#diagnostic-window-time')).not.toHaveAttribute('datetime',/.+/);
  await expect(button(page,'cancel')).toBeHidden();
  expect(reads).toBe(2);
+});
+
+test('mobile diagnostic result loads only the exact selected window and clears on cancel',async({page,request})=>{
+ const seen=[],from=Date.now()-5000,receivedAtMs=from+1000;
+ await intercept(page,async(route,body)=>{
+  seen.push([body.action,body.payload]);
+  if(body.action===resultAction)return route.fulfill({json:{device:'device-a',windowId,receivedAtMs,counters}});
+  return route.fulfill({json:response('device-a',body.action.endsWith('cancel')?'canceled':'requested',from,300000)});
+ });
+ await openDevice(page,request);
+ await expect(button(page,'result-load')).toBeHidden();
+ await button(page,'read').click();
+ await expect(button(page,'result-load')).toBeEnabled();
+ expect(seen).toEqual([[diagnosticAction+'get',{id:'device-a'}]]);
+ await button(page,'result-load').click();
+ await expect(resultView(page)).toBeVisible();
+ await expect(resultNotice(page)).toHaveText('Результат загружен.');
+ await expect(page.locator('#diagnostic-window-result-time')).toHaveAttribute('datetime',new Date(receivedAtMs).toISOString());
+ for(const [name,count] of Object.entries(counters))await expect(page.locator('#diagnostic-counter-'+name)).toHaveText(String(count));
+ expect(await page.locator('#diagnostic-window').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await button(page,'cancel').click();
+ await expect(resultView(page)).toBeHidden();
+ await expect(page.locator('#diagnostic-counter-network')).toBeEmpty();
+ await expect(page.locator('#diagnostic-window-result-time')).not.toHaveAttribute('datetime',/.+/);
+ await expect(button(page,'result-load')).toBeHidden();
+ expect(seen).toEqual([
+  [diagnosticAction+'get',{id:'device-a'}],
+  [resultAction,{id:'device-a',windowId}],
+  [diagnosticAction+'cancel',{id:'device-a',windowId}],
+ ]);
+});
+
+test('diagnostic result rejects substituted device and window and keeps the console on scoped absence or MFA',async({page,request})=>{
+ const from=Date.now()-5000;
+ const valid={device:'device-a',windowId,receivedAtMs:from+1000,counters};
+ const replies=[
+  {json:{...valid,device:'device-b'}},
+  {json:{...valid,windowId:'E'.repeat(42)+'A'}},
+  {json:{...valid,counters:{...counters,network:4096}}},
+  {status:404,json:{}},
+  {status:403,json:{code:'catalog_reauthentication_required'}},
+ ];
+ await intercept(page,async(route,body)=>{
+  if(body.action!==resultAction)return route.fulfill({json:response('device-a','requested',from,300000)});
+  return route.fulfill(replies.shift());
+ });
+ await openDevice(page,request);
+ await button(page,'read').click();
+ for(const text of [
+  'Ответ не соответствует выбранному устройству или окну.',
+  'Ответ не соответствует выбранному устройству или окну.',
+  'Ответ не соответствует выбранному устройству или окну.',
+  'Результат этого окна недоступен.',
+  'Подтвердите вход и загрузите результат снова.',
+ ]){
+  await button(page,'result-load').click();
+  await expect(resultNotice(page)).toHaveText(text);
+  await expect(resultView(page)).toBeHidden();
+  await expect(page.locator('#workspace')).toBeVisible();
+  await expect(page.locator('#diagnostic-counter-network')).toBeEmpty();
+ }
+ await expect(page.locator('#reauthentication-title')).toBeFocused();
+ expect(replies).toHaveLength(0);
+});
+
+test('diagnostic result ignores a delayed old card response and clears counts when the session ends',async({page,request})=>{
+ const from=Date.now()-5000,receivedAtMs=from+1000,otherWindow='E'.repeat(42)+'A';
+ let signal,finish,release;
+ const entered=new Promise(resolve=>{signal=resolve;});
+ const hold=new Promise(resolve=>{release=resolve;});
+ const finished=new Promise(resolve=>{finish=resolve;});
+ let secondCardReads=0;
+ await intercept(page,async(route,body)=>{
+  const id=body.payload.id,isFirst=id==='device-a';
+  const exactWindow=isFirst?windowId:otherWindow;
+  if(body.action!==resultAction)return route.fulfill({json:{...response(id,'requested',from,300000),windowId:exactWindow}});
+  const result={device:id,windowId:exactWindow,receivedAtMs,counters:{...counters,network:isFirst?111:222}};
+  if(isFirst){
+   signal();
+   await hold;
+   await route.fulfill({json:result}).catch(()=>{});
+   finish();
+   return;
+  }
+  secondCardReads++;
+  return route.fulfill(secondCardReads===1?{json:result}:{status:401,json:{}});
+ });
+ await openDevice(page,request);
+ await button(page,'read').click();
+ await button(page,'result-load').click();
+ await entered;
+ try{
+  await selectDevice(page,'device-b');
+  await expect(resultView(page)).toBeHidden();
+  await button(page,'read').click();
+  await button(page,'result-load').click();
+  await expect(page.locator('#diagnostic-counter-network')).toHaveText('222');
+ }finally{
+  release();
+ }
+ await finished;
+ await expect(page.locator('#diagnostic-counter-network')).toHaveText('222');
+ await button(page,'result-load').click();
+ await expect(page.locator('#workspace')).toBeHidden();
+ await expect(resultView(page)).toBeHidden();
+ await expect(resultNotice(page)).toBeEmpty();
+ await expect(page.locator('#diagnostic-counter-network')).toBeEmpty();
 });
