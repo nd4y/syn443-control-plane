@@ -79,13 +79,9 @@ func (c *ConfigurationControl) reauthenticationAuthority(ctx context.Context, ac
 			return enrollment.ErrDenied
 		}
 	case "configuration.history.get":
-		var input struct {
-			ID       string `json:"id"`
-			Revision int64  `json:"revision"`
-			Hash     string `json:"hash"`
-		}
-		if identity.DecodeConfiguration(envelope.Payload, &input) != nil || input.Revision < 1 || !configurationBodyHash.MatchString(input.Hash) {
-			return enrollment.ErrDenied
+		input, err := decodeConfigurationHistory(envelope.Payload)
+		if err != nil {
+			return err
 		}
 		var exists bool
 		if e := c.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM managed_configuration_versions v JOIN managed_configuration_heads h ON h.device=v.device WHERE v.device=$1 AND v.revision=$2 AND v.body_hash=$3 AND v.revision<=h.revision)`, input.ID, input.Revision, input.Hash).Scan(&exists); e != nil || !exists {

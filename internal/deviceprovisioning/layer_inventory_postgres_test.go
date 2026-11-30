@@ -299,13 +299,15 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 	if e := publisher.RunOnce(context.Background(), n.f.now.Add(time.Second)); e != nil {
 		t.Fatal(e)
 	}
-	call := func(revision int64, hash string, include ...any) (ConfigurationInventory, error) {
+	call := func(revision int64, hash string, options ...map[string]any) (ConfigurationInventory, error) {
 		t.Helper()
 		payload := map[string]any{"id": n.target.Device, "revision": revision, "hash": hash}
-		if len(include) > 0 {
-			payload["includePrevious"] = include[0]
+		for _, option := range options {
+			for key, value := range option {
+				payload[key] = value
+			}
 		}
-		raw, token, proof := configurationCall(t, n, c, "configuration.history.get", identity.Hash([]byte(fmt.Sprintf("history %d %s %v", revision, hash, include))), payload)
+		raw, token, proof := configurationCall(t, n, c, "configuration.history.get", identity.Hash([]byte(fmt.Sprintf("history %d %s %v", revision, hash, options))), payload)
 		v, e := c.Dispatch(context.Background(), token, proof, raw, n.f.now)
 		if e != nil {
 			return ConfigurationInventory{}, e
@@ -313,22 +315,40 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 		return v.(ConfigurationInventory), nil
 	}
 	t.Run("explicit predecessor follows the verified bundle only", func(t *testing.T) {
-		head, err := call(2, second.Preview.DraftHash, true)
+		head, err := call(2, second.Preview.DraftHash, map[string]any{"includePrevious": true})
 		if err != nil || head.Previous == nil || head.Previous.Revision != 1 || head.Previous.Hash != first.Preview.DraftHash {
 			t.Fatal("wrong predecessor", err)
 		}
-		prior, err := call(head.Previous.Revision, head.Previous.Hash, true)
+		prior, err := call(head.Previous.Revision, head.Previous.Hash, map[string]any{"includePrevious": true})
 		if err != nil || prior.Previous != nil || prior.Device != n.target.Device {
 			t.Fatal("incorrect first revision", err)
 		}
 		legacy, err := call(2, second.Preview.DraftHash)
-		if err != nil || legacy.Previous != nil {
+		if err != nil || legacy.Previous != nil || legacy.Publication != nil {
 			t.Fatal("unsolicited history reference", err)
 		}
-		for _, invalid := range []any{false, nil, "true", 1} {
-			if _, err = call(2, second.Preview.DraftHash, invalid); !errors.Is(err, enrollment.ErrDenied) {
-				t.Fatal("unexpected history option", invalid, err)
+		for _, name := range []string{"includePrevious", "includePublication"} {
+			for _, invalid := range []any{false, nil, "true", 1} {
+				if _, err = call(2, second.Preview.DraftHash, map[string]any{name: invalid}); !errors.Is(err, enrollment.ErrDenied) {
+					t.Fatal("unexpected history option", name, invalid, err)
+				}
 			}
+		}
+	})
+	t.Run("opted-in publication facts come from both immutable versions", func(t *testing.T) {
+		var previousTime int64
+		for index, hash := range []string{first.Preview.DraftHash, second.Preview.DraftHash} {
+			revision := int64(index + 1)
+			view, err := call(revision, hash, map[string]any{"includePublication": true})
+			var recorded int64
+			if e := fixtureOwner.QueryRow(`SELECT approved_at_ms FROM managed_configuration_versions WHERE device=$1 AND revision=$2`, n.target.Device, revision).Scan(&recorded); e != nil {
+				t.Fatal(e)
+			}
+			if err != nil || view.Publication == nil || view.Publication.AuthorRef != n.actor.ID ||
+				view.Publication.PublishedAtMs != recorded || recorded <= previousTime {
+				t.Fatal("publication facts do not match immutable record", revision, err)
+			}
+			previousTime = recorded
 		}
 	})
 	old, e := call(1, first.Preview.DraftHash)
@@ -336,7 +356,7 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 		t.Fatal("immutable historical base", e)
 	}
 	current, e := inventoryCall(t, n, c, n.target.Device, "history current desired")
-	if e != nil || current.Historical || current.Revision != 2 || current.CurrentRevision != 2 || len(current.Layers) != 2 {
+	if e != nil || current.Historical || current.Revision != 2 || current.CurrentRevision != 2 || len(current.Layers) != 2 || current.Publication != nil {
 		t.Fatal("current view confused with historical base", e)
 	}
 	for _, test := range []struct {
@@ -353,7 +373,7 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 	if _, e = call(1, first.Preview.DraftHash); !errors.Is(e, enrollment.ErrDenied) {
 		t.Fatal("historical rights survived live withdrawal", e)
 	}
-	if _, e = call(2, second.Preview.DraftHash, true); !errors.Is(e, enrollment.ErrDenied) {
-		t.Fatal("predecessor reference survived withdrawal", e)
+	if _, e = call(2, second.Preview.DraftHash, map[string]any{"includePrevious": true, "includePublication": true}); !errors.Is(e, enrollment.ErrDenied) {
+		t.Fatal("publication details survived withdrawal", e)
 	}
 }
