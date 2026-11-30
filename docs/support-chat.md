@@ -19,6 +19,11 @@ The standalone web chat and the administrative console retain a pending reply
 until its receipt matches the conversation, client ID, text and every uploaded
 file. Retrying sends the same message and file IDs. A valid receipt confirms
 delivery; the read cursor records when the other party reads the message.
+When the browser reports an offline network, both web surfaces stop network
+requests and retain the current compose text, attachments and exact pending
+attempt. A returned network allows normal reads within the existing backoff.
+An unconfirmed message still needs the administrator's explicit retry. Pending
+web content lives on that page until the session or page ends.
 
 `contracts/v1/chat-openapi.json` defines device and administrator routes. The
 device routes use existing DPoP-bound device sessions. Administrator routes use
