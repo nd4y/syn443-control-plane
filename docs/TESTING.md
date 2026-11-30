@@ -1,5 +1,18 @@
 # Testing and release gates
 
+The enrollment Actions job runs the five process executables directly from its
+same-run `control-plane-linux-amd64` artifact. It verifies the exact checkout
+revision, closed nine-binary checksum manifest and payload hashes before the
+campaign, then compares them with the preparation receipt afterward. The small
+`enrollment-release-acceptance` artifact binds the tested hashes to the source
+revision, workflow revision, run/attempt and required process/role outcomes.
+`runAttempt` identifies the observing enrollment job; on a rerun, the same-run
+artifact may come from a successful build job in an earlier attempt.
+It contains no raw process output or fixture configuration. Local fixture builds
+remain available outside Actions. This proves synthetic PostgreSQL process
+acceptance of the released bytes; it does not provide a complete enrollment
+container/stack, target migration, operational rollback or live acceptance.
+
 The Android engine catalogue in the Devices workspace uses the same source
 revision as the combined requirements register. When updating that pin, run
 `python3 tools/android_engine_build.py /path/to/pinned/android --write`.

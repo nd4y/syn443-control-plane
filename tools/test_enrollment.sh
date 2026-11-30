@@ -79,7 +79,14 @@ for schema in internal/enrollment/schema.sql internal/supportchat/schema.sql; do
   git show "$baseline:$schema" >> "$SYN443_TEST_PREVIOUS_SCHEMA"
 done
 
-if [ -n "${SYN443_GO_IMAGE:-}" ]; then
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  # Actions accepts the exact scanned artifact, never a new fixture build.
+  [[ -z "${SYN443_GO_IMAGE:-}" && -n "${SYN443_TEST_RELEASE_DIR:-}" && -n "${SYN443_TEST_RELEASE_RECEIPT:-}" ]]
+  python3 tools/check_enrollment_release.py prepare "$SYN443_TEST_RELEASE_DIR" "$SYN443_TEST_RELEASE_RECEIPT" "$(git rev-parse HEAD)"
+  export SYN443_TEST_BINARY_DIR="$SYN443_TEST_RELEASE_DIR"
+  export SYN443_RESTORE_FIXTURE_CONTAINER="$container_id"
+  go test -tags postgres -race -count=1 -timeout=2m -coverpkg=./internal/enrollment,./internal/supportchat -coverprofile=enrollment-coverage.out -v ./internal/enrollment ./internal/supportchat
+elif [ -n "${SYN443_GO_IMAGE:-}" ]; then
   # Optional bounded builder for the shared build host; CI uses its pinned Go installation.
   mkdir -p "$PWD/.fixture-cache/mod" "$PWD/.fixture-cache/build"
   docker run --rm --network host --cpus=1 --memory=768m -e GOMAXPROCS=2 -e SYN443_TEST_DATABASE -e PGPASSWORD \
@@ -97,10 +104,6 @@ else
   go build -o bin/enrollment-worker ./cmd/enrollment-worker
   go build -o bin/enrollment-admin ./cmd/enrollment-admin
   go build -o bin/overlay-worker ./cmd/overlay-worker
-  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    test -x bin/telemetry-ingest
-  else
-    go build -o bin/telemetry-ingest ./cmd/telemetry-ingest
-  fi
+  go build -o bin/telemetry-ingest ./cmd/telemetry-ingest
   go test -tags postgres -race -count=1 -timeout=2m -coverpkg=./internal/enrollment,./internal/supportchat -coverprofile=enrollment-coverage.out -v ./internal/enrollment ./internal/supportchat
 fi
