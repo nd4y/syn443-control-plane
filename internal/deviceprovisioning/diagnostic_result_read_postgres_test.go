@@ -85,14 +85,16 @@ func TestDiagnosticResultReadRequiresFreshExactAuthorityAndRetainedBinding(t *te
 	}) || bytes.Contains(raw, []byte(digest)) {
 		t.Fatal("unexpected scoped result")
 	}
-	exec(`UPDATE identity_devices SET jkt=$2 WHERE id=$1`, device, identity.Hash([]byte("rotated device key")))
-	call("rotated key cannot read", device, window, http.StatusForbidden)
+	unrelatedKey := identity.Hash([]byte("unrelated device key"))
+	oldBinding := identity.Hash([]byte(unrelatedKey + "\x00" + n.target.GrantHash))
+	exec(`UPDATE managed_diagnostic_windows SET binding_hash=$2 WHERE id=$1`, window, oldBinding)
+	call("different window key cannot read", device, window, http.StatusForbidden)
 	var projected int
 	if err := fixtureControl.QueryRow(`SELECT count(*) FROM public.diagnostic_window_support_result($1,$2,$3,$4)`,
 		n.f.now.UnixMilli(), n.actor.ID, device, window).Scan(&projected); err != nil || projected != 0 {
 		t.Fatal("SQL projection accepted an outdated binding", err)
 	}
-	exec(`UPDATE identity_devices SET jkt=$2 WHERE id=$1`, device, n.target.Thumbprint)
+	exec(`UPDATE managed_diagnostic_windows SET binding_hash=$2 WHERE id=$1`, window, binding)
 	exec(`UPDATE identity_accounts SET grant_hash=$2 WHERE owner=$1`, n.target.Owner, identity.Hash([]byte("rotated device grant")))
 	call("rotated grant cannot read", device, window, http.StatusForbidden)
 	exec(`UPDATE identity_accounts SET grant_hash=$2 WHERE owner=$1`, n.target.Owner, n.target.GrantHash)
