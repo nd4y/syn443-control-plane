@@ -180,6 +180,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isCapabilities := path == "/v1/device/capabilities" || path == "/v1/devices/capabilities"
 	isActivation := path == activationStatusPath && r.Method == "POST"
 	isRuntime := path == runtimeObservationPath && r.Method == "POST"
+	isDiagnosticResult := path == diagnosticResultPath && r.Method == http.MethodPost
 	isControlPanel := a.ControlPanelDiscovery && path == controlPanelPath && r.Method == "GET"
 	if a.TelemetryStore != nil && path == telemetryPath && r.Method == http.MethodPost {
 		serveTelemetry(w, r, a.TelemetryStore, a.Origin, a.Clock, &a.uploads)
@@ -190,7 +191,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isFetchResult := a.DeviceFetch != nil && (path == deviceFetchResultPath || path == deviceFetchV2ResultPath) && r.Method == "POST"
 	isInvite := path == "/v1/invitations/time" || path == "/v1/invitations/claim" || path == "/v1/invitations/status" || path == "/v1/invitations/complete" || path == "/v1/invitations/abandon"
 	allowed := isCapabilities && (r.Method == "GET" || r.Method == "POST") || isOverlay && r.Method == "POST" || isInvite && a.Invitations != nil && (r.Method == "POST" && path != "/v1/invitations/time" || r.Method == "GET" && path == "/v1/invitations/time") || r.Method == "POST" && (path == "/v1/devices/enroll" || path == "/v1/identity/devices/revoke" || path == "/v1/device/session/refresh" || path == "/v1/device/revoke") || r.Method == "GET" && path == "/v1/device/policy"
-	if !allowed && !isActivation && !isRuntime && !isControlPanel && !isFetchClaim && !isFetchResult {
+	if !allowed && !isActivation && !isRuntime && !isDiagnosticResult && !isControlPanel && !isFetchClaim && !isFetchResult {
 		http.NotFound(w, r)
 		return
 	}
@@ -253,6 +254,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	maxBody := int64(8192)
 	if isRuntime {
 		maxBody = maxRuntimeObservationBody
+	}
+	if isDiagnosticResult {
+		maxBody = maxDiagnosticResultBody
 	}
 	if isFetchResult {
 		if r.Header.Get("Origin") != "" || r.Header.Get("Content-Type") != "application/octet-stream" {
@@ -337,6 +341,20 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if (!binding.Active && path != "/v1/device/revoke") || binding.Jkt != proof.Thumbprint {
 		failure(w, ErrDenied)
+		return
+	}
+	if isDiagnosticResult {
+		if r.Header.Get("Origin") != "" {
+			failure(w, identity.ErrInvalid)
+			return
+		}
+		receipt, err := a.Store.recordDiagnosticResult(ctx, binding, token, proof, raw, a.Roots, now)
+		if err != nil {
+			failure(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(receipt)
 		return
 	}
 	if isFetchClaim || isFetchResult {

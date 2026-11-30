@@ -1786,8 +1786,13 @@
     {
       "id": "TEL-08",
       "text": "Подробность не равна записи каждого пользовательского соединения. Допускаются счётчики по непрозрачному профилю/правилу и классу ошибки. Чтобы искать единичный баг, включается диагностическое окно с явным сроком, фильтром устройства и дополнительной очисткой.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/diagnostic-window-results.md",
+        "internal/deviceprovisioning/diagnostic_window_permit_postgres_test.go"
+      ],
+      "implementationScope": "An exact-device request and signed permit authorize one bounded seven-counter result with a transactional receipt and short SQL retention.",
+      "remainingScope": "Integrated Android consent and submission, authorized support readback, cross-component and physical-device acceptance, and live abuse and retention verification."
     },
     {
       "id": "TEL-09",
