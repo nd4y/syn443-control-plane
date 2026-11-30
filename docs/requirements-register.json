@@ -3110,10 +3110,13 @@
       "text": "Native host ABI/Go toolchain/16KiB, adapter contracts и package inputs фиксируются lock/manifests; чистая сборка и SBOM/license inventory обязательны. Перед переносом исправлений XHTTP/NetBird из форка инвентаризируются патчи, зависимости, лицензии и доказанные regression tests; непроверенные изменения не объявляются готовыми исправлениями. Нельзя заменить движок на upstream latest без conformance matrix, optional-outbound startup, сетевых/native teardown regressions. Наличие поддержки в форке не подтверждает произвольный upstream; новая UI-оболочка не устраняет fail-fast native startup по REC-03. Лицензионная совместимость и способ поставки исходников подтверждаются до релиза.",
       "status": "partial",
       "evidence": [
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/TESTING.md#backend-executable-sbom",
+        "tools/release-sbom/main_test.go",
+        "tools/release-sbom/schema_test.go"
       ],
-      "implementationScope": "Embedded isolated adapters, source locks, alignment and reproducible native/Android tests.",
-      "remainingScope": "Complete capabilities/version/SBOM/release/update and physical acceptance."
+      "implementationScope": "Embedded isolated adapters, source locks, alignment and reproducible native/Android tests. The Control Plane workflow publishes a scoped CycloneDX 1.6 inventory with exact hashes and linked Go module metadata for the nine scanned backend executables.",
+      "remainingScope": "Complete capability and version inventory, verified licenses, frontend and container dependencies, Android/native SBOM coverage, signed release packaging, update and physical acceptance."
     },
     {
       "id": "ENG-06",
