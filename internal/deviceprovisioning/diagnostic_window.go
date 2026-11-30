@@ -87,7 +87,7 @@ func scanDiagnosticWindow(row *sql.Row, device string, now int64) (DiagnosticWin
 	return result, ttl, nil
 }
 
-func (c *ConfigurationControl) diagnosticWindow(ctx context.Context, actor string, envelope invitation.Envelope, until int64, now time.Time, assuranceOnly bool) (DiagnosticWindow, error) {
+func (c *ConfigurationControl) diagnosticWindow(ctx context.Context, actor string, envelope invitation.Envelope, until int64, now time.Time, receipt *invitation.Receipt) (DiagnosticWindow, error) {
 	action := envelope.Action
 	var input diagnosticWindowInput
 	var windowID string
@@ -138,7 +138,7 @@ func (c *ConfigurationControl) diagnosticWindow(ctx context.Context, actor strin
 		return scanDiagnosticWindow(tx.QueryRowContext(ctx, `SELECT id,requested_at_ms,expires_at_ms,canceled_at_ms,ttl_seconds
 		  FROM managed_diagnostic_windows WHERE device=$1 AND binding_hash=$2 AND id=$3`, input.ID, binding.hash, windowID), input.ID, at)
 	}
-	if assuranceOnly {
+	if receipt == nil {
 		// A missing or foreign cancellation target must not yield a sign-in hint.
 		if action == diagnosticWindowCancel {
 			if _, _, err = readExact(); err != nil {
@@ -169,6 +169,18 @@ func (c *ConfigurationControl) diagnosticWindow(ctx context.Context, actor strin
 	}
 	if err != nil {
 		return DiagnosticWindow{}, err
+	}
+	if action == diagnosticWindowCreate && outcome == "requested" {
+		original, encodeErr := json.Marshal(receipt)
+		if encodeErr != nil || len(original) > 24576 {
+			return DiagnosticWindow{}, enrollment.ErrDenied
+		}
+		protected := c.Store.Seal(original, diagnosticReceiptAAD(result.WindowID))
+		clear(original)
+		if _, err = tx.ExecContext(ctx, `INSERT INTO managed_diagnostic_window_admissions(window_id,expires_at_ms,receipt)
+		  VALUES($1,$2,$3)`, result.WindowID, min(result.ExpiresAtMs, until*1000), protected); err != nil {
+			return DiagnosticWindow{}, enrollment.ErrUnavailable
+		}
 	}
 	if current().Unix() >= deadline {
 		return DiagnosticWindow{}, enrollment.ErrDenied

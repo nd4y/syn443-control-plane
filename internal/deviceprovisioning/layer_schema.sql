@@ -250,3 +250,36 @@ CREATE TABLE IF NOT EXISTS managed_diagnostic_windows(
  CHECK(canceled_at_ms IS NULL OR (canceled_at_ms>=requested_at_ms AND canceled_at_ms<expires_at_ms))
 );
 CREATE INDEX IF NOT EXISTS managed_diagnostic_windows_device_time ON managed_diagnostic_windows(device,requested_at_ms DESC);
+
+CREATE TABLE IF NOT EXISTS managed_diagnostic_window_admissions(
+ window_id text PRIMARY KEY REFERENCES managed_diagnostic_windows(id) ON DELETE CASCADE,
+ expires_at_ms bigint NOT NULL, receipt bytea NOT NULL CHECK(octet_length(receipt) BETWEEN 29 AND 24604)
+);
+CREATE INDEX IF NOT EXISTS managed_diagnostic_window_admission_expiry ON managed_diagnostic_window_admissions(expires_at_ms);
+CREATE TABLE IF NOT EXISTS managed_diagnostic_window_approvals(
+ window_id text PRIMARY KEY REFERENCES managed_diagnostic_windows(id) ON DELETE CASCADE,
+ approval text NOT NULL CHECK(octet_length(approval) BETWEEN 128 AND 2048)
+);
+
+-- Read only active, exact-device, uncanceled requests with original receipts.
+-- This projection avoids granting the worker general read access to catalog_acl.
+CREATE OR REPLACE FUNCTION diagnostic_window_approval_candidates(at_ms bigint, exact_id text)
+RETURNS TABLE(window_id text,device text,requester text,binding_hash text,ttl_seconds integer,
+ requested_at_ms bigint,expires_at_ms bigint,admission_until_ms bigint,receipt bytea,thumbprint text,grant_hash text)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp
+AS $$
+ SELECT w.id,w.device,w.requested_by,w.binding_hash,w.ttl_seconds,w.requested_at_ms,
+ LEAST(w.expires_at_ms,a.valid_until*1000,acl.expires*1000),r.expires_at_ms,r.receipt,d.jkt,a.grant_hash
+ FROM public.managed_diagnostic_windows w
+ JOIN public.managed_diagnostic_window_admissions r ON r.window_id=w.id
+ JOIN public.identity_devices d ON d.id=w.device
+ JOIN public.identity_accounts a ON a.owner=d.owner
+ JOIN public.catalog_acl acl ON acl.actor=w.requested_by AND acl.action='diagnostics.window.create'
+   AND acl.target_kind='device' AND acl.target_id=w.device
+ WHERE session_user='syn443_identity_publisher' AND (exact_id='' OR w.id=exact_id)
+   AND at_ms>=w.requested_at_ms AND w.canceled_at_ms IS NULL
+   AND w.expires_at_ms>at_ms AND r.expires_at_ms>at_ms AND d.active AND d.approved AND a.enabled
+   AND a.valid_until>at_ms/1000 AND acl.expires>at_ms/1000
+ ORDER BY r.expires_at_ms,w.id LIMIT 8 FOR SHARE OF w,d,a,acl
+$$;
+REVOKE ALL ON FUNCTION diagnostic_window_approval_candidates(bigint,text) FROM PUBLIC;

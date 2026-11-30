@@ -158,6 +158,15 @@ func run() error {
 				fmt.Fprintln(os.Stderr, "configuration_step_unavailable")
 			}
 			stop()
+			diagnosticStep, stopDiagnostics := context.WithTimeout(ctx, 4*time.Second)
+			diagnosticNow, diagnosticErr := store.Now(diagnosticStep, time.Now())
+			if diagnosticErr == nil {
+				diagnosticErr = configurationPublisher.RunDiagnosticApprovalOnce(diagnosticStep, diagnosticNow)
+			}
+			if diagnosticErr != nil && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "diagnostic_approval_step_unavailable")
+			}
+			stopDiagnostics()
 		}
 		if ctx.Err() != nil {
 			return nil

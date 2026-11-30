@@ -267,3 +267,21 @@ does not create a request. The console shows the expiry in local time and
 offers an explicit retry of the same action if the response was lost or
 administrative sign-in needs confirmation. Changing devices discards the
 previous card's state.
+
+### Independent approval worker
+
+The Control API queues the original authenticated create request as a sealed
+receipt in the same SQL transaction as the request and its audit. The receipt
+has a bounded deadline. The configuration worker checks its original admin
+token, DPoP proof, issued MFA claims and current exact creator ACL, along with
+the enrolled device binding and cancellation state. It uses its configured
+configuration signing key to record a purpose-specific approval. The worker
+deletes a consumed or expired receipt, and a repeat cannot extend the window
+or replace the existing approval.
+
+The approval belongs to the server and conveys no device authorization. The
+stage has its own bounded execution after ordinary configuration work and
+does not rewrite the VPN policy or trigger renewal. Existing requests created
+before this migration have no original receipt and cannot be approved by
+this worker. Policy-key issuance, authenticated delivery and Android consent
+are separate stages.

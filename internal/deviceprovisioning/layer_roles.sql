@@ -36,3 +36,10 @@ REVOKE ALL ON managed_diagnostic_windows FROM PUBLIC;
 GRANT SELECT,DELETE ON managed_diagnostic_windows TO syn443_control_api;
 GRANT INSERT(id,device,binding_hash,requested_by,ttl_seconds,requested_at_ms,expires_at_ms) ON managed_diagnostic_windows TO syn443_control_api;
 GRANT UPDATE(canceled_at_ms,cancel_request) ON managed_diagnostic_windows TO syn443_control_api;
+
+REVOKE ALL ON managed_diagnostic_window_admissions,managed_diagnostic_window_approvals FROM PUBLIC;
+REVOKE ALL ON FUNCTION diagnostic_window_approval_candidates(bigint,text) FROM PUBLIC;
+GRANT INSERT(window_id,expires_at_ms,receipt) ON managed_diagnostic_window_admissions TO syn443_control_api;
+GRANT SELECT(window_id,expires_at_ms),DELETE ON managed_diagnostic_window_admissions TO syn443_identity_publisher;
+GRANT INSERT(window_id,approval) ON managed_diagnostic_window_approvals TO syn443_identity_publisher;
+GRANT EXECUTE ON FUNCTION diagnostic_window_approval_candidates(bigint,text) TO syn443_identity_publisher;
