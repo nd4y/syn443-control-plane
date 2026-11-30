@@ -22,6 +22,16 @@ key possession and the existing account and enrollment.
 
 The response is a separate opaque device session: access at most ten minutes, absolute refresh family at most one day, both capped by the assignment. Tokens bind to the key; device ID is not a credential. Nonces, proof replay records, refresh hashes, idempotent replies and a monotonic maximum server-time fence survive API-process recreation. Refresh rotates both tokens and nonce. A fresh proof retry with the same request ID/body can recover a lost response for three minutes; a different request using an old refresh token revokes its family. Revoke uses its own durable receipt, so a matching fresh-proof retry can confirm an already completed action. Account/device expiry or revocation blocks further access. Offline client leases expire independently; upstream proxy/overlay revocation is not implemented here.
 
+The enrollment API process writes a sampled session refresh outcome to
+standard error. Each line contains a fixed outcome and an HTTP status.
+For example, `session_refresh outcome=accepted status=200` includes both a
+committed rotation and a successful retry of that rotation. Nonce challenges,
+proof replays, admission limits and access denials have distinct outcomes.
+The process emits at most one line per outcome per minute, independent of
+the number of requests and callers. A line establishes the API outcome for
+some request in that interval. Correlation with a specific device or request
+requires separate evidence.
+
 ## Separate publication authority
 
 `enrollment-api` loads no signing key and performs no DDL/assignment writes. An owner migration/authorization CLI and a separate `enrollment-worker` handle these tasks. A grant file supplies the exact issuer/subject, active-device limit, expiration (at most seven days) and policy template. The API sees its hash. The worker independently verifies the initial encrypted OIDC/DPoP receipt, including key and raw-body binding, against that immutable grant. It never accepts an API-submitted signing request or arbitrary template. Later renewals require an approved immutable identity, matching current grant hash and enabled account/device.
