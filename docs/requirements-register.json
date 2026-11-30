@@ -1435,8 +1435,14 @@
     {
       "id": "RLP-07",
       "text": "Gates используют crash/ANR/deadlock, время полезной доступности по классам, failed reconnections, flapping, battery/data/probe cost и failures корректности. Сравнение ведётся с контрольной группой в сопоставимых сетях и версиях, с минимальной выборкой/временем; отсутствие данных не считается успехом.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/control-catalog.md#compare-rollout-observation-coverage",
+        "internal/deviceprovisioning/rollout_preflight.go",
+        "internal/deviceprovisioning/rollout_preflight_postgres_test.go"
+      ],
+      "implementationScope": "An authorized read compares snapshot coverage for the exact approved Wi-Fi decision rollout. Counts distinguish eligible devices, current issuance, activation outcomes, matching build and Wi-Fi observations, and missing data. Coverage requires a fixed sample floor and approved age.",
+      "remainingScope": "Continuous and comparable exposure duration, metric outcome denominators, quality and safety gates, operational acceptance and rollout progression. The snapshot does not establish telemetry consent or prove an absence of failures."
     },
     {
       "id": "RLP-08",
