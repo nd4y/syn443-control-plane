@@ -634,6 +634,7 @@ jobs:
           set -euo pipefail
           GOFLAGS=-json bash tools/test_catalog.sh | tee adaptive-catalog-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestSQLSameExternalIDKeepsResourceBindingsCredentialsAndStateSeparate" and .Action != "output") | .Action] == ["run","pass"]' adaptive-catalog-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestAdvisoryResetRequiresOnlineExactAuthorityAndSpendsNonceOnce" and .Action != "output") | .Action] == ["run","pass"]' adaptive-catalog-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestSQLStalledSubscriptionDoesNotBlockOtherWorkerAndShutdownReturnsItsClaim" and .Action != "output") | .Action] == ["run","pass"]' adaptive-catalog-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action == "pass" and (.Test // "" | startswith("TestSQLWithdrawFetchCredentialWithoutRenewingSource/"))) | .Test | split("/")[-1]] | sort == ["device","server"]' adaptive-catalog-postgres-tests.jsonl
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestSQLResourcesAuthorityImpactAndRevisionFence" and .Action == "pass")' adaptive-catalog-postgres-tests.jsonl
@@ -646,7 +647,7 @@ jobs:
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action == "pass" and .Test == "TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource")' adaptive-catalog-postgres-tests.jsonl
           python3 tools/check_operation_reconcile_evidence.py adaptive-catalog-postgres-tests.jsonl --stage catalog
           python3 tools/check_operation_version_evidence.py adaptive-catalog-postgres-tests.jsonl --stage catalog
-      - run: python3 tools/check_catalog_coverage.py
+      - run: python3 tools/check_catalog_coverage.py catalog-advisory-coverage.out
       - name: Scan catalog evidence
         id: catalog-scan
         if: always()
@@ -799,6 +800,7 @@ jobs:
                 "TestSQLInvitationPairCodeMFAExpiryWhileWaitingNeverCharges",
                 "TestSQLPendingPhoneCodeSurvivesOwnerUpgrade"
               ]) and passed("deviceprovisioning"; [
+                "TestAdvisoryResetRequiresOnlineExactAuthorityAndSpendsNonceOnce",
                 "TestSQLInvitationToPublisherToNormalSessionAndCancellation",
                  "TestSQLExistingKeyCannotBeReassignedByInvitation",
                  "TestHistoricalConfigurationRestorePreservesDraftReplayAndFencesOldWriter",

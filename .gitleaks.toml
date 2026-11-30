@@ -449,3 +449,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"control-openapi[.]json": "18cbcd839f50f14c878fd20ac32e711962210e1391f314a2996976396ffa785c",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public advisory reset authorization API contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "e1796e854432111191fb82258245afa2b4928183175410c5203f294617528a24",?\s*$''']

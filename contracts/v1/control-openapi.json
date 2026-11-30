@@ -121,7 +121,7 @@
         },
         "responses": {
           "200": {
-            "description": "Scoped result, never a secret mask. For diagnostics.window.result.read the body is DiagnosticWindowCounterResult."
+            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization."
           },
           "400": {
             "description": "Closed or bounded request rejected"
@@ -154,6 +154,25 @@
       }
     },
     "schemas": {
+      "AdvisoryResetDigest": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
+        "description": "Canonical unpadded base64url encoding of 32 bytes."
+      },
+      "RouteHealthAdvisoryResetAuthorization": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["device", "jkt", "contextDigest", "nonce", "bodyHash", "issuedAtMs", "expiresAtMs"],
+        "properties": {
+          "device": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+          "jkt": {"$ref": "#/components/schemas/AdvisoryResetDigest"},
+          "contextDigest": {"$ref": "#/components/schemas/AdvisoryResetDigest"},
+          "nonce": {"$ref": "#/components/schemas/AdvisoryResetDigest"},
+          "bodyHash": {"$ref": "#/components/schemas/AdvisoryResetDigest", "description": "SHA-256 of the exact whole request body bound by DPoP."},
+          "issuedAtMs": {"type": "integer", "minimum": 1, "description": "Unix epoch milliseconds."},
+          "expiresAtMs": {"type": "integer", "minimum": 1, "description": "Unix epoch milliseconds, strictly greater than issuedAtMs and at most 30000 ms later."}
+        }
+      },
       "DiagnosticWindowCounterResult": {
         "type": "object",
         "additionalProperties": false,
@@ -1079,6 +1098,27 @@
               }
             },
             "description": "Reads one retained aggregate. Requires fresh Keycloak MFA, the distinct exact-device ACL and the current key/account-grant binding. Returns DiagnosticWindowCounterResult for the specified uncanceled window before 24 hours from receipt. Wrong target or binding and missing authority return 403. When no result exists, the window is canceled or retention has elapsed, an authorized exact window returns the same generic 404. No body hash, raw logs, destinations, credentials or signing material."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "action", "requestId", "payload"],
+            "properties": {
+              "version": {"const": 1},
+              "action": {"const": "route.health.advisory-reset.authorize"},
+              "requestId": {"$ref": "#/components/schemas/AdvisoryResetDigest", "description": "The sole nonce, generated from 32 random bytes for one live challenge."},
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "jkt", "contextDigest"],
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+                  "jkt": {"$ref": "#/components/schemas/AdvisoryResetDigest"},
+                  "contextDigest": {"$ref": "#/components/schemas/AdvisoryResetDigest"}
+                }
+              }
+            },
+            "description": "At most 1024 UTF-8 bytes. Online HTTPS and exact-body admin DPoP, fresh Keycloak MFA and a distinct ACL for the exact active approved device and key are required. Receipt deadline is bounded by the current account, published policy, ACL, MFA and session. One authorization per nonce while its reservation is retained. A reused nonce returns 409. The server audits authorization and leaves routing and the opaque context unchanged. The Android caller validates the receipt against current local context before any effect."
           },
           {
             "type": "object",
