@@ -491,7 +491,7 @@ function pausedDecisionCard(at){
   activation:{state:'reported',policyRevision:23,activePolicyRevision:23,outcome:'committed',receivedAtMs:at-100},
   reportTiming:{observedAtMs:at,validUntilMs:at+10000}};
 }
-async function publishRolloutGroup(page,request,options={}){
+async function prepareRolloutGroup(page,request,options={}){
  const proposal=await start(page,request,options);
  proposal.mode='wifi';proposal.targetKind='group';proposal.targetId='synthetic-wifi-rollout';
  proposal.approvalUntilMs=Date.now()+3600000;
@@ -507,6 +507,10 @@ async function publishRolloutGroup(page,request,options={}){
  await save(page);await preview(page);
  const panel=page.locator('#layer-rollout-coverage');
  await expect(panel).toBeHidden();
+ return panel;
+}
+async function publishRolloutGroup(page,request,options={}){
+ const panel=await prepareRolloutGroup(page,request,options);
  await page.locator('#layer-confirm').check();
  await page.locator('#layer-publish').click();
  await expect(page.locator('#layer-poll')).toBeEnabled();
@@ -534,6 +538,7 @@ test('group Wi-Fi rollout coverage uses the exact confirmed receipt and neutral 
    cohortCoverage({comparable:1,differentBuild:1}),cohortCoverage({comparable:1,unknownRuntime:1}))});
   if(build===204)return route.fulfill({json:rolloutReport('activation_failure',build,
    cohortCoverage(),cohortCoverage({committed:1,comparable:1,rolledBack:1}))});
+  if(build===206)return route.fulfill({json:rolloutReport('insufficient_coverage',build,cohortCoverage(),cohortCoverage())});
   return route.fulfill({json:rolloutReport('snapshot_ready',build,cohortCoverage(),cohortCoverage())});
  });
  const panel=await publishRolloutGroup(page,request);
@@ -554,6 +559,11 @@ test('group Wi-Fi rollout coverage uses the exact confirmed receipt and neutral 
  expect(payloads[1]).toEqual({...payloads[0],build:204});
  await build.fill('205');await read.click();
  await expect(panel.getByRole('status')).toHaveText('Есть сопоставимые наблюдения');
+ await build.fill('206');await read.click();
+ await expect(panel.getByRole('status')).toHaveText('Недостаточно сопоставимых наблюдений');
+ await expect(panel).toContainText('после утверждения должно пройти не менее 900 с');
+ await expect(panel).toContainText('Это условие может ещё не выполняться.');
+ await expect(panel.getByRole('row',{name:/Сопоставимые наблюдения/}).getByRole('cell')).toHaveText(['2','2']);
 });
 test('group Wi-Fi rollout coverage rejects an unmatched publication receipt',async({page,request})=>{
  const panel=await publishRolloutGroup(page,request,{badRolloutReceipt:true});
@@ -581,6 +591,73 @@ test('group Wi-Fi rollout coverage discards a late response after navigation',as
  await expect(panel).toBeVisible();
  await expect(panel.getByRole('status')).toBeEmpty();
  await expect(panel.getByRole('table')).toHaveCount(0);
+});
+test('group Wi-Fi rollout coverage discards a late response after an editor change',async({page,request})=>{
+ let seen,receive,finish;
+ const started=new Promise(resolve=>{seen=resolve;}),delayed=new Promise(resolve=>{receive=resolve;});
+ const finished=new Promise(resolve=>{finish=resolve;});
+ const payloads=[];
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action!=='configuration.rollout.preflight')return route.continue();
+  payloads.push(op.payload);seen();await delayed;
+  await route.fulfill({json:rolloutReport('snapshot_ready',op.payload.build,cohortCoverage(),cohortCoverage())}).catch(()=>{});
+  finish();
+ });
+ const panel=await publishRolloutGroup(page,request);
+ await panel.getByLabel('Номер сборки Android').fill('203');
+ await panel.getByRole('button',{name:'Загрузить наблюдения'}).click();
+ await started;
+ const editor=page.locator('#layer-proposal'),proposal=JSON.parse(await editor.inputValue());
+ proposal.targetId='synthetic-next-wifi-rollout';
+ await editor.fill(JSON.stringify(proposal));
+ await expect(panel).toBeHidden();
+ receive();
+ await finished;
+ await page.evaluate(()=>new Promise(requestAnimationFrame));
+ await expect(page.locator('#layer-save')).toBeEnabled();
+ await expect(panel.getByRole('table')).toHaveCount(0);
+ expect(payloads).toEqual([{device:'device-a',revision:8,hash:'d'.repeat(64),build:203}]);
+ await expect(editor).toHaveValue(JSON.stringify(proposal));
+});
+test('group Wi-Fi rollout publication cannot restore coverage after an editor change',async({page,request})=>{
+ for(const stage of ['submission','poll']){
+  const panel=await prepareRolloutGroup(page,request);
+  let seen,receive;
+  const started=new Promise(resolve=>{seen=resolve;}),delayed=new Promise(resolve=>{receive=resolve;});
+  const handler=async route=>{
+   const op=route.request().postDataJSON();
+   const intercepted=stage==='submission'?op.action==='configuration.publish':op.action==='configuration.request.get';
+   if(!intercepted)return route.continue();
+   const response=await route.fetch();
+   seen();await delayed;
+   await route.fulfill({response});
+  };
+  await page.route('**/control/action',handler);
+  await page.locator('#layer-confirm').check();
+  await page.locator('#layer-publish').click();
+  if(stage==='poll'){
+   await expect(page.locator('#layer-poll')).toBeEnabled();
+   await page.locator('#layer-poll').click();
+  }
+  await started;
+  const field=stage==='submission'?'#layer-id':'#layer-proposal';
+  // Simulate an already queued input event arriving after the form was locked.
+  await page.locator(field).evaluate(element=>{
+   element.value=element.id==='layer-id'?'synthetic-next-draft':element.value+' ';
+   element.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  receive();
+  if(stage==='submission'){
+   await expect(page.locator('#layer-poll')).toBeEnabled();
+   await page.locator('#layer-poll').click();
+  }
+  await expect(page.locator('#layer-result')).toContainText('Желаемая конфигурация опубликована.');
+  await expect(panel).toBeHidden();
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  expect((await state(request)).calls).not.toContain('configuration.rollout.preflight');
+  await page.unroute('**/control/action',handler);
+ }
 });
 async function openPauseCard(page,request,reply){
  await request.post(origin+'/fixture/reset',{data:{}});

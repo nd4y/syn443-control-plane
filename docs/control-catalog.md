@@ -297,7 +297,13 @@ same tab. When the published revisions match every reviewed recipient, the
 **Покрытие выборки Wi-Fi** card appears. Enter the expected Android build
 number and select **Загрузить наблюдения**. The table shows the two groups'
 aggregate counts, the snapshot time and any coverage gaps. Changing the
-build or leaving the section clears the displayed result.
+build or leaving the section clears the displayed result. Editing the
+proposal or its draft ID also clears the approved coverage context and
+discards any delayed read. Completion of an earlier publication still
+reports its mutation outcome without restoring that cleared context.
+If both groups have enough comparable observations but the snapshot is not
+ready, the card also shows the server's minimum time since approval as a
+possible remaining condition.
 
 Send version-one `configuration.rollout.preflight` to `/v1/control/action`
 with `device`, `revision` and `hash` from a member's exact approved group

@@ -44,6 +44,8 @@ expected = {
     'group Wi-Fi rollout coverage uses the exact confirmed receipt and neutral aggregate states',
     'group Wi-Fi rollout coverage rejects an unmatched publication receipt',
     'group Wi-Fi rollout coverage discards a late response after navigation',
+    'group Wi-Fi rollout coverage discards a late response after an editor change',
+    'group Wi-Fi rollout publication cannot restore coverage after an editor change',
     'algorithm rollback refuses a foreign predecessor and advanced head without replacing an unsaved draft',
     'mobile diagnostic window reads creates and cancels only explicit scoped actions',
     'diagnostic window conflict and expiry never send an automatic mutation',

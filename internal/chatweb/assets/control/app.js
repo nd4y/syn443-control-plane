@@ -2597,6 +2597,7 @@ function clearRolloutRead(){
 }
 function clearGroupPublication(){
  groupPublication=null;pendingGroupPublication=null;
+ if(layerJob?.kind==='layer-publish')layerJob.publication=null;
  $('layer-rollout-build').value='';
  clearRolloutRead();
 }
@@ -2668,6 +2669,13 @@ function renderRolloutReport(report,build,size){
   ' вне двух групп. Более новая версия назначена: '+report.superseded+'.';
  $('layer-rollout-status').textContent=states[report.state];
  $('layer-rollout-report').replaceChildren(caption,scroll,scope);
+ if(report.state==='insufficient_coverage'&&!report.superseded&&
+    arms.every(arm=>arm.comparable>=report.minSamplesPerArm&&arm.eligible===arm.comparable)){
+  const age=document.createElement('p');
+  age.textContent='Сопоставимых устройств достаточно по числу. Также после утверждения должно пройти не менее '+
+   Math.ceil(report.minApprovalAgeMs/1000)+' с. Это условие может ещё не выполняться.';
+  $('layer-rollout-report').append(age);
+ }
 }
 $('layer-rollout-build').oninput=clearRolloutRead;
 window.addEventListener('pagehide',clearRolloutRead);
@@ -3068,7 +3076,7 @@ $('layer-first-plan').addEventListener('click',()=>{
 });
 $('layer-first-from-plan').onclick=()=>work(async()=>firstDeviceLayer());
 $('layer-load').onclick=()=>work(loadLayerDraft);$('layer-save').onclick=()=>work(saveLayerDraft);
-$('layer-id').oninput=$('layer-proposal').oninput=()=>{clearLayerReview();clearLayerComparison();layerControls();};
+$('layer-id').oninput=$('layer-proposal').oninput=()=>{clearGroupPublication();clearLayerReview();clearLayerComparison();layerControls();};
 $('layer-confirm').onchange=$('layer-discard-confirm').onchange=layerControls;
 $('layer-discard').onclick=()=>work(async()=>{
  if(pending||layerJob||!layerSaved||!$('layer-discard-confirm').checked)throw Error('invalid');
