@@ -27,10 +27,11 @@ standard error. Each line contains a fixed outcome and an HTTP status.
 For example, `session_refresh outcome=accepted status=200` includes both a
 committed rotation and a successful retry of that rotation. Nonce challenges,
 proof replays, admission limits and access denials have distinct outcomes.
-The process emits at most one line per outcome per minute, independent of
-the number of requests and callers. A line establishes the API outcome for
-some request in that interval. Correlation with a specific device or request
-requires separate evidence.
+The process admits at most one sample per outcome per minute. A bounded
+queue writes samples independently of HTTP responses. Output can lag the
+request, and samples can be dropped when the queue is full. A line records
+an API outcome for some request. Exact timing, request counts, and device
+correlation require separate evidence.
 
 ## Separate publication authority
 

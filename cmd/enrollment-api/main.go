@@ -61,7 +61,7 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	if e != nil {
 		return e
 	}
-	api.EnableSessionRefreshTrace(os.Stderr)
+	api.EnableSessionRefreshTrace(ctx, os.Stderr)
 	if path := os.Getenv("SYN443_INVITATION_CONFIG"); path != "" {
 		ic, err := invitation.ReadConfig(path, time.Now())
 		if err != nil || ic.IdentityOrigin != c.Origin || ic.Issuer != c.Issuer {

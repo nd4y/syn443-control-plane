@@ -1,24 +1,55 @@
 package enrollment
 
 import (
+	"context"
+	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"sync"
 	"time"
 )
 
 const sessionRefreshPath = "/v1/device/session/refresh"
+const sessionRefreshQueueSize = 16
 
-type sessionRefreshLog struct {
-	output *log.Logger
-	mu     sync.Mutex
-	last   map[string]time.Time
+type sessionRefreshEvent struct {
+	outcome string
+	status  int
 }
 
-// EnableSessionRefreshTrace configures a bounded outcome log before serving.
-func (a *API) EnableSessionRefreshTrace(output io.Writer) {
-	a.refreshLog = &sessionRefreshLog{output: log.New(output, "", 0), last: make(map[string]time.Time)}
+type sessionRefreshLog struct {
+	pending chan sessionRefreshEvent
+	mu      sync.Mutex
+	last    map[string]time.Time
+}
+
+func newSessionRefreshLog() *sessionRefreshLog {
+	return &sessionRefreshLog{
+		pending: make(chan sessionRefreshEvent, sessionRefreshQueueSize),
+		last:    make(map[string]time.Time),
+	}
+}
+
+// EnableSessionRefreshTrace starts one output worker before serving. Request
+// handlers may drop samples and never wait for output or worker shutdown.
+func (a *API) EnableSessionRefreshTrace(ctx context.Context, output io.Writer) {
+	if a.refreshLog != nil {
+		return
+	}
+	trace := newSessionRefreshLog()
+	a.refreshLog = trace
+	go trace.write(ctx, output)
+}
+
+func (l *sessionRefreshLog) write(ctx context.Context, output io.Writer) {
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case event := <-l.pending:
+			_, _ = fmt.Fprintf(output, "session_refresh outcome=%s status=%d\n", event.outcome, event.status)
+		}
+	}
 }
 
 type refreshResponse struct {
@@ -73,16 +104,17 @@ func refreshOutcome(status int, code string) string {
 
 func (l *sessionRefreshLog) record(status int, code string, now time.Time) {
 	outcome := refreshOutcome(status, code)
-	if outcome == "" {
+	if outcome == "" || !l.mu.TryLock() {
 		return
 	}
-	l.mu.Lock()
+	defer l.mu.Unlock()
 	last, emitted := l.last[outcome]
 	if emitted && now.Sub(last) < time.Minute {
-		l.mu.Unlock()
 		return
 	}
-	l.last[outcome] = now
-	l.mu.Unlock()
-	l.output.Printf("session_refresh outcome=%s status=%d", outcome, status)
+	select {
+	case l.pending <- sessionRefreshEvent{outcome: outcome, status: status}:
+		l.last[outcome] = now
+	default:
+	}
 }

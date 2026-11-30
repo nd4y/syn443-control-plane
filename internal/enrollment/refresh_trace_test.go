@@ -1,7 +1,6 @@
 package enrollment
 
 import (
-	"bytes"
 	"net/http"
 	"sync"
 	"testing"
@@ -9,10 +8,7 @@ import (
 )
 
 func TestSessionRefreshTraceSamplingByOutcome(t *testing.T) {
-	var output bytes.Buffer
-	api := &API{}
-	api.EnableSessionRefreshTrace(&output)
-	trace := api.refreshLog
+	trace := newSessionRefreshLog()
 	now := time.Unix(1800000000, 0)
 
 	// Rate pressure cannot consume a slot reserved for a different outcome.
@@ -26,10 +22,21 @@ func TestSessionRefreshTraceSamplingByOutcome(t *testing.T) {
 	trace.record(http.StatusTooManyRequests, "", now.Add(time.Minute))
 	trace.record(http.StatusUnauthorized, "unrecognized", now)
 	trace.record(http.StatusNotFound, "", now)
-	want := "session_refresh outcome=rate_limited status=429\n" +
-		"session_refresh outcome=accepted status=200\n" +
-		"session_refresh outcome=rate_limited status=429\n"
-	if output.String() != want {
-		t.Fatal("refresh trace must bound each closed outcome independently")
+	requireSessionRefreshEvents(t, trace,
+		sessionRefreshEvent{outcome: "rate_limited", status: http.StatusTooManyRequests},
+		sessionRefreshEvent{outcome: "accepted", status: http.StatusOK},
+		sessionRefreshEvent{outcome: "rate_limited", status: http.StatusTooManyRequests},
+	)
+}
+
+func requireSessionRefreshEvents(t *testing.T, trace *sessionRefreshLog, want ...sessionRefreshEvent) {
+	t.Helper()
+	if len(trace.pending) != len(want) {
+		t.Fatal("unexpected number of session refresh events")
+	}
+	for _, expected := range want {
+		if <-trace.pending != expected {
+			t.Fatal("refresh trace must queue only closed outcome and status pairs in order")
+		}
 	}
 }
