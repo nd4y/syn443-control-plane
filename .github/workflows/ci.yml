@@ -59,6 +59,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_overlay_image.py'
       - run: python3 -m unittest discover -s tools -p 'test_web_image_acceptance.py'
       - run: python3 -m unittest discover -s tools -p 'test_enrollment_release.py'
+      - run: python3 -m unittest discover -s tools -p 'test_release_licenses.py'
       - run: python3 tools/product_requirements.py .android-register/docs/requirements-register.json --csv "${RUNNER_TEMP}/product-requirements.csv"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -558,6 +559,44 @@ jobs:
         with:
           name: control-plane-sbom
           path: dist/control-plane-sbom/bom.cdx.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify and export observed module license materials
+        id: runtime-license-scan
+        env:
+          SYN443_RELEASE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          GOPRIVATE: ''
+          GONOPROXY: ''
+          GONOSUMDB: ''
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SYN443_RELEASE_SOURCE_SHA"
+          python3 tools/export_release_licenses.py modules dist/control-plane-sbom/bom.cdx.json "$SYN443_RELEASE_SOURCE_SHA" go.sum > "$RUNNER_TEMP/release-license-modules.txt"
+          : > "$RUNNER_TEMP/release-license-downloads.json"
+          while IFS= read -r module; do
+            if ! go mod download -json "$module" >> "$RUNNER_TEMP/release-license-downloads.json" 2> "$RUNNER_TEMP/release-license-download-error.txt"; then
+              echo 'Pinned public module download failed' >&2
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/release-license-modules.txt"
+          git diff --quiet -- go.mod go.sum
+          python3 tools/export_release_licenses.py export dist/control-plane-sbom/bom.cdx.json "$SYN443_RELEASE_SOURCE_SHA" go.sum "$RUNNER_TEMP/release-license-downloads.json" dist/control-plane-license-evidence
+          python3 tools/export_release_licenses.py export dist/control-plane-sbom/bom.cdx.json "$SYN443_RELEASE_SOURCE_SHA" go.sum "$RUNNER_TEMP/release-license-downloads.json" "$RUNNER_TEMP/control-plane-license-repeat"
+          if ! diff -qr dist/control-plane-license-evidence "$RUNNER_TEMP/control-plane-license-repeat" > /dev/null; then
+            echo 'Release license export is not deterministic' >&2
+            exit 1
+          fi
+          python3 tools/check_public_data.py dist/control-plane-license-evidence
+          bash tools/scan_secrets.sh dist/control-plane-license-evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.runtime-license-scan.outcome == 'success'
+        with:
+          name: control-plane-license-evidence
+          path: dist/control-plane-license-evidence/
           if-no-files-found: error
           retention-days: 14
       - name: Build and scan the separate temporary LAN fixture

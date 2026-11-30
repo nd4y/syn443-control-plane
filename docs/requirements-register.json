@@ -3113,10 +3113,12 @@
         "docs/implementation-status.md#evidence-index-and-register-semantics",
         "docs/TESTING.md#backend-executable-sbom",
         "tools/release-sbom/main_test.go",
-        "tools/release-sbom/schema_test.go"
+        "tools/release-sbom/schema_test.go",
+        "docs/TESTING.md#observed-go-module-license-evidence",
+        "tools/test_release_licenses.py"
       ],
-      "implementationScope": "Embedded isolated adapters, source locks, alignment and reproducible native/Android tests. The Control Plane workflow publishes a scoped CycloneDX 1.6 inventory with exact hashes and linked Go module metadata for the nine scanned backend executables.",
-      "remainingScope": "Complete capability and version inventory, verified licenses, frontend and container dependencies, Android/native SBOM coverage, signed release packaging, update and physical acceptance."
+      "implementationScope": "Embedded isolated adapters, source locks, alignment and reproducible native/Android tests. The Control Plane workflow publishes a scoped CycloneDX 1.6 inventory with exact hashes and linked Go module metadata for the nine scanned backend executables. A separate source workflow exports the reviewed raw license/notice/patent documents for the current eight linked Go modules after full module ZIP h1 verification; documents are observed evidence, not license conclusions.",
+      "remainingScope": "Complete capability and version inventory, confirmed license applicability and compatibility, source delivery, project and Go runtime licensing, frontend and container dependencies, Android/native SBOM coverage, signed release packaging, update and physical acceptance."
     },
     {
       "id": "ENG-06",
