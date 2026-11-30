@@ -292,6 +292,13 @@ eligibility and capability checks.
 
 ### Compare rollout observation coverage
 
+In **Публикация**, check the result of the Wi-Fi group publication in the
+same tab. When the published revisions match every reviewed recipient, the
+**Покрытие выборки Wi-Fi** card appears. Enter the expected Android build
+number and select **Загрузить наблюдения**. The table shows the two groups'
+aggregate counts, the snapshot time and any coverage gaps. Changing the
+build or leaving the section clears the displayed result.
+
 Send version-one `configuration.rollout.preflight` to `/v1/control/action`
 with `device`, `revision` and `hash` from a member's exact approved group
 configuration and the expected Android `build` number. This read uses the

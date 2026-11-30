@@ -491,6 +491,97 @@ function pausedDecisionCard(at){
   activation:{state:'reported',policyRevision:23,activePolicyRevision:23,outcome:'committed',receivedAtMs:at-100},
   reportTiming:{observedAtMs:at,validUntilMs:at+10000}};
 }
+async function publishRolloutGroup(page,request,options={}){
+ const proposal=await start(page,request,options);
+ proposal.mode='wifi';proposal.targetKind='group';proposal.targetId='synthetic-wifi-rollout';
+ proposal.approvalUntilMs=Date.now()+3600000;
+ const first=proposal.bundles[0];
+ first.layers.splice(1,0,{id:proposal.targetId,kind:'group',priority:12,revision:2,changes:[],permissions:[]});
+ for(const device of ['device-b','device-c','device-d'])proposal.bundles.push({...structuredClone(first),device,baseRevision:0,baseHash:''});
+ await page.route('**/control/group-network-impact',route=>{
+  const {effectiveHash,bundles}=route.request().postDataJSON();
+  return route.fulfill({json:{effectiveHash,recipients:bundles.map(({device})=>({device,netbird:false,overlayDns:false,homeProof:false,
+   literalNetworks:{dnsAddress:false,routePrefix:false}}))}});
+ });
+ await page.locator('#layer-proposal').fill(JSON.stringify(proposal));
+ await save(page);await preview(page);
+ const panel=page.locator('#layer-rollout-coverage');
+ await expect(panel).toBeHidden();
+ await page.locator('#layer-confirm').check();
+ await page.locator('#layer-publish').click();
+ await expect(page.locator('#layer-poll')).toBeEnabled();
+ await page.locator('#layer-poll').click();
+ await expect(page.locator('#layer-result')).toContainText('Желаемая конфигурация опубликована.');
+ return panel;
+}
+function cohortCoverage(overrides={}){
+ return {eligible:2,issued:2,committed:2,degraded:0,rolledBack:0,missingActivation:0,comparable:2,
+  differentBuild:0,differentNetwork:0,unknownRuntime:0,...overrides};
+}
+function rolloutReport(state,build,control,treatment){
+ return {state,build,control,treatment,ineligible:0,unselected:0,superseded:0,observedAtMs:Date.now(),
+  minSamplesPerArm:2,minApprovalAgeMs:900000};
+}
+test('group Wi-Fi rollout coverage uses the exact confirmed receipt and neutral aggregate states',async({page,request})=>{
+ await page.setViewportSize({width:390,height:844});
+ const payloads=[];
+ await page.route('**/control/action',route=>{
+  const op=route.request().postDataJSON();
+  if(op.action!=='configuration.rollout.preflight')return route.continue();
+  payloads.push(op.payload);
+  const {build}=op.payload;
+  if(build===203)return route.fulfill({json:rolloutReport('insufficient_coverage',build,
+   cohortCoverage({comparable:1,differentBuild:1}),cohortCoverage({comparable:1,unknownRuntime:1}))});
+  if(build===204)return route.fulfill({json:rolloutReport('activation_failure',build,
+   cohortCoverage(),cohortCoverage({committed:1,comparable:1,rolledBack:1}))});
+  return route.fulfill({json:rolloutReport('snapshot_ready',build,cohortCoverage(),cohortCoverage())});
+ });
+ const panel=await publishRolloutGroup(page,request);
+ await expect(panel).toBeVisible();
+ const build=panel.getByLabel('Номер сборки Android'),read=panel.getByRole('button',{name:'Загрузить наблюдения'});
+ await expect(read).toBeDisabled();
+ await build.fill('1e3');await expect(read).toBeDisabled();
+ await build.fill('203');await read.click();
+ await expect(panel.getByRole('status')).toHaveText('Недостаточно сопоставимых наблюдений');
+ await expect(panel.getByRole('row',{name:/Другая сборка/}).getByRole('cell')).toHaveText(['1','0']);
+ await expect(panel.getByRole('row',{name:/Состояние неизвестно/}).getByRole('cell')).toHaveText(['0','1']);
+ expect(payloads).toEqual([{device:'device-a',revision:8,hash:'d'.repeat(64),build:203}]);
+ await expect(panel).not.toContainText(/device-a|device-b|synthetic-wifi-rollout/);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await build.fill('204');await expect(panel.getByRole('table')).toHaveCount(0);await read.click();
+ await expect(panel.getByRole('status')).toHaveText('Есть ошибки применения политики');
+ await expect(panel.getByRole('row',{name:/Откат/}).getByRole('cell')).toHaveText(['0','1']);
+ expect(payloads[1]).toEqual({...payloads[0],build:204});
+ await build.fill('205');await read.click();
+ await expect(panel.getByRole('status')).toHaveText('Есть сопоставимые наблюдения');
+});
+test('group Wi-Fi rollout coverage rejects an unmatched publication receipt',async({page,request})=>{
+ const panel=await publishRolloutGroup(page,request,{badRolloutReceipt:true});
+ await expect(panel).toBeHidden();
+ expect((await state(request)).calls).not.toContain('configuration.rollout.preflight');
+});
+test('group Wi-Fi rollout coverage discards a late response after navigation',async({page,request})=>{
+ let seen,receive;
+ const started=new Promise(resolve=>{seen=resolve;}),delayed=new Promise(resolve=>{receive=resolve;});
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action!=='configuration.rollout.preflight')return route.continue();
+  seen();await delayed;
+  await route.fulfill({json:rolloutReport('snapshot_ready',op.payload.build,cohortCoverage(),cohortCoverage())}).catch(()=>{});
+ });
+ const panel=await publishRolloutGroup(page,request);
+ await panel.getByLabel('Номер сборки Android').fill('203');
+ await panel.getByRole('button',{name:'Загрузить наблюдения'}).click();
+ await started;
+ await expect(panel.getByRole('status')).toHaveText('Загружаем наблюдения…');
+ await page.getByRole('link',{name:'Устройства',exact:true}).click();
+ await expect(panel).toBeHidden();
+ receive();
+ await page.getByRole('link',{name:'Публикация',exact:true}).click();
+ await expect(panel).toBeVisible();
+ await expect(panel.getByRole('status')).toBeEmpty();
+ await expect(panel.getByRole('table')).toHaveCount(0);
+});
 async function openPauseCard(page,request,reply){
  await request.post(origin+'/fixture/reset',{data:{}});
  await page.setViewportSize({width:390,height:844});

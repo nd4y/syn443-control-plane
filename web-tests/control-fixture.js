@@ -165,7 +165,7 @@ const server=http.createServer(async(req,res)=>{
  case 'configuration.preview.request':{
   const old=operations.get(body.requestId);if(old){send(old.raw===raw?200:409,old.value);break;}
   const id=body.requestId,value={id,state:'queued'},proposal=p.proposal;
-  const result={previewId:'synthetic-preview-'+id,ticket:'synthetic-ticket-for-browser-fixture',preview:{schemaVersion:1,draftId:options.previewMismatch?'different-draft':proposal.draftId,draftRevision:proposal.draftRevision,targetKind:proposal.targetKind,targetId:proposal.targetId,mode:proposal.mode,expiresAtMs:Date.now()+(options.previewExpired?-1000:120000),recipients:proposal.bundles.map(b=>({device:b.device,owner:b.device==='device-b'?'synthetic-second':'synthetic-user',baseRevision:b.baseRevision,baseHash:b.baseHash})),effectiveHash:'b'.repeat(64),dependencyHash:'c'.repeat(64)}};
+  const result={previewId:'synthetic-preview-'+id,ticket:'synthetic-ticket-for-browser-fixture',preview:{schemaVersion:1,draftId:options.previewMismatch?'different-draft':proposal.draftId,draftRevision:proposal.draftRevision,targetKind:proposal.targetKind,targetId:proposal.targetId,mode:proposal.mode,expiresAtMs:Date.now()+(options.previewExpired?-1000:120000),recipients:proposal.bundles.map(b=>({device:b.device,owner:b.device==='device-b'?'synthetic-second':'synthetic-user',baseRevision:b.baseRevision,baseHash:b.baseHash})),draftHash:'d'.repeat(64),effectiveHash:'b'.repeat(64),dependencyHash:'c'.repeat(64)}};
   if(options.publicationReview){
    const layer=proposal.bundles[0].layers.find(l=>l.kind===proposal.targetKind);
    result.review={omittedLayers:0,assignments:proposal.bundles.map(b=>({device:b.device,before:b.layers.length,after:b.layers.length,added:0,removed:0,changed:1})),layers:[{
@@ -184,7 +184,10 @@ const server=http.createServer(async(req,res)=>{
   const ready=[...configurationJobs.values()].find(j=>j.result?.previewId===p.previewId&&j.result.ticket===p.ticket);
   if(!ready||ready.state!=='ready'||ready.result.preview.expiresAtMs<=Date.now()){send(403,{});break;}
   const id=body.requestId,value={id,state:options.failPublish?'published':'queued'};
-  configurationJobs.set(id,{id,state:'published'});operations.set(id,{raw,value});
+  const {draftHash,recipients}=ready.result.preview;
+  const heads=recipients.map(({device,baseRevision})=>({device,revision:baseRevision+1,hash:draftHash}));
+  if(options.badRolloutReceipt)heads[heads.length-1].hash='0'.repeat(64);
+  configurationJobs.set(id,{id,state:'published',result:{heads}});operations.set(id,{raw,value});
   if(options.failPublish){options.failPublish=false;send(503,{});}else send(200,value);break;
  }
  case 'configuration.request.get':{const job=configurationJobs.get(p.id);send(job?200:403,job||{});break;}

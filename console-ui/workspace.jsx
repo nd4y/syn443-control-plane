@@ -1076,6 +1076,23 @@ function Publication() {
       <p id="layer-result">
         Результат публикации не является подтверждением активации Android.
       </p>
+      <Card id="layer-rollout-coverage" hidden aria-labelledby="layer-rollout-title">
+        <CardTitle>
+          <Title headingLevel="h2" size="lg" id="layer-rollout-title">
+            Покрытие выборки Wi-Fi
+          </Title>
+        </CardTitle>
+        <CardBody>
+          <label htmlFor="layer-rollout-build">Номер сборки Android</label>
+          <TextInput id="layer-rollout-build" type="text" inputMode="numeric"
+            maxLength={10} autoComplete="off" />
+          <Button id="layer-rollout-load" type="button" variant="secondary" isDisabled>
+            Загрузить наблюдения
+          </Button>
+          <p id="layer-rollout-status" role="status"></p>
+          <div id="layer-rollout-report"></div>
+        </CardBody>
+      </Card>
     </PageSection>
   );
 }
