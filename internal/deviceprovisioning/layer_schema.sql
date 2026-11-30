@@ -239,3 +239,14 @@ CREATE OR REPLACE VIEW catalog_published_references AS
  SELECT r.source_id,r.profile_id FROM managed_configuration_profile_refs r JOIN managed_configuration_heads h USING(device)
  WHERE h.indexed_profile_revision=h.revision
  UNION ALL SELECT NULL::text,NULL::text WHERE EXISTS(SELECT 1 FROM managed_configuration_heads WHERE indexed_profile_revision<>revision);
+-- Administrative requests only. These rows authorize neither capture nor upload.
+CREATE TABLE IF NOT EXISTS managed_diagnostic_windows(
+ id text PRIMARY KEY, device text NOT NULL REFERENCES identity_devices(id) ON DELETE CASCADE,
+ binding_hash text NOT NULL, requested_by text NOT NULL, ttl_seconds integer NOT NULL CHECK(ttl_seconds BETWEEN 60 AND 900),
+ requested_at_ms bigint NOT NULL CHECK(requested_at_ms>0), expires_at_ms bigint NOT NULL,
+ canceled_at_ms bigint, cancel_request text UNIQUE,
+ CHECK(expires_at_ms>requested_at_ms AND expires_at_ms-requested_at_ms<=ttl_seconds*1000),
+ CHECK((canceled_at_ms IS NULL)=(cancel_request IS NULL)),
+ CHECK(canceled_at_ms IS NULL OR (canceled_at_ms>=requested_at_ms AND canceled_at_ms<expires_at_ms))
+);
+CREATE INDEX IF NOT EXISTS managed_diagnostic_windows_device_time ON managed_diagnostic_windows(device,requested_at_ms DESC);
