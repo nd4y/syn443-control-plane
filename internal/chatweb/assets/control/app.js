@@ -1,4 +1,4 @@
-import {equal,mergeDeviceProposal} from './layer-merge.js';
+import {equal,mergeDeviceProposal,prepareDecisionRollback} from './layer-merge.js';
 const $=id=>document.getElementById(id);
 const networkModeLabels={home_wifi:'Домашний Wi-Fi',wifi:'Wi-Fi',cellular_restricted:'Мобильная сеть с ограничениями',cellular:'Мобильная сеть'};
 const sourceImportPath='/control/source/import';
@@ -14,7 +14,7 @@ let layerPublishedEditor=null;
 let layerComparison=null;
 let layerDraftInventory=null;
 let inventoryEpoch=0,cardReceipt=null,cardReceiptTimer;
-let historyRequest=null;
+let historyRequest=null,historyDecisionRollback=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
 let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
 let sourceShares=null;
@@ -630,7 +630,9 @@ function clearInventory(){
  legacyRuntimeRead=false;
  inventoryEpoch++;clearTimeout(cardReceiptTimer);cardReceipt=null;
  historyRequest?.abort();historyRequest=null;
+ historyDecisionRollback=null;
  $('inventory-history').open=false;$('inventory-history').hidden=true;$('inventory-history-load').disabled=false;
+ $('inventory-history-decision-rollback').hidden=true;$('inventory-history-decision-rollback').disabled=true;
  $('inventory-history-status').textContent='';$('inventory-history-diff').replaceChildren();
  $('inventory-history-publications').replaceChildren();$('inventory-history-publications').hidden=true;
  clearRuntime();
@@ -1452,6 +1454,7 @@ $('inventory-history-load').onclick=async()=>{
  const current=()=>authenticated&&historyRequest===controller&&inventoryEpoch===epoch&&layerInventory===selected;
  const output=$('inventory-history-status'), list=$('inventory-history-diff');
  const publications=$('inventory-history-publications');
+ historyDecisionRollback=null;layerControls();
  publications.replaceChildren();publications.hidden=true;
  list.replaceChildren();output.textContent='Загружаем опубликованные версии…';$('inventory-history-load').disabled=true;
  try {
@@ -1477,6 +1480,7 @@ $('inventory-history-load').onclick=async()=>{
    const change=!before.has(path)?'Добавлено':!after.has(path)?'Удалено':'Изменено';
    textItem(list,change+' · '+path);
   }
+  if(prepareDecisionRollback(head,prior,Date.now()))historyDecisionRollback={head,prior,selected,epoch};
   showHistoryPublications(publications,[prior,head]);
   output.textContent='Версии '+prev.revision+' → '+revision+'. '+(list.children.length?'Изменений: '+list.children.length+'.':'Настройки и их источники совпадают.');
  }catch(error){
@@ -1491,6 +1495,31 @@ $('inventory-history-load').onclick=async()=>{
    if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}}
  }
 };
+$('inventory-history-decision-rollback').onclick=()=>work(async()=>{
+ const choice=historyDecisionRollback;
+ if(!choice||pending||layerJob||hasUnsavedLayerProposal()||choice.selected!==layerInventory||choice.epoch!==inventoryEpoch)throw Error('invalid');
+ const {head,prior}=choice;
+ const controller=new AbortController();historyRequest=controller;
+ try{
+  const current=await action('configuration.inventory.get',{id:head.device},controller.signal);
+  if(!authenticated||historyDecisionRollback!==choice||choice.selected!==layerInventory||choice.epoch!==inventoryEpoch)return;
+  if(current?.historical||current?.device!==head.device||current.owner!==head.owner||current.revision!==head.revision||
+     current.currentRevision!==head.revision||current.hash!==head.hash||current.mode!==head.mode||
+     current.state!=='assigned'||current.approvalUntilMs!==head.approvalUntilMs||!equal(current.layers,head.layers)){
+   historyDecisionRollback=null;throw Error('conflict');
+  }
+  const layers=prepareDecisionRollback(head,prior,Date.now());
+  if(!layers||hasUnsavedLayerProposal()){historyDecisionRollback=null;throw Error('invalid');}
+  setNewLayerDraft(current,current.mode,layers,current.approvalUntilMs);
+  location.hash='#layer-title';updateSectionNav();
+  $('layer-proposal').focus();
+  status('Параметры алгоритма из версии '+prior.revision+' перенесены в черновик. Сохраните черновик, проверьте изменения и подтвердите публикацию.');
+ }catch(error){
+  if(!controller.signal.aborted)throw error;
+ }finally{
+  if(historyRequest===controller)historyRequest=null;
+ }
+});
 async function loadInventory(){
  const device=$('inventory-device').value.trim();
  if(!deviceID.test(device))throw Error('invalid');
@@ -2497,6 +2526,9 @@ function planMatchesFirstDevice(device){
 function layerControls(){
  const disabled=busy||!authenticated||!!pending;
  const unsaved=hasUnsavedLayerProposal();
+ const historyRollback=$('inventory-history-decision-rollback');
+ historyRollback.hidden=!historyDecisionRollback;
+ historyRollback.disabled=disabled||!!layerJob||!!historyRequest||unsaved||!historyDecisionRollback||historyDecisionRollback.selected!==layerInventory;
  for(const id of ['layer-id','layer-proposal','layer-load','layer-save','layer-confirm'])$(id).disabled=disabled||!!layerJob;
  $('layer-from-device').disabled=disabled||!!layerJob||!layerInventory||layerInventory.state==='unassigned'||unsaved;
  $('layer-unsaved-hint').hidden=!layerInventory||!unsaved;

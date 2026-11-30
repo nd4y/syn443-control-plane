@@ -260,6 +260,18 @@ resume using the same predefined groups. Devices apply the change when they
 receive the approved policy. Existing publication and authorization checks
 apply to both operations.
 
+### Use the previous algorithm thresholds
+
+Compare the two published versions on the device card and select **Черновик
+отката алгоритма**. This option is available when both versions use the
+confirmed decision program for the same Wi-Fi internal selector and the
+thresholds changed. The console rechecks the current publication and prepares
+a draft on its current revision and approval deadline. The draft takes the
+confirmation count and switch interval from the previous version and advances
+the program revision. Current routing, layers, rollout and cooldown settings
+stay in the draft. Save it separately, review the preview and confirm
+publication with the existing authorization flow.
+
 In the route draft editor, enter the rollout percentages and a device ID, then
 choose **Проверить группу**. Each configured feature reports its own treatment,
 permanent control or unselected baseline assignment. The preview accepts
