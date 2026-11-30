@@ -149,7 +149,7 @@ func (c *ConfigurationControl) rolloutPreflight(ctx context.Context, actor, requ
 		}
 		failover := plan.Network.RouteFailover
 		if failover == nil || failover.Intent != "INTERNAL" || failover.NetworkMode != "wifi" || failover.DecisionRevision != policy.ConfirmedFailoverAlgorithm ||
-			failover.DecisionRollout == nil || failover.DecisionRollout.Paused || failover.ProbeCooldown || failover.ProbeCooldownRollout != nil ||
+			failover.DecisionRollout == nil || bool(failover.DecisionRollout.Paused) || failover.ProbeCooldown || failover.ProbeCooldownRollout != nil ||
 			plan.Adaptive != nil || plan.Graph.NetBird != nil || plan.Network.HomeProof != nil || plan.Network.ModeSelection != nil {
 			return rolloutPreflightReport{}, enrollment.ErrDenied
 		}

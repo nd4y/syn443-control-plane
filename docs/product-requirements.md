@@ -4,7 +4,7 @@ Specification 0.9. Each item appears once. The columns show which component regi
 
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Requirements | 292 | 129 | 56 | 85 | 22 |
+| Requirements | 292 | 129 | 56 | 86 | 21 |
 | Acceptance scenarios | 98 | 21 | 14 | 29 | 34 |
 
 ## Component acceptance
@@ -14,7 +14,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Requirements | Android | 107 | 185 | 0 | 0 |
-| Requirements | Control Plane | 78 | 214 | 0 | 0 |
+| Requirements | Control Plane | 77 | 215 | 0 | 0 |
 | Acceptance scenarios | Android | 63 | 34 | 0 | 1 |
 | Acceptance scenarios | Control Plane | 48 | 45 | 0 | 5 |
 
@@ -38,7 +38,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | REC | 6 | 6 | 0 | 0 | 0 |
 | ALG | 24 | 1 | 18 | 1 | 4 |
 | BAD | 10 | 2 | 7 | 0 | 1 |
-| RLP | 10 | 4 | 0 | 4 | 2 |
+| RLP | 10 | 4 | 0 | 5 | 1 |
 | ROUTE | 6 | 1 | 2 | 3 | 0 |
 | CHECK | 7 | 2 | 4 | 1 | 0 |
 | CHK | 12 | 12 | 0 | 0 | 0 |
