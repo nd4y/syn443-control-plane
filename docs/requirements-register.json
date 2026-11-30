@@ -1353,8 +1353,13 @@
     {
       "id": "BAD-10",
       "text": "В UI/ADB видны временно исключённые кандидаты, контекст, причина, оставшийся срок и evidence freshness. Администратор может запросить единичную повторную проверку или сбросить локальные оценки; действие не снимает серверный запрет и не включает прямой обход.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/advisory-reset-authorization.md",
+        "internal/deviceprovisioning/advisory_reset_postgres_test.go"
+      ],
+      "implementationScope": "A one-shot online Control API authorization closely binds the device key, current account/policy authority, closed opaque context and exact DPoP body. Scoped MFA, ACL and nonce consumption apply.",
+      "remainingScope": "Android consumption, status and ADB UI, real no-bypass validation, and physical end-to-end acceptance."
     },
     {
       "id": "RLP-01",

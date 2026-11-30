@@ -250,7 +250,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var value any
-	if strings.HasPrefix(action.Action, "invite.") {
+	if action.Action == advisoryResetAction {
+		if len(raw) > advisoryResetMaxBody {
+			apiFailure(w, ErrInvalid)
+			return
+		}
+		value, e = a.authorizeAdvisoryReset(ctx, actor, action, identity.Hash(raw), now)
+	} else if strings.HasPrefix(action.Action, "invite.") {
 		if a.Invitations == nil {
 			apiFailure(w, ErrDenied)
 			return
