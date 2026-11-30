@@ -50,12 +50,12 @@ func TestDiagnosticApprovalReverifiesOriginalScopeWithoutChangingPublishedPolicy
 				t.Fatal("window missing after authorized create")
 			}
 			var readReceipt []byte
-			if err = fixtureControl.QueryRow(`SELECT receipt FROM managed_diagnostic_window_admissions WHERE window_id=$1`, window.WindowID).Scan(&readReceipt); err == nil {
+			if readErr := fixtureControl.QueryRow(`SELECT receipt FROM managed_diagnostic_window_admissions WHERE window_id=$1`, window.WindowID).Scan(&readReceipt); readErr == nil {
 				t.Fatal("control API can read back original administrative proof")
 			}
 			var readable int
-			if err = fixtureDevice.QueryRow(`SELECT count(*) FROM diagnostic_window_approval_candidates($1,$2)`,
-				n.f.now.Add(time.Second).UnixMilli(), window.WindowID).Scan(&readable); err == nil {
+			if readErr := fixtureDevice.QueryRow(`SELECT count(*) FROM diagnostic_window_approval_candidates($1,$2)`,
+				n.f.now.Add(time.Second).UnixMilli(), window.WindowID).Scan(&readable); readErr == nil {
 				t.Fatal("enrollment API acquired privileged approval candidate access")
 			}
 			at := n.f.now.Add(2 * time.Second)
