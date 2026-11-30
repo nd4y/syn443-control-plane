@@ -13,12 +13,14 @@ fixture_dir=$(mktemp -d)
 previous_configuration="$fixture_dir/configuration.sql"
 previous_invitation="$fixture_dir/invitation.sql"
 previous_owner_upgrade="$fixture_dir/owner-upgrade.sql"
+recent_owner_upgrade="$fixture_dir/recent-owner-upgrade.sql"
 cleanup() {
   if [ -n "$container_id" ]; then docker rm -f -v "$container_id" >/dev/null; fi
-  rm -f -- "$previous_configuration" "$previous_invitation" "$previous_owner_upgrade"
+  rm -f -- "$previous_configuration" "$previous_invitation" "$previous_owner_upgrade" "$recent_owner_upgrade"
   rmdir -- "$fixture_dir"
   unset POSTGRES_PASSWORD PGPASSWORD SYN443_TEST_DATABASE SYN443_RESTORE_FIXTURE_CONTAINER
   unset SYN443_TEST_PREVIOUS_CONFIGURATION_SQL SYN443_TEST_PREVIOUS_INVITATION_SQL SYN443_TEST_PREVIOUS_OWNER_UPGRADE_SQL
+  unset SYN443_TEST_RECENT_OWNER_UPGRADE_SQL
 }
 trap cleanup EXIT
 baseline=63067b67e5c13ed74109b0ea855b7e77bfb7530c
@@ -29,28 +31,35 @@ export SYN443_TEST_PREVIOUS_CONFIGURATION_SQL="$previous_configuration"
 git show 1c0475db803b7d7f75b1fddf29380e57355b59c2:internal/invitation/schema.sql > "$previous_invitation"
 export SYN443_TEST_PREVIOUS_INVITATION_SQL="$previous_invitation"
 
-# Reconstruct the public baseline's enrollment, catalog, invitation and
+# Reconstruct each public baseline's enrollment, catalog, invitation and
 # configuration schema and grants in the same order as the owner upgrade.
-owner_upgrade_baseline=6456417ec12b317b2fec6f3b9a4a02b251f64aa1
 append_owner_upgrade_sql() {
+  local baseline="$1" output="$2" schema
+  shift 2
   for schema in "$@"; do
-    git show "$owner_upgrade_baseline:$schema" >> "$previous_owner_upgrade"
-    printf '\n' >> "$previous_owner_upgrade"
+    git show "$baseline:$schema" >> "$output"
+    printf '\n' >> "$output"
   done
 }
-append_owner_upgrade_sql internal/enrollment/schema.sql internal/supportchat/schema.sql \
-  internal/enrollment/{overlay,broker,broker_resource,capability}_schema.sql internal/enrollment/roles.sql
-# At this revision support chat exports its roles as a Go raw string.
-git show "$owner_upgrade_baseline:internal/supportchat/schema.go" | awk '
-  /^const Roles = `$/ { started++; reading=1; next }
-  reading && /^`$/ { finished++; reading=0; next }
-  reading { print; lines++ }
-  END { if (started != 1 || finished != 1 || !lines) exit 1 }
-' >> "$previous_owner_upgrade"
-append_owner_upgrade_sql internal/enrollment/{overlay,broker,broker_resource,capability}_roles.sql \
-  internal/catalog/schema.sql internal/invitation/schema.sql internal/catalog/roles.sql internal/invitation/roles.sql \
-  internal/deviceprovisioning/layer_schema.sql internal/deviceprovisioning/layer_roles.sql
+owner_upgrade_sql() {
+  local baseline="$1" output="$2"
+  append_owner_upgrade_sql "$baseline" "$output" internal/enrollment/schema.sql internal/supportchat/schema.sql \
+    internal/enrollment/{overlay,broker,broker_resource,capability}_schema.sql internal/enrollment/roles.sql
+  # These revisions export the support chat roles as a Go raw string.
+  git show "$baseline:internal/supportchat/schema.go" | awk '
+    /^const Roles = `$/ { started++; reading=1; next }
+    reading && /^`$/ { finished++; reading=0; next }
+    reading { print; lines++ }
+    END { if (started != 1 || finished != 1 || !lines) exit 1 }
+  ' >> "$output"
+  append_owner_upgrade_sql "$baseline" "$output" internal/enrollment/{overlay,broker,broker_resource,capability}_roles.sql \
+    internal/catalog/schema.sql internal/invitation/schema.sql internal/catalog/roles.sql internal/invitation/roles.sql \
+    internal/deviceprovisioning/layer_schema.sql internal/deviceprovisioning/layer_roles.sql
+}
+owner_upgrade_sql 6456417ec12b317b2fec6f3b9a4a02b251f64aa1 "$previous_owner_upgrade"
+owner_upgrade_sql 5ffc6e2ae0fa78ff5e10d693930f8c6200d132df "$recent_owner_upgrade"
 export SYN443_TEST_PREVIOUS_OWNER_UPGRADE_SQL="$previous_owner_upgrade"
+export SYN443_TEST_RECENT_OWNER_UPGRADE_SQL="$recent_owner_upgrade"
 
 container_id=$(docker run -d --cpus=0.5 --memory=256m --shm-size=32m \
   -p "127.0.0.1:$port:5432" -e POSTGRES_PASSWORD \
@@ -70,4 +79,4 @@ GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeo
   -coverprofile=provisioning-coverage.out ./internal/deviceprovisioning
 
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=2m \
-  -run '^Test(ControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations|ExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants)$' ./cmd/enrollment-admin
+  -run '^Test(ControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations|ExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants|DiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess)$' ./cmd/enrollment-admin

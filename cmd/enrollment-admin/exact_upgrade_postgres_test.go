@@ -9,7 +9,7 @@ import (
 )
 
 func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.T) {
-	baseline := loadOwnerUpgradeBaseline(t)
+	baseline := loadOwnerUpgradeBaseline(t, "SYN443_TEST_PREVIOUS_OWNER_UPGRADE_SQL")
 	db, upgrade := newControlPlaneUpgradeFixture(t, "syn443_ci_exact_baseline_upgrade")
 	execute := func(statement string) {
 		t.Helper()
@@ -139,9 +139,9 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 	}
 }
 
-func loadOwnerUpgradeBaseline(t *testing.T) string {
+func loadOwnerUpgradeBaseline(t *testing.T, variable string) string {
 	t.Helper()
-	path := os.Getenv("SYN443_TEST_PREVIOUS_OWNER_UPGRADE_SQL")
+	path := os.Getenv(variable)
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal("historical owner upgrade fixture required")
