@@ -2388,6 +2388,7 @@
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
+        "web-tests/control-chat.spec.js",
         "docs/implementation-status.md#evidence-index-and-register-semantics"
       ],
       "text": "Открытый экран получает новые сообщения и отметки прочтения с ограниченной задержкой; при отсутствии push допустим bounded polling только при видимом экране. В фоне нет частого опроса/постоянного wakelock. Отправка повторяется с backoff и теми же IDs. Без сети видна локальная очередь; при недоступности control plane нельзя обещать доставку. Сбой чата не меняет намерение/профиль VPN."
@@ -3952,6 +3953,7 @@
         "internal/enrollment/chat_postgres_test.go",
         "internal/enrollment/restore_postgres_test.go",
         "web-tests/chat.spec.js",
+        "web-tests/control-chat.spec.js",
         "docs/implementation-status.md"
       ],
       "specRow": " Потеря Wi-Fi, возврат сети, фон/foreground, backup/restore SQL | Очередь и история согласованы; bounded polling/retry, VPN не перезапускается, сообщение и файл восстанавливаются из SQL вместе |"
