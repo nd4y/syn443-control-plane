@@ -58,6 +58,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_nekobox_migration_preview.py'
       - run: python3 -m unittest discover -s tools -p 'test_overlay_image.py'
       - run: python3 -m unittest discover -s tools -p 'test_web_image_acceptance.py'
+      - run: python3 -m unittest discover -s tools -p 'test_enrollment_release.py'
       - run: python3 tools/product_requirements.py .android-register/docs/requirements-register.json --csv "${RUNNER_TEMP}/product-requirements.csv"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -877,10 +878,13 @@ jobs:
           bash -n tools/package_overlay_worker.sh
           bash tools/package_overlay_worker.sh "$RUNNER_TEMP/control-plane-release" "$RUNNER_TEMP/overlay-worker-image"
           bash tools/package_runtime_image.sh telemetry-ingest "$RUNNER_TEMP/control-plane-release" "$RUNNER_TEMP/telemetry-ingest-image"
-          install -Dm0555 "$RUNNER_TEMP/control-plane-release/telemetry-ingest" bin/telemetry-ingest
           echo "SYN443_TEST_OVERLAY_IMAGE=syn443-overlay-worker:$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "SYN443_TEST_TELEMETRY_IMAGE=syn443-telemetry-ingest:$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: Capture and require PostgreSQL refresh-boundary outcomes
+        env:
+          SYN443_RELEASE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SYN443_TEST_RELEASE_DIR: ${{ runner.temp }}/control-plane-release
+          SYN443_TEST_RELEASE_RECEIPT: ${{ runner.temp }}/enrollment-release-input.json
         run: |
           set -euo pipefail
           SYN443_MEASUREMENT_INTEROP_OUTPUT="$RUNNER_TEMP/measurement-scope-interop.json" GOFLAGS=-json bash tools/test_enrollment.sh | tee session-boundary-postgres-tests.jsonl
@@ -913,6 +917,14 @@ jobs:
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Action == "pass")) | map(.Test) | contains(["TestOperatorPolicyTimingBoundsAndLegacyGrantHash","TestSQLGrantTimingFencesPublisherAndSchedulesSignedRenewal"])' session-boundary-postgres-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Action == "pass")) | map(.Test) | contains(["TestTelemetryWorkerRecoversRetainedGapsAndWrapsAfterBusyHour","TestTelemetryAggregateWorkerProcessCommitsStopsAndResumes"])' session-boundary-postgres-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Action == "pass")) | map(.Test) | contains(["TestTelemetryAnalysisProcessRequiresVerifiedPostgresTLS/trusted_name","TestTelemetryAnalysisProcessRequiresVerifiedPostgresTLS/wrong_name","TestTelemetryAnalysisProcessRequiresVerifiedPostgresTLS/unknown_ca"])' session-boundary-postgres-tests.jsonl
+      - name: Bind accepted processes to the scanned release
+        id: enrollment-release-scan
+        env:
+          SYN443_RELEASE_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 tools/check_enrollment_release.py report "$RUNNER_TEMP/control-plane-release" "$RUNNER_TEMP/enrollment-release-input.json" session-boundary-postgres-tests.jsonl "$RUNNER_TEMP/enrollment-release-acceptance.json" "$(git rev-parse HEAD)"
+          python3 tools/check_public_data.py "$RUNNER_TEMP/enrollment-release-acceptance.json"
+          bash tools/scan_secrets.sh "$RUNNER_TEMP/enrollment-release-acceptance.json"
       - name: Measure small-service capacity with a new disposable database
         id: capacity
         run: bash tools/test_enrollment.sh capacity
@@ -953,7 +965,7 @@ jobs:
           python3 tools/check_enrollment_coverage.py enrollment-coverage.out
           python3 tools/check_public_data.py enrollment-coverage.out session-boundary-postgres-tests.jsonl
           bash tools/scan_secrets.sh enrollment-coverage.out session-boundary-postgres-tests.jsonl
-      - name: Verify and scan the tested container archive
+      - name: Verify and scan the tested overlay and telemetry archives
         run: |
           cd "$RUNNER_TEMP/overlay-worker-image"
           sha256sum -c SHA256SUMS
@@ -982,4 +994,11 @@ jobs:
           path: |
             enrollment-coverage.out
             session-boundary-postgres-tests.jsonl
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.enrollment-release-scan.outcome == 'success'
+        with:
+          name: enrollment-release-acceptance
+          path: ${{ runner.temp }}/enrollment-release-acceptance.json
+          if-no-files-found: error
           retention-days: 14
