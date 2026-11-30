@@ -48,3 +48,6 @@ REVOKE ALL ON managed_diagnostic_window_permits FROM PUBLIC;
 GRANT INSERT(window_id,expires_at_ms,signed_permit) ON managed_diagnostic_window_permits TO syn443_identity_publisher;
 GRANT EXECUTE ON FUNCTION diagnostic_window_issue_candidates(bigint,text) TO syn443_identity_publisher;
 GRANT EXECUTE ON FUNCTION diagnostic_window_device_permit(bigint,text,text) TO syn443_identity_api;
+GRANT EXECUTE ON FUNCTION diagnostic_window_result_authority(bigint,text,text,text) TO syn443_identity_api;
+GRANT EXECUTE ON FUNCTION diagnostic_window_record_result(bigint,text,text,text,text,text,integer[]) TO syn443_identity_api;
+GRANT EXECUTE ON FUNCTION diagnostic_window_prune_results() TO syn443_identity_publisher;

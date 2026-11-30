@@ -187,6 +187,13 @@ func run() error {
 			}
 			stopDiagnostics()
 		}
+		if ctx.Err() == nil {
+			retentionStep, stopRetention := context.WithTimeout(ctx, 2*time.Second)
+			if err := store.PruneDiagnosticResults(retentionStep); err != nil && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "diagnostic_result_prune_unavailable")
+			}
+			stopRetention()
+		}
 		if ctx.Err() != nil {
 			return nil
 		}

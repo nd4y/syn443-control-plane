@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +54,31 @@ func TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice(t *testing.T) 
 	}
 	session := completed.Session
 	api := n.f.invitationAPI(t, n.deviceStore)
+	counterBody := func(id string) string {
+		return `{"windowId":"` + id + `","counters":{"lifecycle":1,"recovery":0,"network":0,"dns":2,"transport":0,"engine":0,"engine_failure":0}}`
+	}
+	counterRequest := func(key *ecdsa.PrivateKey, payload, proofBody string) *http.Request {
+		t.Helper()
+		target := api.Origin + "/v1/device/diagnostic-window/counters"
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(payload))
+		req.RemoteAddr = "127.0.0.1:14252"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "DPoP "+session.AccessToken)
+		req.Header.Set("DPoP", signedMethod(t, key, http.MethodPost, target, session.AccessToken, session.Nonce, []byte(proofBody), n.f.now))
+		return req
+	}
+	serve := func(req *http.Request) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		return rec
+	}
+	postCounters := func(key *ecdsa.PrivateKey, payload, proofBody string) *httptest.ResponseRecorder {
+		return serve(counterRequest(key, payload, proofBody))
+	}
+	counters := counterBody(window.WindowID)
+	if r := postCounters(n.f.phone, counters, counters); r.Code != http.StatusForbidden {
+		t.Fatal("unsigned diagnostic result was accepted", r.Code)
+	}
 	pull := func(key *ecdsa.PrivateKey, optin ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		target := api.Origin + "/v1/device/policy"
@@ -114,6 +140,77 @@ func TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice(t *testing.T) 
 	if unauthorized := pull(configKey, "1"); unauthorized.Code < 400 || unauthorized.Header().Get(policy.DiagnosticWindowHeader) != "" {
 		t.Fatal("a different device key received a permit")
 	}
+	if r := postCounters(configKey, counters, counters); r.Code != http.StatusForbidden {
+		t.Fatal("a different device key could submit a result", r.Code)
+	}
+	missing := counterBody(identity.Hash([]byte("synthetic sibling window")))
+	if r := postCounters(n.f.phone, missing, missing); r.Code != http.StatusForbidden {
+		t.Fatal("an unrelated window could receive a result", r.Code)
+	}
+	changed := strings.Replace(counters, `"dns":2`, `"dns":3`, 1)
+	if r := postCounters(n.f.phone, changed, counters); r.Code != http.StatusUnauthorized {
+		t.Fatal("a changed raw body kept a valid DPoP proof", r.Code)
+	}
+	if _, err = fixtureOwner.Exec(`UPDATE managed_diagnostic_window_permits SET signed_permit=$2 WHERE window_id=$1`, window.WindowID, strings.Repeat("x", 128)); err != nil {
+		t.Fatal(err)
+	}
+	if r := postCounters(n.f.phone, counters, counters); r.Code != http.StatusForbidden {
+		t.Fatal("invalid stored permit signature authorized a result", r.Code)
+	}
+	if _, err = fixtureOwner.Exec(`UPDATE managed_diagnostic_window_permits SET signed_permit=$2 WHERE window_id=$1`, window.WindowID, header); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fixtureOwner.Exec(`UPDATE identity_sessions SET access_until=$2 WHERE device=$1`, device, n.f.now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if r := postCounters(n.f.phone, counters, counters); r.Code != http.StatusForbidden {
+		t.Fatal("expired device session authorized a result", r.Code)
+	}
+	if _, err = fixtureOwner.Exec(`UPDATE identity_sessions SET access_until=$2 WHERE device=$1`, device, session.AccessUntilMs/1000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fixtureOwner.Exec(`UPDATE catalog_acl SET expires=$4 WHERE actor=$1 AND action=$2 AND target_id=$3`,
+		n.actor.ID, diagnosticWindowCreate, device, n.f.now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if r := postCounters(n.f.phone, counters, counters); r.Code != http.StatusForbidden {
+		t.Fatal("expired creator grant authorized a result", r.Code)
+	}
+	if _, err = fixtureOwner.Exec(`UPDATE catalog_acl SET expires=$4 WHERE actor=$1 AND action=$2 AND target_id=$3`,
+		n.actor.ID, diagnosticWindowCreate, device, grantUntil.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		req := counterRequest(n.f.phone, counters, counters)
+		go func() { accepted <- serve(req) }()
+	}
+	for range 2 {
+		r := <-accepted
+		var receipt map[string]string
+		if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &receipt) != nil || len(receipt) != 2 ||
+			receipt["windowId"] != window.WindowID || receipt["bodyHash"] != identity.Hash([]byte(counters)) {
+			t.Fatal("same request did not receive the exact bound receipt", r.Code)
+		}
+	}
+	if r := postCounters(n.f.phone, changed, changed); r.Code != http.StatusConflict {
+		t.Fatal("a changed result replaced the first accepted body", r.Code)
+	}
+	var received int64
+	if err = fixtureOwner.QueryRow(`SELECT received_at_ms FROM managed_diagnostic_window_results WHERE window_id=$1 AND counters=ARRAY[1,0,0,2,0,0,0]`, window.WindowID).Scan(&received); err != nil {
+		t.Fatal("stored closed counters missing", err)
+	}
+	if _, err = fixtureDevice.Exec(`SELECT counters FROM managed_diagnostic_window_results`); err == nil {
+		t.Fatal("identity API can read counters directly")
+	}
+	if _, err = fixtureControl.Exec(`SELECT counters FROM managed_diagnostic_window_results`); err == nil {
+		t.Fatal("control API can read counters directly")
+	}
+	var expired int
+	if err = fixtureDevice.QueryRow(`SELECT count(*) FROM public.diagnostic_window_result_authority($1,$2,$3,$4)`,
+		permit.ExpiresAtMs, window.WindowID, device, identity.Hash([]byte(n.target.Thumbprint+"\x00"+n.target.GrantHash))).Scan(&expired); err != nil || expired != 0 {
+		t.Fatal("expired permit remains available for result writes", err)
+	}
 	n.f.now = n.f.now.Add(time.Second)
 	if err = issuer.RunOnce(ctx, n.f.now); err != nil {
 		t.Fatal(err)
@@ -143,6 +240,9 @@ func TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice(t *testing.T) 
 	restoreRole()
 	admin(diagnosticWindowCancel, "cancel issued diagnostic request", map[string]any{"id": device, "windowId": window.WindowID})
 	assertOriginal(pull(n.f.phone, "1"), "")
+	if r := postCounters(n.f.phone, counters, counters); r.Code != http.StatusForbidden {
+		t.Fatal("canceled diagnostic window still accepted a retry", r.Code)
+	}
 	next := admin(diagnosticWindowCreate, "superseding diagnostic request", map[string]any{"id": device, "ttlSeconds": 60})
 	n.f.now = n.f.now.Add(2 * time.Second)
 	if err = configWorker.RunDiagnosticApprovalOnce(ctx, n.f.now); err != nil {
@@ -160,4 +260,19 @@ func TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice(t *testing.T) 
 		t.Fatal("revoked creator ACL produced a signed permit", err)
 	}
 	assertOriginal(pull(n.f.phone, "1"), "")
+	for _, check := range []struct {
+		delta time.Duration
+		want  int
+	}{{24*time.Hour - time.Second, 1}, {24 * time.Hour, 0}} {
+		if _, err = n.publisher.Store.Now(ctx, time.UnixMilli(received).Add(check.delta)); err != nil {
+			t.Fatal(err)
+		}
+		if err = n.publisher.Store.PruneDiagnosticResults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var rows int
+		if err = fixtureOwner.QueryRow(`SELECT count(*) FROM managed_diagnostic_window_results WHERE window_id=$1`, window.WindowID).Scan(&rows); err != nil || rows != check.want {
+			t.Fatal("diagnostic result cleanup crossed the retention cutoff", rows, err)
+		}
+	}
 }

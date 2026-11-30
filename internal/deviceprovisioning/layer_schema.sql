@@ -331,3 +331,74 @@ AS $$
  ORDER BY w.requested_at_ms DESC,w.id LIMIT 1 FOR SHARE OF w,g
 $$;
 REVOKE ALL ON FUNCTION diagnostic_window_device_permit(bigint,text,text) FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS managed_diagnostic_window_results(
+ window_id text PRIMARY KEY REFERENCES managed_diagnostic_window_permits(window_id) ON DELETE CASCADE,
+ body_hash text NOT NULL CHECK(body_hash ~ '^[A-Za-z0-9_-]{43}$'),
+ counters integer[] NOT NULL CHECK(
+   array_ndims(counters)=1 AND array_lower(counters,1)=1 AND cardinality(counters)=7
+   AND array_position(counters,NULL) IS NULL AND 0 <= ALL(counters) AND 4096 >= ALL(counters)
+   AND counters[1]::bigint+counters[2]+counters[3]+counters[4]+counters[5]+counters[6]+counters[7]<=4096),
+ received_at_ms bigint NOT NULL CHECK(received_at_ms>0)
+);
+CREATE INDEX IF NOT EXISTS managed_diagnostic_results_expiry ON managed_diagnostic_window_results(received_at_ms,window_id);
+REVOKE ALL ON managed_diagnostic_window_results FROM PUBLIC;
+
+-- The identity API holds the current account/device and session locks before
+-- this projection. The same transaction also fences cancellation and creator ACL.
+CREATE OR REPLACE FUNCTION diagnostic_window_result_authority(at_ms bigint, exact_window text, exact_device text, exact_binding text)
+RETURNS TABLE(permit text,until_ms bigint,policy_revision bigint,policy_grant text,publication bytea)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp
+AS $$
+ SELECT p.signed_permit,p.expires_at_ms,d.revision,d.publication_grant_hash,d.publication
+ FROM public.managed_diagnostic_window_permits p
+ JOIN public.managed_diagnostic_windows w ON w.id=p.window_id
+ JOIN public.identity_devices d ON d.id=w.device
+ JOIN public.identity_accounts a ON a.owner=d.owner
+ JOIN public.catalog_acl g ON g.actor=w.requested_by AND g.action='diagnostics.window.create'
+   AND g.target_kind='device' AND g.target_id=w.device
+ WHERE session_user='syn443_identity_api' AND w.id=exact_window AND d.id=exact_device AND w.binding_hash=exact_binding
+   AND w.canceled_at_ms IS NULL AND w.requested_at_ms<=at_ms AND w.expires_at_ms>at_ms
+   AND d.active AND d.approved AND a.enabled AND d.publication_grant_hash=a.grant_hash AND d.publication IS NOT NULL
+   AND p.expires_at_ms>at_ms AND p.expires_at_ms<=LEAST(w.expires_at_ms,a.valid_until*1000,g.expires*1000,d.offline_until*1000)
+ FOR SHARE OF w,p,g
+$$;
+REVOKE ALL ON FUNCTION diagnostic_window_result_authority(bigint,text,text,text) FROM PUBLIC;
+
+-- The caller verifies the exact projected POLICY signature before writing.
+-- Direct table reads/writes are unavailable to both runtime roles.
+CREATE OR REPLACE FUNCTION diagnostic_window_record_result(at_ms bigint, exact_window text, exact_device text,
+ exact_binding text, verified_permit text, exact_body_hash text, closed_counters integer[])
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp
+AS $$
+BEGIN
+ IF session_user<>'syn443_identity_api' OR NOT EXISTS(
+   SELECT 1 FROM public.diagnostic_window_result_authority(at_ms,exact_window,exact_device,exact_binding) q
+   WHERE q.permit=verified_permit
+ ) THEN
+   RETURN 0;
+ END IF;
+ INSERT INTO public.managed_diagnostic_window_results(window_id,body_hash,counters,received_at_ms)
+ VALUES(exact_window,exact_body_hash,closed_counters,at_ms) ON CONFLICT(window_id) DO NOTHING;
+ IF (SELECT r.body_hash FROM public.managed_diagnostic_window_results r WHERE r.window_id=exact_window)=exact_body_hash THEN
+   RETURN 1;
+ END IF;
+ RETURN 2;
+END;
+$$;
+REVOKE ALL ON FUNCTION diagnostic_window_record_result(bigint,text,text,text,text,text,integer[]) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION diagnostic_window_prune_results()
+RETURNS bigint LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp
+AS $$
+ WITH expired AS (
+   SELECT r.window_id FROM public.managed_diagnostic_window_results r
+   WHERE session_user='syn443_identity_publisher'
+     AND r.received_at_ms<=(SELECT second FROM public.identity_clock WHERE id=true)*1000-86400000
+   ORDER BY r.received_at_ms,r.window_id LIMIT 128 FOR UPDATE SKIP LOCKED
+ ), removed AS (
+   DELETE FROM public.managed_diagnostic_window_results r USING expired x WHERE r.window_id=x.window_id RETURNING 1
+ )
+ SELECT count(*) FROM removed
+$$;
+REVOKE ALL ON FUNCTION diagnostic_window_prune_results() FROM PUBLIC;

@@ -1192,6 +1192,83 @@
         }
       }
     },
+    "/v1/device/diagnostic-window/counters": {
+      "post": {
+        "operationId": "recordDiagnosticWindowCounters",
+        "description": "An explicitly authorized device can submit one aggregate while its exact signed permit and current policy stay valid. No Origin, query, free text, destinations or logs. Retry with a fresh session nonce-bound DPoP proof and exactly the same raw body to receive the same receipt while the window remains authorized.",
+        "security": [
+          {
+            "deviceDPoP": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "required": true,
+            "description": "Binds the device key, access token, nonce, method, exact URI and SHA-256 of the raw body via req_hash.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16384
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "At most 1024 bytes. All seven integers are required and their sum is at most 4096.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["windowId", "counters"],
+                "properties": {
+                  "windowId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "Canonical unpadded base64url digest identifying the signed permit's window."},
+                  "counters": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["lifecycle", "recovery", "network", "dns", "transport", "engine", "engine_failure"],
+                    "properties": {
+                      "lifecycle": {"type": "integer", "minimum": 0, "maximum": 4096},
+                      "recovery": {"type": "integer", "minimum": 0, "maximum": 4096},
+                      "network": {"type": "integer", "minimum": 0, "maximum": 4096},
+                      "dns": {"type": "integer", "minimum": 0, "maximum": 4096},
+                      "transport": {"type": "integer", "minimum": 0, "maximum": 4096},
+                      "engine": {"type": "integer", "minimum": 0, "maximum": 4096},
+                      "engine_failure": {"type": "integer", "minimum": 0, "maximum": 4096}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "This exact body is stored for the window. A successful same-body retry returns the same receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["windowId", "bodyHash"],
+                  "properties": {
+                    "windowId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+                    "bodyHash": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "Unpadded base64url SHA-256 of all transported request body bytes."}
+                  }
+                }
+              }
+            }
+          },
+          "401": {"description": "Invalid request body, device proof, or nonce. A nonce challenge includes DPoP-Nonce."},
+          "403": {"description": "Device or exact window has no current authorization."},
+          "409": {"description": "A different body was already accepted for this window."},
+          "429": {"description": "Admission budget exceeded."},
+          "503": {"description": "Temporary failure or bounded capacity exhausted."}
+        }
+      }
+    },
     "/v1/device/policy/status": {
       "post": {
         "operationId": "policyActivationStatus",
