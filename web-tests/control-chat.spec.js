@@ -259,6 +259,46 @@ test('PatternFly console chat retries a lost acknowledgment without duplicate de
  const receipt=await (await request.post(chatOrigin+'/fixture/state',{data:{}})).json();expect(receipt.messages).toBe(1);
 });
 
+test('offline support avoids polling and preserves an unconfirmed send for explicit retry',async({page,request})=>{
+ await request.post(chatOrigin+'/fixture/reset',{data:{failSend:true}});
+ await page.clock.install();
+ const requests=[],sends=[];
+ page.on('request',outgoing=>{
+  const path=new URL(outgoing.url()).pathname;
+  if(!path.startsWith('/chat/'))return;
+  requests.push(path);
+  if(path==='/chat/send')sends.push(outgoing.postData());
+ });
+ await open(page);
+ const status=page.locator('#support-status'),text=page.locator('#support-text'),send=page.locator('#support-send');
+ await text.fill('synthetic pending reply');
+ await send.click();
+ await expect(status).toContainText('повторить');
+ expect(sends).toHaveLength(1);
+ try {
+  await page.context().setOffline(true);
+  await expect(status).toHaveText('Нет сети. Отправка не подтверждена.');
+  await expect(send).toBeDisabled();
+  await expect(text).toHaveValue('synthetic pending reply');
+  const before=requests.length;
+  await page.clock.fastForward(310_000);
+  expect(requests).toHaveLength(before);
+ } finally {
+  await page.context().setOffline(false);
+ }
+ await expect(status).toContainText('Связь восстановлена.');
+ await expect(send).toBeEnabled();
+ await expect(text).toHaveValue('synthetic pending reply');
+ expect(sends).toHaveLength(1);
+ await send.click();
+ await expect(page.locator('#support-messages li')).toHaveCount(1);
+ await expect(text).toHaveValue('');
+ expect(sends).toHaveLength(2);
+ expect(sends[1]).toBe(sends[0]);
+ const receipt=await (await request.post(chatOrigin+'/fixture/state',{data:{}})).json();
+ expect(receipt.messages).toBe(1);
+});
+
 test('chat authority withdrawal erases its thread and preserves an unrelated console draft',async({page,request})=>{
  await page.goto(origin+'/#draft-title');await expect(page.locator('#draft-id')).toBeEnabled();await page.locator('#draft-id').fill('synthetic-unsaved-chat-draft');
  await page.getByRole('link',{name:'Чат поддержки',exact:true}).click();

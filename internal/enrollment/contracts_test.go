@@ -100,6 +100,7 @@ func TestEnrollmentWireSchemasMatchRuntime(t *testing.T) {
 	paths := doc["paths"].(map[string]any)
 	expected := map[string]bool{"/v1/devices/enroll": true, "/v1/identity/devices/revoke": true, "/v1/device/session/refresh": true, "/v1/device/revoke": true, "/v1/device/policy": true, "/v1/device/control-panel": true, "/v1/device/overlay/fetch": true, "/v1/device/overlay/consume": true, "/v1/device/capabilities": true, "/v1/devices/capabilities": true, deviceFetchClaimPath: true, deviceFetchResultPath: true, deviceFetchV2ClaimPath: true, deviceFetchV2ResultPath: true, telemetryPath: true}
 	expected[runtimeObservationPath] = true
+	expected[diagnosticResultPath] = true
 	expected[activationStatusPath] = true
 	expected[bootstrap.ServiceDiscoveryPath+"{serviceId}"] = true
 	if len(paths) != len(expected) {
@@ -147,6 +148,16 @@ func TestEnrollmentWireSchemasMatchRuntime(t *testing.T) {
 		operation := methods[method].(map[string]any)
 		if operation["security"] == nil || operation["parameters"] == nil {
 			t.Fatal("unauthenticated endpoint")
+		}
+		if path == diagnosticResultPath {
+			entries, ok := operation["security"].([]any)
+			if !ok || len(entries) != 1 || operation["operationId"] != "recordDiagnosticWindowCounters" {
+				t.Fatal("wrong diagnostic result operation")
+			}
+			security, ok := entries[0].(map[string]any)
+			if !ok || len(security) != 1 || security["deviceDPoP"] == nil || operation["requestBody"] == nil {
+				t.Fatal("diagnostic result requires the exact device and request body")
+			}
 		}
 	}
 }
