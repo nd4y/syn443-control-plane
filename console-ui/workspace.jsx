@@ -214,6 +214,27 @@ function Devices() {
           </a>
           <Button id="refresh-runtime" variant="secondary" isDisabled>Обновить состояние</Button>
         </div>
+        <details id="diagnostic-window">
+          <summary>Диагностическое окно</summary>
+          <p>Запрос сохраняется на сервере. Он не запускает сбор данных на устройстве.</p>
+          <p id="diagnostic-window-status" role="status" aria-atomic="true"></p>
+          <p id="diagnostic-window-expiry" hidden>Окончание запроса <time id="diagnostic-window-time"></time></p>
+          <div className="diagnostic-window-actions">
+            <Button id="diagnostic-window-read" variant="secondary" isDisabled>Проверить запрос</Button>
+            <div>
+              <label htmlFor="diagnostic-window-duration">Длительность</label>
+              <Select id="diagnostic-window-duration" defaultValue="300" disabled>
+                <option value="60">1 минута</option>
+                <option value="300">5 минут</option>
+                <option value="600">10 минут</option>
+                <option value="900">15 минут</option>
+              </Select>
+            </div>
+            <Button id="diagnostic-window-create" variant="secondary" isDisabled>Создать запрос</Button>
+            <Button id="diagnostic-window-cancel" variant="danger" isDisabled hidden>Отменить запрос</Button>
+            <Button id="diagnostic-window-retry" variant="secondary" isDisabled hidden>Повторить действие</Button>
+          </div>
+        </details>
         <details id="inventory-history" hidden>
           <summary>Последние изменения конфигурации</summary>
           <Button id="inventory-history-load" variant="secondary">Сравнить опубликованные версии</Button>

@@ -272,6 +272,9 @@ pre:not(:empty) {
 #inventory-runtime-selector { overflow-wrap: anywhere; }
 .device-actions { text-align: end; }
 .device-actions .pf-v6-c-button { margin-block: 0; }
+.diagnostic-window-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
+.diagnostic-window-actions .pf-v6-c-button { margin: 0; }
+.diagnostic-window-actions label { display: block; margin-block-end: 0.25rem; }
 .inventory-summary p {
   display: inline-block;
   margin: 0;
@@ -296,8 +299,8 @@ pre:not(:empty) {
 .inventory-summary #inventory-issued-algorithm { display: block; margin-block-start: 0.5rem; color: var(--muted); font-size: 0.875rem; font-weight: 400; }
 .inventory-summary #inventory-issued-algorithm::before { content: none; }
 #inventory-view:focus-visible { outline: 2px solid var(--action); outline-offset: 4px; }
-:is(#inventory-details, #inventory-issued-settings) { border-block-start: 1px solid var(--border); padding-block-start: 0.5rem; }
-:is(#inventory-details, #inventory-issued-settings) summary { cursor: pointer; padding: 0.625rem 0; color: var(--action); }
+:is(#inventory-details, #inventory-issued-settings, #diagnostic-window) { border-block-start: 1px solid var(--border); padding-block-start: 0.5rem; }
+:is(#inventory-details, #inventory-issued-settings, #diagnostic-window) summary { cursor: pointer; padding: 0.625rem 0; color: var(--action); }
 #inventory-meta { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr); gap: 0.5rem 1rem; }
 #inventory-meta dt { color: var(--muted); }
 #inventory-meta dd { margin: 0; }

@@ -260,3 +260,10 @@ The server records request metadata only. The signed device permit and local
 consent, collection, cleanup and sharing flows remain separate. A
 `requested` response does not report that a phone has received the request
 or started recording.
+
+Open **Диагностическое окно** on a device card to check its request, choose a
+duration or cancel its current request. Opening the card or the disclosure
+does not create a request. The console shows the expiry in local time and
+offers an explicit retry of the same action if the response was lost or
+administrative sign-in needs confirmation. Changing devices discards the
+previous card's state.
