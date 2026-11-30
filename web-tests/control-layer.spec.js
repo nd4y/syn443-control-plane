@@ -482,6 +482,99 @@ function decisionPublication(revision,until){
  return {...view,approvalUntilMs:until,mode:'wifi',layers:[template,device],
   effective:{...view.effective,document:{network}}};
 }
+function pausedDecisionCard(at){
+ const {historical,publication,previous,...card}=decisionPublication(7,at+20000);
+ card.effective.document.network.routeFailover.decisionRollout.paused=true;
+ return {...card,policyRevision:23,publicationSource:'matches_desired',
+  issuedSettings:{revision:23,algorithmRevision:'m1-local-v1',offlineUntilMs:at+14000,
+   outbounds:[{tag:'direct',type:'direct'}]},
+  activation:{state:'reported',policyRevision:23,activePolicyRevision:23,outcome:'committed',receivedAtMs:at-100},
+  reportTiming:{observedAtMs:at,validUntilMs:at+10000}};
+}
+async function openPauseCard(page,request,reply){
+ await request.post(origin+'/fixture/reset',{data:{}});
+ await page.setViewportSize({width:390,height:844});
+ await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
+ await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action!=='configuration.inventory.get')return route.continue();
+  const result=reply(op.payload);
+  return route.fulfill({status:result?200:403,json:result||{error:'denied'}});
+ });
+ await page.goto(origin+'/#device=device-a');
+ await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
+}
+test('mobile rollout pause separates approved issuance and exact device confirmation',async({page,request})=>{
+ const card=pausedDecisionCard(1800000000000),payloads=[];
+ let next={...card,publicationSource:'different_revision'};
+ await openPauseCard(page,request,payload=>{payloads.push(payload);return next;});
+ const meta=page.locator('#inventory-meta'),reload=page.locator('#load-inventory');
+ await expect(meta).toContainText('Пауза утверждена · конфигурация 7');
+ await expect(meta).toContainText('Ожидается политика из утверждённой конфигурации.');
+ await expect(meta).not.toContainText('Пауза подтверждена');
+ next={...card,issuedSettings:{...card.issuedSettings,algorithmRevision:'m4-confirmed-v1',decisionProgramRevision:5}};
+ await reload.click();
+ await expect(meta).toContainText('Выдача базового алгоритма не подтверждена.');
+ await expect(meta).not.toContainText('Пауза подтверждена');
+ next={...card,activation:{...card.activation,outcome:'rolled_back',activePolicyRevision:22}};
+ await reload.click();
+ await expect(meta).toContainText('Базовый алгоритм выдан · политика 23');
+ await expect(meta).toContainText('Устройство откатило выданную политику.');
+ next={...card,activation:{...card.activation,outcome:'degraded'}};
+ await reload.click();
+ await expect(meta).toContainText('Базовая политика применена с ограничениями.');
+ await expect(meta).not.toContainText('Пауза подтверждена');
+ const zero=structuredClone(card);
+ zero.effective.document.network.routeFailover.decisionRollout={id:'synthetic-current-cohort',basisPoints:0};
+ next=zero;
+ await reload.click();
+ await expect(meta).toContainText('Пауза подтверждена · политика 23');
+ expect(payloads).toEqual(Array.from({length:5},()=>({id:'device-a',includeReportExpiry:true})));
+ const results=await state(request);
+ expect(results.operations).toBe(0);
+ expect(results.calls).not.toContain('configuration.publish');
+});
+test('mobile rollout pause expires approval issuance and confirmation without new reads',async({page,request})=>{
+ const card=pausedDecisionCard(1800000000000);
+ let reads=0;
+ await openPauseCard(page,request,()=>{reads++;return card;});
+ const meta=page.locator('#inventory-meta');
+ await expect(meta).toContainText('Пауза подтверждена · политика 23');
+ // The device report can age before the issued policy, and its approval may outlast both.
+ await page.clock.fastForward(10000);
+ await expect(meta).toContainText('Действующего подтверждения паузы нет.');
+ await expect(meta).toContainText('Базовый алгоритм выдан · политика 23');
+ await page.clock.fastForward(4000);
+ await expect(meta).toContainText('Срок выданной базовой политики истёк.');
+ await expect(meta).toContainText('Пауза утверждена · конфигурация 7');
+ await page.clock.fastForward(6000);
+ await expect(meta).toContainText('Срок утверждения паузы истёк.');
+ await expect(meta).not.toContainText('Пауза подтверждена');
+ expect(reads).toBe(1);
+});
+test('mobile rollout pause clears after missing foreign or denied device evidence',async({page,request})=>{
+ const card=pausedDecisionCard(1800000000000),payloads=[];
+ let next={...card,reportTiming:undefined};
+ await openPauseCard(page,request,payload=>{payloads.push(payload);return next;});
+ const meta=page.locator('#inventory-meta'),reload=page.locator('#load-inventory');
+ await expect(meta).toContainText('Базовый алгоритм выдан · политика 23');
+ await expect(meta).toContainText('Подтверждение пока недоступно.');
+ next=card;
+ await reload.click();
+ await expect(meta).toContainText('Пауза подтверждена · политика 23');
+ await page.locator('#inventory-device').fill('device-b');
+ await expect(meta).not.toContainText('Пауза подтверждена');
+ await reload.click();
+ await expect(page.locator('#inventory-status')).toHaveText('Карточка не соответствует выбранному устройству.');
+ await expect(meta).not.toContainText('Пауза тестового алгоритма');
+ next=null;
+ await page.locator('#inventory-device').fill('device-a');
+ await reload.click();
+ await expect(page.locator('#inventory-view')).toBeHidden();
+ await expect(meta).not.toContainText('Пауза тестового алгоритма');
+ expect(payloads.map(value=>value.id)).toEqual(['device-a','device-a','device-b','device-a']);
+});
 test('mobile algorithm rollback stages a current-base draft with only historical decision thresholds',async({page,request})=>{
  await openPublishedHistory(page,request);
  const until=Date.now()+20*60*1000,head=decisionPublication(7,until),prior=decisionPublication(6,until-60000);

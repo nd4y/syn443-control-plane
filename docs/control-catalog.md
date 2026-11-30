@@ -260,6 +260,17 @@ resume using the same predefined groups. Devices apply the change when they
 receive the approved policy. Existing publication and authorization checks
 apply to both operations.
 
+On the device card, an approved pause of the Wi-Fi decision experiment
+shows the approved configuration, the issued baseline policy and the device
+confirmation separately. The same readback applies to a treatment share of
+zero. The issued policy must match the approved configuration and use the
+baseline algorithm. The device confirms the pause with a current committed
+receipt for that policy revision. A degraded application, a rollback, a
+missing receipt and an expired receipt each have a separate status.
+The card expires this evidence even when it stays open. The readback covers
+the selected device. Cohort quality comparisons still require comparable
+observations and exposure counts.
+
 ### Use the previous algorithm thresholds
 
 Compare the two published versions on the device card and select **Черновик

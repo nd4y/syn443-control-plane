@@ -1450,7 +1450,7 @@
         "web-tests/control.spec.js",
         "web-tests/control-layer.spec.js"
       ],
-      "implementationScope": "Pause and a device-bound rollback draft for a previous confirmed Wi-Fi failover program's thresholds. The draft uses the current approved head, expiry and layers with monotonic program and device-layer revisions.",
+      "implementationScope": "Pause and a device-bound rollback draft for a previous confirmed Wi-Fi failover program's thresholds. The device card distinguishes an approved pause, issuance of its baseline policy and a current matching committed device receipt. The rollback draft uses the current approved head, expiry and layers with monotonic program and device-layer revisions.",
       "remainingScope": "Dedicated release roles, full known-bundle rollback, independent disable and on-device watchdog rollback."
     },
     {
