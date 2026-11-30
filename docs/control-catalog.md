@@ -290,6 +290,32 @@ unsaved percentages and uses the publication allocator. An ID can be checked
 before enrollment. The device card shows the policy actually issued after
 eligibility and capability checks.
 
+### Compare rollout observation coverage
+
+Send version-one `configuration.rollout.preflight` to `/v1/control/action`
+with `device`, `revision` and `hash` from a member's exact approved group
+configuration and the expected Android `build` number. This read uses the
+existing control session and the current read grants for the group, every
+recipient and their layers. The approved proposal defines the fixed roster.
+The read returns aggregate counts and leaves an audit record.
+
+The report covers a single internal Wi-Fi decision rollout with identical
+effective plans, a permanent control cohort and no separate probe-cooldown
+rollout. Each arm counts eligible devices, confirmed issuances and reported
+activation outcomes. Comparable runtime observations must follow the same
+current policy's committed activation, be at most three minutes old, and
+report Wi-Fi and the requested build. Older, missing or inactive observations
+are unknown. The API cannot tell why a device did not send an observation.
+
+`snapshot_ready` requires at least two comparable devices in each arm, no
+coverage gaps among the eligible devices and approval at least 15 minutes
+earlier. The age measures elapsed time since approval. Each runtime row gives
+one point in time. `activation_failure` reports a degraded activation or a
+rollback; `insufficient_coverage` means the coverage checks were unmet. These
+states leave activation, rollout progression and policy unchanged. Rollout
+quality requires measured exposure time, outcome data and controlled comparison
+of any mutable downstream proxy resources.
+
 ## Replay the freshness of route evidence
 
 Open the simulation in the drafts section before publishing. The baseline uses

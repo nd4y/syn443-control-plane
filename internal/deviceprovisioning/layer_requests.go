@@ -65,7 +65,7 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 	}
 	requiresFreshMFA := true
 	switch envelope.Action {
-	case "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", "configuration.layers.drafts.list", "configuration.protocol.get":
+	case "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", "configuration.layers.drafts.list", "configuration.protocol.get", rolloutPreflightAction:
 		requiresFreshMFA = false
 	case "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.draft.discard", "configuration.history.get":
 	case diagnosticWindowCreate, diagnosticWindowGet, diagnosticWindowCancel, diagnosticWindowResultRead:
@@ -206,6 +206,13 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	}
 	if envelope.Action == "configuration.protocol.get" {
 		return c.protocolInformation(ctx, envelope.Payload, authorityUntil, func() time.Time { return now.Add(time.Since(started)) })
+	}
+	if envelope.Action == rolloutPreflightAction {
+		var input rolloutPreflightInput
+		if len(raw) > 1024 || identity.DecodeConfiguration(envelope.Payload, &input) != nil {
+			return nil, enrollment.ErrDenied
+		}
+		return c.rolloutPreflight(ctx, actor, envelope.RequestID, input, authorityUntil, now)
 	}
 	if envelope.Action == "configuration.layers.drafts.list" {
 		var input struct {

@@ -816,6 +816,7 @@ jobs:
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action == "pass")) | map(.Test) | contains(["TestSQLPublishedReferencesProtectSourceUntilRouteReplacement","TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal/static","TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal/adaptive","TestConfigurationPublisherRollsBackFailureAtEveryPersistentBoundary/managed_configuration_profile_refs"])' exit-country-postgres-tests.jsonl
           python3 tools/check_adaptive_runtime_evidence.py exit-country-postgres-tests.jsonl --stage postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestSQLInternalFailoverCannotUseProfilesApprovedForAnotherMode/measurements_follow_approved_program_and_actual_cohort" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestSQLRolloutPreflightRequiresExactApprovedCohortsAndComparableRuntime" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/check_operation_reconcile_evidence.py exit-country-postgres-tests.jsonl --stage provisioning
           python3 tools/check_operation_version_evidence.py exit-country-postgres-tests.jsonl --stage provisioning
           python3 tools/check_check_plan_evidence.py exit-country-postgres-tests.jsonl --stage postgres
