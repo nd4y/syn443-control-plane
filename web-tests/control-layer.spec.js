@@ -372,7 +372,9 @@ async function openPublishedHistory(page,request,firstPublication=false){
   await page.route('**/control/action',async route=>{
    if(route.request().postDataJSON()?.action!=='configuration.inventory.get')return route.continue();
    const {historical,publication,...view}=publishedView(1);
-   await route.fulfill({json:{...view,policyRevision:0}});
+   const layers=[{id:view.device,kind:'device',revision:2,priority:0,
+    changes:[{path:'/network/dnsStrategy',operation:'set',value:'ipv4_only'}]}];
+   await route.fulfill({json:{...view,policyRevision:0,layers}});
   });
  }
  await page.setViewportSize({width:390,height:844});
@@ -380,6 +382,7 @@ async function openPublishedHistory(page,request,firstPublication=false){
  await expect(page.locator('#load-inventory')).toBeEnabled();
  await page.locator('#inventory-device').fill('device-a');
  await page.locator('#load-inventory').click();
+ await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
  await page.locator('#inventory-history summary').click();
 }
 function publishedView(revision,includePublication=true){
