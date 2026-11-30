@@ -67,6 +67,11 @@ schema and roles are applied twice to one database. The test verifies the
 original key and bytes, the new column defaults and the aggregate reader's
 access. The second restore preserves the previous schema and data for rollback.
 
+The invitations job also reconstructs the public `5ffc6e2a` schema, preserves
+synthetic policy, device, session and console grant rows across two owner
+upgrades and runs ordinary queries and writes as the existing runtime roles
+before and after the upgrade. It verifies the new diagnostic role boundaries.
+
 ### Upgrading an existing control plane
 
 Use the released `enrollment-admin upgrade-control-plane` with the existing
