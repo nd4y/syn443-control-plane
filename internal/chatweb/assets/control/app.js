@@ -15,6 +15,7 @@ let layerComparison=null;
 let layerDraftInventory=null;
 let inventoryEpoch=0,cardReceipt=null,cardReceiptTimer;
 let historyRequest=null;
+let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
 let sourceShares=null;
 let providerContext=null,providerEpoch=0;
 let providerEdit=null;
@@ -621,6 +622,7 @@ function controls(){
  if(withdrawFetch&&$('source-enabled').checked)$('save-source').disabled=true;
  if(!['server','resource','device'].includes($('source-mode').value)||deviceSource&&!sourceIdentity?.fetchDeviceId)$('sync-source').disabled=true;
  layerControls();
+ diagnosticWindowControls();
  drawRouteChecks();
 }
 function clearInventory(){
@@ -635,6 +637,7 @@ function clearInventory(){
  $('issued-path-select').onchange=null;
  for(const id of ['issued-path-select','issued-path-note','issued-path-steps'])$(id).replaceChildren();
  layerInventory=null;
+ clearDiagnosticWindow();
  for(const id of ['inventory-meta','inventory-layers','inventory-effective','inventory-fields','inventory-restrictions','inventory-issued-config','inventory-state','inventory-issued','inventory-issued-algorithm','inventory-report','inventory-report-time'])$(id).replaceChildren();
  for(const id of ['inventory-state','inventory-issued','inventory-report'])delete $(id).dataset.tone;
  $('inventory-issued-algorithm').hidden=true;
@@ -653,7 +656,7 @@ function erase(){
  clearSourceSnapshot();
  for(const id of ['sources','inventory-status'])$(id).replaceChildren();
 }
-async function request(path,body,signal){
+async function request(path,body,signal,readHeaders){
  const raw=typeof body==='string'?body:JSON.stringify(body);
  if(path===sourceImportPath?raw.length>14*1024*1024+65536:new TextEncoder().encode(raw).length>278528)throw Error('size');
  const controller=new AbortController(),abort=()=>controller.abort();
@@ -662,10 +665,12 @@ async function request(path,body,signal){
  const deadline=setTimeout(()=>{timedOut=true;abort();},15000);
  try{
  const response=await fetch(path,{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json','X-Syn443-CSRF':'1'},body:raw,signal:controller.signal});
+ if(signal?.aborted)throw Error('cancelled');
  if(response.status===401&&path==='/session'&&!authenticated)throw Error('anonymous');
  if(response.status===403&&(path==='/control/action'||path===sourceImportPath)){
   let challenge;
   try{const text=await response.text();if(text.length<=128)challenge=JSON.parse(text);}catch{}
+  if(signal?.aborted)throw Error('cancelled');
   if(challenge&&typeof challenge==='object'&&Object.keys(challenge).length===1&&challenge.code==='catalog_reauthentication_required'){
    reauthenticationNeeded=true;reauthenticationFocus=true;throw Error('reauth');
   }
@@ -678,6 +683,7 @@ async function request(path,body,signal){
   if(data?.code==='dns_rule_conflict'&&Object.keys(data).length===1)throw Error('dns_rule_conflict');
  }
  if(!response.ok)throw Error(response.status===409?'conflict':response.status===400?'invalid':response.status===404?'not_found':'network');
+ readHeaders?.(response.headers);
  return await response.json();
  }catch(error){
   // A deadline while reading a denial body does not erase the status already received.
@@ -1225,6 +1231,122 @@ function historicalFields(view, expected, device, owner) {
  }
  return fields;
 }
+const diagnosticDurations=new Set([60,300,600,900]);
+const diagnosticStates={
+ none:'Для устройства нет запроса.',
+ requested:'Запрос создан. Сбор данных не подтверждён.',
+ expired:'Срок запроса истёк.',
+ canceled:'Запрос отменён.',
+};
+function diagnosticWindowControls(){
+ const blocked=!authenticated||busy||!!pending||!layerInventory||!!diagnosticRequest;
+ $('diagnostic-window-read').disabled=blocked;
+ const createBlocked=blocked||!!diagnosticRetry||diagnosticWindow?.state==='requested';
+ $('diagnostic-window-duration').disabled=createBlocked;
+ $('diagnostic-window-create').disabled=createBlocked;
+ $('diagnostic-window-cancel').hidden=diagnosticWindow?.state!=='requested';
+ $('diagnostic-window-cancel').disabled=blocked||!!diagnosticRetry||diagnosticWindow?.state!=='requested';
+ $('diagnostic-window-retry').hidden=!diagnosticRetry;
+ $('diagnostic-window-retry').disabled=blocked||!diagnosticRetry;
+}
+function clearDiagnosticWindow(){
+ diagnosticRequest?.abort();diagnosticRequest=null;diagnosticRetry=null;
+ $('diagnostic-window').open=false;
+ $('diagnostic-window-duration').value='300';
+ showDiagnosticWindow(null);
+}
+function expireDiagnosticWindow(){
+ if(diagnosticWindow?.state!=='requested')return;
+ const elapsed=Math.max(0,performance.now()-diagnosticWindow.sampleMono,Date.now()-diagnosticWindow.sampleWall);
+ const remaining=diagnosticWindow.remaining-elapsed;
+ clearTimeout(diagnosticTimer);
+ if(remaining>0){diagnosticTimer=setTimeout(expireDiagnosticWindow,remaining);return;}
+ diagnosticWindow.state='expired';
+ $('diagnostic-window-status').textContent=diagnosticStates.expired;
+ diagnosticWindowControls();
+}
+function showDiagnosticWindow(value,observedAt){
+ diagnosticWindow=value;clearTimeout(diagnosticTimer);
+ const time=$('diagnostic-window-time');
+ time.replaceChildren();time.removeAttribute('datetime');
+ $('diagnostic-window-expiry').hidden=!value?.expiresAtMs;
+ $('diagnostic-window-status').textContent=value?diagnosticStates[value.state]:'';
+ if(value?.expiresAtMs){
+  time.dateTime=inventoryDate(value.expiresAtMs);
+  time.textContent=new Intl.DateTimeFormat('ru',{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',
+   second:'2-digit',timeZoneName:'short'}).format(value.expiresAtMs);
+  diagnosticWindow.remaining=Math.max(0,value.expiresAtMs-observedAt);
+  diagnosticWindow.sampleMono=performance.now();
+  diagnosticWindow.sampleWall=Date.now();
+ }
+ expireDiagnosticWindow();diagnosticWindowControls();
+}
+function diagnosticWindowReply(value,operation){
+ if(!closedObject(value,['device','state','windowId','requestedAtMs','expiresAtMs'])||value.device!==operation.payload.id||
+    !Object.hasOwn(diagnosticStates,value.state))throw Error('invalid');
+ if(value.state==='none'){
+  if(operation.action!=='get'||Object.keys(value).length!==2)throw Error('invalid');
+ }else if(typeof value.windowId!=='string'||!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value.windowId)||
+    !Number.isSafeInteger(value.requestedAtMs)||!Number.isSafeInteger(value.expiresAtMs)||value.requestedAtMs<1||
+    value.expiresAtMs<=value.requestedAtMs||value.expiresAtMs-value.requestedAtMs>900000||
+    !Number.isFinite(new Date(value.expiresAtMs).getTime()))throw Error('invalid');
+ if(operation.action==='cancel'&&(value.windowId!==operation.payload.windowId||!['canceled','expired'].includes(value.state)))throw Error('invalid');
+ if(operation.action==='create'&&value.expiresAtMs-value.requestedAtMs>operation.payload.ttlSeconds*1000)throw Error('invalid');
+ return value;
+}
+async function runDiagnosticWindow(kind){
+ expireDiagnosticWindow();
+ if(!authenticated||busy||pending||!layerInventory||diagnosticRequest)return;
+ const selected=layerInventory,epoch=inventoryEpoch,payload={id:selected.device};
+ if(kind==='create'){
+  if(diagnosticRetry||diagnosticWindow?.state==='requested')return;
+  payload.ttlSeconds=Number($('diagnostic-window-duration').value);
+  if(!diagnosticDurations.has(payload.ttlSeconds))return;
+ }
+ if(kind==='cancel'){
+  if(diagnosticRetry||diagnosticWindow?.state!=='requested')return;
+  payload.windowId=diagnosticWindow.windowId;
+ }
+ const operation=kind==='retry'?diagnosticRetry:{action:kind,payload,body:envelope('diagnostics.window.'+kind,payload)};
+ if(!operation||operation.payload.id!==selected.device)return;
+ const controller=new AbortController();diagnosticRequest=controller;
+ const current=()=>authenticated&&diagnosticRequest===controller&&inventoryEpoch===epoch&&layerInventory===selected;
+ const notice=$('diagnostic-window-status');
+ notice.textContent=operation.action==='get'?'Проверяем запрос…':'Отправляем действие…';
+ diagnosticWindowControls();
+ try{
+  const started=performance.now();
+  let serverDate=NaN;
+  const result=await request('/control/action',operation.body,controller.signal,headers=>{serverDate=Date.parse(headers.get('Date'));});
+  if(!current())return;
+  const value=diagnosticWindowReply(result,operation);
+  diagnosticRetry=null;
+  const observedAt=Number.isFinite(serverDate)?serverDate+1000+performance.now()-started:Date.now();
+  showDiagnosticWindow(value,observedAt);
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){status('Вход завершён или нет доступа к диагностическим окнам.','danger');controls();}
+   return;
+  }
+  if(operation.action!=='get')diagnosticRetry=error.message==='conflict'?null:operation;
+  showDiagnosticWindow(null);
+  notice.textContent=({
+   conflict:'Запрос уже существует или состояние изменилось. Проверьте текущий запрос.',
+   reauth:'Подтвердите вход и повторите действие.',
+   timeout:'Сервер не ответил. Проверьте состояние или повторите действие.',
+   invalid:'Ответ не соответствует выбранному устройству или запросу.',
+  })[error.message]||'Не удалось получить состояние запроса. Проверьте его снова.';
+ }finally{
+  if(current()){
+   diagnosticRequest=null;controls();
+   if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}
+  }
+ }
+}
+for(const action of ['read','create','cancel','retry'])
+ $('diagnostic-window-'+action).onclick=()=>void runDiagnosticWindow(action==='read'?'get':action);
+document.addEventListener('visibilitychange',expireDiagnosticWindow);
+window.addEventListener('pageshow',expireDiagnosticWindow);
 function showHistoryPublications(list, versions){
  for(const {revision,publication} of versions){
   const author=publication?.authorRef, publishedAt=publication?.publishedAtMs;

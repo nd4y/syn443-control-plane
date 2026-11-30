@@ -235,3 +235,35 @@ An explicit zero is a measurement. Events without a duration stay in the total
 event count. An older summary without a stored percentile displays a dash.
 The report describes observations received during that hour. Measuring a VPN
 recovery objective also requires a declared scenario and all failed attempts.
+
+## Diagnostic window requests
+
+Control API version 1 accepts three administrative actions on a single approved
+device. Each action requires fresh MFA and an explicit catalog ACL for that
+action, target kind `device` and exact device ID.
+
+| Action | Payload | Effect |
+| --- | --- | --- |
+| `diagnostics.window.create` | `id`, `ttlSeconds` | Requests a window for 60 to 900 seconds. The server ends it by the earlier device-account or administrator grant deadline. |
+| `diagnostics.window.get` | `id` | Reads the latest request on this key and account grant. Returns `none` when there is no matching request. |
+| `diagnostics.window.cancel` | `id`, `windowId` | Cancels the named request on the selected device. An already canceled or expired request retains its state. |
+
+An unexpired, uncanceled request is exclusive for its enrollment binding. A
+lost reply can be retried with the same request ID and a new DPoP proof without
+extending expiry. A different request conflicts while a window is pending.
+Create prunes expired request metadata after a 24-hour retry interval and caps
+retained requests at 32 per device. The audit records actions and outcomes in
+the same transaction as the metadata. Device keys, grant hashes, arbitrary
+destinations and raw diagnostic events are absent from API responses.
+
+The server records request metadata only. The signed device permit and local
+consent, collection, cleanup and sharing flows remain separate. A
+`requested` response does not report that a phone has received the request
+or started recording.
+
+Open **Диагностическое окно** on a device card to check its request, choose a
+duration or cancel its current request. Opening the card or the disclosure
+does not create a request. The console shows the expiry in local time and
+offers an explicit retry of the same action if the response was lost or
+administrative sign-in needs confirmation. Changing devices discards the
+previous card's state.

@@ -68,6 +68,7 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 	case "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", "configuration.layers.drafts.list", "configuration.protocol.get":
 		requiresFreshMFA = false
 	case "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.draft.discard", "configuration.history.get":
+	case diagnosticWindowCreate, diagnosticWindowGet, diagnosticWindowCancel:
 	default:
 		return "", envelope, 0, enrollment.ErrDenied
 	}
@@ -176,11 +177,20 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	actor, envelope, authorityUntil, e := verifyConfigurationReceipt(ctx, c.Verifier, receipt, c.Origin, c.AssuranceACR, now)
 	if e != nil {
 		if errors.Is(e, catalog.ErrReauthentication) {
+			if diagnosticWindowAction(envelope.Action) {
+				if _, denied := c.diagnosticWindow(ctx, actor, envelope, authorityUntil, now, true); denied != nil {
+					return nil, denied
+				}
+				return nil, e
+			}
 			if denied := c.reauthenticationAuthority(ctx, actor, envelope, authorityUntil, now); denied != nil {
 				return nil, denied
 			}
 		}
 		return nil, e
+	}
+	if diagnosticWindowAction(envelope.Action) {
+		return c.diagnosticWindow(ctx, actor, envelope, authorityUntil, now, false)
 	}
 	if envelope.Action == "configuration.protocol.get" {
 		return c.protocolInformation(ctx, envelope.Payload, authorityUntil, func() time.Time { return now.Add(time.Since(started)) })
