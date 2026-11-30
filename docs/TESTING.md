@@ -147,6 +147,56 @@ and Gitleaks gates before publishing the separate BOM. This is artifact evidence
 not an installed-version or deployment acceptance result. Schema provenance and
 the upstream license are in [the schema directory](../tools/release-sbom/schema/README.md).
 
+### Observed Go module license evidence
+
+The separate `control-plane-license-evidence` artifact exports authenticated
+upstream documents for the eight linked Go modules in the same job's SBOM. The
+[reviewed recipe](../tools/release-licenses.json) pins each module/version/full
+`h1`, the eleven exact root filenames (`LICENSE`, YAML `NOTICE`, Go extension
+module `PATENTS`), their raw SHA-256 and byte counts. This is a checked release
+scope, not a promise that all later dependency sets contain eight modules.
+
+The exporter first checks the source-bound CycloneDX component/dependency set,
+the exact recipe and `go.sum`. Only those public pinned module arguments reach
+`go mod download -json`. Download JSON and diagnostic files stay in
+`RUNNER_TEMP`; cache paths, origin metadata and environment are never exported.
+Python's standard library then reads each bounded regular ZIP and recomputes
+the canonical Go directory hash over every filename and file body. A cached
+`.ziphash`, the ZIP's byte SHA-256 or a `/go.mod` checksum cannot replace this
+check. No module code or build command is executed by the exporter.
+
+Every exported document must match its reviewed raw hash and size. Additional
+license/notice candidates, including nested documents and license directories,
+fail closed. Missing files, unknown modules, substitutions, unsafe ZIP names,
+duplicates, symlinks, malformed content and size limits also fail. A protocol
+source such as `pgproto3/notice_response.go` is not treated as a license notice.
+Candidate discovery is a reviewed filename heuristic, not a legal analysis of
+every source header. Dependency/recipe changes require reviewing the complete
+new archive; new scope is never silently omitted.
+
+The manifest binds source SHA, exact SBOM and recipe hashes, module/version/h1
+and each exported file's relative name, byte count and SHA-256. It labels the
+documents `observed` and conclusions `unknown`. Original text and attribution
+are preserved. YAML's upstream text assigns MIT and Apache terms to different
+files; it is not interpreted as a modulewide SPDX choice. Existing SBOM license
+statuses remain unknown. Full standard license texts, if supplied separately,
+need their own reviewed source and digest, without claiming module-h1 provenance.
+
+The Python suite exercises valid full exports, canonical-hash invariance and
+negative source/module/document/ZIP/metadata cases. Actions exports the real
+same-run inputs twice, compares the results, checks unchanged `go.mod`/`go.sum`,
+and runs public-data and Gitleaks before upload. The expected artifact has eleven
+documents plus its manifest. A successful export establishes observed materials
+for these eight modules only. License compatibility, applicable notices for the
+actual distribution, source delivery, project and Go runtime licenses, embedded
+frontend assets, containers and Android/native modules remain separate acceptance
+work. ENG-05 remains partial.
+
+Primary format details: [Go module checksums](https://go.dev/ref/mod#go-sum-files),
+[canonical module ZIP hashing](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#HashZip),
+[inherited root LICENSE](https://go.dev/ref/mod#special-case-for-license-files)
+and [CycloneDX observed license evidence](https://cyclonedx.org/docs/1.6/json/).
+
 Portable managed NetBird adds required Go compilation and PostgreSQL publication
 cases described in [its scope and limits](portable-netbird.md). The regular race,
 fuzz and configuration85% gates remain unchanged. These cases exercise direct and
