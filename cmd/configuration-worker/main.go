@@ -23,6 +23,10 @@ type configurationWorker interface {
 	RunOnce(context.Context, time.Time) error
 }
 
+type diagnosticApprovalWorker interface {
+	RunDiagnosticApprovalOnce(context.Context, time.Time) error
+}
+
 func waitTick(ctx context.Context) bool {
 	timer := time.NewTimer(2 * time.Second)
 	defer timer.Stop()
@@ -56,6 +60,20 @@ func runLoop(ctx context.Context, worker configurationWorker, output io.Writer, 
 		}
 		if e != nil {
 			_, _ = fmt.Fprintln(output, "configuration_step_unavailable")
+		}
+		if diagnostics, supported := worker.(diagnosticApprovalWorker); supported {
+			step, cancel := context.WithTimeout(ctx, 4*time.Second)
+			now, err := worker.Now(step, time.Now())
+			if err == nil {
+				err = diagnostics.RunDiagnosticApprovalOnce(step, now)
+			}
+			cancel()
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				_, _ = fmt.Fprintln(output, "diagnostic_approval_step_unavailable")
+			}
 		}
 		if !wait(ctx) {
 			return nil

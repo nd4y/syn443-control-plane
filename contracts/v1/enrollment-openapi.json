@@ -428,6 +428,13 @@
             "description": "A single value of 1 opts in to a signed diagnostic measurement scope on this delivery. Other or duplicate values leave the ordinary policy response intact."
           },
           {
+            "name": "X-SYN443-Accept-Diagnostic-Window",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "enum": ["1"] },
+            "description": "A single value of 1 requests an already issued diagnostic window permit for this device. The read performs no enrollment, policy publication, collection or upload."
+          },
+          {
             "name": "DPoP",
             "in": "header",
             "required": true,
@@ -488,6 +495,14 @@
             "headers": {
               "X-SYN443-Measurement-Scope": {
                 "description": "Optional compact ES256 JWS of type syn443-measurement-scope+jws issued by the same policy signer. Binds an opaque diagnostic scope to the SHA-256 of these exact response body bytes, target device, key thumbprint, revision and validity interval. Absence or a failed verification leaves historical measurements unavailable for reuse.",
+                "schema": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                }
+              },
+              "X-SYN443-Diagnostic-Window": {
+                "description": "Optional compact ES256 syn443-diagnostic-window+jws signed by the existing policy signer. It binds a finite technical-counters.v1 permit to the target device, key, current policy content hash, security epoch and revocation floor. Missing, expired or unverified permit affects diagnostics only. The signed response body and ETag do not change.",
                 "schema": {
                   "type": "string",
                   "minLength": 1,

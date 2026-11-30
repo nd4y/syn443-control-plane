@@ -250,3 +250,84 @@ CREATE TABLE IF NOT EXISTS managed_diagnostic_windows(
  CHECK(canceled_at_ms IS NULL OR (canceled_at_ms>=requested_at_ms AND canceled_at_ms<expires_at_ms))
 );
 CREATE INDEX IF NOT EXISTS managed_diagnostic_windows_device_time ON managed_diagnostic_windows(device,requested_at_ms DESC);
+
+CREATE TABLE IF NOT EXISTS managed_diagnostic_window_admissions(
+ window_id text PRIMARY KEY REFERENCES managed_diagnostic_windows(id) ON DELETE CASCADE,
+ expires_at_ms bigint NOT NULL, receipt bytea NOT NULL CHECK(octet_length(receipt) BETWEEN 29 AND 24604)
+);
+CREATE INDEX IF NOT EXISTS managed_diagnostic_window_admission_expiry ON managed_diagnostic_window_admissions(expires_at_ms);
+CREATE TABLE IF NOT EXISTS managed_diagnostic_window_approvals(
+ window_id text PRIMARY KEY REFERENCES managed_diagnostic_windows(id) ON DELETE CASCADE,
+ approval text NOT NULL CHECK(octet_length(approval) BETWEEN 128 AND 2048)
+);
+
+-- Read only active, exact-device, uncanceled requests with original receipts.
+-- This projection avoids granting the worker general read access to catalog_acl.
+CREATE OR REPLACE FUNCTION diagnostic_window_approval_candidates(at_ms bigint, exact_id text)
+RETURNS TABLE(window_id text,device text,requester text,binding_hash text,ttl_seconds integer,
+ requested_at_ms bigint,expires_at_ms bigint,admission_until_ms bigint,receipt bytea,thumbprint text,grant_hash text)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp
+AS $$
+ SELECT w.id,w.device,w.requested_by,w.binding_hash,w.ttl_seconds,w.requested_at_ms,
+ LEAST(w.expires_at_ms,a.valid_until*1000,acl.expires*1000),r.expires_at_ms,r.receipt,d.jkt,a.grant_hash
+ FROM public.managed_diagnostic_windows w
+ JOIN public.managed_diagnostic_window_admissions r ON r.window_id=w.id
+ JOIN public.identity_devices d ON d.id=w.device
+ JOIN public.identity_accounts a ON a.owner=d.owner
+ JOIN public.catalog_acl acl ON acl.actor=w.requested_by AND acl.action='diagnostics.window.create'
+   AND acl.target_kind='device' AND acl.target_id=w.device
+ WHERE session_user='syn443_identity_publisher' AND (exact_id='' OR w.id=exact_id)
+   AND at_ms>=w.requested_at_ms AND w.canceled_at_ms IS NULL
+   AND w.expires_at_ms>at_ms AND r.expires_at_ms>at_ms AND d.active AND d.approved AND a.enabled
+   AND a.valid_until>at_ms/1000 AND acl.expires>at_ms/1000
+ ORDER BY r.expires_at_ms,w.id LIMIT 8 FOR SHARE OF w,d,a,acl
+$$;
+REVOKE ALL ON FUNCTION diagnostic_window_approval_candidates(bigint,text) FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS managed_diagnostic_window_permits(
+ window_id text PRIMARY KEY REFERENCES managed_diagnostic_window_approvals(window_id) ON DELETE CASCADE,
+ expires_at_ms bigint NOT NULL,
+ signed_permit text NOT NULL CHECK(octet_length(signed_permit) BETWEEN 128 AND 2048)
+);
+
+CREATE OR REPLACE FUNCTION diagnostic_window_issue_candidates(at_ms bigint, exact_id text)
+RETURNS TABLE(window_id text,device text,requester text,binding_hash text,requested_at_ms bigint,expires_at_ms bigint,
+ approval text,thumbprint text,grant_hash text,policy_revision bigint,encrypted_policy bytea)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp
+AS $$
+ SELECT w.id,w.device,w.requested_by,w.binding_hash,w.requested_at_ms,
+ LEAST(w.expires_at_ms,a.valid_until*1000,g.expires*1000,d.offline_until*1000),
+ v.approval,d.jkt,a.grant_hash,d.revision,d.publication
+ FROM public.managed_diagnostic_window_approvals v
+ JOIN public.managed_diagnostic_windows w ON w.id=v.window_id
+ JOIN public.identity_devices d ON d.id=w.device
+ JOIN public.identity_accounts a ON a.owner=d.owner
+ JOIN public.catalog_acl g ON g.actor=w.requested_by AND g.action='diagnostics.window.create'
+   AND g.target_kind='device' AND g.target_id=w.device
+ WHERE session_user='syn443_identity_publisher' AND (exact_id='' OR w.id=exact_id)
+   AND at_ms>=w.requested_at_ms AND w.canceled_at_ms IS NULL AND w.expires_at_ms>at_ms
+   AND d.active AND d.approved AND a.enabled AND a.valid_until>at_ms/1000 AND g.expires>at_ms/1000
+   AND d.publication_grant_hash=a.grant_hash AND d.offline_until>at_ms/1000 AND d.publication IS NOT NULL
+   AND NOT EXISTS(SELECT 1 FROM public.managed_diagnostic_window_permits p WHERE p.window_id=w.id)
+ ORDER BY w.expires_at_ms,w.id LIMIT 8 FOR SHARE OF w,g
+$$;
+REVOKE ALL ON FUNCTION diagnostic_window_issue_candidates(bigint,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION diagnostic_window_device_permit(at_ms bigint, exact_device text, exact_binding text)
+RETURNS text
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp
+AS $$
+ SELECT p.signed_permit FROM public.managed_diagnostic_window_permits p
+ JOIN public.managed_diagnostic_windows w ON w.id=p.window_id
+ JOIN public.identity_devices d ON d.id=w.device
+ JOIN public.identity_accounts a ON a.owner=d.owner
+ JOIN public.catalog_acl g ON g.actor=w.requested_by AND g.action='diagnostics.window.create'
+   AND g.target_kind='device' AND g.target_id=w.device
+ WHERE session_user='syn443_identity_api' AND d.id=exact_device AND w.binding_hash=exact_binding
+   AND w.canceled_at_ms IS NULL AND p.expires_at_ms>at_ms AND w.expires_at_ms>at_ms AND w.requested_at_ms<=at_ms
+   AND d.active AND d.approved AND a.enabled AND a.valid_until>at_ms/1000 AND g.expires>at_ms/1000
+   AND p.expires_at_ms<=a.valid_until*1000 AND p.expires_at_ms<=g.expires*1000
+   AND d.publication_grant_hash=a.grant_hash AND d.offline_until>at_ms/1000
+ ORDER BY w.requested_at_ms DESC,w.id LIMIT 1 FOR SHARE OF w,g
+$$;
+REVOKE ALL ON FUNCTION diagnostic_window_device_permit(bigint,text,text) FROM PUBLIC;

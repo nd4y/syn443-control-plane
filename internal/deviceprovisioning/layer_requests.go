@@ -178,7 +178,7 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	if e != nil {
 		if errors.Is(e, catalog.ErrReauthentication) {
 			if diagnosticWindowAction(envelope.Action) {
-				if _, denied := c.diagnosticWindow(ctx, actor, envelope, authorityUntil, now, true); denied != nil {
+				if _, denied := c.diagnosticWindow(ctx, actor, envelope, authorityUntil, now, nil); denied != nil {
 					return nil, denied
 				}
 				return nil, e
@@ -190,7 +190,7 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 		return nil, e
 	}
 	if diagnosticWindowAction(envelope.Action) {
-		return c.diagnosticWindow(ctx, actor, envelope, authorityUntil, now, false)
+		return c.diagnosticWindow(ctx, actor, envelope, authorityUntil, now, &receipt)
 	}
 	if envelope.Action == "configuration.protocol.get" {
 		return c.protocolInformation(ctx, envelope.Payload, authorityUntil, func() time.Time { return now.Add(time.Since(started)) })

@@ -127,6 +127,14 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	var diagnostics *enrollment.DiagnosticPermitPublisher
+	if configuration != nil {
+		roots, err := configuration.config.PublicRoots()
+		if err != nil {
+			return err
+		}
+		diagnostics = &enrollment.DiagnosticPermitPublisher{Store: store, ConfigRoots: roots, Key: p.Key, KeyID: p.KeyID}
+	}
 	for {
 		step, cancel := context.WithTimeout(ctx, 10*time.Second)
 		now, e := store.Now(step, time.Now())
@@ -158,6 +166,26 @@ func run() error {
 				fmt.Fprintln(os.Stderr, "configuration_step_unavailable")
 			}
 			stop()
+			diagnosticStep, stopDiagnostics := context.WithTimeout(ctx, 4*time.Second)
+			diagnosticNow, diagnosticErr := store.Now(diagnosticStep, time.Now())
+			if diagnosticErr == nil {
+				diagnosticErr = configurationPublisher.RunDiagnosticApprovalOnce(diagnosticStep, diagnosticNow)
+			}
+			if diagnosticErr != nil && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "diagnostic_approval_step_unavailable")
+			}
+			stopDiagnostics()
+		}
+		if diagnostics != nil && ctx.Err() == nil {
+			diagnosticStep, stopDiagnostics := context.WithTimeout(ctx, 4*time.Second)
+			diagnosticNow, diagnosticErr := store.Now(diagnosticStep, time.Now())
+			if diagnosticErr == nil {
+				diagnosticErr = diagnostics.RunOnce(diagnosticStep, diagnosticNow)
+			}
+			if diagnosticErr != nil && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "diagnostic_permit_step_unavailable")
+			}
+			stopDiagnostics()
 		}
 		if ctx.Err() != nil {
 			return nil

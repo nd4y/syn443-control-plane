@@ -267,3 +267,41 @@ does not create a request. The console shows the expiry in local time and
 offers an explicit retry of the same action if the response was lost or
 administrative sign-in needs confirmation. Changing devices discards the
 previous card's state.
+
+### Independent approval worker
+
+The Control API queues the original authenticated create request as a sealed
+receipt in the same SQL transaction as the request and its audit. The receipt
+has a bounded deadline. The configuration worker checks its original admin
+token, DPoP proof, issued MFA claims and current exact creator ACL, along with
+the enrolled device binding and cancellation state. It uses its configured
+configuration signing key to record a purpose-specific approval. The worker
+deletes a consumed or expired receipt, and a repeat cannot extend the window
+or replace the existing approval.
+
+The approval belongs to the server and conveys no device authorization. The
+stage has its own bounded execution after ordinary configuration work and
+does not rewrite the VPN policy or trigger renewal. Existing requests created
+before this migration have no original receipt and cannot be approved by
+this worker.
+
+### Policy-key issuance and explicit device read
+
+The enrollment publisher verifies that approval using the configured
+configuration public roots. It rechecks the exact enrolled key and grant,
+the creator's current device ACL, cancellation and the current signed VPN
+policy. The worker signs one permit per window and fixes its original expiry.
+It does not advance the VPN policy, change its content or trigger renewal.
+
+An authenticated DPoP `GET /v1/device/policy` can request the optional permit
+using one `X-SYN443-Accept-Diagnostic-Window` header with value `1`. When the
+window is valid for that device and currently delivered security epoch,
+revocation floor and policy content hash, the API returns the stored compact
+`syn443-diagnostic-window+jws` in `X-SYN443-Diagnostic-Window`. The ordinary
+policy response and ETag are identical with or without a permit. Repeated
+reads do not re-sign or extend the permit. A changed binding, canceled
+window or expired authority suppresses delivery.
+
+The permit requests only the `technical-counters.v1` scope. It contains no
+diagnostic destinations or event data. Local device consent, capture and
+upload remain separate from issuance.
