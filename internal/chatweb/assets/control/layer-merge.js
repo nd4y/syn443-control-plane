@@ -62,3 +62,65 @@ export function mergeDeviceProposal(base,current,proposal,choices={}){
  next.bundles=[{device,baseRevision:current.revision,baseHash:current.hash,layers:[...clone(parentLayers(current.layers,device)),...targetLayers]}];
  return {proposal:next,conflicts,ready:conflicts.every(c=>!!c.choice)};
 }
+
+const programPath='/network/routeFailover/decisionProgram';
+const isObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+function decisionProgram(failover){
+ const value=failover?.decisionProgram;
+ if(failover?.networkMode!=='wifi'||failover.intent!=='INTERNAL'||failover.decisionRevision!=='m4-confirmed-v1'||
+    typeof failover.selector!=='string'||!failover.selector||!isObject(value)||
+    Object.keys(value).sort().join(',')!=='confirmations,minSwitchIntervalMs,revision'||
+    !Number.isSafeInteger(value.revision)||value.revision<1||
+    !Number.isInteger(value.confirmations)||value.confirmations<3||value.confirmations>6||
+    !Number.isInteger(value.minSwitchIntervalMs)||value.minSwitchIntervalMs<60000||value.minSwitchIntervalMs>300000)return null;
+ return value;
+}
+
+export function prepareDecisionRollback(head,previous,now){
+ if(head?.historical!==true||previous?.historical!==true||head.device!==previous.device||head.owner!==previous.owner||
+    !Number.isSafeInteger(head.revision)||head.revision<2||head.currentRevision!==head.revision||previous.currentRevision!==head.revision||
+    previous.revision!==head.revision-1||head.previous?.revision!==previous.revision||head.previous.hash!==previous.hash||
+    !/^[0-9a-f]{64}$/.test(head.hash)||!/^[0-9a-f]{64}$/.test(previous.hash)||
+    head.state!=='assigned'||head.mode!==previous.mode||!['home_wifi','wifi'].includes(head.mode)||
+    !Number.isSafeInteger(head.approvalUntilMs)||head.approvalUntilMs<=now||
+    !Array.isArray(head.layers)||head.layers.some(layer=>layer?.kind==='local'))return null;
+ const currentRoute=head.effective?.document?.network?.routeFailover;
+ const priorRoute=previous.effective?.document?.network?.routeFailover;
+ const current=decisionProgram(currentRoute),prior=decisionProgram(priorRoute);
+ if(!current||!prior||currentRoute.selector!==priorRoute.selector||current.revision>=Number.MAX_SAFE_INTEGER||
+    (current.confirmations===prior.confirmations&&current.minSwitchIntervalMs===prior.minSwitchIntervalMs))return null;
+
+ const layers=clone(head.layers);
+ const matching=layers.filter(layer=>layer?.kind==='device');
+ if(matching.length>1||matching.some(layer=>layer.id!==head.device))return null;
+ let device=matching[0];
+ if(device){
+  if(!Number.isSafeInteger(device.revision)||device.revision<1||device.revision>=Number.MAX_SAFE_INTEGER||
+     device.changes!=null&&!Array.isArray(device.changes))return null;
+  device.changes??=[];
+  device.revision++;
+ }else{
+  if(layers.length>=20)return null;
+  device={kind:'device',id:head.device,priority:0,revision:1,changes:[],permissions:[]};
+  layers.push(device);
+ }
+ const program={revision:current.revision+1,confirmations:prior.confirmations,minSwitchIntervalMs:prior.minSwitchIntervalMs};
+ const ancestor=device.changes.find(change=>programPath.startsWith(change.path+'/'));
+ if(ancestor){
+  if(ancestor.operation!=='set')return null;
+  const fields=programPath.slice(ancestor.path.length+1).split('/');
+  const last=fields.pop();
+  let holder=ancestor.value;
+  for(const field of fields){
+   if(!isObject(holder)||!Object.hasOwn(holder,field))return null;
+   holder=holder[field];
+  }
+  if(!isObject(holder)||!Object.hasOwn(holder,last))return null;
+  holder[last]=program;
+ }else{
+  device.changes=device.changes.filter(change=>change.path!==programPath&&!change.path.startsWith(programPath+'/'));
+  if(device.changes.length>=256)return null;
+  device.changes.push({path:programPath,operation:'set',value:program});
+ }
+ return layers.reduce((total,layer)=>total+(layer.changes?.length??0),0)<=512?layers:null;
+}

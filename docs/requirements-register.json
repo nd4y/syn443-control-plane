@@ -1439,11 +1439,14 @@
       "status": "partial",
       "evidence": [
         "docs/control-catalog.md#pause-a-rollout",
+        "docs/control-catalog.md#use-the-previous-algorithm-thresholds",
         "internal/configuration/control_cohort_test.go",
         "internal/deviceprovisioning/network_postgres_test.go",
-        "web-tests/control.spec.js"
+        "web-tests/control.spec.js",
+        "web-tests/control-layer.spec.js"
       ],
-      "remainingScope": "Dedicated release roles, independent disable and rollback to a known bundle, and on-device watchdog rollback."
+      "implementationScope": "Pause and a device-bound rollback draft for a previous confirmed Wi-Fi failover program's thresholds. The draft uses the current approved head, expiry and layers with monotonic program and device-layer revisions.",
+      "remainingScope": "Dedicated release roles, full known-bundle rollback, independent disable and on-device watchdog rollback."
     },
     {
       "id": "RLP-09",

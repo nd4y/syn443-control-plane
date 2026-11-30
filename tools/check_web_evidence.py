@@ -37,6 +37,8 @@ expected = {
     'mobile device card compares two bound publications without saving or publishing',
     'first published configuration shows its attribution without a fabricated predecessor',
     'publication comparison clears denied, stale and wrong-device history',
+    'mobile algorithm rollback stages a current-base draft with only historical decision thresholds',
+    'algorithm rollback refuses a foreign predecessor and advanced head without replacing an unsaved draft',
     'mobile diagnostic window reads creates and cancels only explicit scoped actions',
     'diagnostic window conflict and expiry never send an automatic mutation',
     'diagnostic window assurance retry preserves the exact request and denial clears it',

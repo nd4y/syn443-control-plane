@@ -469,6 +469,93 @@ test('publication comparison clears denied, stale and wrong-device history',asyn
  await expect(page.locator('#inventory-history-publications li')).toHaveCount(0);
 });
 
+function decisionPublication(revision,until){
+ const view=publishedView(revision);
+ const newer=revision===7;
+ const routeFailover={networkMode:'wifi',intent:'INTERNAL',selector:'internal-fallback',decisionRevision:'m4-confirmed-v1',
+  decisionProgram:{revision:newer?5:4,confirmations:newer?6:3,minSwitchIntervalMs:newer?120000:60000},
+  decisionRollout:{id:'synthetic-current-cohort',basisPoints:newer?1000:2000},probeCooldown:newer};
+ const network={...view.effective.document.network,routeFailover};
+ const template={id:'template-a',kind:'template',priority:0,revision:2,changes:[],permissions:[]};
+ const device={id:view.device,kind:'device',priority:0,revision:newer?4:3,
+  changes:[{path:'/network',operation:'set',value:network}],permissions:[]};
+ return {...view,approvalUntilMs:until,mode:'wifi',layers:[template,device],
+  effective:{...view.effective,document:{network}}};
+}
+test('mobile algorithm rollback stages a current-base draft with only historical decision thresholds',async({page,request})=>{
+ await openPublishedHistory(page,request);
+ const until=Date.now()+20*60*1000,head=decisionPublication(7,until),prior=decisionPublication(6,until-60000);
+ const calls=[];
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action==='configuration.history.get'){
+   calls.push([action,payload]);return route.fulfill({json:payload.revision===7?head:prior});
+  }
+  if(action==='configuration.inventory.get'){
+   calls.push([action,payload]);return route.fulfill({json:{...head,historical:false}});
+  }
+  return route.continue();
+ });
+ const rollback=page.locator('#inventory-history-decision-rollback');
+ await expect(rollback).toBeHidden();
+ await page.locator('#inventory-history-load').click();
+ await expect(rollback).toBeEnabled();
+ expect(calls).toHaveLength(2);
+ await rollback.click();
+ const editor=page.locator('#layer-proposal');
+ await expect(editor).toBeVisible();
+ await expect(editor).not.toHaveValue('');
+ const draft=JSON.parse(await editor.inputValue());
+ expect(draft).toMatchObject({draftRevision:1,targetKind:'device',targetId:head.device,mode:head.mode,approvalUntilMs:until});
+ expect(draft.bundles).toHaveLength(1);
+ const [bundle]=draft.bundles;
+ expect(bundle).toMatchObject({device:head.device,baseRevision:7,baseHash:head.hash});
+ expect(bundle.layers[0]).toEqual(head.layers[0]);
+ const expected=structuredClone(head.layers[1]);expected.revision=5;
+ expected.changes[0].value.routeFailover.decisionProgram={revision:6,confirmations:3,minSwitchIntervalMs:60000};
+ expect(bundle.layers[1]).toEqual(expected);
+ await expect(page.locator('#layer-preview')).toBeDisabled();
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ expect(calls.map(([action])=>action)).toEqual(['configuration.history.get','configuration.history.get','configuration.inventory.get']);
+ expect(calls[2][1]).toEqual({id:head.device});
+ const saved=await state(request);
+ expect(saved.operations).toBe(0);
+ expect(saved.calls).not.toContain('configuration.publish');
+});
+test('algorithm rollback refuses a foreign predecessor and advanced head without replacing an unsaved draft',async({page,request})=>{
+ await openPublishedHistory(page,request);
+ const until=Date.now()+20*60*1000,head=decisionPublication(7,until),prior=decisionPublication(6,until);
+ let wrong=true,preflights=0;
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action==='configuration.history.get')return route.fulfill({json:payload.revision===7?head:
+   wrong?{...prior,device:'device-b'}:prior});
+  if(action==='configuration.inventory.get'){preflights++;return route.fulfill({json:{...head,historical:false,revision:8,currentRevision:8}});}
+  return route.continue();
+ });
+ const compare=page.locator('#inventory-history-load'), rollback=page.locator('#inventory-history-decision-rollback');
+ await compare.click();
+ await expect(rollback).toBeHidden();
+ await expect(page.locator('#inventory-history-status')).toContainText('Не удалось сравнить');
+ wrong=false;
+ await compare.click();
+ await expect(rollback).toBeEnabled();
+ await rollback.click();
+ await expect(page.locator('#status')).toContainText('Версия изменилась.');
+ await expect(rollback).toBeHidden();
+ const editor=page.locator('#layer-proposal');
+ await expect(editor).toHaveValue('');
+ expect(preflights).toBe(1);
+ await page.getByRole('link',{name:'Открыть публикацию'}).click();
+ await editor.fill('Несохранённый черновик');
+ await page.evaluate(()=>{location.hash='#inventory-title';});
+ await compare.click();
+ await expect(rollback).toBeVisible();
+ await expect(rollback).toBeDisabled();
+ await expect(editor).toHaveValue('Несохранённый черновик');
+ expect(preflights).toBe(1);
+});
+
 for(const [kind,target,width] of [['device','device-a',1200],['group','group-a',393]]){
  test(`first-device staging keeps an opened ${kind} plan bound to its recipient`,async({page,request})=>{
   await request.post(origin+'/fixture/reset',{data:{}});
