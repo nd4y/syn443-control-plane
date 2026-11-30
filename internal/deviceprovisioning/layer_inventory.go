@@ -25,9 +25,20 @@ type ReportTiming struct {
 	ValidUntilMs int64 `json:"validUntilMs"`
 }
 
+type ConfigurationPublication struct {
+	AuthorRef     string `json:"authorRef"`
+	PublishedAtMs int64  `json:"publishedAtMs"`
+}
+
+func (ConfigurationPublication) String() string { return "ConfigurationPublication([redacted])" }
+func (ConfigurationPublication) GoString() string {
+	return "ConfigurationPublication([redacted])"
+}
+
 type ConfigurationInventory struct {
-	ReportTiming      *ReportTiming          `json:"reportTiming,omitempty"`
-	Previous          *ConfigurationRevision `json:"previous,omitempty"`
+	ReportTiming      *ReportTiming             `json:"reportTiming,omitempty"`
+	Previous          *ConfigurationRevision    `json:"previous,omitempty"`
+	Publication       *ConfigurationPublication `json:"publication,omitempty"`
 	baseHash          string
 	Device            string                   `json:"device"`
 	Owner             string                   `json:"owner"`
@@ -58,12 +69,12 @@ func (ConfigurationInventory) String() string   { return "ConfigurationInventory
 func (ConfigurationInventory) GoString() string { return "ConfigurationInventory([redacted])" }
 
 func (c *ConfigurationControl) inventory(ctx context.Context, actor, device string, includeReportExpiry bool, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
-	return c.inventoryAt(ctx, actor, device, 0, "", includeReportExpiry, authorityUntil, now)
+	return c.inventoryAt(ctx, actor, device, 0, "", includeReportExpiry, false, authorityUntil, now)
 }
 
 // Historical reads have the same live identity, grant and per-layer ACL gates
 // as current reads. A caller must bind the expected immutable revision/hash.
-func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device string, revision int64, hash string, includeReportExpiry bool, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
+func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device string, revision int64, hash string, includeReportExpiry, includePublication bool, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
 	r := ConfigurationInventory{Device: device, State: "unassigned", Layers: []configuration.Layer{}, Historical: revision > 0}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -99,7 +110,15 @@ func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device st
 	}
 	var body []byte
 	var preview, owner, thumb, versionGrant string
-	e = tx.QueryRowContext(ctx, `SELECT v.revision,v.body_hash,p.body,v.preview,v.owner,v.jkt,v.grant_hash,h.revision FROM managed_configuration_heads h JOIN managed_configuration_versions v ON v.device=h.device AND v.revision=CASE WHEN $2::bigint=0 THEN h.revision ELSE $2::bigint END AND v.revision<=h.revision JOIN managed_configuration_previews p ON p.id=v.preview AND p.actor=v.actor AND p.body_hash=v.body_hash WHERE h.device=$1 AND ($2::bigint=0 AND v.body_hash=h.body_hash OR $2::bigint>0 AND v.body_hash=$3)`, device, revision, hash).Scan(&r.Revision, &r.Hash, &body, &preview, &owner, &thumb, &versionGrant, &r.CurrentRevision)
+	var publication ConfigurationPublication
+	e = tx.QueryRowContext(ctx, `SELECT v.revision,v.body_hash,p.body,v.preview,v.owner,v.jkt,v.grant_hash,h.revision,v.actor,v.approved_at_ms
+	  FROM managed_configuration_heads h
+	  JOIN managed_configuration_versions v ON v.device=h.device
+	    AND v.revision=CASE WHEN $2::bigint=0 THEN h.revision ELSE $2::bigint END AND v.revision<=h.revision
+	  JOIN managed_configuration_previews p ON p.id=v.preview AND p.actor=v.actor AND p.body_hash=v.body_hash
+	  WHERE h.device=$1 AND ($2::bigint=0 AND v.body_hash=h.body_hash OR $2::bigint>0 AND v.body_hash=$3)`, device, revision, hash).Scan(
+		&r.Revision, &r.Hash, &body, &preview, &owner, &thumb, &versionGrant, &r.CurrentRevision,
+		&publication.AuthorRef, &publication.PublishedAtMs)
 	if e == sql.ErrNoRows && revision > 0 {
 		return r, enrollment.ErrDenied
 	}
@@ -198,6 +217,10 @@ func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device st
 	observed := current()
 	if observed.Unix() >= min(authorityUntil, accountUntil) {
 		return ConfigurationInventory{}, enrollment.ErrDenied
+	}
+	if r.Historical && includePublication && len(publication.AuthorRef) == 43 && configurationObjectID.MatchString(publication.AuthorRef) &&
+		publication.PublishedAtMs > 0 && publication.PublishedAtMs <= 8640000000000000 {
+		r.Publication = &publication
 	}
 	if r.Activation != nil && r.Activation.State == "reported" {
 		if publicationUntil <= observed.Unix() {

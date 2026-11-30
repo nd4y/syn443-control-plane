@@ -145,6 +145,25 @@ type configurationPreviewInput struct {
 
 func configurationRequestAAD(id string) string { return "configuration-request/v1/" + id }
 
+type configurationHistoryRequest struct {
+	ID                 string          `json:"id"`
+	Revision           int64           `json:"revision"`
+	Hash               string          `json:"hash"`
+	IncludePrevious    json.RawMessage `json:"includePrevious,omitempty"`
+	IncludePublication json.RawMessage `json:"includePublication,omitempty"`
+}
+
+func decodeConfigurationHistory(raw json.RawMessage) (configurationHistoryRequest, error) {
+	var input configurationHistoryRequest
+	if identity.DecodeConfiguration(raw, &input) != nil || !configurationObjectID.MatchString(input.ID) ||
+		input.Revision < 1 || input.Revision > 9007199254740991 || !configurationBodyHash.MatchString(input.Hash) ||
+		(input.IncludePrevious != nil && string(input.IncludePrevious) != "true") ||
+		(input.IncludePublication != nil && string(input.IncludePublication) != "true") {
+		return configurationHistoryRequest{}, enrollment.ErrDenied
+	}
+	return input, nil
+}
+
 func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string, raw []byte, now time.Time) (any, error) {
 	started := time.Now()
 	if c == nil || c.Store == nil {
@@ -247,19 +266,11 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 		return c.deviceInventory(ctx, actor, input.After, prefix, envelope.RequestID, input.IncludeReportExpiry != nil, authorityUntil, now)
 	}
 	if envelope.Action == "configuration.history.get" {
-		var input struct {
-			ID              string          `json:"id"`
-			Revision        int64           `json:"revision"`
-			Hash            string          `json:"hash"`
-			IncludePrevious json.RawMessage `json:"includePrevious,omitempty"`
+		input, err := decodeConfigurationHistory(envelope.Payload)
+		if err != nil {
+			return nil, err
 		}
-		if identity.DecodeConfiguration(envelope.Payload, &input) != nil || !configurationObjectID.MatchString(input.ID) || input.Revision < 1 || input.Revision > 9007199254740991 || !configurationBodyHash.MatchString(input.Hash) {
-			return nil, enrollment.ErrDenied
-		}
-		if input.IncludePrevious != nil && string(input.IncludePrevious) != "true" {
-			return nil, enrollment.ErrDenied
-		}
-		view, err := c.inventoryAt(ctx, actor, input.ID, input.Revision, input.Hash, false, authorityUntil, now)
+		view, err := c.inventoryAt(ctx, actor, input.ID, input.Revision, input.Hash, false, input.IncludePublication != nil, authorityUntil, now)
 		if err != nil {
 			return nil, err
 		}

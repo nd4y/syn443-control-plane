@@ -40,7 +40,7 @@ func TestConfigurationAssuranceChallengePreservesEveryMutationAndItsObjectScope(
 		{"configuration.layers.draft.get", map[string]string{"id": p.DraftID}},
 		{"configuration.layers.draft.discard", ConfigurationDraftDiscard{ID: p.DraftID, Revision: 1, TargetKind: p.TargetKind, TargetID: p.TargetID}},
 		{"configuration.request.get", map[string]string{"id": preview.PreviewID}},
-		{"configuration.history.get", map[string]any{"id": n.target.Device, "revision": 1, "hash": preview.Preview.DraftHash}},
+		{"configuration.history.get", map[string]any{"id": n.target.Device, "revision": 1, "hash": preview.Preview.DraftHash, "includePrevious": true, "includePublication": true}},
 	} {
 		t.Run(v.action, func(t *testing.T) {
 			raw, token, proof := configurationCall(t, n, c, v.action, identity.Hash([]byte("assurance "+v.action)), v.payload)

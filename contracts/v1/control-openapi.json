@@ -2084,6 +2084,10 @@
                   "includePrevious": {
                     "const": true,
                     "description": "Return the immutable predecessor reference for this device when present. Reading it requires a separate authorized historical request."
+                  },
+                  "includePublication": {
+                    "const": true,
+                    "description": "Optionally return publication with authorRef (an opaque audit reference) and publishedAtMs (UTC Unix milliseconds) from this immutable revision. The same fresh MFA and live device and layer authorization apply. Omit the option for the original response shape."
                   }
                 }
               }

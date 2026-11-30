@@ -218,6 +218,7 @@ function Devices() {
           <summary>Последние изменения конфигурации</summary>
           <Button id="inventory-history-load" variant="secondary">Сравнить опубликованные версии</Button>
           <p id="inventory-history-status" role="status" aria-atomic="true"></p>
+          <ul id="inventory-history-publications" hidden></ul>
           <ul id="inventory-history-diff"></ul>
         </details>
         <details id="inventory-issued-settings" hidden>

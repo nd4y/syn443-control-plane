@@ -366,8 +366,15 @@ test('unassigned device can stage its first layer draft from an explicit plan',a
  expect(saved.calls).not.toContain('configuration.publish');
 });
 
-async function openPublishedHistory(page,request){
+async function openPublishedHistory(page,request,firstPublication=false){
  await request.post(origin+'/fixture/reset',{data:{runtimeSecondDevice:true}});
+ if(firstPublication){
+  await page.route('**/control/action',async route=>{
+   if(route.request().postDataJSON()?.action!=='configuration.inventory.get')return route.continue();
+   const {historical,publication,...view}=publishedView(1);
+   await route.fulfill({json:{...view,policyRevision:0}});
+  });
+ }
  await page.setViewportSize({width:390,height:844});
  await page.goto(origin+'/#inventory-title');
  await expect(page.locator('#load-inventory')).toBeEnabled();
@@ -375,28 +382,60 @@ async function openPublishedHistory(page,request){
  await page.locator('#load-inventory').click();
  await page.locator('#inventory-history summary').click();
 }
-function publishedView(revision){
+function publishedView(revision,includePublication=true){
  const newer=revision===7;
  const layer={kind:'device',layerId:'device-a',revision:2};
+ const publication={authorRef:(newer?'a':'b').repeat(42)+'A',publishedAtMs:1800000000000+revision*1000};
  return {device:'device-a',owner:'synthetic-user',historical:true,state:'assigned',revision,
-  hash:(newer?'a':'b').repeat(64),currentRevision:7,mode:newer?'wifi':'home_wifi',approvalUntilMs:1800003600000,
+  hash:(newer?'a':'b').repeat(64),currentRevision:revision===1?1:7,mode:newer?'wifi':'home_wifi',approvalUntilMs:1800003600000,
+  ...(includePublication?{publication}:{}),
   ...(newer?{previous:{revision:6,hash:'b'.repeat(64)}}:{}),
   effective:{document:{network:{dnsStrategy:newer?'ipv6_only':'ipv4_only'}},fields:{'/network/dnsStrategy':layer},restrictions:[]}};
 }
 test('mobile device card compares two bound publications without saving or publishing',async({page,request})=>{
  await openPublishedHistory(page,request);
  const reads=[];
+ let includePublication=true;
  await page.route('**/control/action',async route=>{
   const body=route.request().postDataJSON();
   if(body.action!=='configuration.history.get')return route.continue();
   reads.push(body.payload);
-  await route.fulfill({json:publishedView(body.payload.revision)});
+  await route.fulfill({json:publishedView(body.payload.revision,includePublication)});
  });
  await page.locator('#inventory-history-load').click();
  await expect(page.locator('#inventory-history-status')).toHaveText('Версии 6 → 7. Изменений: 2.');
  await expect(page.locator('#inventory-history-diff li')).toHaveText(['Изменено · /network/dnsStrategy','Изменено · Режим сети']);
- expect(reads).toEqual([{id:'device-a',revision:7,hash:'a'.repeat(64),includePrevious:true},{id:'device-a',revision:6,hash:'b'.repeat(64)}]);
+ const publications=page.locator('#inventory-history-publications li');
+ await expect(publications).toHaveCount(2);
+ for(const [index,revision] of [6,7].entries()){
+  const {authorRef,publishedAtMs}=publishedView(revision).publication;
+  await expect(publications.nth(index)).toContainText('Версия '+revision);
+  await expect(publications.nth(index)).toContainText('ID автора '+authorRef);
+  await expect(publications.nth(index).locator('time')).toHaveAttribute('datetime',new Date(publishedAtMs).toISOString());
+ }
+ expect(reads).toEqual([{id:'device-a',revision:7,hash:'a'.repeat(64),includePrevious:true,includePublication:true},{id:'device-a',revision:6,hash:'b'.repeat(64),includePublication:true}]);
+ includePublication=false;
+ await page.locator('#inventory-history-load').click();
+ await expect(page.locator('#inventory-history-status')).toHaveText('Версии 6 → 7. Изменений: 2.');
+ await expect(publications).toHaveCount(0);
  const result=await state(request);expect(result.calls).not.toContain('configuration.publish');
+});
+test('first published configuration shows its attribution without a fabricated predecessor',async({page,request})=>{
+ await openPublishedHistory(page,request,true);
+ const reads=[];
+ await page.route('**/control/action',async route=>{
+  const body=route.request().postDataJSON();
+  if(body.action!=='configuration.history.get')return route.fallback();
+  reads.push(body.payload);
+  await route.fulfill({json:publishedView(1)});
+ });
+ const load=page.locator('#inventory-history-load');
+ await expect(load).toHaveText('Сведения о публикации');
+ await load.click();
+ await expect(page.locator('#inventory-history-status')).toHaveText('Опубликована версия 1.');
+ await expect(page.locator('#inventory-history-publications li')).toContainText('ID автора '+publishedView(1).publication.authorRef);
+ await expect(page.locator('#inventory-history-diff li')).toHaveCount(0);
+ expect(reads).toEqual([{id:'device-a',revision:1,hash:'b'.repeat(64),includePrevious:true,includePublication:true}]);
 });
 test('publication comparison clears denied, stale and wrong-device history',async({page,request})=>{
  await openPublishedHistory(page,request);
@@ -418,11 +457,13 @@ test('publication comparison clears denied, stale and wrong-device history',asyn
  response='wrong';await load.click();await expect(status).toContainText('Не удалось сравнить');
  response='advanced';await load.click();await expect(status).toContainText('новая версия');
  await expect(page.locator('#inventory-history-diff li')).toHaveCount(0);
+ await expect(page.locator('#inventory-history-publications li')).toHaveCount(0);
  response='delayed';await load.click();await waiting;
  await page.locator('#inventory-device').fill('device-b');await page.locator('#load-inventory').click();
  await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
  release();
  await expect(status).toBeEmpty();await expect(page.locator('#inventory-history-diff li')).toHaveCount(0);
+ await expect(page.locator('#inventory-history-publications li')).toHaveCount(0);
 });
 
 for(const [kind,target,width] of [['device','device-a',1200],['group','group-a',393]]){

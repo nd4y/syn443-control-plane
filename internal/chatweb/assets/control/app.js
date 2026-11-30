@@ -629,6 +629,7 @@ function clearInventory(){
  historyRequest?.abort();historyRequest=null;
  $('inventory-history').open=false;$('inventory-history').hidden=true;$('inventory-history-load').disabled=false;
  $('inventory-history-status').textContent='';$('inventory-history-diff').replaceChildren();
+ $('inventory-history-publications').replaceChildren();$('inventory-history-publications').hidden=true;
  clearRuntime();
  $('issued-path').hidden=true;
  $('issued-path-select').onchange=null;
@@ -1224,20 +1225,41 @@ function historicalFields(view, expected, device, owner) {
  }
  return fields;
 }
+function showHistoryPublications(list, versions){
+ for(const {revision,publication} of versions){
+  const author=publication?.authorRef, publishedAt=publication?.publishedAtMs;
+  if(typeof author!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(author)||
+     !Number.isSafeInteger(publishedAt)||publishedAt<=0||!Number.isFinite(new Date(publishedAt).getTime()))continue;
+  const item=textItem(list,'Версия '+revision+' · Опубликована ');
+  const time=document.createElement('time');
+  time.dateTime=inventoryDate(publishedAt);
+  time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'medium',timeStyle:'short'}).format(publishedAt);
+  item.append(time,' · ID автора '+author);
+ }
+ list.hidden=list.children.length===0;
+}
 $('inventory-history-load').onclick=async()=>{
  const selected=layerInventory, epoch=inventoryEpoch;
- if(!authenticated||!selected||selected.revision<2||historyRequest)return;
+ if(!authenticated||!selected||selected.revision<1||historyRequest)return;
  const controller=new AbortController();historyRequest=controller;
  const current=()=>authenticated&&historyRequest===controller&&inventoryEpoch===epoch&&layerInventory===selected;
  const output=$('inventory-history-status'), list=$('inventory-history-diff');
+ const publications=$('inventory-history-publications');
+ publications.replaceChildren();publications.hidden=true;
  list.replaceChildren();output.textContent='Загружаем опубликованные версии…';$('inventory-history-load').disabled=true;
  try {
   const {device,owner,revision,hash}=selected;
-  const read=payload=>action('configuration.history.get',{id:device,...payload},controller.signal);
+  const read=payload=>action('configuration.history.get',{id:device,includePublication:true,...payload},controller.signal);
   const head=await read({revision,hash,includePrevious:true});
   if(!current())return;
   const after=historicalFields(head,{revision,hash},device,owner), prev=head.previous;
   if(head.currentRevision!==revision)throw Error('conflict');
+  if(revision===1){
+   if(prev!==undefined)throw Error('invalid');
+   showHistoryPublications(publications,[head]);
+   output.textContent='Опубликована версия 1.';
+   return;
+  }
   if(prev?.revision!==revision-1||typeof prev.hash!=='string'||!/^[0-9a-f]{64}$/.test(prev.hash))throw Error('invalid');
   const prior=await read({revision:prev.revision,hash:prev.hash});
   if(!current())return;
@@ -1248,10 +1270,12 @@ $('inventory-history-load').onclick=async()=>{
    const change=!before.has(path)?'Добавлено':!after.has(path)?'Удалено':'Изменено';
    textItem(list,change+' · '+path);
   }
+  showHistoryPublications(publications,[prior,head]);
   output.textContent='Версии '+prev.revision+' → '+revision+'. '+(list.children.length?'Изменений: '+list.children.length+'.':'Настройки и их источники совпадают.');
  }catch(error){
   if(!current())return;
   list.replaceChildren();
+  publications.replaceChildren();publications.hidden=true;
   output.textContent=error.message==='conflict'?'Опубликована новая версия. Откройте карточку заново.':
    error.message==='reauth'?'Для просмотра истории подтвердите вход.':
    ['not_found','denied'].includes(error.message)?'Нет доступа к истории этой конфигурации.':'Не удалось сравнить версии. Повторите попытку.';
@@ -1280,7 +1304,8 @@ async function loadInventory(){
   $('devices-disclosure').open=false;
   $('inventory-view').focus({preventScroll:true});
   layerInventory=structuredClone(view);
-  $('inventory-history').hidden=view.revision<2;
+  $('inventory-history').hidden=view.revision<1;
+  $('inventory-history-load').textContent=view.revision===1?'Сведения о публикации':'Сравнить опубликованные версии';
   await loadRuntime();
   if(epoch!==inventoryEpoch)return;
   $('inventory-status').textContent='Конфигурация загружена.';
