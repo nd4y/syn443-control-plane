@@ -275,6 +275,7 @@ pre:not(:empty) {
 .diagnostic-window-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
 .diagnostic-window-actions .pf-v6-c-button { margin: 0; }
 .diagnostic-window-actions label { display: block; margin-block-end: 0.25rem; }
+#diagnostic-window-result { margin-block-start: 0.75rem; }
 .inventory-summary p {
   display: inline-block;
   margin: 0;

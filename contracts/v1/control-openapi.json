@@ -121,7 +121,7 @@
         },
         "responses": {
           "200": {
-            "description": "Scoped result, never a secret mask"
+            "description": "Scoped result, never a secret mask. For diagnostics.window.result.read the body is DiagnosticWindowCounterResult."
           },
           "400": {
             "description": "Closed or bounded request rejected"
@@ -130,7 +130,7 @@
             "description": "Identity, replay or live authority denied"
           },
           "404": {
-            "description": "Optional telemetry summary is unavailable to this valid console session"
+            "description": "Optional telemetry summary is unavailable, or the authorized exact diagnostic window has no readable result."
           },
           "409": {
             "description": "Revision, request identity or impact conflict"
@@ -154,6 +154,30 @@
       }
     },
     "schemas": {
+      "DiagnosticWindowCounterResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["device", "windowId", "receivedAtMs", "counters"],
+        "properties": {
+          "device": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+          "windowId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "receivedAtMs": {"type": "integer", "minimum": 1},
+          "counters": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["lifecycle", "recovery", "network", "dns", "transport", "engine", "engine_failure"],
+            "properties": {
+              "lifecycle": {"type": "integer", "minimum": 0, "maximum": 4096},
+              "recovery": {"type": "integer", "minimum": 0, "maximum": 4096},
+              "network": {"type": "integer", "minimum": 0, "maximum": 4096},
+              "dns": {"type": "integer", "minimum": 0, "maximum": 4096},
+              "transport": {"type": "integer", "minimum": 0, "maximum": 4096},
+              "engine": {"type": "integer", "minimum": 0, "maximum": 4096},
+              "engine_failure": {"type": "integer", "minimum": 0, "maximum": 4096}
+            }
+          }
+        }
+      },
       "ConfigurationProtocol": {
         "type": "object",
         "additionalProperties": false,
@@ -1035,6 +1059,26 @@
               "payload"
             ],
             "description": "Read-only service eligibility on the existing control action route; reply uses ConfigurationProtocol. Fresh MFA/object ACL are not required for this nonsecret read, but current control token, scope, exact one-use DPoP and runtime role are. The request envelope remains version one; version two is still restricted to the existing four mutations. A known unsupported old server may require conservative version-one creation of a NEW mutation. Authentication/MFA denial, quota, uncertainty or transport failure is not unsupported, and retained pending operations keep their original exact bytes and version."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "action", "requestId", "payload"],
+            "properties": {
+              "version": {"const": 1},
+              "action": {"const": "diagnostics.window.result.read"},
+              "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "windowId"],
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+                  "windowId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}
+                }
+              }
+            },
+            "description": "Reads one retained aggregate. Requires fresh Keycloak MFA, the distinct exact-device ACL and the current key/account-grant binding. Returns DiagnosticWindowCounterResult for the specified uncanceled window before 24 hours from receipt. Wrong target or binding and missing authority return 403. When no result exists, the window is canceled or retention has elapsed, an authorized exact window returns the same generic 404. No body hash, raw logs, destinations, credentials or signing material."
           },
           {
             "type": "object",

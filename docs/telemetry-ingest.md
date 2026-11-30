@@ -238,7 +238,7 @@ recovery objective also requires a declared scenario and all failed attempts.
 
 ## Diagnostic window requests
 
-Control API version 1 accepts three administrative actions on a single approved
+Control API version 1 accepts four administrative actions on a single approved
 device. Each action requires fresh MFA and an explicit catalog ACL for that
 action, target kind `device` and exact device ID.
 
@@ -247,6 +247,7 @@ action, target kind `device` and exact device ID.
 | `diagnostics.window.create` | `id`, `ttlSeconds` | Requests a window for 60 to 900 seconds. The server ends it by the earlier device-account or administrator grant deadline. |
 | `diagnostics.window.get` | `id` | Reads the latest request on this key and account grant. Returns `none` when there is no matching request. |
 | `diagnostics.window.cancel` | `id`, `windowId` | Cancels the named request on the selected device. An already canceled or expired request retains its state. |
+| `diagnostics.window.result.read` | `id`, `windowId` | Reads a single accepted aggregate within 24 hours, under its own ACL and the current device binding. |
 
 An unexpired, uncanceled request is exclusive for its enrollment binding. A
 lost reply can be retried with the same request ID and a new DPoP proof without
@@ -256,10 +257,9 @@ retained requests at 32 per device. The audit records actions and outcomes in
 the same transaction as the metadata. Device keys, grant hashes, arbitrary
 destinations and raw diagnostic events are absent from API responses.
 
-The server records request metadata only. The signed device permit and local
-consent, collection, cleanup and sharing flows remain separate. A
-`requested` response does not report that a phone has received the request
-or started recording.
+Create, get and cancel operate on request metadata. The signed device permit
+and local consent authorize collection and submission separately. A
+`requested` response reports the request state. [Diagnostic window results](diagnostic-window-results.md)
 
 Open **Диагностическое окно** on a device card to check its request, choose a
 duration or cancel its current request. Opening the card or the disclosure

@@ -17,6 +17,7 @@ var ErrDenied = errors.New("catalog_denied")
 // A verified actor with the required live object grant still needs stronger
 // authentication. It remains a denial and never authorizes an operation.
 var ErrReauthentication = errors.Join(ErrDenied, errors.New("catalog_reauthentication_required"))
+var ErrDiagnosticResultUnavailable = errors.New("diagnostic_result_unavailable")
 var ErrConflict = errors.New("catalog_revision_conflict")
 var ErrUnavailable = errors.New("catalog_unavailable")
 var ErrQuota = errors.New("catalog_quota")

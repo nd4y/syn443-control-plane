@@ -62,6 +62,24 @@ func TestConsoleSourceMutationsRemainInTheClosedActionAllowlist(t *testing.T) {
 	}
 }
 
+func TestConsoleAllowsOnlyExactBoundedDiagnosticResultRead(t *testing.T) {
+	raw := `{"version":1,"action":"diagnostics.window.result.read","requestId":"synthetic-result-read-request","payload":{"id":"device-a","windowId":"` +
+		base64.RawURLEncoding.EncodeToString(make([]byte, 32)) + `"}}`
+	if !validConsoleAction([]byte(raw), false) || validConsoleAction([]byte(raw), true) {
+		t.Fatal("diagnostic result must use the ordinary scoped control action")
+	}
+	for _, invalid := range []string{
+		strings.Replace(raw, "result.read", "result.list", 1),
+		strings.Replace(raw, "result.read", "result.download", 1),
+		strings.Replace(raw, `"version":1`, `"version":2`, 1),
+		raw + strings.Repeat(" ", 1024),
+	} {
+		if validConsoleAction([]byte(invalid), false) {
+			t.Fatal("sibling or oversized diagnostic result route was accepted")
+		}
+	}
+}
+
 type consoleTransportFunc func(*http.Request) (*http.Response, error)
 
 func (f consoleTransportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

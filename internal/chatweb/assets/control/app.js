@@ -16,6 +16,7 @@ let layerDraftInventory=null;
 let inventoryEpoch=0,cardReceipt=null,cardReceiptTimer;
 let historyRequest=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
+let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
 let sourceShares=null;
 let providerContext=null,providerEpoch=0;
 let providerEdit=null;
@@ -1232,6 +1233,8 @@ function historicalFields(view, expected, device, owner) {
  return fields;
 }
 const diagnosticDurations=new Set([60,300,600,900]);
+const diagnosticCounterNames=['lifecycle','recovery','network','dns','transport','engine','engine_failure'];
+const diagnosticResultRetentionMs=24*60*60*1000;
 const diagnosticStates={
  none:'Для устройства нет запроса.',
  requested:'Запрос создан. Сбор данных не подтверждён.',
@@ -1248,9 +1251,41 @@ function diagnosticWindowControls(){
  $('diagnostic-window-cancel').disabled=blocked||!!diagnosticRetry||diagnosticWindow?.state!=='requested';
  $('diagnostic-window-retry').hidden=!diagnosticRetry;
  $('diagnostic-window-retry').disabled=blocked||!diagnosticRetry;
+ const resultAvailable=!!diagnosticWindow?.windowId&&['requested','expired'].includes(diagnosticWindow.state);
+ $('diagnostic-window-result-load').hidden=!resultAvailable;
+ $('diagnostic-window-result-load').disabled=blocked||!resultAvailable||!!diagnosticResultRequest||!!diagnosticRetry;
+}
+function clearDiagnosticResult(){
+ diagnosticResultRequest?.abort();diagnosticResultRequest=null;diagnosticResultClock=null;
+ clearTimeout(diagnosticResultTimer);
+ $('diagnostic-window-result').hidden=true;
+ $('diagnostic-window-result-status').textContent='';
+ const time=$('diagnostic-window-result-time');
+ time.textContent='';time.removeAttribute('datetime');
+ for(const name of diagnosticCounterNames)$('diagnostic-counter-'+name).textContent='';
+}
+function expireDiagnosticResult(){
+ if(!diagnosticResultClock)return;
+ clearTimeout(diagnosticResultTimer);
+ const {mono,wall,remaining}=diagnosticResultClock;
+ const elapsed=Math.max(0,performance.now()-mono,Date.now()-wall);
+ if(elapsed<remaining){diagnosticResultTimer=setTimeout(expireDiagnosticResult,remaining-elapsed);return;}
+ clearDiagnosticResult();diagnosticWindowControls();
+}
+function diagnosticResultReply(value,selectedWindow,selected,observedAt){
+ const keys=['device','windowId','receivedAtMs','counters'];
+ if(!closedObject(value,keys)||Object.keys(value).length!==keys.length||value.device!==selected.device||
+    value.windowId!==selectedWindow.windowId||!Number.isSafeInteger(value.receivedAtMs)||value.receivedAtMs<selectedWindow.requestedAtMs||
+    value.receivedAtMs>=selectedWindow.expiresAtMs||value.receivedAtMs>observedAt||
+    !closedObject(value.counters,diagnosticCounterNames)||Object.keys(value.counters).length!==diagnosticCounterNames.length)throw Error('invalid');
+ const counts=diagnosticCounterNames.map(name=>value.counters[name]);
+ if(counts.some(count=>!Number.isSafeInteger(count)||count<0||count>4096)||
+    counts.reduce((total,count)=>total+count,0)>4096)throw Error('invalid');
+ return value;
 }
 function clearDiagnosticWindow(){
  diagnosticRequest?.abort();diagnosticRequest=null;diagnosticRetry=null;
+ clearDiagnosticResult();
  $('diagnostic-window').open=false;
  $('diagnostic-window-duration').value='300';
  showDiagnosticWindow(null);
@@ -1309,6 +1344,7 @@ async function runDiagnosticWindow(kind){
  }
  const operation=kind==='retry'?diagnosticRetry:{action:kind,payload,body:envelope('diagnostics.window.'+kind,payload)};
  if(!operation||operation.payload.id!==selected.device)return;
+ clearDiagnosticResult();
  const controller=new AbortController();diagnosticRequest=controller;
  const current=()=>authenticated&&diagnosticRequest===controller&&inventoryEpoch===epoch&&layerInventory===selected;
  const notice=$('diagnostic-window-status');
@@ -1343,10 +1379,59 @@ async function runDiagnosticWindow(kind){
   }
  }
 }
+async function loadDiagnosticResult(){
+ expireDiagnosticWindow();
+ if($('diagnostic-window-result-load').disabled||!layerInventory||!diagnosticWindow?.windowId)return;
+ const selected=layerInventory,epoch=inventoryEpoch,selectedWindow=diagnosticWindow;
+ clearDiagnosticResult();
+ const controller=new AbortController();diagnosticResultRequest=controller;
+ const current=()=>authenticated&&diagnosticResultRequest===controller&&inventoryEpoch===epoch&&layerInventory===selected&&diagnosticWindow===selectedWindow;
+ const notice=$('diagnostic-window-result-status');
+ notice.textContent='Загружаем результат…';
+ diagnosticWindowControls();
+ try{
+  const started=performance.now();
+  let serverDate=NaN;
+  const result=await request('/control/action',envelope('diagnostics.window.result.read',{id:selected.device,windowId:selectedWindow.windowId}),
+   controller.signal,headers=>{serverDate=Date.parse(headers.get('Date'));});
+  if(!current())return;
+  const observedAt=Number.isFinite(serverDate)?serverDate+1000+performance.now()-started:Date.now();
+  const value=diagnosticResultReply(result,selectedWindow,selected,observedAt);
+  const remaining=value.receivedAtMs+diagnosticResultRetentionMs-observedAt;
+  if(remaining<=0){notice.textContent='Результат этого окна недоступен.';return;}
+  const time=$('diagnostic-window-result-time');
+  time.dateTime=inventoryDate(value.receivedAtMs);
+  time.textContent=new Intl.DateTimeFormat('ru',{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',
+   second:'2-digit',timeZoneName:'short'}).format(value.receivedAtMs);
+  for(const name of diagnosticCounterNames)$('diagnostic-counter-'+name).textContent=String(value.counters[name]);
+  diagnosticResultClock={remaining,mono:performance.now(),wall:Date.now()};
+  $('diagnostic-window-result').hidden=false;
+  notice.textContent='Результат загружен.';
+  expireDiagnosticResult();
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){status('Вход завершён или нет доступа к результату диагностики.','danger');controls();}
+   return;
+  }
+  notice.textContent=({
+   reauth:'Подтвердите вход и загрузите результат снова.',
+   not_found:'Результат этого окна недоступен.',
+   invalid:'Ответ не соответствует выбранному устройству или окну.',
+  })[error.message]||'Не удалось загрузить результат. Повторите попытку.';
+ }finally{
+  if(current()){
+   diagnosticResultRequest=null;controls();
+   if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}
+  }
+ }
+}
 for(const action of ['read','create','cancel','retry'])
  $('diagnostic-window-'+action).onclick=()=>void runDiagnosticWindow(action==='read'?'get':action);
+$('diagnostic-window-result-load').onclick=()=>void loadDiagnosticResult();
 document.addEventListener('visibilitychange',expireDiagnosticWindow);
+document.addEventListener('visibilitychange',expireDiagnosticResult);
 window.addEventListener('pageshow',expireDiagnosticWindow);
+window.addEventListener('pageshow',expireDiagnosticResult);
 function showHistoryPublications(list, versions){
  for(const {revision,publication} of versions){
   const author=publication?.authorRef, publishedAt=publication?.publishedAtMs;
