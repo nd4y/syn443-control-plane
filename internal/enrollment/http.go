@@ -39,6 +39,7 @@ type API struct {
 	Roots            map[string]*ecdsa.PublicKey
 	Clock            func() time.Time
 	requests         requestAdmission
+	refreshLog       *sessionRefreshLog
 	uploads          requestAdmission
 	chatSlots        chan struct{}
 	deviceFetchSlots chan struct{}
@@ -160,6 +161,9 @@ func failure(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrReauth):
 		code, status = "reauthentication_required", 409
 	}
+	if refresh, ok := w.(*refreshResponse); ok {
+		refresh.code = code
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"code": code})
@@ -190,10 +194,16 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isFetchClaim := a.DeviceFetch != nil && (path == deviceFetchClaimPath || path == deviceFetchV2ClaimPath) && r.Method == "GET"
 	isFetchResult := a.DeviceFetch != nil && (path == deviceFetchResultPath || path == deviceFetchV2ResultPath) && r.Method == "POST"
 	isInvite := path == "/v1/invitations/time" || path == "/v1/invitations/claim" || path == "/v1/invitations/status" || path == "/v1/invitations/complete" || path == "/v1/invitations/abandon"
-	allowed := isCapabilities && (r.Method == "GET" || r.Method == "POST") || isOverlay && r.Method == "POST" || isInvite && a.Invitations != nil && (r.Method == "POST" && path != "/v1/invitations/time" || r.Method == "GET" && path == "/v1/invitations/time") || r.Method == "POST" && (path == "/v1/devices/enroll" || path == "/v1/identity/devices/revoke" || path == "/v1/device/session/refresh" || path == "/v1/device/revoke") || r.Method == "GET" && path == "/v1/device/policy"
+	isRefresh := path == sessionRefreshPath && r.Method == http.MethodPost
+	allowed := isCapabilities && (r.Method == "GET" || r.Method == "POST") || isOverlay && r.Method == "POST" || isInvite && a.Invitations != nil && (r.Method == "POST" && path != "/v1/invitations/time" || r.Method == "GET" && path == "/v1/invitations/time") || isRefresh || r.Method == "POST" && (path == "/v1/devices/enroll" || path == "/v1/identity/devices/revoke" || path == "/v1/device/revoke") || r.Method == "GET" && path == "/v1/device/policy"
 	if !allowed && !isActivation && !isRuntime && !isDiagnosticResult && !isControlPanel && !isFetchClaim && !isFetchResult {
 		http.NotFound(w, r)
 		return
+	}
+	if trace := a.refreshLog; isRefresh && trace != nil {
+		observed := &refreshResponse{ResponseWriter: w}
+		w = observed
+		defer func() { trace.record(observed.status, observed.code, time.Now()) }()
 	}
 	if !a.requests.acquire(w, r, a.Clock(), "") {
 		return
@@ -334,7 +344,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(value)
 		return
 	}
-	binding, e := a.Store.Lookup(ctx, token, path == "/v1/device/session/refresh")
+	binding, e := a.Store.Lookup(ctx, token, isRefresh)
 	if e != nil {
 		failure(w, e)
 		return
@@ -443,7 +453,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(value)
 		return
 	}
-	if path == "/v1/device/session/refresh" {
+	if isRefresh {
 		var req struct {
 			RequestID string `json:"requestId"`
 		}
