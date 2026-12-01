@@ -83,7 +83,16 @@ The local file reader accepts a canonical positive decimal epoch and one
 optional final newline. The deployment supplies an absolute regular file
 outside the database backup and uses atomic replacement. The reader rejects
 group or world writable files, symlinks, invalid content and a replacement
-during a read. Production epoch writing and service readiness remain separate.
+during a read.
+
+While the APIs and workers are isolated, the database owner runs
+`enrollment-admin support-status-align-epoch --expected 7`, using the existing
+owner configuration and the current `SYN443_SUPPORT_STATUS_EPOCH_FILE`.
+Use `--expected 0` for first initialization. This command reconciles the database
+with the already persisted external epoch and audits the change in its
+transaction. It checks the exact expected database value, handles a repeat of
+the same alignment and re-reads the external file before and after commit.
+Reconnect the workers and APIs after the epoch and recovered access are verified.
 
 The disposable PostgreSQL suite covers a real custom-format dump and isolated
 restore, fail-closed epoch mismatch, preserved policy-less binding, changed

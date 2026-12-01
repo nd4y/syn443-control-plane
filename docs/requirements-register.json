@@ -1807,8 +1807,8 @@
         "internal/deviceprovisioning/diagnostic_result_read_postgres_test.go",
         "web-tests/control-diagnostic-window.spec.js"
       ],
-      "implementationScope": "An exact-device request and signed permit authorize one bounded seven-counter result with a transactional receipt and short SQL retention. The PatternFly device card explicitly reads one retained result using MFA and a distinct exact-device ACL.",
-      "remainingScope": "Integrated Android consent and submission, deployed console acceptance, cross-component and physical-device acceptance, and live abuse and retention verification."
+      "implementationScope": "An exact-device request and signed permit authorize one bounded seven-counter result with a transactional receipt and short SQL retention. Android verifies the permit, shows the foreground consent flow and submits the bounded result. The PatternFly device card explicitly reads one retained result using MFA and a distinct exact-device ACL.",
+      "remainingScope": "Coordinated deployment acceptance on the physical device and live abuse and retention verification."
     },
     {
       "id": "TEL-09",
@@ -1925,7 +1925,7 @@
         "docs/support-status-policy-worker.md",
         "internal/deviceprovisioning/support_status_device_runtime_postgres_test.go"
       ],
-      "remainingScope": "runtime.status.v1 has a closed contract, scoped admission and device/administrator projections, separate CONFIG/POLICY worker source, explicit API startup and bounded audited retention. Exact integrated CI, a coordinated enabled rollout, Android consent/capture acceptance, operator rate and retention operation, the other support commands and end-to-end physical acceptance remain open."
+      "remainingScope": "runtime.status.v1 has a closed contract, scoped admission and device/administrator projections, separate CONFIG/POLICY worker source, explicit API startup and a bounded audited owner maintenance command. Exact protected CI, enabled rollout, Android consent/capture acceptance, operation of retention, the other support commands and end-to-end physical acceptance remain open."
     },
     {
       "id": "UI-01",
