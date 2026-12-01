@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "documents": {
+    "request": {
+      "schemaVersion": 1,
+      "action": "runtime.reconnect.suggest.v1",
+      "targetDevice": "syntheticReconnect01",
+      "ttlSeconds": 60
+    },
+    "command": {
+      "schemaVersion": 1,
+      "action": "runtime.reconnect.suggest.v1",
+      "commandId": "wd2nRglOuEhvvwysoR7yT--L0YAppLK4VeBqIrmquXw",
+      "targetDevice": "syntheticReconnect01",
+      "keyThumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "authorizationBinding": "x0TCNVF8jHVK0fh2UfNUri_bEhEobruApV938rLp-s8",
+      "securityEpoch": 12,
+      "revocationFloor": 6,
+      "requestedAtMs": 1800000000000,
+      "expiresAtMs": 1800000060000
+    },
+    "approval": {
+      "schemaVersion": 1,
+      "audience": "syn443-support-reconnect-publisher",
+      "commandId": "wd2nRglOuEhvvwysoR7yT--L0YAppLK4VeBqIrmquXw",
+      "requestHash": "ojxQJ02BEl_fxgaOatk_uDCCV10EdlxryKXrkKXATjU",
+      "requestedBy": "Zm_Jg2dMUSMsnXLcFtLnCJKHZ23auUuzXMHT869MDOU",
+      "requestGrantIncarnation": 3,
+      "approvedAtMs": 1800000001000,
+      "expiresAtMs": 1800000059000
+    },
+    "permit": {
+      "schemaVersion": 1,
+      "commandId": "wd2nRglOuEhvvwysoR7yT--L0YAppLK4VeBqIrmquXw",
+      "targetDevice": "syntheticReconnect01",
+      "keyThumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "authorizationBinding": "x0TCNVF8jHVK0fh2UfNUri_bEhEobruApV938rLp-s8",
+      "securityEpoch": 12,
+      "revocationFloor": 6,
+      "requestedAtMs": 1800000000000,
+      "expiresAtMs": 1800000058000,
+      "audience": "syn443-support-reconnect",
+      "scope": "runtime.reconnect.suggest.v1",
+      "requestHash": "ojxQJ02BEl_fxgaOatk_uDCCV10EdlxryKXrkKXATjU",
+      "issuedAtMs": 1800000002000
+    },
+    "result": {
+      "schemaVersion": 1,
+      "action": "runtime.reconnect.suggest.v1",
+      "commandId": "wd2nRglOuEhvvwysoR7yT--L0YAppLK4VeBqIrmquXw",
+      "requestHash": "ojxQJ02BEl_fxgaOatk_uDCCV10EdlxryKXrkKXATjU",
+      "permitHash": "1Q_W7KwDtyzTxA-HmIkaiWJvUCoQ6WktHARiXW9axis",
+      "disposition": "acknowledged"
+    },
+    "receipt": {
+      "schemaVersion": 1,
+      "action": "runtime.reconnect.suggest.v1",
+      "commandId": "wd2nRglOuEhvvwysoR7yT--L0YAppLK4VeBqIrmquXw",
+      "requestHash": "ojxQJ02BEl_fxgaOatk_uDCCV10EdlxryKXrkKXATjU",
+      "state": "acknowledged",
+      "resultHash": "8-fwuFACeLGZhQiG4ihpsbKnhxPPOv6UKNVMCmp-JWE",
+      "acceptedAtMs": 1800000003000
+    }
+  },
+  "hashes": {
+    "command": "ojxQJ02BEl_fxgaOatk_uDCCV10EdlxryKXrkKXATjU",
+    "result": "8-fwuFACeLGZhQiG4ihpsbKnhxPPOv6UKNVMCmp-JWE"
+  }
+}

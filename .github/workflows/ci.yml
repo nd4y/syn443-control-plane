@@ -125,14 +125,25 @@ jobs:
                 "TestSupportStatusTemporalBoundaries",
                 "TestSupportStatusAdminActionsStayClosedAndTargetExactDevice",
                 "TestSupportStatusAdminMetadataExposesOnlyScopedCommandState",
-                "TestSupportStatusAdminResultRequiresExactCompletedReceipt"
+                "TestSupportStatusAdminResultRequiresExactCompletedReceipt",
+                "TestReconnectContractSchemaAndCanonicalVectors",
+                "TestReconnectContractPreservesClosedPurposeDecoders",
+                "TestReconnectContractBindsOriginalTTLAndLiveAuthority",
+                "TestReconnectContractSettlesOneClosedResponseWithinOriginalWindow"
               ]) and passed("policy"; [
                 "TestSupportStatusSigningSeparatesApprovalAndPermitRoles",
                 "TestSupportStatusGoInteropSpecimen",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/diagnostic-domain",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/changed-command",
-                "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/expiry"
+                "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/expiry",
+                "TestSupportReconnectSigningSeparatesRolesAndClampsAuthority",
+                "TestSupportReconnectSigningRevalidatesOriginalOperator",
+                "TestSupportReconnectSigningRequiresCurrentHolderBinding",
+                "TestSupportReconnectSigningRejectsStatusAndPurposeSubstitution",
+                "TestSupportReconnectSigningRejectsWrongSignaturesAndOpenPayloads",
+                "TestSupportReconnectSigningEnforcesExpiryAndImmutableRequest",
+                "TestSupportReconnectSigningRejectsMalformedKeysWithoutPanic"
               ]) and passed("supportstatusauthority"; [
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
