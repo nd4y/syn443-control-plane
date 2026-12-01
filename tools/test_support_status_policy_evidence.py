@@ -59,6 +59,29 @@ class SupportStatusPolicyEvidenceTest(unittest.TestCase):
         self.assertEqual(80, verify_coverage(valid))
         for invalid in ('', 'mode: atomic\n', valid.replace(COVERAGE, 'foreign.go:'),
                         valid.replace('4 1', '3 1'), valid.replace('4 1', '0 1').replace('1 0', '0 0'),
-                        valid + f'{COVERAGE}1.1,2.1 4 1\n', valid.replace('4 1', '4 -1')):
+                        valid.replace('4 1', '4 -1')):
             with self.assertRaises(AssertionError):
                 verify_coverage(invalid)
+
+    def test_combined_profiles_merge_identical_coordinates_without_inflating_coverage(self):
+        for mode, hits in (('set', 1), ('count', 17), ('atomic', 23)):
+            with self.subTest(mode=mode):
+                valid = (f'mode: {mode}\n{COVERAGE}1.1,2.1 4 0\n'
+                         f'{COVERAGE}3.1,4.1 1 0\n{COVERAGE}1.1,2.1 4 {hits}\n')
+                self.assertEqual(80, verify_coverage(valid))
+                self.assertEqual(80, verify_coverage(valid + f'{COVERAGE}1.1,2.1 4 {hits}\n'))
+                with self.assertRaises(AssertionError):
+                    verify_coverage(valid.replace(' 4 ', ' 3 ') + f'{COVERAGE}1.1,2.1 3 {hits}\n')
+
+    def test_conflicting_weights_and_malformed_or_unbound_source_paths_are_rejected(self):
+        valid = f'mode: atomic\n{COVERAGE}1.1,2.1 4 1\n{COVERAGE}3.1,4.1 1 0\n'
+        for invalid in (
+            f'{COVERAGE}1.1,2.1 5 0\n',
+            f'{COVERAGE}2.1,1.1 4 1\n',
+            f'{COVERAGE}0.1,2.1 4 1\n',
+            'foreign/support_status_policy.go:1.1,2.1 4 1\n',
+            f'{PACKAGE}/../enrollment/support_status_policy.go:1.1,2.1 4 1\n',
+            f'{COVERAGE}not-a-block 4 1\n',
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                verify_coverage(valid + invalid)

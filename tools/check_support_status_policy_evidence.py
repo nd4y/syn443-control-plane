@@ -6,7 +6,11 @@ import re
 
 PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/enrollment'
 SOURCE = 'internal/enrollment/support_status_policy_postgres_test.go'
-COVERAGE = 'github.com/nd4y/syn443-control-plane/internal/enrollment/support_status_policy.go:'
+COVERAGE_FILE = PACKAGE + '/support_status_policy.go'
+COVERAGE = COVERAGE_FILE + ':'
+COVERAGE_BLOCK = re.compile(
+    r'([^:\s\\]+[.]go):([0-9]+)[.]([0-9]+),([0-9]+)[.]([0-9]+) ([0-9]+) ([0-9]+)'
+)
 REQUIRED = frozenset((
     'TestSupportStatusPolicyRequiresExactConfirmedPublicationWithoutWritingEvidence',
     'TestSupportStatusPolicyRejectsForeignScopeAndUnconfirmedActivation',
@@ -59,16 +63,26 @@ def verify_coverage(text):
     assert lines and lines[0] in ('mode: set', 'mode: count', 'mode: atomic'), 'Invalid policy scope coverage profile'
     blocks = {}
     for line in lines[1:]:
-        if not line.startswith(COVERAGE):
+        if not line.strip():
             continue
-        location, count, hits = line.split()
-        assert re.fullmatch(re.escape(COVERAGE) + r'\d+\.\d+,\d+\.\d+', location), 'Invalid policy scope source block'
-        assert location not in blocks, 'Duplicate policy scope source block'
-        count, hits = int(count), int(hits)
-        assert count >= 0 and hits >= 0, 'Invalid policy scope coverage count'
-        blocks[location] = (count, hits)
+        match = COVERAGE_BLOCK.fullmatch(line)
+        assert match, 'Invalid policy scope coverage block'
+        path, *numbers = match.groups()
+        assert all(part not in ('', '.', '..') for part in path.split('/')), 'Malformed coverage source path'
+        if path != COVERAGE_FILE:
+            assert path.rsplit('/', 1)[-1] != 'support_status_policy.go', 'Unbound policy scope source path'
+            continue
+        start_line, start_col, end_line, end_col, count, hits = map(int, numbers)
+        start, end = (start_line, start_col), (end_line, end_col)
+        assert min(*start, *end) > 0 and start <= end, 'Invalid policy scope source coordinates'
+        location = (start, end)
+        weight, covered = blocks.get(location, (count, False))
+        # Combined coverpkg output can report the same block once per test binary.
+        # Count its statements once and retain coverage if any counter is positive.
+        assert weight == count, 'Inconsistent policy scope source statement count'
+        blocks[location] = (count, covered or hits > 0)
     total = sum(count for count, _ in blocks.values())
-    covered = sum(count for count, hits in blocks.values() if hits)
+    covered = sum(count for count, hit in blocks.values() if hit)
     assert total > 0, 'Missing nonempty policy scope source coverage'
     assert covered * 5 >= total * 4, 'Policy scope source coverage below80%'
     return 100 * covered / total
