@@ -1,5 +1,11 @@
 # Testing and release gates
 
+The source-pending [local-trial contract](local-trial-contract.md) adds36 shared
+closed synthetic cases, six pure-model and four signed-shape verification roots
+to the existing core job. A named gate requires each actual outcome and at
+least90% statement coverage for both new files. It does not add an issuer,
+runtime command or Android acceptance; ordinary policy gates remain unchanged.
+
 The [enrollment activation verifier](support-route-diagnostic-activation-verifier.md)
 adds eight mandatory ordinary crypto/ownership roots to the existing core stream.
 The seven CONFIG and eight POLICY PostgreSQL roots now reuse that component with
