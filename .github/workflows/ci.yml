@@ -879,7 +879,11 @@ jobs:
               "TestSupportStatusAuthorityOffRequiresExactLiveExternalEpoch",
               "TestSupportStatusAuthorityFloorAndIncarnationPreventRevival",
               "TestSupportStatusAuthorityRestoreWithNewHeadPreservesIdentity",
-              "TestSupportStatusAuthorityOwnerSchemaRetainsRuntimeDenials"
+              "TestSupportStatusAuthorityOwnerSchemaRetainsRuntimeDenials",
+              "TestSupportStatusPermitFirstSignatureAndExactRetry",
+              "TestSupportStatusPermitRejectsUntrustedOrUnissuedResult",
+              "TestSupportStatusPermitCurrentAuthorityAndDeadline",
+              "TestSupportStatusPermitSerializesCancellationExpiryAndRevocation"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])

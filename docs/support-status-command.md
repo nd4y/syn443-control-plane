@@ -5,8 +5,9 @@ The closed [JSON Schema](../contracts/v1/support-status.schema.json), cross-fiel
 rules below and [synthetic vectors](../contracts/v1/support-status-vectors.json)
 are normative together. The Go model validates data and transitions. The signing
 helpers seal and verify distinct CONFIG approvals and POLICY permits against the
-immutable command. An owner-only PostgreSQL layer stores immutable commands and
-one accepted result/receipt with mandatory transactional revalidation and audit.
+immutable command. An owner-only PostgreSQL layer stores immutable commands,
+the first signed approval/permit and one accepted result/receipt with mandatory
+transactional revalidation and audit.
 The production path still requires API routes, a real live-authority adapter,
 runtime role projections, signing workers, delivery and Android consent.
 LOG-07 remains planned through end-to-end acceptance.
@@ -69,7 +70,9 @@ binding pattern. It is not an access token and must not be logged publicly.
 `requestHash` hashes the complete command JSON after recursive ASCII member-key
 sorting, no whitespace/newline, UTF-8, ordinary decimal integers and JSON
 booleans. The closed string alphabet requires no escaping. `resultHash` uses the
-same encoding for the complete result. `permitHash` hashes the exact compact
+same encoding for the complete result. This canonical digest does not authorize
+reencoding on retry: the original accepted Result bytes must also match exactly.
+`permitHash` hashes the exact compact
 signed JWS bytes, not parsed/reencoded claims. Persist the first issued permit
 bytes for retries; signature reissuance is not a way to extend validity.
 
@@ -178,7 +181,7 @@ server receipt and content-free audit. Pure model transitions do not do this.
 | Any stored state | Exact request retry | Same command/state; changed original body conflicts, no new TTL. |
 | `requested` | Approved/signed/delivered with current binding | Remains `requested`; never claim execution. Audit `support.status.permit.issue` / `support.status.deliver`. |
 | `requested` | First fully validated result before both deadlines | `completed`, immutable hash + original accepted time; audit `support.status.result.accept`. |
-| `completed` | Exact result hash retry with current authority | Same receipt even after TTL, no collection/time renewal; audit `support.status.result.retry`. |
+| `completed` | Exact original result bytes and canonical hash retry with current authority | Same receipt even after TTL, no collection/time renewal; audit `support.status.result.retry`. |
 | `completed` | Different result / cancel / expire | Conflict; no mutation or result erasure. |
 | `requested` | Authorized cancel before expiry | `canceled`; audit cancel; a concurrent later result conflicts. |
 | `canceled` | Exact cancel retry | Same state, no revival. |
@@ -203,7 +206,7 @@ are still unimplemented and must be specified/tested before an endpoint is enabl
 ## Owner-only PostgreSQL storage boundary
 
 `internal/supportstatusstore` is included in the existing owner
-`ConfigurationSchema`/`ConfigurationRoles` upgrade. Both tables remain owned by
+`ConfigurationSchema`/`ConfigurationRoles` upgrade. All three tables remain owned by
 the migration owner. PUBLIC and all four current runtime roles have no table,
 column or trigger-function access; there is no new SECURITY DEFINER mutator.
 Every store operation checks `current_user = session_user = table owner` before
@@ -223,29 +226,62 @@ not use the migration-owner credentials. No existing runtime path calls this
 store, and no actor grant or background worker is enabled by this stage.
 
 The command ID advisory lock covers simultaneous creation before a row exists;
-`FOR UPDATE` then serializes result, cancel and expiry. A request retry compares
+`FOR UPDATE` then serializes issuance, result, cancel and expiry. A request retry compares
 the hash of the supplied closed-validated raw bytes and returns the original
 timestamps; different whitespace/member order is not the same authorized body.
-Result retry uses the normative canonical result hash while retaining the first
-validated raw result bytes and acceptance timestamp unchanged. SQL triggers
+Result retry requires both the normative canonical result hash and the exact first
+validated raw result bytes, read in the same transaction under the command lock
+after live authority checks. Different whitespace/member order conflicts before
+audit or mutation, even when the canonical hash matches. Exact byte retries retain
+the original acceptance timestamp unchanged. SQL triggers
 reject immutable-field/result updates and require exactly one receipt for the
-completed state at transaction commit. First acceptance additionally verifies
-the actual POLICY JWS with server-supplied roots and rechecks its deadline after
-audit. An exact completed retry matches the persisted result hash and returns
+completed state at transaction commit.
+
+`Store.Issue` verifies the original actor/command-bound CONFIG approval under
+trusted server roots while holding the same authority and command locks. Its
+`IssuanceGuard.PermitUntil` derives the deadline from the already locked original
+authority; a request field or a deadline from a different grant is not accepted.
+The separate POLICY signing key must match trusted POLICY roots. Before commit,
+the store verifies both signatures, exact command binding and current expiry,
+persists the first compact bytes and their hashes, requires the issuance audit,
+then repeats authority/deadline validation. Concurrent issuance therefore returns
+the same first signature. Explicit retry requires the same original approval,
+current trusted roots and current authority; it needs no private key. Approval
+freshness is checked at the original issuance time, while the permit must still
+be live now. A replacement approval cannot replace the first permit, and renewal
+of an account/ACL deadline cannot revive or extend it. Canceled, expired or
+completed commands cannot be issued or offered through this method.
+
+The exact CONFIG/POLICY JWS bytes are owner-only `bytea` evidence. They contain
+only the closed coarse claims, no signing key, session token, bearer credential,
+endpoint or arbitrary command. Possession does not authorize transport or replace
+device consent/current authority. Storing ciphertext would add a key lifecycle
+without changing those checks; this slice retains the signed bytes under the
+same database/access/backup privacy boundary as the command and result. They must
+not appear in public evidence or logs; the Go value formatters redact them.
+
+`Accept` loads the first persisted permit under the command lock and compares its
+exact hash with `Result.PermitHash`; there is no caller compact-permit argument.
+First acceptance verifies that stored POLICY JWS with server-supplied roots and
+rechecks its deadline after audit. SQL requires a matching issuance for every new
+result insertion. An exact completed retry matches the persisted result bytes and
+canonical hash and returns
 the old receipt; it still revalidates live authority but cannot treat an expired
-permit as fresh execution permission. Failed required `catalog_audit` insertion
-rolls back the complete mutation. At this stage `Accept` takes the compact permit
-from the trusted owner invocation; no persisted issuance record exists yet.
-Production must store the first exact signed permit/original admission and load
-that offer within the transaction. A future endpoint must not use a client-supplied
-permit argument as proof of issuance. Denied-read auditing, readback projections,
+permit as fresh execution permission or require a fresh signature. The additive
+upgrade does not fabricate/backfill permits for already completed historical rows;
+their exact receipt retries still require current authority. No new result can use
+that historical path. Failed required `catalog_audit` insertion rolls back the
+complete mutation. Production still needs the original sealed request/MFA
+admission bound to the raw input hash and a real authority adapter. Denied-read auditing, readback projections,
 admission caps and result purge/retention are still blockers for endpoint/worker
 integration. This slice adds no pruning or service capable of receiving commands.
 
 The PostgreSQL fixture uses real identity/account/ACL rows and SQL locks, plus an
 explicitly synthetic epoch/session context. That fixture guard demonstrates the
 transaction boundary; it is not the missing production authority adapter.
-Named hosted tests cover concurrent create/result retries, cancel/expiry races,
+Named hosted tests cover concurrent create/result retries, first exact signed
+issuance/retry, foreign CONFIG/POLICY roots, unissued or substituted signatures,
+authority-clamped expiry and cancellation/issuance races,
 grant rotation during an authority-lock wait, audit failure at every mutation,
 mandatory final revalidation, immutable SQL state, repeat owner upgrade and
 runtime role denial. The existing historical upgrade test also checks new-table
