@@ -395,7 +395,7 @@ func TestSupportArchiveOwnerAdmissionLeavesRuntimeDisabled(t *testing.T) {
 	if _, err := f.f.control.Dispatch(t.Context(), original.Token, original.Proof, original.Body, f.f.n.f.now); err == nil {
 		t.Fatal("owner prerequisite activated Control route")
 	}
-	if _, err := verifyConfigurationReceipt(t.Context(), f.f.n.f.v, original, f.f.control.Origin, f.f.control.AssuranceACR, f.f.n.f.now); err == nil {
+	if _, _, _, err := verifyConfigurationReceipt(t.Context(), f.f.n.f.v, original, f.f.control.Origin, f.f.control.AssuranceACR, f.f.n.f.now); err == nil {
 		t.Fatal("ordinary receipt allowlist broadened")
 	}
 	if _, err := fixtureControl.Exec(ArchiveAdmissionSchema); err == nil {
