@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "name": "minimum-ttl",
+      "nowMs": 1800000001123,
+      "expectedCommandHash": "JyyYQDUwh8bEEEcD_eQlxb1UQ8-iqKza0oh9BvBlT4I",
+      "command": {
+        "schemaVersion": 1,
+        "action": "runtime.diagnostics.route.v1",
+        "commandId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "targetDevice": "synthetic-diagnostic-device",
+        "keyThumbprint": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
+        "authorizationBinding": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+        "securityEpoch": 2,
+        "revocationFloor": 1,
+        "requestedAtMs": 1800000000123,
+        "expiresAtMs": 1800000060123,
+        "routeRef": {
+          "policyRevision": 13,
+          "contentHash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "outboundTag": "synthetic-outbound",
+          "profileId": "synthetic-plan",
+          "profileRevision": 4
+        }
+      },
+      "permit": {
+        "schemaVersion": 1,
+        "audience": "syn443-support-route-diagnostic",
+        "scope": "runtime.diagnostics.route.v1",
+        "commandId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "requestHash": "JyyYQDUwh8bEEEcD_eQlxb1UQ8-iqKza0oh9BvBlT4I",
+        "targetDevice": "synthetic-diagnostic-device",
+        "keyThumbprint": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
+        "authorizationBinding": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+        "securityEpoch": 2,
+        "revocationFloor": 1,
+        "requestedAtMs": 1800000000123,
+        "issuedAtMs": 1800000001123,
+        "expiresAtMs": 1800000060123
+      }
+    },
+    {
+      "name": "maximum-ttl",
+      "nowMs": 1800000001456,
+      "expectedCommandHash": "9gNoyLxnwhaNovdNPIrb3DsBK1b3HDA7uD30mylhm3o",
+      "command": {
+        "schemaVersion": 1,
+        "action": "runtime.diagnostics.route.v1",
+        "commandId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "targetDevice": "synthetic-diagnostic-device",
+        "keyThumbprint": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
+        "authorizationBinding": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+        "securityEpoch": 2,
+        "revocationFloor": 1,
+        "requestedAtMs": 1800000000456,
+        "expiresAtMs": 1800000900456,
+        "routeRef": {
+          "policyRevision": 27,
+          "contentHash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "outboundTag": "synthetic-outbound",
+          "profileId": "synthetic-plan",
+          "profileRevision": 9
+        }
+      },
+      "permit": {
+        "schemaVersion": 1,
+        "audience": "syn443-support-route-diagnostic",
+        "scope": "runtime.diagnostics.route.v1",
+        "commandId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "requestHash": "9gNoyLxnwhaNovdNPIrb3DsBK1b3HDA7uD30mylhm3o",
+        "targetDevice": "synthetic-diagnostic-device",
+        "keyThumbprint": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
+        "authorizationBinding": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+        "securityEpoch": 2,
+        "revocationFloor": 1,
+        "requestedAtMs": 1800000000456,
+        "issuedAtMs": 1800000001456,
+        "expiresAtMs": 1800000900456
+      }
+    },
+    {
+      "name": "safe-integer-limit",
+      "nowMs": 9007199253841991,
+      "expectedCommandHash": "wBeytBBSrZ9LgJs2xEryiATHIVwh4sHMai6cUaWudrA",
+      "command": {
+        "schemaVersion": 1,
+        "action": "runtime.diagnostics.route.v1",
+        "commandId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "targetDevice": "synthetic-diagnostic-device",
+        "keyThumbprint": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
+        "authorizationBinding": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+        "securityEpoch": 2,
+        "revocationFloor": 1,
+        "requestedAtMs": 9007199253840991,
+        "expiresAtMs": 9007199254740991,
+        "routeRef": {
+          "policyRevision": 9007199254740991,
+          "contentHash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "outboundTag": "synthetic-outbound",
+          "profileId": "synthetic-plan",
+          "profileRevision": 9007199254740991
+        }
+      },
+      "permit": {
+        "schemaVersion": 1,
+        "audience": "syn443-support-route-diagnostic",
+        "scope": "runtime.diagnostics.route.v1",
+        "commandId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "requestHash": "wBeytBBSrZ9LgJs2xEryiATHIVwh4sHMai6cUaWudrA",
+        "targetDevice": "synthetic-diagnostic-device",
+        "keyThumbprint": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
+        "authorizationBinding": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+        "securityEpoch": 2,
+        "revocationFloor": 1,
+        "requestedAtMs": 9007199253840991,
+        "issuedAtMs": 9007199253841991,
+        "expiresAtMs": 9007199254740991
+      }
+    }
+  ]
+}

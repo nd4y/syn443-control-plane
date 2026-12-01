@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://syn443.example.invalid/contracts/v1/support-assigned-route-diagnostic.schema.json",
+  "title": "SYN443 assigned route diagnostic request",
+  "description": "A reference to one whole existing v2 check profile from the recipient's current signed policy. Runtime admission, signing and execution are separate contracts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "action", "targetDevice", "ttlSeconds", "routeRef"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "action": { "const": "runtime.diagnostics.route.v1" },
+    "targetDevice": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$" },
+    "ttlSeconds": { "type": "integer", "minimum": 60, "maximum": 900 },
+    "routeRef": { "$ref": "#/$defs/reference" }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$" },
+    "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policyRevision", "contentHash", "outboundTag", "profileId", "profileRevision"],
+      "properties": {
+        "policyRevision": { "$ref": "#/$defs/revision" },
+        "contentHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "outboundTag": { "$ref": "#/$defs/id" },
+        "profileId": { "$ref": "#/$defs/id" },
+        "profileRevision": { "$ref": "#/$defs/revision" }
+      }
+    }
+  }
+}
