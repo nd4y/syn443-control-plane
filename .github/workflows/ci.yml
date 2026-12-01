@@ -989,6 +989,7 @@ jobs:
           python3 tools/check_support_archive_control.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_config_worker.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_policy_worker.py exit-country-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestArchiveOwnerUpgradePreservesBindingsAndRollsBackLateDDL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
             . as $stream | all([

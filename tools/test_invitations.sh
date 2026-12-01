@@ -80,4 +80,4 @@ GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeo
   -coverprofile=provisioning-coverage.out ./internal/deviceprovisioning
 
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=2m \
-  -run '^Test(ControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations|ExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants|DiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess)$' ./cmd/enrollment-admin
+  -run '^Test(ControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations|ExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants|DiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess|ArchiveOwnerUpgradePreservesBindingsAndRollsBackLateDDL)$' ./cmd/enrollment-admin

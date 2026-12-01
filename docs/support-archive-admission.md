@@ -124,3 +124,17 @@ publishes at most one permit per step through the restricted SQL functions.
 Startup verifies the required SQL functions and table permissions. The
 epoch file must independently identify the same current authority for
 Control, CONFIG, policy issuance and device delivery.
+
+## Owner schema upgrade
+
+Run `enrollment-admin upgrade-support-archive` against an existing Control
+Plane database through its owner connection. The command uses the same
+advisory lock and transaction as the ordinary Control Plane upgrade. It
+installs archive tables, functions and fixed grants in dependency order.
+A failed definition rolls the entire archive upgrade back. Existing
+revoked device binding and the original ACL are checked in the disposable
+migration fixture.
+
+The owner upgrade prepares storage and permissions. Individual processes
+still need their explicit archive configuration before they offer the
+workflow.
