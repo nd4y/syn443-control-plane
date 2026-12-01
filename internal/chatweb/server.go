@@ -27,6 +27,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/contracts"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/supportarchive"
 )
 
 //go:embed assets/*
@@ -96,9 +97,10 @@ type Config struct {
 	ControlConsole      bool   `json:"controlConsole,omitempty"`
 	ReauthenticationACR string `json:"reauthenticationAcr,omitempty"`
 
-	ControlSupportStatus    bool `json:"controlSupportStatus,omitempty"`
-	ControlSupportReconnect bool `json:"controlSupportReconnect,omitempty"`
-	ControlSupportArchive   bool `json:"controlSupportArchive,omitempty"`
+	ControlSupportStatus         bool   `json:"controlSupportStatus,omitempty"`
+	ControlSupportReconnect      bool   `json:"controlSupportReconnect,omitempty"`
+	ControlSupportArchive        bool   `json:"controlSupportArchive,omitempty"`
+	ControlArchiveDownloadOrigin string `json:"controlArchiveDownloadOrigin,omitempty"`
 }
 type verifier interface {
 	Verify(context.Context, string, time.Time) (identity.Principal, error)
@@ -144,6 +146,10 @@ func New(ctx context.Context, c Config, transport http.RoundTripper) (*Server, e
 		return nil, invalid
 	}
 	if !validURL(c.Origin, true, c.FixtureHTTP) || !validURL(c.APIOrigin, true, c.FixtureHTTP) || c.ChatAPIOrigin != "" && !validURL(c.ChatAPIOrigin, true, c.FixtureHTTP) || !validURL(c.Issuer, false, c.FixtureHTTP) || c.ClientID == "" || len(c.ClientID) > 128 || c.Audience == "" || len(c.Audience) > 128 {
+		return nil, invalid
+	}
+	if c.ControlArchiveDownloadOrigin != "" &&
+		(!c.ControlConsole || c.ReauthenticationACR == "" || !validURL(c.ControlArchiveDownloadOrigin, true, c.FixtureHTTP)) {
 		return nil, invalid
 	}
 	p, e := identity.NewProvider(ctx, c.Issuer, c.Audience, c.ClientID, transport, c.FixtureHTTP)
@@ -295,7 +301,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	profileCheck := s.config.ControlConsole && r.URL.Path == "/control/route-check-profile"
 	replay := s.config.ControlConsole && r.URL.Path == "/control/route-replay"
 	explain := s.config.ControlConsole && r.URL.Path == "/control/route-explanation"
-	control := s.config.ControlConsole && (r.URL.Path == "/control/action" || sourceImport || bounds || profileCheck || replay || explain || cohorts || groupImpact)
+	archiveDownload := s.supportArchiveDownloadEnabled() && r.URL.Path == archiveDownloadConsolePath
+	control := s.config.ControlConsole && (r.URL.Path == "/control/action" || sourceImport || bounds || profileCheck || replay || explain || cohorts || groupImpact || archiveDownload)
 	if !control && (s.config.ControlConsole && s.config.ChatAPIOrigin == "" || !strings.HasPrefix(r.URL.Path, "/chat/") || !allowed[action]) {
 		fail(w, 404)
 		return
@@ -322,6 +329,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if explain {
 		limit = routeExplanationLimit
 	}
+	if archiveDownload {
+		if r.URL.ForceQuery || len(r.Header.Values("Origin")) != 1 || len(r.Header.Values("X-Syn443-CSRF")) != 1 ||
+			len(r.Header.Values("Content-Type")) != 1 || len(r.Header.Values("Content-Encoding")) != 0 ||
+			len(r.Header.Values("Range")) != 0 || len(r.TransferEncoding) != 0 {
+			fail(w, http.StatusBadRequest)
+			return
+		}
+		limit = supportarchive.MaxDocumentBytes
+	}
 	if sourceImport {
 		limit = consoleImportLimit
 		select {
@@ -344,7 +360,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if explain || groupImpact {
 		defer clear(raw)
 	}
-	if control && !bounds && !profileCheck && !replay && !explain && !cohorts && !groupImpact &&
+	if archiveDownload {
+		defer clear(raw)
+		if _, err := supportarchive.DecodeDownloadRequest(raw); err != nil || int64(len(raw)) != r.ContentLength {
+			fail(w, http.StatusBadRequest)
+			return
+		}
+	}
+	if control && !bounds && !profileCheck && !replay && !explain && !cohorts && !groupImpact && !archiveDownload &&
 		!validConsoleAction(raw, sourceImport, consoleActionCapabilities{status: s.config.ControlSupportStatus, reconnect: s.config.ControlSupportReconnect, archive: s.config.ControlSupportArchive}) {
 		fail(w, 400)
 		return
@@ -379,6 +402,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if control {
 		if !v.principal.HasScope("syn443.control") {
 			fail(w, 403)
+			return
+		}
+		if archiveDownload {
+			s.downloadRetainedArchive(ctx, w, cookie.Value, v, raw)
 			return
 		}
 		if groupImpact {

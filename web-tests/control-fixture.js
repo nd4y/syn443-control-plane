@@ -54,6 +54,7 @@ const server=http.createServer(async(req,res)=>{
    ...(options.supportStatusActions===true?{supportStatusActions:true}:{}),
    ...(options.supportReconnectActions===true?{supportReconnectActions:true}:{}),
    ...(options.supportArchiveActions===true?{supportArchiveActions:true}:{}),
+   ...(options.supportArchiveDownloads===true?{supportArchiveDownloads:true}:{}),
   });
   return;
  }

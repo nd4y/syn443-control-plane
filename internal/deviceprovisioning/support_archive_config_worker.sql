@@ -52,7 +52,7 @@ RETURNS TABLE(authority_until_ms bigint,approval bytea,approval_hash text,approv
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a record; c public.managed_support_archive_commands%ROWTYPE; original public.managed_support_archive_admissions%ROWTYPE;
  first public.managed_support_archive_approvals%ROWTYPE; proof bytea; exact_id text; canonical_command bytea; canonical_input bytea;
- audited bigint; now_ms bigint; started timestamptz:=clock_timestamp();
+ audited bigint; now_ms bigint; started timestamptz:=transaction_timestamp();
 BEGIN
  IF session_user<>'syn443_identity_publisher' OR p_request IS NULL OR p_request !~ '^[A-Za-z0-9_-]{24,128}$'
   OR p_input_hash IS NULL OR p_input_hash !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
@@ -111,7 +111,7 @@ CREATE OR REPLACE FUNCTION public.managed_support_archive_config_record(
  p_actor text,p_device text,p_request text,p_input_hash text,p_request_hash text,p_body_hash text,p_receipt_hash text,
  p_incarnation bigint,p_accepted bigint,p_until bigint,p_epoch bigint,p_at bigint,p_approved bigint,p_expiry bigint,p_signed bytea)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE f record; exact_id text; hash text; removed bigint; audited boolean; final record; now_ms bigint; started timestamptz:=clock_timestamp();
+DECLARE f record; exact_id text; hash text; removed bigint; audited boolean; final record; now_ms bigint; started timestamptz:=transaction_timestamp();
 BEGIN
  IF session_user<>'syn443_identity_publisher' THEN RAISE EXCEPTION 'support archive CONFIG denied' USING ERRCODE='42501'; END IF;
  SELECT * INTO f FROM public.managed_support_archive_config_fence(p_actor,p_device,p_request,p_input_hash,p_request_hash,p_body_hash,p_receipt_hash,
