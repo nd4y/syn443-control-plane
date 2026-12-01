@@ -4,8 +4,8 @@ Specification 0.9. Each item appears once. The columns show which component regi
 
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Requirements | 292 | 129 | 56 | 86 | 21 |
-| Acceptance scenarios | 98 | 21 | 14 | 29 | 34 |
+| Requirements | 292 | 130 | 60 | 85 | 17 |
+| Acceptance scenarios | 98 | 21 | 16 | 29 | 32 |
 
 ## Component acceptance
 
@@ -13,9 +13,9 @@ Each cell counts items at that exact status in the component register. Scenarios
 
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Requirements | Android | 107 | 185 | 0 | 0 |
+| Requirements | Android | 102 | 190 | 0 | 0 |
 | Requirements | Control Plane | 77 | 215 | 0 | 0 |
-| Acceptance scenarios | Android | 63 | 34 | 0 | 1 |
+| Acceptance scenarios | Android | 61 | 36 | 0 | 1 |
 | Acceptance scenarios | Control Plane | 48 | 45 | 0 | 5 |
 
 ## Requirement families
@@ -37,15 +37,15 @@ Each cell counts items at that exact status in the component register. Scenarios
 | AUTO | 10 | 0 | 9 | 0 | 1 |
 | REC | 6 | 6 | 0 | 0 | 0 |
 | ALG | 24 | 1 | 18 | 1 | 4 |
-| BAD | 10 | 2 | 7 | 0 | 1 |
-| RLP | 10 | 4 | 0 | 5 | 1 |
+| BAD | 10 | 2 | 8 | 0 | 0 |
+| RLP | 10 | 4 | 1 | 5 | 0 |
 | ROUTE | 6 | 1 | 2 | 3 | 0 |
 | CHECK | 7 | 2 | 4 | 1 | 0 |
 | CHK | 12 | 12 | 0 | 0 | 0 |
-| TEL | 12 | 7 | 2 | 3 | 0 |
+| TEL | 12 | 8 | 2 | 2 | 0 |
 | LOG | 7 | 6 | 0 | 0 | 1 |
 | UI | 1 | 1 | 0 | 0 | 0 |
-| EDIT | 12 | 6 | 0 | 3 | 3 |
+| EDIT | 12 | 6 | 1 | 3 | 2 |
 | OWN | 6 | 1 | 1 | 4 | 0 |
 | MOB | 8 | 4 | 1 | 3 | 0 |
 | CHAT | 15 | 15 | 0 | 0 | 0 |
@@ -53,7 +53,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | SVC | 10 | 0 | 0 | 10 | 0 |
 | ADB | 4 | 4 | 0 | 0 | 0 |
 | BOOT | 15 | 5 | 2 | 6 | 2 |
-| NFR | 8 | 1 | 2 | 2 | 3 |
+| NFR | 8 | 1 | 3 | 2 | 2 |
 | SEC | 12 | 5 | 1 | 2 | 4 |
 | ENG | 8 | 6 | 1 | 1 | 0 |
 
@@ -62,7 +62,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 Download `product-requirements` from the CI run for this Control Plane revision. The CSV lists every requirement and acceptance scenario with both original status values. Look up the item ID in its component register for evidence and remaining scope.
 
 - [Control Plane register](requirements-register.json)
-- [Android register at 66c545080bd1](https://github.com/nd4y/syn443-android/blob/66c545080bd16ef2c40e7a5a4efc8f79033e27e8/docs/requirements-register.json)
+- [Android register at f24541e5ace4](https://github.com/nd4y/syn443-android/blob/f24541e5ace46f8a65464475b693e3d7e8fa893f/docs/requirements-register.json)
 - [Technical specification](spec/TECHNICAL_SPEC_RU.md)
 - [Live and release acceptance records](implementation-status.md)
 
