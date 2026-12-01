@@ -49,7 +49,7 @@ func (a *API) InstallSupportRouteDiagnostic(ctx context.Context, head supportsta
   AND p.proname IN('managed_support_route_device_candidate','managed_support_route_device_lock','managed_support_route_device_deliver','managed_support_route_device_complete')
   AND p.prosecdef AND has_function_privilege(current_user,p.oid,'EXECUTE'))=4
  AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
-  AND p.proname LIKE 'managed_support_route_%' AND p.proname NOT IN('managed_support_route_device_candidate','managed_support_route_device_lock','managed_support_route_device_deliver','managed_support_route_device_complete')
+  AND p.proname LIKE 'managed_support_route_%' AND p.proname NOT IN('managed_support_route_device_candidate','managed_support_route_device_lock','managed_support_route_device_deliver','managed_support_route_device_complete','managed_support_route_activation_read')
   AND has_function_privilege(current_user,p.oid,'EXECUTE'))
  AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname LIKE 'managed_support_route_diagnostic_%'
   AND ((c.relkind IN('r','p') AND (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))

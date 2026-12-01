@@ -1,5 +1,12 @@
 # Testing and release gates
 
+The [restricted activation reader](support-route-diagnostic-activation-reader.md)
+adds six mandatory actual-role PostgreSQL roots and five evidence-checker tests.
+The joined fixture connects both pinned CONFIG/POLICY clients to Enrollment's
+real bounded SQL/AEAD reader; authority-lock, clock, epoch, cancellation and
+role/upgrade failure paths remain required. This source adds no startup and
+does not claim hosted execution or deployment.
+
 The [enrollment activation verifier](support-route-diagnostic-activation-verifier.md)
 adds eight mandatory ordinary crypto/ownership roots to the existing core stream.
 The seven CONFIG and eight POLICY PostgreSQL roots now reuse that component with

@@ -101,8 +101,9 @@ func NewRouteDiagnosticActivationVerifier(read RouteDiagnosticPublicationReader,
 	return &RouteDiagnosticActivationVerifier{read: read, open: open, roots: owned}, nil
 }
 
-// now must be the enrollment owner's trusted clock anchor (normally Store.Now),
-// never a request timestamp. This helper only advances it with monotonic time.
+// now must be the enrollment owner's trusted clock anchor, never a request
+// timestamp. An inter-service reader must not acquire a shared clock row lock
+// while its caller holds authority locks. This helper advances with local time.
 func (v *RouteDiagnosticActivationVerifier) VerifyRouteDiagnosticActivation(ctx context.Context, e RouteDiagnosticActivationEvidence, now time.Time) (contract.LiveBinding, error) {
 	started := time.Now()
 	return v.verify(ctx, e, func() time.Time { return now.Add(time.Since(started)) })
