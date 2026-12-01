@@ -430,6 +430,17 @@ and physical submission remain pending.
 [Archive role and installation CI](https://github.com/nd4y/syn443-control-plane/actions/runs/46687107206)
 [Joined HTTP and browser evidence](https://github.com/nd4y/syn443-control-plane/actions/runs/46723238779)
 
+## Hosted adaptive Android recovery and search
+
+The API 29 candidate passed all 816 cases. This includes 21 VPN lifecycle cases,
+33 adaptive route coordinator cases, six managed search status cases and nine
+route status cases. The exact JVM report includes six cursor resume cases and
+four attributable stability window cases. The fixtures cover finite local
+search, active path confirmation, retained progress during budget limits,
+and recovery after owner loss. The complete scenario matrix, rollout and
+physical device checks remain open.
+[Android candidate and raw reports](https://github.com/nd4y/syn443-android/actions/runs/46712367028)
+
 ## Evidence index and register semantics
 
 The registers track product requirements, including cross-component contributions.

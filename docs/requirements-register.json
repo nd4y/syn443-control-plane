@@ -1138,8 +1138,12 @@
     {
       "id": "ALG-01",
       "text": "Основной цикл работает на устройстве и не ждёт онлайн-ответа control plane для каждого решения. Клиент обязан искать полезный путь в доступном разрешённом пространстве при сохранении bounded ресурсов. Ошибка неизвестного типа переводится в диагностируемое состояние, а не подавляется без следа или превращается в бесконечный restart.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#hosted-adaptive-android-recovery-and-search"
+      ],
+      "implementationScope": "Hosted Android verifies local finite route exploration, reusable cursor state, admission limits and existing owner recovery.",
+      "remainingScope": "Active signed policy rollout, broader fault classification and physical offline recovery with managed chains."
     },
     {
       "id": "ALG-02",
@@ -1162,8 +1166,12 @@
     {
       "id": "ALG-05",
       "text": "Стабильность оценивается по доле релевантных успехов, сериям отказов, длительности непрерывной работы, потерям/таймаутам, обрывам прикладных запросов и времени восстановления в скользящих окнах. Для редких/новых кандидатов есть состояние insufficient data: отсутствие истории не выдаётся за идеальную стабильность.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#hosted-adaptive-android-recovery-and-search"
+      ],
+      "implementationScope": "Hosted tests cover attributable success and failure windows, insufficient evidence and the stability requirement for optional replacement.",
+      "remainingScope": "Additional application and recovery metrics, full rolling-window policy, and physical comparison under changing links."
     },
     {
       "id": "ALG-06",
@@ -1252,8 +1260,12 @@
     {
       "id": "ALG-19",
       "text": "Сценарная матрица включает Wi-Fi/LTE/5G handover, captive portal, DNS poisoning/timeout/NXDOMAIN, IPv6-only/dual-stack по capabilities, UDP blocked, TLS/clock/cert failure, proxy auth/quota/expiry, отказ отдельного hop/target, sleep/Doze, service revoke, process death, offline control plane и переполненные очереди. Комбинации покрываются fault injection; невозможность доказать все будущие внешние события не оправдывает отсутствующую обработку unknown.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#hosted-adaptive-android-recovery-and-search"
+      ],
+      "implementationScope": "Exact hosted lifecycle evidence covers Wi-Fi underlay loss and recovery, native owner fault, Stop, and mixed-family routing scenarios.",
+      "remainingScope": "Complete incident combinations, actual portal acceptance, physical recovery of the new build, cellular networks and natural idle."
     },
     {
       "id": "ALG-20",
@@ -1276,8 +1288,12 @@
     {
       "id": "ALG-23",
       "text": "Выходы поиска различаются: usable route found, degraded usable route, all currently relevant candidates failed, search incomplete/budget limited, waiting network/credentials/policy. Надпись «доступных маршрутов нет» не выводится лишь потому, что истёк бюджет одного шага. При незавершённом поиске остаётся возможность продолжения.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#hosted-adaptive-android-recovery-and-search"
+      ],
+      "implementationScope": "Hosted status tests distinguish verified active paths, incomplete work and budget waits. A replacement network or policy invalidates the previous projection.",
+      "remainingScope": "Validate all required operator states on an assigned physical device and complete the combined recipient and policy-denial scenarios."
     },
     {
       "id": "ALG-24",
