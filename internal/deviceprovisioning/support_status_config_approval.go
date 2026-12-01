@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
@@ -106,6 +107,9 @@ func (p *ConfigurationPublisher) signVerifiedSupportStatusApproval(ctx context.C
 	}
 	at := current()
 	liveUntil, err := live(ctx, tx, verified.scope, at)
+	if errors.Is(err, enrollment.ErrUnavailable) {
+		return "", enrollment.ErrUnavailable
+	}
 	at = current()
 	deadline := min(verified.untilMs, liveUntil, verified.scope.Command.ExpiresAtMs)
 	if err != nil || deadline <= at.UnixMilli() || liveUntil > supportstatus.MaxInteger {
@@ -117,6 +121,9 @@ func (p *ConfigurationPublisher) signVerifiedSupportStatusApproval(ctx context.C
 		return "", enrollment.ErrUnavailable
 	}
 	again, err := live(ctx, tx, verified.scope, current())
+	if errors.Is(err, enrollment.ErrUnavailable) {
+		return "", enrollment.ErrUnavailable
+	}
 	if err != nil || again < deadline || again > supportstatus.MaxInteger || current().UnixMilli() >= deadline ||
 		ctx.Err() != nil {
 		return "", enrollment.ErrDenied
