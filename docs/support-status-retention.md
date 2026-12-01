@@ -6,6 +6,15 @@ actor grant, production worker, environment variable or scheduled cleanup.
 The owner must deliberately choose the retention interval and invocation time.
 Full LOG-07 end-to-end and operational acceptance remain open.
 
+## Owner command
+
+Use the existing owner enrollment configuration with
+`enrollment-admin support-status-maintain --retention-hours 168 --batch 32`.
+Supply both values on every invocation. The command obtains time from the
+database-backed server clock, verifies the owner through the maintenance
+transaction and processes one batch. It prints the committed `expired` and
+`purged` counts. The owner chooses when to invoke it.
+
 ## Limits and retention boundary
 
 Every call supplies trusted server time as a positive, whole Unix millisecond
