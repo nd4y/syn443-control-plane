@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://syn443.example/schemas/support-archive-upload-receipt-v1.json",
+  "title": "Closed archive upload receipt v1; canonical byte encoding is normative in the wire specification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "action",
+    "commandId",
+    "requestHash",
+    "state",
+    "uploadHash",
+    "acceptedAtMs"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "action": {
+      "const": "diagnostic.archive.upload.v1"
+    },
+    "commandId": {
+      "$ref": "#/$defs/digest"
+    },
+    "requestHash": {
+      "$ref": "#/$defs/digest"
+    },
+    "state": {
+      "const": "stored"
+    },
+    "uploadHash": {
+      "$ref": "#/$defs/digest"
+    },
+    "acceptedAtMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    }
+  },
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    }
+  }
+}
