@@ -101,3 +101,29 @@ Control Plane admission and first-assertion persistence, grant installation,
 delivery, Android foreground ownership and separate consent to submit a coarse
 result, retention and audit require runtime integration and hosted evidence.
 The source here implements the reference, signature and result checks.
+
+## Device transport contract
+
+The foreground device offer is a body-bound DPoP POST to
+`/v1/device/support-route-diagnostic/offer`. The request contains an empty
+JSON object, capped at 1,024 bytes. The server resolves the device from the
+existing opaque session. A deliverable response is one closed
+`{ "command": ..., "permit": ... }` object, capped at 4,096 bytes. The
+compact permit carries the first POLICY assertion. The response exposes
+neither the CONFIG assertion nor protected authority records. An authenticated
+poll with no eligible offer returns 204 and an empty body.
+
+After separate local confirmation, a body-bound DPoP POST to
+`/v1/device/support-route-diagnostic/result` can send one closed result capped
+at 1,024 bytes. A successful response is a receipt with exactly
+`schemaVersion`, `action`, `commandId`, `requestHash`, `resultHash` and
+`acceptedAtMs`. `resultHash` is the unpadded base64url SHA-256 of the exact
+accepted result request body. Matching the receipt requires the current
+verified permit and the exact signed profile size. An explicit retry under
+current authority can return the first receipt for the same bytes. A changed
+body conflicts, and a failed response never proves the observation was
+accepted.
+
+These types and receipt checks define the wire format. The endpoints also
+require restricted storage and authorization integration before they can be
+enabled in Enrollment API.
