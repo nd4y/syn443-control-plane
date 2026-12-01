@@ -149,7 +149,11 @@ jobs:
               ]) and passed("supportarchive"; [
                 "TestArchiveFrameMatchesApprovedContentAndTypedManifest",
                 "TestArchiveFrameRejectsWrongMembersCRCAndOpenZipFraming",
-                "TestArchiveFrameManifestHashAndLimitsAreClosed"
+                "TestArchiveFrameManifestHashAndLimitsAreClosed",
+                "TestRemoteArchiveAcceptsAndroidProjectionSubset",
+                "TestRemoteArchiveAllowsAndroidOptionalAndEmptyObservations",
+                "TestRemoteArchiveRejectsUnvalidatedMembersAndManifestSubstitution",
+                "TestRemoteArchiveRejectsNonAndroidProjectionShapes"
               ]) and passed("supportstatusauthority"; [
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
