@@ -13,6 +13,24 @@ or an arbitrary target kind. HTTP returns exactly seven metadata fields; current
 authority cutoffs, original operator identity, receipt and policy bytes stay
 private. The device transport contract is unchanged.
 
+## Explicit owner upgrade
+
+`enrollment-admin upgrade-support-route-diagnostic` installs only the current
+owner storage, admission sidecar and three restricted Control entry points, in
+that order. It requires the existing protected owner configuration and an
+already initialized Control Plane with runtime roles. The common owner/session
+check and `syn443/control-plane-upgrade/v1` lock cover all definitions in one
+transaction. A late DDL error rolls back the whole upgrade; repeat installation
+preserves existing ACL incarnations, first custody bytes, deadlines and device
+publication schedules. It grants no operator ACL or runtime table access.
+
+The command does not install a Control backend, configure workers, supply a
+publication decryption capability or expose a CONFIG/POLICY signing key. The
+ordinary API/worker constructors remain unchanged and disabled for this action.
+CONFIG's independent active-publication verification remains a separate design
+dependency; an encryption key shared only in a synthetic fixture is not a
+production initialization contract.
+
 ## Authentication and current assignment
 
 The existing catalog endpoint authenticates OIDC, exact method/URI/body DPoP,
@@ -104,6 +122,15 @@ real encrypted/signed policies and disposable PostgreSQL roles; no live issuer,
 device or external network is involved. The hosted gate checks every root's
 run/pass and package completion; its negative tests reject missing, skipped,
 foreign, failed, duplicated or reordered evidence.
+
+The additional owner-upgrade gates require
+`TestRouteDiagnosticOwnerUpgradePreservesRowsAndRollsBackLateDDL` and
+`TestRouteDiagnosticOwnerReinstallPreservesExactRestrictedReplay`. They exercise
+the actual CLI transaction/upgrade lock and the existing signed Control fixture
+before and after owner reinstallation. Runtime SQL denial is checked using the
+disposable PostgreSQL fixture's exact session authorization; this is not a
+separate LOGIN authentication claim. Invalid CLI arguments must fail before
+opening configuration. All previous route/storage and HTTP gates remain required.
 
 Go/PostgreSQL execution is required in hosted Actions. Local source checks do not
 establish compilation or runtime acceptance. Existing owner-store tests remain
