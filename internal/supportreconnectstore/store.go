@@ -277,6 +277,9 @@ func (s *Store) Create(ctx context.Context, actor, requestID string, rawInput []
 		row.incarnation = a.operator.GrantIncarnation
 		check.RequestGrantIncarnation = row.incarnation
 	}
+	if err = pendingLock(ctx, tx, row.Command.TargetDevice); err != nil {
+		return Metadata{}, err
+	}
 	if lock(ctx, tx, id) != nil {
 		return Metadata{}, ErrUnavailable
 	}
@@ -318,6 +321,9 @@ func (s *Store) Create(ctx context.Context, actor, requestID string, rawInput []
 		return Metadata{}, err
 	}
 	if !exists {
+		if err = pendingAvailable(ctx, tx, row.Command, current()); err != nil {
+			return Metadata{}, err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO public.managed_support_reconnect_commands
 		 (id,device,requested_by,request_id,input,input_hash,request_hash,command,request_grant_incarnation,requested_at_ms,expires_at_ms,state)
 		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'requested')`, id, command.TargetDevice, actor, requestID, rawInput, row.inputHash, row.requestHash, canonical(command), row.incarnation, command.RequestedAtMs, command.ExpiresAtMs)

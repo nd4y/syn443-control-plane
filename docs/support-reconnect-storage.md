@@ -23,6 +23,24 @@ adopt an old command. The database connection must be the owner of all involved
 tables; neither runtime credentials nor `SET ROLE` into another identity pass
 the store's owner check.
 
+Owner admission permits one eligible pending suggestion per device, across all
+operators. This fixed capacity matches the single foreground suggestion and is
+not a runtime setting. After verifying authority, Create takes a per-device
+transaction advisory lock before its command-ID lock; it does not upgrade the
+shared device row lock. READ COMMITTED and the partial pending-device index let
+the availability check observe the preceding holder's commit. The lock remains
+held through required audit, final authority checks and commit or rollback.
+
+An established exact retry still takes those locks but bypasses the capacity
+check and retains the original bytes, identity and lifetime. Only a new request
+ID conflicts with a live pending reservation. Completed/canceled/expired
+commands, expired first permits, an expired or replaced original ACL incarnation
+and obsolete key/binding/epoch/floor do not occupy a slot. The check leaves those
+records unchanged and does not guess external approval/proof state. A concurrent
+uncommitted cancellation or revocation can conservatively yield a conflict;
+a retry after its commit observes the new state. Status-command capacity is
+separate and unchanged.
+
 `New` requires a guard and independent bounded external epoch reader. The guard
 must verify original protected admission/MFA and current caller action or
 device session/DPoP, holding the ordinary account/device/session/caller-ACL
@@ -54,10 +72,18 @@ body guard binding, commit-visible epoch suppression, migration reapplication
 and denied runtime roles. Source formatting/privacy checks do not establish
 Go compilation or PostgreSQL execution; hosted execution is required.
 
+The additional `TestSupportReconnectPendingCap` PostgreSQL roots require exact
+retry/device scope, each obsolete-authority or terminal release case, distinct
+request IDs waiting on the real device advisory lock, elapsed authority and
+audit rollback while a second request waits, and the existing owner/status
+isolation. The workflow requires their actual run/pass outcomes without
+replacing or relaxing the prior storage and status gates.
+
 Release boundaries remain open: restricted-role transaction adapter,
 cryptographically reopened original admission guard, approved runtime worker
 and device transport, action-specific operator readback, pending admission
-capacity, bounded retention/purge and revoked-row housekeeping. Owner Expire
+integration for a future restricted runtime backend, bounded retention/purge
+and revoked-row housekeeping. Owner Expire
 still requires live original authority; it is not a housekeeping bypass for
 withdrawn grants. Device deletion cascades these records. No live migration,
 runtime activation or physical acceptance is claimed by this slice.

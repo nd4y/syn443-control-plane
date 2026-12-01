@@ -981,7 +981,12 @@ jobs:
               "TestSupportReconnectStorageFinalAuthorityFenceRollsBackAudit",
               "TestSupportReconnectStorageGuardBindsExactResponseBytes",
               "TestSupportReconnectStorageCommitEpochChangeReturnsOpaqueUnavailable",
-              "TestSupportReconnectStorageOwnerMigrationKeepsRolesDenied"
+              "TestSupportReconnectStorageOwnerMigrationKeepsRolesDenied",
+              "TestSupportReconnectPendingCapPreservesExactRetryAndDeviceScope",
+              "TestSupportReconnectPendingCapReleasesOnlyIneligibleCommands",
+              "TestSupportReconnectPendingCapSerializesDistinctConcurrentRequests",
+              "TestSupportReconnectPendingCapWaitsAndAuditRollbackPreserveAuthority",
+              "TestSupportReconnectPendingCapRetainsOwnerAndStatusIsolation"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
