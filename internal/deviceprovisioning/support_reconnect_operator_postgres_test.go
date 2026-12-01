@@ -106,13 +106,15 @@ func TestSupportReconnectOperatorRequiresExactDeviceFreshMFAAndClosedAction(t *t
 		return response
 	}
 	f.control.SupportStatus = f.backend
-	call("disabled backend", request, http.StatusForbidden)
 
 	backend := &reconnectOperatorTestBackend{control: f.control}
 	f.control.SupportReconnect = backend
 	f.grant(t, supportstatus.RequestGrant, request.TargetDevice, until)
 	call("status grant alone", request, http.StatusForbidden)
 	f.grant(t, supportstatus.ReconnectRequestGrant, request.TargetDevice, until)
+	f.control.SupportReconnect = nil
+	call("disabled backend with current grant", request, http.StatusForbidden)
+	f.control.SupportReconnect = backend
 	foreign := request
 	foreign.TargetDevice = "synthetic-reconnect-foreign"
 	seedConfigurationDevice(t, storedLayersFixture{n: f.n}, foreign.TargetDevice, true)
