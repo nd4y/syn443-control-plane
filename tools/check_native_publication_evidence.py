@@ -14,6 +14,12 @@ CASES = (
     'changed_original_and_revoked_scope_cannot_reconcile',
 )
 REQUIRED = (ROOT, *(ROOT+'/'+case for case in CASES))
+STAGES = frozenset(('password_only', 'draft_save', 'preview_queue', 'preview_read', 'lookup', 'revoked_lookup'))
+CODES = frozenset(('http_200', 'http_400', 'http_401', 'http_403', 'http_404', 'http_409',
+                   'http_429', 'http_500', 'http_503', 'http_other'))
+CHECKPOINT = re.compile(
+    r'^\s*native_publication(?:_fixture)?_test\.go:[0-9]{1,5}: '
+    r'SYN443_NATIVE_PUBLICATION stage=([a-z_]{1,32}) code=([a-z0-9_]{1,32})\n?$')
 
 
 def verify_source(root):
@@ -34,6 +40,7 @@ def report(lines):
     states = {name: [] for name in REQUIRED}
     package = []
     location = 'unspecified source'
+    checkpoints = {}
     source_line = re.compile(r'^\s*(native_publication(?:_fixture)?_test\.go:[0-9]{1,5}):')
     for line in lines:
         # Container startup messages are not evidence. Never echo them.
@@ -48,13 +55,23 @@ def report(lines):
             assert owner == PACKAGE, 'Substituted native evidence package'
         if owner != PACKAGE:
             continue
-        assert action not in ('fail', 'skip', 'error'), 'Native fixture failed/skipped at '+location
+        if action in ('fail', 'skip', 'error'):
+            detail = (' root='+name) if name in states else ''
+            if name in checkpoints:
+                stage, code = checkpoints[name]
+                detail += ' stage='+stage+' code='+code
+            raise AssertionError('Native fixture failed/skipped at '+location+detail)
         if action == 'output':
             output = event.get('Output', '')
             assert isinstance(output, str), 'Invalid native output field'
             match = source_line.match(output)
             if match:
                 location = match[1]
+            checkpoint = CHECKPOINT.fullmatch(output)
+            if name in states and states[name] == ['run'] and checkpoint is not None:
+                stage, code = checkpoint.groups()
+                if stage in STAGES and code in CODES:
+                    checkpoints[name] = (stage, code)
             continue
         if name is None:
             assert action in ('start', 'pass'), 'Unexpected native package outcome'

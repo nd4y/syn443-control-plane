@@ -258,6 +258,42 @@ func nativeBody(t *testing.T, action, requestID string, payload any) []byte {
 	return body
 }
 
+// Public closed vocabulary only. The streamed evidence checker discards all
+// response bodies, URLs, tokens and ordinary test output.
+func nativeStatus(t *testing.T, stage string, r reply, want int) {
+	t.Helper()
+	switch stage {
+	case "password_only", "draft_save", "preview_queue", "preview_read", "lookup", "revoked_lookup":
+	default:
+		t.Fatal("native HTTP diagnostic stage invalid")
+	}
+	if r.status == want {
+		return
+	}
+	code := "http_other"
+	switch r.status {
+	case 200:
+		code = "http_200"
+	case 400:
+		code = "http_400"
+	case 401:
+		code = "http_401"
+	case 403:
+		code = "http_403"
+	case 404:
+		code = "http_404"
+	case 409:
+		code = "http_409"
+	case 429:
+		code = "http_429"
+	case 500:
+		code = "http_500"
+	case 503:
+		code = "http_503"
+	}
+	t.Fatalf("SYN443_NATIVE_PUBLICATION stage=%s code=%s", stage, code)
+}
+
 func nativePost(t *testing.T, client *http.Client, origin, path, token string, key *ecdsa.PrivateKey, raw []byte, lose bool) reply {
 	t.Helper()
 	uri := origin + path

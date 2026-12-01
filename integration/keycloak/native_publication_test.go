@@ -178,7 +178,7 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 			Layers: []configuration.Layer{{ID: device.session.DeviceID, Kind: "device", Revision: 1, Changes: changes}}}}}
 	previewBody := nativeBody(t, "configuration.preview.request", random(), map[string]any{"proposal": proposal})
 	t.Run("password_only_native_token_cannot_queue_or_publish", func(t *testing.T) {
-		requireStatus(t, post(weak, actionPath, previewBody), 403)
+		nativeStatus(t, "password_only", post(weak, actionPath, previewBody), 403)
 		var count int
 		if owner.QueryRowContext(t.Context(), `SELECT count(*) FROM managed_configuration_requests`).Scan(&count) != nil || count != 0 {
 			t.Fatal("weak authentication caused a queue effect")
@@ -189,13 +189,13 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 	}
 	draft := deviceprovisioning.ConfigurationDraft{ID: proposal.DraftID, Proposal: proposal}
 	saved := post(strong, actionPath, nativeBody(t, "configuration.layers.draft.put", random(), map[string]any{"draft": draft}))
-	requireStatus(t, saved, 200)
+	nativeStatus(t, "draft_save", saved, 200)
 	var savedDraft deviceprovisioning.ConfigurationDraft
 	if json.Unmarshal(saved.body, &savedDraft) != nil || savedDraft.Revision != 1 {
 		t.Fatal("actual scoped draft missing")
 	}
 	queuedReply := post(strong, actionPath, previewBody)
-	requireStatus(t, queuedReply, 200)
+	nativeStatus(t, "preview_queue", queuedReply, 200)
 	var queued deviceprovisioning.ConfigurationRequestView
 	if json.Unmarshal(queuedReply.body, &queued) != nil || queued.State != "queued" || publisher.RunOnce(t.Context(), time.Now()) != nil {
 		t.Fatal("actual preview worker failed")
@@ -205,7 +205,7 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 	// Nonmutating actions keep the existing v1 envelope.
 	readBody = bytes.Replace(readBody, []byte(`"version":2`), []byte(`"version":1`), 1)
 	readyReply := post(strong, actionPath, readBody)
-	requireStatus(t, readyReply, 200)
+	nativeStatus(t, "preview_read", readyReply, 200)
 	var ready deviceprovisioning.ConfigurationRequestView
 	var preview deviceprovisioning.ConfigurationPreviewResult
 	if json.Unmarshal(readyReply.body, &ready) != nil || ready.State != "ready" || json.Unmarshal(ready.Result, &preview) != nil {
@@ -236,7 +236,7 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 		current := authorization.login(t, true)
 		for i := 0; i < 2; i++ {
 			result := post(current, reconcilePath, nativeLookup(publishBody))
-			requireStatus(t, result, 200)
+			nativeStatus(t, "lookup", result, 200)
 			var receipt deviceprovisioning.ConfigurationOperationOutcome
 			sum := sha256.Sum256(publishBody)
 			if json.Unmarshal(result.body, &receipt) != nil || receipt.Outcome != "RECORDED" || receipt.Actor != actor || receipt.RequestID != publishID ||
@@ -268,7 +268,7 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 		if _, err := owner.ExecContext(t.Context(), `DELETE FROM catalog_acl WHERE actor=$1 AND target_kind='device' AND target_id=$2`, actor, device.session.DeviceID); err != nil {
 			t.Fatal("fixture revoke failed")
 		}
-		requireStatus(t, post(strong, reconcilePath, nativeLookup(publishBody)), 403)
+		nativeStatus(t, "revoked_lookup", post(strong, reconcilePath, nativeLookup(publishBody)), 403)
 	})
 	// No signed documents, identifiers, callback, keys or response contents are
 	// written to output. The evidence checker retains exact outcome names only.

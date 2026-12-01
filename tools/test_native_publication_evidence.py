@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_native_publication_evidence import CASES, PACKAGE, REQUIRED, ROOT, SOURCE, report, verify_source
+from check_native_publication_evidence import CASES, CODES, PACKAGE, REQUIRED, ROOT, SOURCE, STAGES, report, verify_source
 
 
 class NativePublicationEvidenceTest(unittest.TestCase):
@@ -90,6 +90,50 @@ class NativePublicationEvidenceTest(unittest.TestCase):
         self.assertIn('-tags keycloak,nativepublication -race -count=1 -timeout=4m', enrollment)
         self.assertIn("-run '^"+ROOT+"$' ./integration/keycloak", enrollment)
         self.assertIn('go test -tags keycloak -race -count=1 -timeout=4m -v ./integration/keycloak', enrollment)
+
+    def failed_trace(self, output, name=ROOT, owner=PACKAGE, before_run=False):
+        event = dict(Action='output', Package=owner, Test=name, Output=output)
+        rows = self.rows()[:2]
+        rows.insert(1 if before_run else 2, event)
+        rows.append(dict(Action='fail', Package=PACKAGE, Test=ROOT))
+        with self.assertRaises(AssertionError) as caught:
+            self.verify(rows)
+        return str(caught.exception)
+
+    def test_failure_exposes_only_exact_root_finite_stage_and_status(self):
+        for stage in STAGES:
+            for code in CODES:
+                diagnostic = self.failed_trace('    native_publication_test.go:192: '
+                    f'SYN443_NATIVE_PUBLICATION stage={stage} code={code}\n')
+                self.assertEqual('Native fixture failed/skipped at native_publication_test.go:192 root='+ROOT+
+                                 f' stage={stage} code={code}', diagnostic)
+
+    def test_unknown_trailing_multiline_and_private_output_never_reflects(self):
+        marker = '    native_publication_test.go:192: SYN443_NATIVE_PUBLICATION stage=draft_save code=http_403'
+        for output in (
+            marker+' synthetic-private-value', marker+'\nsynthetic-private-value',
+            marker.replace('draft_save', 'synthetic_private_value'), marker.replace('http_403', 'http_599'),
+            marker.replace('native_publication_test.go', 'synthetic-private-value'),
+            marker.replace(':192:', ':123456:'), marker+' stage=lookup',
+            'synthetic-private-value', marker.replace('SYN443_NATIVE_PUBLICATION', 'OTHER_MARKER'),
+        ):
+            diagnostic = self.failed_trace(output)
+            self.assertNotIn(' stage=', diagnostic)
+            self.assertNotIn(' code=', diagnostic)
+            self.assertNotIn('synthetic', diagnostic)
+
+    def test_markers_require_the_active_exact_root_and_never_substitute_outcomes(self):
+        marker = '    native_publication_fixture_test.go:270: SYN443_NATIVE_PUBLICATION stage=draft_save code=http_403\n'
+        for name, owner, before in (('TestForeign', PACKAGE, False), (ROOT, PACKAGE, True),
+                                    (REQUIRED[1], PACKAGE, False), ('TestForeign', 'foreign/package', False)):
+            diagnostic = self.failed_trace(marker, name, owner, before)
+            self.assertNotIn(' stage=', diagnostic)
+            self.assertNotIn('TestForeign', diagnostic)
+        diagnostic = self.failed_trace(marker, ROOT, 'foreign/package')
+        self.assertEqual('Substituted native evidence package', diagnostic)
+        rows = self.rows()[:2]+[dict(Action='output', Package=PACKAGE, Test=ROOT, Output=marker)]
+        with self.assertRaisesRegex(AssertionError, 'Missing native publication outcomes'):
+            self.verify(rows)
 
 
 if __name__ == '__main__':

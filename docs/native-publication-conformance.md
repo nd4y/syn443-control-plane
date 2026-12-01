@@ -56,12 +56,25 @@ must not recover a receipt. No resend or automatic second publication occurs.
 `tools/check_native_publication_evidence.py` consumes the actual Go JSON stream
 directly, requires the one package lifetime and all five exact run/pass pairs,
 and rejects failures, skips, missing/renamed/repeated/out-of-order outcomes or
-foreign-package substitutions. Its eight deterministic unit tests run in the
+foreign-package substitutions. Its eleven deterministic unit tests run in the
 documents job. The only new artifact is
 `native-publication-keycloak-outcome/acceptance.json`, containing schemaVersion,
 public package and passed names. Privacy and secret scans run before upload.
 No raw Go output, database, callback, token, signed document, identity, proof key,
 OTP seed or realm credential is retained. Existing resource/time limits remain.
+
+On failure, the checker reports only a known public root, bounded public source
+location, and an optional exact finite HTTP checkpoint. The six fixture stages
+and ten status categories are closed vocabularies; unknown, trailing, multiline,
+foreign-package or inactive-test markers are ignored. Response bodies and ordinary
+Go/Keycloak output remain discarded. Markers never substitute for successful
+outcomes or produce an acceptance artifact on failure.
+
+Run 46679991397 at cede3f4 reached the draft save, then failed its expected HTTP
+200 check at native_publication_test.go:192. The prior output retained only this
+source location, so the rejection status and cause were not established. The
+checkpoint change is diagnostic only; actual MFA/publication/reconciliation still
+requires an exact hosted successful trace.
 
 This is an in-process fixture of public production Go constructors, not the
 packaged `control-api`/publisher executable pair. The disposable IdP itself uses
