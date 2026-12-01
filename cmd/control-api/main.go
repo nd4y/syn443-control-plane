@@ -45,6 +45,10 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	reconnectHead, e := loadControlSupportStatusEpoch(ctx, configurationPath, os.Getenv("SYN443_SUPPORT_RECONNECT_EPOCH_FILE"))
+	if e != nil {
+		return e
+	}
 	store, e := catalog.OpenStore(c)
 	if e != nil {
 		return e
@@ -91,6 +95,9 @@ func run() error {
 		}
 		service := &deviceprovisioning.ConfigurationControl{Store: layers, Verifier: providers, Origin: c.Origin, AssuranceACR: c.AssuranceACR, ConfigurationRequestVersion: cc.ConfigurationRequestVersion}
 		if err := installControlSupportStatus(ctx, service, statusHead); err != nil {
+			return err
+		}
+		if err := installControlSupportReconnect(ctx, service, reconnectHead); err != nil {
 			return err
 		}
 		api.Configurations = service.ControlAction

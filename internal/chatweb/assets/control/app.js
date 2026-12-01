@@ -20,6 +20,7 @@ let historyRequest=null,historyDecisionRollback=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
 let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
 let supportStatusActions=false,supportStatusRequest=null,supportStatusRetry=null,supportStatusTerminal='';
+let supportReconnectActions=false,supportReconnectRequest=null,supportReconnectRetry=null;
 let sourceShares=null;
 let providerContext=null,providerEpoch=0;
 let providerEdit=null;
@@ -73,8 +74,8 @@ function updateSectionNav(focus=false){
   window.scrollTo(0,0);
  }
  syncRuntimeVisibility();
- if(heading.id!=='inventory-title')clearSupportStatus();
- else supportStatusControls();
+ if(heading.id!=='inventory-title'){clearSupportStatus();clearSupportReconnect();}
+ else {supportStatusControls();supportReconnectControls();}
  if(heading.id!=='layer-title')clearRolloutRead();
 }
 function actionButton(){
@@ -638,6 +639,7 @@ function controls(){
  rolloutReadControls();
  diagnosticWindowControls();
  supportStatusControls();
+ supportReconnectControls();
  drawRouteChecks();
 }
 function clearInventory(){
@@ -656,6 +658,7 @@ function clearInventory(){
  layerInventory=null;
  clearDiagnosticWindow();
  clearSupportStatus();
+ clearSupportReconnect();
  for(const id of ['inventory-meta','inventory-layers','inventory-effective','inventory-fields','inventory-restrictions','inventory-issued-config','inventory-state','inventory-issued','inventory-issued-algorithm','inventory-report','inventory-report-time'])$(id).replaceChildren();
  for(const id of ['inventory-state','inventory-issued','inventory-report'])delete $(id).dataset.tone;
  $('inventory-issued-algorithm').hidden=true;
@@ -669,6 +672,7 @@ function erase(){
  window.dispatchEvent(new Event('syn443-console-session-ended'));
  reauthenticationAvailable=false;reauthenticationNeeded=false;reauthenticationIssuer='';reauthenticationFocus=false;
  supportStatusActions=false;
+ supportReconnectActions=false;
  clearCohortPreview();$('cohort-device').value='';
  resetReplay();clearDevices(true);clearInventory();clearLayers();clearTelemetry();referenceRecipient=null;pending=null;revision=0;opened=null;next='';listedOwner='';clearSource();
  for(const id of ['owner','inventory-device','draft-id','target-id','base-hash','plan','route-check-target','route-check-ip','route-check-country-class'])$(id).value='';
@@ -792,6 +796,8 @@ function sessionCapabilities(value){
  reauthenticationAvailable=available;reauthenticationIssuer=available?value.reauthenticationIssuer:'';
  supportStatusActions=value.supportStatusActions===true;
  if(!supportStatusActions)clearSupportStatus();
+ supportReconnectActions=value.supportReconnectActions===true;
+ if(!supportReconnectActions)clearSupportReconnect();
  return available&&value.reauthenticationFresh===true;
 }
 async function beginReauthentication(){
@@ -816,6 +822,11 @@ async function checkReauthentication(){
    $('device-support-status-notice').textContent='Ответ прежней сессии не подтверждён. Повторите отправку при необходимости.';
   }
   if(!supportStatusRetry)$('device-support-status-notice').textContent='';
+  const reconnect=resetSupportReconnectRead();
+  if(reconnect){
+   supportReconnectRetry=reconnect;
+   reconnectField('notice').textContent='Ответ прежней сессии не подтверждён. Повторите отправку при необходимости.';
+  }
   reauthenticationNeeded=false;status('Вход подтверждён. Проверьте правки и повторите выбранную операцию.');
  }
  else $('reauthentication-status').textContent='Свежий вход с подтверждением ещё не получен. Завершите вход в новой вкладке или повторите его.';
@@ -1363,12 +1374,13 @@ const supportStatusPhases={
 const supportStatusNetworks={none:'Нет сети',wifi:'Wi-Fi',cellular:'Мобильная сеть',unknown:'Неизвестно'};
 const supportStatusTimeFields=['requested-at','expires-at','captured-after','captured-before','accepted-at'];
 const supportStatusMutation=kind=>kind==='request'||kind==='cancel';
-function supportStatusSelection(){
+function foregroundSupportDevice(enabled){
  const visible=!$('inventory-title').closest('.workspace-page').hidden&&!$('inventory-view').hidden;
  const device=layerInventory?.device;
- return supportStatusActions&&authenticated&&visible&&typeof device==='string'&&supportStatusDevice.test(device)&&
+ return enabled&&authenticated&&visible&&typeof device==='string'&&supportStatusDevice.test(device)&&
   $('inventory-device').value.trim()===device?layerInventory:null;
 }
+function supportStatusSelection(){return foregroundSupportDevice(supportStatusActions);}
 function supportStatusControls(){
  const selected=supportStatusSelection();
  const blocked=!selected||busy||!!pending||!!supportStatusRequest;
@@ -1509,6 +1521,101 @@ async function supportStatusRun(kind){
  }finally{
   if(current()){
    supportStatusRequest=null;controls();
+   if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}
+  }
+ }
+}
+const reconnectField=field=>$('device-support-reconnect-'+field);
+const reconnectPurpose='runtime.reconnect.suggest.v1';
+const reconnectStates={
+ requested:'Предложение создано. Пользователь ещё не ответил.',
+ completed:'Предложение рассмотрено пользователем.',
+ canceled:'Предложение отменено.',
+ expired:'Срок предложения истёк.',
+};
+function supportReconnectControls(){
+ const selected=foregroundSupportDevice(supportReconnectActions);
+ const blocked=!selected||busy||!!pending||!!supportReconnectRequest||reauthenticationNeeded;
+ const frozen=!!supportReconnectRetry;
+ $('device-support-reconnect').hidden=!selected;
+ reconnectField('device').textContent=selected?.device??'';
+ for(const field of ['duration','confirm'])reconnectField(field).disabled=blocked||frozen;
+ reconnectField('request').disabled=blocked||frozen||!reconnectField('confirm').checked||
+  !supportStatusDurations.has(Number(reconnectField('duration').value));
+ reconnectField('retry').hidden=!frozen;
+ reconnectField('retry').disabled=blocked||!frozen;
+}
+function resetSupportReconnectRead(){
+ const prior=supportReconnectRequest;supportReconnectRequest=null;prior?.controller.abort();
+ reconnectField('metadata').hidden=true;
+ reconnectField('state').textContent='';
+ for(const field of ['requested-at','expires-at']){
+  const time=reconnectField(field);time.textContent='';time.removeAttribute('datetime');
+ }
+ return prior?.operation;
+}
+function clearSupportReconnect(){
+ resetSupportReconnectRead();supportReconnectRetry=null;
+ $('device-support-reconnect').open=false;
+ reconnectField('notice').textContent='';
+ reconnectField('duration').value='300';
+ reconnectField('confirm').checked=false;
+ supportReconnectControls();
+}
+function showSupportReconnectReply(value,operation){
+ const fields=['schemaVersion','action','targetDevice','commandId','state','requestedAtMs','expiresAtMs'];
+ if(!closedObject(value,fields)||Object.keys(value).length!==fields.length||value.schemaVersion!==1||
+  value.action!==reconnectPurpose||value.targetDevice!==operation.device||
+  typeof value.commandId!=='string'||!supportStatusID.test(value.commandId)||!Object.hasOwn(reconnectStates,value.state)||
+  ![value.requestedAtMs,value.expiresAtMs].every(supportStatusTimestamp)||
+  value.expiresAtMs-value.requestedAtMs!==operation.ttl*1000)throw Error('invalid_reply');
+ reconnectField('state').textContent=reconnectStates[value.state];
+ for(const [field,stamp] of [['requested-at',value.requestedAtMs],['expires-at',value.expiresAtMs]]){
+  const time=reconnectField(field);
+  time.dateTime=inventoryDate(stamp);
+  time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'short',timeStyle:'medium'}).format(stamp);
+ }
+ reconnectField('metadata').hidden=false;
+}
+async function supportReconnectRun(retry){
+ if(reconnectField(retry?'retry':'request').disabled||!$('device-support-reconnect').open||document.hidden)return;
+ const selected=foregroundSupportDevice(supportReconnectActions);
+ if(!selected)return;
+ const ttl=Number(reconnectField('duration').value);
+ if(!retry&&!supportStatusDurations.has(ttl))return;
+ const operation=retry?supportReconnectRetry:{device:selected.device,ttl,
+  body:envelope('support.reconnect.suggest',{schemaVersion:1,action:reconnectPurpose,targetDevice:selected.device,ttlSeconds:ttl})};
+ if(!operation||operation.device!==selected.device)return;
+ const owner={selected,operation,epoch:inventoryEpoch,session:sessionEpoch,controller:new AbortController()};
+ resetSupportReconnectRead();
+ supportReconnectRequest=owner;supportReconnectRetry=null;
+ reconnectField('confirm').checked=false;
+ const notice=reconnectField('notice');
+ notice.textContent='Отправляем предложение…';
+ supportReconnectControls();
+ const current=()=>supportReconnectRequest===owner&&foregroundSupportDevice(supportReconnectActions)===selected&&
+  inventoryEpoch===owner.epoch&&sessionEpoch===owner.session;
+ try{
+  const value=await request('/control/action',operation.body,owner.controller.signal);
+  if(!current())return;
+  showSupportReconnectReply(value,operation);
+  notice.textContent='';
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){status('Вход завершён или нет доступа к предложению.','danger');controls();}
+   return;
+  }
+  if(['timeout','network','reauth','invalid_reply'].includes(error.message)||error instanceof TypeError||error instanceof SyntaxError)
+   supportReconnectRetry=operation;
+  notice.textContent=({
+   reauth:'Подтвердите вход и повторите отправку.',
+   conflict:'Есть ожидающее предложение или конфликт запроса.',
+   invalid_reply:'Ответ не соответствует предложению или выбранному устройству.',
+   invalid:'Сервер отклонил параметры предложения.',
+  })[error.message]||'Не удалось подтвердить отправку предложения.';
+ }finally{
+  if(current()){
+   supportReconnectRequest=null;controls();
    if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}
   }
  }
@@ -1697,6 +1804,11 @@ $('device-support-status-command').oninput=()=>{
  supportStatusControls();
 };
 window.addEventListener('pagehide',clearSupportStatus);
+reconnectField('duration').onchange=()=>{reconnectField('confirm').checked=false;supportReconnectControls();};
+reconnectField('confirm').onchange=supportReconnectControls;
+reconnectField('request').onclick=()=>void supportReconnectRun(false);
+reconnectField('retry').onclick=()=>void supportReconnectRun(true);
+window.addEventListener('pagehide',clearSupportReconnect);
 document.addEventListener('visibilitychange',expireDiagnosticWindow);
 document.addEventListener('visibilitychange',expireDiagnosticResult);
 window.addEventListener('pageshow',expireDiagnosticWindow);

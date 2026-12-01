@@ -20,7 +20,7 @@ func TestConsoleResourceEditsKeepCredentialsAndRequireReviewedExistingRevision(t
 	hash := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
 	const fields = `"id":"panel-a","name":"Reviewed","providerType":"panel.remnawave","apiVersion":"3.4","enabled":true,"revision":2`
 	body := `{"version":1,"action":"resource.put","requestId":"synthetic-request-123","payload":{"resource":{` + fields + `},"secret":{"operation":"keep"},"impactHash":"` + hash + `"}}`
-	if !validConsoleAction([]byte(body), false, false) || validConsoleAction([]byte(body), true, false) {
+	if !validConsoleAction([]byte(body), false, consoleActionCapabilities{}) || validConsoleAction([]byte(body), true, consoleActionCapabilities{}) {
 		t.Fatal("existing metadata edit did not use the control action boundary")
 	}
 	for _, pair := range [][2]string{
@@ -28,7 +28,7 @@ func TestConsoleResourceEditsKeepCredentialsAndRequireReviewedExistingRevision(t
 		{`"operation":"keep"`, `"operation":"delete"`}, {`"operation":"keep"`, `"operation":"keep","value":{}`},
 		{`"name":"Reviewed"`, `"name":"  "`}, {hash, "missing-impact"},
 	} {
-		if validConsoleAction([]byte(strings.Replace(body, pair[0], pair[1], 1)), false, false) {
+		if validConsoleAction([]byte(strings.Replace(body, pair[0], pair[1], 1)), false, consoleActionCapabilities{}) {
 			t.Fatal("unsupported resource edit reached the catalog boundary")
 		}
 	}
@@ -41,7 +41,7 @@ func TestConsoleInvitationActionsAreBoundedAndSeparateFromImport(t *testing.T) {
 			t.Fatal(err)
 		}
 		allowed := action == "invite.issue" || action == "invite.get" || action == "invite.approve" || action == "invite.revoke"
-		if validConsoleAction(raw, false, false) != allowed || validConsoleAction(raw, true, false) || validConsoleAction(append(raw, []byte(strings.Repeat(" ", 8192))...), false, false) {
+		if validConsoleAction(raw, false, consoleActionCapabilities{}) != allowed || validConsoleAction(raw, true, consoleActionCapabilities{}) || validConsoleAction(append(raw, []byte(strings.Repeat(" ", 8192))...), false, consoleActionCapabilities{}) {
 			t.Fatalf("unexpected boundary for %s", action)
 		}
 	}
@@ -50,13 +50,13 @@ func TestConsoleInvitationActionsAreBoundedAndSeparateFromImport(t *testing.T) {
 func TestConsoleSourceMutationsRemainInTheClosedActionAllowlist(t *testing.T) {
 	for _, action := range []string{"source.put", "source.sync", "source.shares.put", "job.get", "job.list", "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.inventory.get", "configuration.devices.list", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.drafts.list", "configuration.layers.draft.discard", "configuration.history.get"} {
 		raw := []byte(`{"version":1,"action":"` + action + `","requestId":"synthetic-request-123","payload":{}}`)
-		if !validConsoleAction(raw, false, false) {
+		if !validConsoleAction(raw, false, consoleActionCapabilities{}) {
 			t.Fatal("implemented scoped source action rejected")
 		}
 	}
 	for _, action := range []string{"source.delete", "configuration.force-apply", "resource.delete", "users.grant", "/v1/admin"} {
 		raw := []byte(`{"version":1,"action":"` + action + `","requestId":"synthetic-request-123","payload":{}}`)
-		if validConsoleAction(raw, false, false) {
+		if validConsoleAction(raw, false, consoleActionCapabilities{}) {
 			t.Fatal("unimplemented or arbitrary upstream action admitted")
 		}
 	}
@@ -65,7 +65,7 @@ func TestConsoleSourceMutationsRemainInTheClosedActionAllowlist(t *testing.T) {
 func TestConsoleAllowsOnlyExactBoundedDiagnosticResultRead(t *testing.T) {
 	raw := `{"version":1,"action":"diagnostics.window.result.read","requestId":"synthetic-result-read-request","payload":{"id":"device-a","windowId":"` +
 		base64.RawURLEncoding.EncodeToString(make([]byte, 32)) + `"}}`
-	if !validConsoleAction([]byte(raw), false, false) || validConsoleAction([]byte(raw), true, false) {
+	if !validConsoleAction([]byte(raw), false, consoleActionCapabilities{}) || validConsoleAction([]byte(raw), true, consoleActionCapabilities{}) {
 		t.Fatal("diagnostic result must use the ordinary scoped control action")
 	}
 	for _, invalid := range []string{
@@ -74,7 +74,7 @@ func TestConsoleAllowsOnlyExactBoundedDiagnosticResultRead(t *testing.T) {
 		strings.Replace(raw, `"version":1`, `"version":2`, 1),
 		raw + strings.Repeat(" ", 1024),
 	} {
-		if validConsoleAction([]byte(invalid), false, false) {
+		if validConsoleAction([]byte(invalid), false, consoleActionCapabilities{}) {
 			t.Fatal("sibling or oversized diagnostic result route was accepted")
 		}
 	}
@@ -92,7 +92,8 @@ func TestConsoleAdmitsOnlyOptedInClosedSupportStatusActions(t *testing.T) {
 		"support.status.cancel": address, "support.status.result.read": address,
 	} {
 		raw := action(verb, body)
-		if validConsoleAction(raw, false, false) || validConsoleAction(raw, true, true) || !validConsoleAction(raw, false, true) {
+		if validConsoleAction(raw, false, consoleActionCapabilities{}) || validConsoleAction(raw, true, consoleActionCapabilities{status: true}) ||
+			!validConsoleAction(raw, false, consoleActionCapabilities{status: true}) {
 			t.Fatalf("incorrect support scope for %s", verb)
 		}
 	}
@@ -104,7 +105,7 @@ func TestConsoleAdmitsOnlyOptedInClosedSupportStatusActions(t *testing.T) {
 		[]byte(strings.Replace(string(action("support.status.request", create)), "synthetic-support-status-case", "short-request-id", 1)),
 		append(action("support.status.request", create), []byte(strings.Repeat(" ", 4096))...),
 	} {
-		if validConsoleAction(raw, false, true) {
+		if validConsoleAction(raw, false, consoleActionCapabilities{status: true}) {
 			t.Fatal("unrecognized or malformed support action reached the control API")
 		}
 	}
@@ -413,7 +414,7 @@ func TestConsoleMissingScopeCannotCreateSessionAndSupportCannotProxyControl(t *t
 	}
 	for _, action := range []string{"source.list", "source.get", "source.snapshot", "source.shares.get", "resource.get", "configuration.draft.get", "configuration.draft.put"} {
 		raw := []byte(`{"version":1,"action":"` + action + `","requestId":"synthetic-request-123","payload":{}}`)
-		if !validConsoleAction(raw, false, false) {
+		if !validConsoleAction(raw, false, consoleActionCapabilities{}) {
 			t.Fatal("implemented action unavailable", action)
 		}
 	}

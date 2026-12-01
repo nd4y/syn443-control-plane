@@ -57,6 +57,23 @@ approval, signs with a distinct key and atomically writes the first permit
 and audit. Exact retry preserves the original signature, approval and
 expiry. A late external epoch change leaves the commit outcome unconfirmed.
 
-Scheduling, startup opt-in and device delivery remain separate. A device
-delivery transaction must independently recheck the permit and current
-identity and epoch.
+The existing owner commands `configuration-migrate` and
+`configuration-roles` install the reconnect storage, admission, CONFIG,
+POLICY and restricted device functions in order. Reapplication preserves the
+first issued permit and revokes stale direct table and column grants.
+
+The Control API and both workers enable reconnect only when their deployment
+supplies `SYN443_SUPPORT_RECONNECT_EPOCH_FILE`. They use the same owner-managed
+external epoch. Each process checks file format, permissions, its restricted
+role and the required installed functions. Control rechecks the external
+epoch after committing before returning the closed command metadata.
+CONFIG uses its existing private signing key and OIDC verifier. The
+enrollment worker requires `SYN443_CONFIGURATION_QUEUE_MODE=external`,
+reads CONFIG public roots and uses its distinct POLICY key. Bounded serial
+steps run after existing work with their own database-backed time.
+
+Enrollment API opts in through the same epoch file. It checks the restricted
+identity role, required functions and absence of access to private helpers
+and raw reconnect tables. Device delivery then independently rechecks the
+permit, current identity and epoch. The browser action also requires its own
+explicit Control BFF setting.

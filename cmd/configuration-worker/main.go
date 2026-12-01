@@ -32,6 +32,27 @@ type supportStatusApprovalWorker interface {
 	RunSupportStatusApprovalOnce(context.Context, time.Time) error
 }
 
+type supportReconnectApprovalWorker interface {
+	SupportReconnectApprovalEnabled() bool
+	RunSupportReconnectApprovalOnce(context.Context, time.Time) error
+}
+
+func runApprovalStep(ctx context.Context, worker configurationWorker, approve func(context.Context, time.Time) error) error {
+	step, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	now, err := worker.Now(step, time.Now())
+	if err == nil && (now.IsZero() || step.Err() != nil) {
+		err = errWorkerFailed
+	}
+	if err == nil {
+		err = approve(step, now)
+	}
+	if err == nil {
+		err = step.Err()
+	}
+	return err
+}
+
 func waitTick(ctx context.Context) bool {
 	timer := time.NewTimer(2 * time.Second)
 	defer timer.Stop()
@@ -81,23 +102,21 @@ func runLoop(ctx context.Context, worker configurationWorker, output io.Writer, 
 			}
 		}
 		if status, supported := worker.(supportStatusApprovalWorker); supported && status.SupportStatusApprovalEnabled() {
-			step, cancel := context.WithTimeout(ctx, 4*time.Second)
-			now, err := worker.Now(step, time.Now())
-			if err == nil && (now.IsZero() || step.Err() != nil) {
-				err = errWorkerFailed
-			}
-			if err == nil {
-				err = status.RunSupportStatusApprovalOnce(step, now)
-			}
-			if err == nil {
-				err = step.Err()
-			}
-			cancel()
+			err := runApprovalStep(ctx, worker, status.RunSupportStatusApprovalOnce)
 			if ctx.Err() != nil {
 				return nil
 			}
 			if err != nil {
 				_, _ = fmt.Fprintln(output, "support_status_approval_step_unavailable")
+			}
+		}
+		if reconnect, supported := worker.(supportReconnectApprovalWorker); supported && reconnect.SupportReconnectApprovalEnabled() {
+			err := runApprovalStep(ctx, worker, reconnect.RunSupportReconnectApprovalOnce)
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				_, _ = fmt.Fprintln(output, "support_reconnect_approval_step_unavailable")
 			}
 		}
 		if !wait(ctx) {
@@ -115,6 +134,10 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 	if e != nil {
 		return errWorkerFailed
 	}
+	reconnectHead, e := deviceprovisioning.LoadSupportReconnectWorkerEpoch(ctx, getenv(deviceprovisioning.SupportReconnectEpochEnvironment))
+	if e != nil {
+		return errWorkerFailed
+	}
 	key, e := enrollment.PrivateKey(getenv("SYN443_CONFIGURATION_SIGNING_KEY_FILE"))
 	if e != nil {
 		return errWorkerFailed
@@ -124,6 +147,9 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 		return errWorkerFailed
 	}
 	defer worker.Close()
+	if e := worker.InstallSupportReconnectApproval(ctx, reconnectHead); e != nil {
+		return errWorkerFailed
+	}
 	return runLoop(ctx, worker, output, waitTick)
 }
 

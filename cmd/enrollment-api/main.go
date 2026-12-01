@@ -16,6 +16,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/bootstrap"
 	"github.com/nd4y/syn443-control-plane/internal/catalog"
+	"github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/health"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
@@ -38,6 +39,10 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	statusHead, e := loadEnrollmentSupportStatusEpoch(ctx, os.Getenv("SYN443_SUPPORT_STATUS_EPOCH_FILE"))
+	if e != nil {
+		return e
+	}
+	reconnectHead, e := loadEnrollmentSupportStatusEpoch(ctx, os.Getenv(deviceprovisioning.SupportReconnectEpochEnvironment))
 	if e != nil {
 		return e
 	}
@@ -66,6 +71,9 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 		return e
 	}
 	if e = installEnrollmentSupportStatus(ctx, api, statusHead); e != nil {
+		return e
+	}
+	if e = installEnrollmentSupportReconnect(ctx, api, reconnectHead); e != nil {
 		return e
 	}
 	api.EnableSessionRefreshTrace(ctx, os.Stderr)
