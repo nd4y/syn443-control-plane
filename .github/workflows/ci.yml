@@ -130,6 +130,9 @@ jobs:
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/diagnostic-domain",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/changed-command",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/expiry"
+              ]) and passed("supportstatusauthority"; [
+                "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
+                "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
               ])
           ' exit-country-core-tests.jsonl
           jq -es '
@@ -880,6 +883,10 @@ jobs:
               "TestSupportStatusAuthorityFloorAndIncarnationPreventRevival",
               "TestSupportStatusAuthorityRestoreWithNewHeadPreservesIdentity",
               "TestSupportStatusAuthorityOwnerSchemaRetainsRuntimeDenials",
+              "TestSupportStatusOperatorRoutesOnlyClosedExactGrants",
+              "TestSupportStatusOperatorStaleMfaDoesNotObserveCommands",
+              "TestSupportStatusOperatorRequestMetadataResultAndCancelStaySeparated",
+              "TestSupportStatusOperatorAuditAndDeadlineFenceBackendEffects",
               "TestSupportStatusPermitFirstSignatureAndExactRetry",
               "TestSupportStatusPermitRejectsUntrustedOrUnissuedResult",
               "TestSupportStatusPermitCurrentAuthorityAndDeadline",
