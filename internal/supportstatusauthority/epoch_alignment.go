@@ -11,6 +11,8 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 )
 
+var ErrUnavailable = errors.New("support status epoch alignment unavailable")
+
 type EpochAlignment struct {
 	Epoch   int64 `json:"epoch"`
 	Changed bool  `json:"changed"`
