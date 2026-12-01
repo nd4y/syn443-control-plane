@@ -34,8 +34,13 @@ The password-only token has the same scope/key boundary and must be denied
 without a configuration queue row.
 
 Public production `catalog.NewAPI` and `ConfigurationControl` constructors serve
-real HTTPS requests. The fixture creates only exact actor/device ACLs, one
-source-free Direct layer, a saved draft and a preview. A separate restricted
+real HTTPS requests. The fixture retains exact actor/device ACLs and grants only
+layer read/create on its one synthetic base template to the same actor. That
+template supplies schemaVersion; the device layer supplies the unchanged
+source-free Direct graph, network and activation plan. A saved draft and preview
+use both layers. The fixture first proves the previous template-free shape is
+rejected and the complete shape is admissible through EffectiveNetworkPlanHash.
+A separate restricted
 publisher connection creates the actual signed preview and desired publication;
 the HTTP API has no signing key. Only the fixture owner connection seeds grants
 and checks SQL witnesses. There are no wildcard target grants or provider calls.
@@ -75,6 +80,15 @@ Run 46679991397 at cede3f4 reached the draft save, then failed its expected HTTP
 source location, so the rejection status and cause were not established. The
 checkpoint change is diagnostic only; actual MFA/publication/reconciliation still
 requires an exact hosted successful trace.
+
+Run 46686123750 at 8c53fcf established draft_save/http_403. Source tracing found
+the fixture supplied only a device layer, while configuration.Merge requires
+exactly one template layer. That rejection reaches HTTP 403 through
+validateProposalShape and effectiveProposalHash. The fixture correction adds
+the required base template and its two exact layer grants; production validation,
+MFA, roles, endpoint behavior and the five required outcomes remain unchanged.
+This explains a deterministic rejection in the original input. The corrected
+full trace still requires a new hosted run; no successful publication is inferred.
 
 This is an in-process fixture of public production Go constructors, not the
 packaged `control-api`/publisher executable pair. The disposable IdP itself uses

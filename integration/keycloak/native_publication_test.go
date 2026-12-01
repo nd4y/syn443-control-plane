@@ -89,6 +89,13 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 			t.Fatal("scoped fixture ACL failed")
 		}
 	}
+	const templateID = "native-base-template"
+	for _, action := range []string{"configuration.layers.read", "configuration.layers.create"} {
+		if _, err = owner.ExecContext(t.Context(), `INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES($1,$2,'template',$3,$4)`,
+			actor, action, templateID, time.Now().Add(time.Hour).Unix()); err != nil {
+			t.Fatal("scoped fixture template ACL failed")
+		}
+	}
 	apiSource, err := catalog.NewStore(controlDB, sourceKey)
 	if err != nil {
 		t.Fatal("API source store failed")
@@ -173,9 +180,20 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 	for _, name := range []string{"schemaVersion", "graph", "network", "activation"} {
 		changes = append(changes, configuration.Change{Path: "/" + name, Operation: "set", Value: fields[name]})
 	}
+	deviceLayer := configuration.Layer{ID: device.session.DeviceID, Kind: "device", Revision: 1, Changes: changes}
+	// The old fixture omitted the mandatory service template. Keep that exact
+	// invalid shape as a regression before exercising the public mutation path.
+	if _, err = configuration.EffectiveNetworkPlanHash(t.Context(), []configuration.LayerBundle{{Device: device.session.DeviceID, Layers: []configuration.Layer{deviceLayer}}}); err == nil {
+		t.Fatal("template-free device proposal became admissible")
+	}
+	templateLayer := configuration.Layer{ID: templateID, Kind: "template", Revision: 1, Changes: changes[:1]}
+	deviceLayer.Changes = changes[1:]
 	proposal := deviceprovisioning.LayerProposal{DraftID: "native-scoped-draft", DraftRevision: 1, TargetKind: "device", TargetID: device.session.DeviceID,
 		Mode: "wifi", ApprovalUntilMs: time.Now().Add(time.Hour).UnixMilli(), Bundles: []deviceprovisioning.LayerBundle{{Device: device.session.DeviceID,
-			Layers: []configuration.Layer{{ID: device.session.DeviceID, Kind: "device", Revision: 1, Changes: changes}}}}}
+			Layers: []configuration.Layer{templateLayer, deviceLayer}}}}
+	if _, err = configuration.EffectiveNetworkPlanHash(t.Context(), proposal.Bundles); err != nil {
+		t.Fatal("scoped template and device proposal is inadmissible")
+	}
 	previewBody := nativeBody(t, "configuration.preview.request", random(), map[string]any{"proposal": proposal})
 	t.Run("password_only_native_token_cannot_queue_or_publish", func(t *testing.T) {
 		nativeStatus(t, "password_only", post(weak, actionPath, previewBody), 403)
