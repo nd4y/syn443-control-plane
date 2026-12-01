@@ -131,14 +131,28 @@ func (d *supportStatusSQLDevice) Offer(ctx context.Context, tx *sql.Tx, a Device
 		return nil, err
 	}
 	defer clear(record.original)
-	again, err := d.scope(ctx, tx, a, current())
-	if err != nil || again != epoch || record.state != "requested" || len(record.original) != 0 ||
+	if record.state != "requested" || len(record.original) != 0 ||
 		current().UnixMilli() >= min(record.expires, record.authorityUntil) {
+		return nil, ErrDenied
+	}
+	permit, err := policy.VerifySupportStatusPermit(string(record.permit), record.command, d.roots, current())
+	if err != nil || permit.IssuedAtMs != record.issued || permit.ExpiresAtMs != record.expires {
+		return nil, ErrDenied
+	}
+	var liveUntil int64
+	err = tx.QueryRowContext(ctx, `SELECT public.managed_support_status_device_deliver($1,$2,$3,$4,$5,$6,$7,$8)`,
+		a.Binding.Device, a.Binding.Jkt, a.GrantHash, a.Binding.Session, id, epoch, current().UnixMilli(), record.permitHash).Scan(&liveUntil)
+	if err != nil {
+		return nil, supportStatusDeviceSQLError(err)
+	}
+	until := min(a.AccountUntilMs, record.authorityUntil, record.expires, liveUntil)
+	again, err := d.scope(ctx, tx, a, current())
+	if err != nil || again != epoch || current().UnixMilli() >= until {
 		return nil, ErrDenied
 	}
 	return &supportStatusDeviceOffer{
 		Command: record.command, Permit: string(record.permit),
-		UntilMs: min(a.AccountUntilMs, record.authorityUntil, record.expires),
+		UntilMs: until,
 	}, nil
 }
 
@@ -207,9 +221,11 @@ func (d *supportStatusSQLDevice) Result(ctx context.Context, tx *sql.Tx, a Devic
 	receipt.SchemaVersion, receipt.State = 1, "completed"
 	check, err = d.scope(ctx, tx, a, current())
 	until := min(acceptUntil, liveUntil)
-	if err != nil || check != epoch || current().UnixMilli() >= until || receipt.Validate() != nil ||
+	finishedAt := current().UnixMilli()
+	if err != nil || check != epoch || finishedAt >= until || receipt.Validate() != nil || receipt.AcceptedAtMs > finishedAt ||
 		receipt.CommandID != result.CommandID || receipt.RequestHash != result.RequestHash || receipt.ResultHash != hash ||
 		(record.state == "completed" && receipt.AcceptedAtMs != record.accepted) ||
+		(record.state == "requested" && supportstatus.ValidateResultCaptureAt(result, finishedAt) != nil) ||
 		supportstatus.ValidateResultCaptureAt(result, receipt.AcceptedAtMs) != nil {
 		return empty, ErrDenied
 	}

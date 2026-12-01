@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,8 +36,8 @@ func policyIssueFixture(t *testing.T, approval func(*statusBoundFixture) (string
 	t.Helper()
 	f := newStatusBoundFixture(t)
 	f.createCommand(t)
-	if _, err := fixtureOwner.Exec(SupportStatusPolicyIssueSchema + "\n" + SupportStatusPolicyIssueRoles); err != nil {
-		t.Fatal("install optional POLICY projections after independent CONFIG schema")
+	if !strings.Contains(ConfigurationSchema, SupportStatusPolicyIssueSchema) || !strings.Contains(ConfigurationRoles, SupportStatusPolicyIssueRoles) {
+		t.Fatal("POLICY projections must be installed by the real migration")
 	}
 	compact, expires := f.approval, f.command.ExpiresAtMs
 	if approval != nil {

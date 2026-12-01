@@ -131,6 +131,25 @@ BEGIN
 END$$;
 REVOKE ALL ON FUNCTION public.managed_support_status_device_lock(text,text,text,text,text,bigint,bigint,boolean) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION public.managed_support_status_device_deliver(
+ device_id text,key_id text,grant_id text,session_id text,exact_id text,external_epoch bigint,at_ms bigint,exact_permit_hash text)
+ RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE bound record; until_ms bigint; started timestamptz:=clock_timestamp();
+BEGIN
+ SELECT * INTO bound FROM public.managed_support_status_device_lock(device_id,key_id,grant_id,session_id,exact_id,external_epoch,at_ms,false);
+ IF NOT FOUND OR bound.permit_hash IS DISTINCT FROM exact_permit_hash THEN
+  RAISE EXCEPTION 'support status device denied' USING ERRCODE='42501';
+ END IF;
+ INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+  VALUES(device_id,'support.status.deliver',device_id,exact_id,at_ms/1000,exact_id,'','allowed');
+ until_ms:=LEAST(bound.authority_until_ms,bound.permit_until_ms);
+ IF until_ms<=at_ms+GREATEST(0,ceil(extract(epoch FROM (clock_timestamp()-started))*1000)::bigint) THEN
+  RAISE EXCEPTION 'support status device denied' USING ERRCODE='42501';
+ END IF;
+ RETURN until_ms;
+END$$;
+REVOKE ALL ON FUNCTION public.managed_support_status_device_deliver(text,text,text,text,text,bigint,bigint,text) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION public.managed_support_status_device_record(
  device_id text,key_id text,grant_id text,session_id text,exact_id text,external_epoch bigint,at_ms bigint,
  exact_request_hash text,exact_permit_hash text,exact_result_hash text,raw_result bytea)
@@ -152,13 +171,14 @@ BEGIN
  first_write:=prior.state='requested';
  IF first_write THEN
   body:=convert_from(raw_result,'UTF8')::jsonb;
+  current_ms:=at_ms+GREATEST(0,floor(extract(epoch FROM (clock_timestamp()-started))*1000)::bigint);
   IF body->>'commandId' IS DISTINCT FROM exact_id OR body->>'requestHash' IS DISTINCT FROM exact_request_hash
      OR body->>'permitHash' IS DISTINCT FROM exact_permit_hash OR body->>'action' IS DISTINCT FROM 'runtime.status.v1'
-     OR at_ms<prior.issued_at_ms OR at_ms>=prior.permit_until_ms THEN
+     OR current_ms<prior.issued_at_ms OR current_ms>=LEAST(prior.authority_until_ms,prior.permit_until_ms) THEN
    RAISE EXCEPTION 'support status device denied' USING ERRCODE='42501';
   END IF;
   INSERT INTO public.managed_support_status_results(command_id,result_hash,permit_hash,result,accepted_at_ms)
-   VALUES(exact_id,exact_result_hash,exact_permit_hash,raw_result,at_ms);
+   VALUES(exact_id,exact_result_hash,exact_permit_hash,raw_result,current_ms);
   UPDATE public.managed_support_status_commands c SET state='completed' WHERE c.id=exact_id AND c.state='requested';
   IF NOT FOUND THEN RAISE EXCEPTION 'support status device denied' USING ERRCODE='42501'; END IF;
   decision:='support.status.result.accept';

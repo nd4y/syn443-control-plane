@@ -19,6 +19,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatusstore"
 )
 
 const runtimeStatusOfferPath = "/v1/device/support-status/offer"
@@ -59,8 +60,7 @@ func (f *statusRuntimeDeviceFixture) post(t *testing.T, path string, raw []byte,
 	return reply
 }
 
-// Exercise real Control admission and CONFIG verification. Seed a genuine
-// separate POLICY signature to isolate the device endpoint from its scheduler.
+// Run the actual restricted Control, CONFIG and POLICY paths before delivery.
 func (f *statusRuntimeDeviceFixture) issue(t *testing.T) (supportstatus.Command, supportstatus.PermitClaims, string) {
 	t.Helper()
 	view := requestStatusForConfigWorker(t, f.statusRuntimeAdmissionFixture)
@@ -74,32 +74,31 @@ func (f *statusRuntimeDeviceFixture) issue(t *testing.T) (supportstatus.Command,
 	if err := worker.RunSupportStatusApprovalOnce(t.Context(), now); err != nil {
 		t.Fatal(err)
 	}
-	var raw, approval []byte
-	if err := fixtureOwner.QueryRow(`SELECT c.command,s.approval FROM managed_support_status_commands c
-	 JOIN managed_support_status_approvals s ON s.command_id=c.id WHERE c.id=$1`, view.CommandID).Scan(&raw, &approval); err != nil {
+	issueAt := now.Add(time.Second)
+	issuer, err := NewSupportStatusPolicyIssuer(worker.publisher.Store, worker.supportStatusEpoch, supportstatusstore.Issuer{
+		ConfigRoots: worker.publisher.Roots, PolicyRoots: f.api.Roots, PolicyKeyID: "fixture-root", PolicyKey: f.n.f.key,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issued, err := issuer.RunOnce(t.Context(), issueAt); err != nil || !issued {
+		t.Fatal("separate POLICY worker did not issue the command", err)
+	}
+	var raw, permit []byte
+	if err := fixtureOwner.QueryRow(`SELECT c.command,s.permit FROM managed_support_status_commands c
+	 JOIN managed_support_status_permits s ON s.command_id=c.id WHERE c.id=$1`, view.CommandID).Scan(&raw, &permit); err != nil {
 		t.Fatal(err)
 	}
 	command, err := supportstatus.DecodeCommand(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	issueAt := now.Add(time.Second)
-	compact, err := policy.IssueSupportStatusPermit(command, f.n.actor.ID, string(approval), worker.publisher.Roots,
-		"fixture-root", f.n.f.key, command.ExpiresAtMs, issueAt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	claims, err := policy.VerifySupportStatusPermit(compact, command, f.api.Roots, issueAt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest := identity.Hash([]byte(compact))
-	if _, err := fixtureOwner.Exec(`INSERT INTO managed_support_status_permits(command_id,approval,approval_hash,permit,permit_hash,issued_at_ms,expires_at_ms)
-	 VALUES($1,$2,$3,$4,$5,$6,$7)`, command.CommandID, approval, identity.Hash(approval), []byte(compact),
-		digest, claims.IssuedAtMs, claims.ExpiresAtMs); err != nil {
-		t.Fatal(err)
-	}
+	compact := string(permit)
 	f.n.f.now = issueAt.Add(time.Second)
+	claims, err := policy.VerifySupportStatusPermit(compact, command, f.api.Roots, f.n.f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return command, claims, compact
 }
 
@@ -145,6 +144,19 @@ func TestSupportStatusDeviceRuntimeVerifiedOfferAndExactHistoricalRetry(t *testi
 	if first.Code != http.StatusOK {
 		t.Fatal("first verified runtime result was not accepted", first.Code)
 	}
+	operator, err := NewSupportStatusOperator(f.control.Store, func(context.Context) (int64, error) { return f.head.Load(), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.control.SupportStatus = operator
+	f.grant(t, supportstatus.ReadResultGrant, command.TargetDevice, f.n.f.now.Add(time.Hour))
+	resultBody, _ := f.call(t, supportstatus.ReadResultGrant, identity.Hash([]byte("synthetic runtime status result read")),
+		f.address(command.TargetDevice, command.CommandID), http.StatusOK)
+	var projected supportstatus.AdminResult
+	if identity.Decode(resultBody, &projected, true) != nil || projected.CommandID != command.CommandID ||
+		projected.Snapshot.Phase != "off" || projected.Snapshot.Network != "wifi" {
+		t.Fatal("operator did not read the committed coarse snapshot")
+	}
 	f.n.f.now = time.UnixMilli(claims.ExpiresAtMs).Add(time.Second)
 	retry := f.post(t, runtimeStatusResultPath, raw, phone)
 	if retry.Code != http.StatusOK || !bytes.Equal(first.Body.Bytes(), retry.Body.Bytes()) {
@@ -157,11 +169,11 @@ func TestSupportStatusDeviceRuntimeVerifiedOfferAndExactHistoricalRetry(t *testi
 	if retry := f.post(t, runtimeStatusOfferPath, []byte("{}"), phone); retry.Code != http.StatusNoContent {
 		t.Fatal("completed status was offered again", retry.Code)
 	}
-	var accepted, repeated int
-	if err := fixtureOwner.QueryRow(`SELECT count(*) FILTER (WHERE action='support.status.result.accept'),
+	var delivered, accepted, repeated int
+	if err := fixtureOwner.QueryRow(`SELECT count(*) FILTER (WHERE action='support.status.deliver'),count(*) FILTER (WHERE action='support.status.result.accept'),
 	 count(*) FILTER (WHERE action='support.status.result.retry') FROM catalog_audit WHERE request_id=$1`, command.CommandID).
-		Scan(&accepted, &repeated); err != nil || accepted != 1 || repeated != 1 {
-		t.Fatal("runtime accept/retry audit did not correlate to exactly one effect each", err)
+		Scan(&delivered, &accepted, &repeated); err != nil || delivered != 1 || accepted != 1 || repeated != 1 {
+		t.Fatal("runtime offer/accept/retry audit did not correlate to exactly one effect each", err)
 	}
 }
 
@@ -171,7 +183,8 @@ func TestSupportStatusDeviceRuntimeAuditRollbackAndExternalEpoch(t *testing.T) {
 	raw := runtimeStatusResult(t, command, compact, f.n.f.now)
 	if _, err := fixtureOwner.Exec(`
 	 CREATE FUNCTION support_status_device_fixture_audit_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-	  BEGIN IF NEW.action='support.status.result.accept' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END; $$;
+	  BEGIN IF NEW.action IN ('support.status.deliver','support.status.result.accept') THEN
+	   RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END; $$;
 	 CREATE TRIGGER support_status_device_fixture_audit_guard BEFORE INSERT ON catalog_audit
 	  FOR EACH ROW EXECUTE FUNCTION support_status_device_fixture_audit_guard()`); err != nil {
 		t.Fatal(err)
@@ -182,6 +195,9 @@ func TestSupportStatusDeviceRuntimeAuditRollbackAndExternalEpoch(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	if reply := f.post(t, runtimeStatusOfferPath, []byte("{}"), f.n.f.phone); reply.Code != http.StatusServiceUnavailable {
+		t.Fatal("a device offer escaped mandatory audit rollback", reply.Code)
+	}
 	if reply := f.post(t, runtimeStatusResultPath, raw, f.n.f.phone); reply.Code != http.StatusServiceUnavailable {
 		t.Fatal("second transaction or missing audit escaped the rollback", reply.Code)
 	}
@@ -200,5 +216,37 @@ func TestSupportStatusDeviceRuntimeAuditRollbackAndExternalEpoch(t *testing.T) {
 		if reply := f.post(t, req.path, req.body, f.n.f.phone); reply.Code != http.StatusForbidden {
 			t.Fatal("older restored authority remained visible after external epoch advances", reply.Code)
 		}
+	}
+}
+
+func TestSupportStatusDeviceRuntimeRejectsCaptureThatExpiresDuringAudit(t *testing.T) {
+	f := newStatusRuntimeDeviceFixture(t)
+	command, _, compact := f.issue(t)
+	raw := runtimeStatusResult(t, command, compact, f.n.f.now)
+	f.n.f.now = f.n.f.now.Add(118 * time.Second)
+	if _, err := fixtureOwner.Exec(`
+	 CREATE FUNCTION support_status_device_fixture_audit_wait() RETURNS trigger LANGUAGE plpgsql AS $$
+	  BEGIN IF NEW.action='support.status.result.accept' THEN PERFORM pg_sleep(1.7); END IF; RETURN NEW; END; $$;
+	 CREATE TRIGGER support_status_device_fixture_audit_wait BEFORE INSERT ON catalog_audit
+	  FOR EACH ROW EXECUTE FUNCTION support_status_device_fixture_audit_wait()`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := fixtureOwner.Exec(`DROP TRIGGER IF EXISTS support_status_device_fixture_audit_wait ON catalog_audit;
+		 DROP FUNCTION IF EXISTS support_status_device_fixture_audit_wait()`); err != nil {
+			t.Error(err)
+		}
+	})
+	started := time.Now()
+	reply := f.post(t, runtimeStatusResultPath, raw, f.n.f.phone)
+	if reply.Code != http.StatusForbidden || time.Since(started) < time.Second {
+		t.Fatal("first result was not rejected after the proven audit wait", reply.Code)
+	}
+	var state string
+	var stored int
+	err := fixtureOwner.QueryRow(`SELECT c.state,(SELECT count(*) FROM managed_support_status_results r WHERE r.command_id=c.id)
+	 FROM managed_support_status_commands c WHERE c.id=$1`, command.CommandID).Scan(&state, &stored)
+	if err != nil || state != "requested" || stored != 0 {
+		t.Fatal("the expired capture left durable effects", err)
 	}
 }

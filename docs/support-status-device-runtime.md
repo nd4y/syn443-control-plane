@@ -8,4 +8,4 @@ A device can fetch one eligible pending offer. Its stored POLICY permit is verif
 
 The first result records the exact bytes, canonical digest and acceptance time with the state transition and audit in the same transaction. An exact retry under current authority returns the original receipt, even after its collection deadline. Another encoding of those bytes conflicts. The caller receives no response body containing an expired offer or receipt if authority runs out during commit. A potentially committed result can be reconciled through an exact retry after re-establishing authority.
 
-The hosted device scenarios use real restricted-role DPoP transactions and original CONFIG admission. They seed the separately signed POLICY permit to isolate the device path. POLICY worker execution, enabled production startup and physical Xperia acceptance are separate checks.
+The hosted device scenarios use real restricted-role DPoP transactions, original CONFIG admission and independent POLICY issuance before delivery. They also read the accepted snapshot through the scoped operator API. Enabled production startup and physical Xperia acceptance are separate checks.
