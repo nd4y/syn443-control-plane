@@ -1951,11 +1951,13 @@
         "docs/support-reconnect-console.md",
         "internal/deviceprovisioning/support_reconnect_producer_e2e_postgres_test.go",
         "docs/support-route-diagnostic-control-inspection.md",
+        "docs/assigned-route-profile-options.md",
+        "internal/deviceprovisioning/route_options_inventory_postgres_test.go",
         "internal/deviceprovisioning/support_route_control_inspection_postgres_test.go",
         "docs/implementation-status.md#managed-support-source-and-physical-wi-fi-evidence",
         "docs/implementation-status.md#hosted-assigned-route-and-support-archive-evidence"
       ],
-      "implementationScope": "Hosted checks cover exact status command authorization and consent, both enrolled reconnect dispositions and first-receipt retry, and archived attachments with an audit before release. The assigned-route device contract and storage candidates have separate exact Action evidence. Optional CONTROL-specific activation inspection and metadata-only startup are source-pending seven ordinary and three actual-role PostgreSQL Actions outcomes; CONFIG/POLICY known-count verification remains unchanged.",
+      "implementationScope": "Hosted checks cover exact status command authorization and consent, both enrolled reconnect dispositions and first-receipt retry, and archived attachments with an audit before release. The assigned-route device contract and storage candidates have separate exact Action evidence. Optional CONTROL-specific activation inspection and metadata-only startup are source-pending seven ordinary and three actual-role PostgreSQL Actions outcomes; CONFIG/POLICY known-count verification remains unchanged. A pure signed-profile snapshot and strict optional inventory projection add five core and three actual-role source-pending outcomes, without UI or command authority.",
       "remainingScope": "Enabled service and console activation, joined operator-to-device route diagnostics, physical consent and archive transfer, and live retention operation."
     },
     {

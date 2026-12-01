@@ -10,6 +10,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
+	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic"
 )
 
 // A device view never returns the complete multi-recipient proposal or native
@@ -36,25 +37,26 @@ func (ConfigurationPublication) GoString() string {
 }
 
 type ConfigurationInventory struct {
-	ReportTiming      *ReportTiming             `json:"reportTiming,omitempty"`
-	Previous          *ConfigurationRevision    `json:"previous,omitempty"`
-	Publication       *ConfigurationPublication `json:"publication,omitempty"`
-	baseHash          string
-	Device            string                   `json:"device"`
-	Owner             string                   `json:"owner"`
-	State             string                   `json:"state"`
-	Revision          int64                    `json:"revision"`
-	Hash              string                   `json:"hash"`
-	IssuedSettings    *policy.IssuedSettings   `json:"issuedSettings,omitempty"`
-	PolicyRevision    int64                    `json:"policyRevision"`
-	PublicationSource string                   `json:"publicationSource,omitempty"`
-	Mode              string                   `json:"mode"`
-	ApprovalUntilMs   int64                    `json:"approvalUntilMs"`
-	Layers            []configuration.Layer    `json:"layers"`
-	Effective         *configuration.Effective `json:"effective,omitempty"`
-	CurrentRevision   int64                    `json:"currentRevision"`
-	Historical        bool                     `json:"historical,omitempty"`
-	Activation        *ConfigurationActivation `json:"activation,omitempty"`
+	ReportTiming           *ReportTiming             `json:"reportTiming,omitempty"`
+	Previous               *ConfigurationRevision    `json:"previous,omitempty"`
+	Publication            *ConfigurationPublication `json:"publication,omitempty"`
+	baseHash               string
+	Device                 string                              `json:"device"`
+	Owner                  string                              `json:"owner"`
+	State                  string                              `json:"state"`
+	Revision               int64                               `json:"revision"`
+	Hash                   string                              `json:"hash"`
+	IssuedSettings         *policy.IssuedSettings              `json:"issuedSettings,omitempty"`
+	PolicyRevision         int64                               `json:"policyRevision"`
+	PublicationSource      string                              `json:"publicationSource,omitempty"`
+	Mode                   string                              `json:"mode"`
+	ApprovalUntilMs        int64                               `json:"approvalUntilMs"`
+	Layers                 []configuration.Layer               `json:"layers"`
+	Effective              *configuration.Effective            `json:"effective,omitempty"`
+	CurrentRevision        int64                               `json:"currentRevision"`
+	Historical             bool                                `json:"historical,omitempty"`
+	Activation             *ConfigurationActivation            `json:"activation,omitempty"`
+	RouteDiagnosticOptions *supportdiagnostic.RouteOptionsView `json:"routeDiagnosticOptions,omitempty"`
 }
 
 type ConfigurationActivation struct {
@@ -75,6 +77,10 @@ func (c *ConfigurationControl) inventory(ctx context.Context, actor, device stri
 // Historical reads have the same live identity, grant and per-layer ACL gates
 // as current reads. A caller must bind the expected immutable revision/hash.
 func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device string, revision int64, hash string, includeReportExpiry, includePublication bool, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
+	return c.inventorySelected(ctx, actor, device, revision, hash, includeReportExpiry, includePublication, false, authorityUntil, now)
+}
+
+func (c *ConfigurationControl) inventorySelected(ctx context.Context, actor, device string, revision int64, hash string, includeReportExpiry, includePublication, includeRouteOptions bool, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
 	r := ConfigurationInventory{Device: device, State: "unassigned", Layers: []configuration.Layer{}, Historical: revision > 0}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -88,6 +94,12 @@ func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device st
 	if e = layerACL(ctx, tx, actor, "configuration.drafts.read", "device", device, current().Unix()); e != nil {
 		return r, e
 	}
+	var routeOptionsUntil int64
+	if includeRouteOptions {
+		if revision != 0 || c.SupportRouteDiagnostic == nil || archiveControlRole(ctx, tx) != nil {
+			return r, enrollment.ErrDenied
+		}
+	}
 	var grant string
 	var active, approved, enabled bool
 	var accountUntil int64
@@ -96,17 +108,28 @@ func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device st
 	var sourcePolicyRevision, sourceRevision int64
 	var sourceHash string
 	var issuedView []byte
+	var routeOptionsRaw []byte
 	var jkt string
 	// Lock the live authorization rows. The API has only a non-authoritative
 	// guard-column UPDATE grant needed by PostgreSQL for SELECT FOR SHARE.
 	e = tx.QueryRowContext(ctx, `SELECT d.owner,d.jkt,d.active,d.approved,d.revision,a.enabled,a.valid_until,a.grant_hash,
 	  d.offline_until,d.publication_grant_hash,d.publication_source_policy_revision,d.publication_source_revision,d.publication_source_hash,
-	  CASE WHEN d.publication_view->>'envelopeHash'=encode(sha256(d.publication),'hex') THEN d.publication_view->'settings' END
-	  FROM identity_devices d JOIN identity_accounts a ON a.owner=d.owner WHERE d.id=$1 FOR SHARE OF a,d`, device).Scan(
+	  CASE WHEN d.publication_view->>'envelopeHash'=encode(sha256(d.publication),'hex') THEN d.publication_view->'settings' END,
+	  CASE WHEN $2::boolean AND d.publication_view->>'envelopeHash'=encode(sha256(d.publication),'hex')
+	   AND octet_length((d.publication_view->'routeDiagnosticOptions')::text) BETWEEN 1 AND 8192
+	   THEN d.publication_view->'routeDiagnosticOptions' END
+	  FROM identity_devices d JOIN identity_accounts a ON a.owner=d.owner WHERE d.id=$1 FOR SHARE OF a,d`, device, includeRouteOptions).Scan(
 		&r.Owner, &jkt, &active, &approved, &r.PolicyRevision, &enabled, &accountUntil, &grant, &publicationUntil, &publicationGrant,
-		&sourcePolicyRevision, &sourceRevision, &sourceHash, &issuedView)
+		&sourcePolicyRevision, &sourceRevision, &sourceHash, &issuedView, &routeOptionsRaw)
 	if e != nil || !active || !approved || !enabled || accountUntil <= current().Unix() {
 		return r, enrollment.ErrDenied
+	}
+	if includeRouteOptions {
+		// Match command admission's account/device-before-request lock order.
+		routeOptionsUntil, e = routeOptionsGrantUntil(ctx, tx, actor, device, current())
+		if e != nil {
+			return r, e
+		}
 	}
 	var body []byte
 	var preview, owner, thumb, versionGrant string
@@ -205,6 +228,13 @@ func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device st
 	if e = layerACL(ctx, tx, actor, "configuration.drafts.read", "device", device, current().Unix()); e != nil {
 		return r, e
 	}
+	if includeRouteOptions {
+		liveUntil, err := routeOptionsGrantUntil(ctx, tx, actor, device, current())
+		if err != nil {
+			return r, err
+		}
+		routeOptionsUntil = min(routeOptionsUntil, liveUntil)
+	}
 	if current().Unix() >= min(authorityUntil, accountUntil) {
 		return r, enrollment.ErrDenied
 	}
@@ -230,6 +260,18 @@ func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device st
 				return ConfigurationInventory{}, enrollment.ErrUnavailable
 			}
 			r.ReportTiming = &ReportTiming{ObservedAtMs: observed.UnixMilli(), ValidUntilMs: publicationUntil * 1000}
+		}
+	}
+	if includeRouteOptions {
+		until := min(authorityUntil, accountUntil, publicationUntil, routeOptionsUntil)
+		if observed.Unix() >= routeOptionsUntil || until > 9007199254740991/1000 {
+			return ConfigurationInventory{}, enrollment.ErrDenied
+		}
+		if until <= observed.Unix() {
+			view := supportdiagnostic.UnavailableRouteOptions(observed)
+			r.RouteDiagnosticOptions = &view
+		} else {
+			r.RouteDiagnosticOptions = inventoryRouteOptions(routeOptionsRaw, device, jkt, r.PolicyRevision, r.Activation, observed, until*1000)
 		}
 	}
 	return r, nil
