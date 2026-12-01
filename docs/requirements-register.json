@@ -1915,9 +1915,10 @@
       "status": "planned",
       "evidence": [
         "docs/support-status-command.md",
-        "internal/policy/support_status_signing_test.go"
+        "internal/policy/support_status_signing_test.go",
+        "internal/deviceprovisioning/support_status_store_postgres_test.go"
       ],
-      "remainingScope": "runtime.status.v1 has a closed contract, synthetic conformance fixtures, reusable data/transition validation and separate CONFIG/POLICY signing helpers. Live key and grant checks, durable storage/roles, authorized API delivery/upload/readback/audit, Android consent/capture, other support commands and end-to-end acceptance remain open."
+      "remainingScope": "runtime.status.v1 has a closed contract, CONFIG/POLICY signing helpers and owner-only PostgreSQL command/result transactions with a mandatory live-authority interface and atomic mutation audit. The production authority adapter, runtime role projections, API delivery/upload/readback, admission/retention, signing workers, Android consent/capture, other support commands and end-to-end acceptance remain open."
     },
     {
       "id": "UI-01",
