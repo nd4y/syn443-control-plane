@@ -54,6 +54,9 @@ func (RouteDiagnosticOperatorView) GoString() string {
 // per-device/command locks inside Control's restricted transaction. Request
 // retains the first receipt and records exact audit. Revalidate checks the
 // original incarnation and current device/epoch/floor immediately at commit.
+// ObservedAtMs is one caller sample after this transaction's BEGIN; a fresh
+// transaction requires a fresh scope copy. Revalidate's time advances locally
+// and does not replace that SQL anchor or renew any original authority.
 // No backend is installed by default.
 type RouteDiagnosticOperatorBackend interface {
 	Request(context.Context, *sql.Tx, RouteDiagnosticOperatorScope, []byte) (RouteDiagnosticOperatorView, error)
@@ -130,6 +133,8 @@ func (c *ConfigurationControl) requestRouteDiagnostic(ctx context.Context, recei
 		return nil, enrollment.ErrUnavailable
 	}
 	defer tx.Rollback()
+	// One anchor per actual SQL transaction; Request and precommit Revalidate
+	// must not advance it independently. Their local clocks still advance.
 	scope.ObservedAtMs = current().UnixMilli()
 	view, err := c.SupportRouteDiagnostic.Request(ctx, tx, scope, sealed)
 	if err != nil {
@@ -167,7 +172,9 @@ func (c *ConfigurationControl) requestRouteDiagnostic(ctx context.Context, recei
 		return nil, enrollment.ErrUnavailable
 	}
 	defer fresh.Rollback()
-	if c.SupportRouteDiagnostic.Revalidate(ctx, fresh, scope, current()) != nil || current().UnixMilli() >= until || ctx.Err() != nil {
+	freshScope := scope
+	freshScope.ObservedAtMs = current().UnixMilli()
+	if c.SupportRouteDiagnostic.Revalidate(ctx, fresh, freshScope, current()) != nil || current().UnixMilli() >= until || ctx.Err() != nil {
 		return nil, enrollment.ErrUnavailable
 	}
 	return view, nil

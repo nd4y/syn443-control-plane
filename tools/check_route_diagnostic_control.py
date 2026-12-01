@@ -10,6 +10,7 @@ PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/deviceprovisioning'
 SOURCE = 'internal/deviceprovisioning/support_route_diagnostic_control_postgres_test.go'
 REQUIRED = frozenset((
     'TestRouteDiagnosticControlPersistsAuthenticatedFirstProof',
+    'TestRouteDiagnosticControlClockCoversDelayBeforeSQLInvocation',
     'TestRouteDiagnosticControlRejectsProofMFAAndScopeSubstitution',
     'TestRouteDiagnosticControlRequiresCurrentSignedActivation',
     'TestRouteDiagnosticControlKeepsSameSecondRetryAndConflict',

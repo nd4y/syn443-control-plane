@@ -65,6 +65,17 @@ the first proof. Runtime-created rows carry a non-null owner-store cutoff;
 existing explicit owner fixtures keep their null legacy scope. Historical rows
 without restricted admission lineage cannot be adopted through this path.
 
+Each transaction takes one trusted caller time sample after BEGIN returns.
+All nested SQL calls advance that same anchor from `transaction_timestamp()`,
+including dispatch and lock waits; a fresh postcommit transaction gets a new
+anchor. Current Go policy, assurance and response checks still use their
+advancing local clock. A new command keeps a separate fresh caller request time
+bounded between the anchor and the advancing SQL time. Its TTL starts at that
+exact sample, preventing BEGIN latency from minting a future command or
+extending its window. Reapplying the owner schema atomically retires the earlier
+fourteen-argument admission entry; only the current three fixed functions are
+executable by the Control role. No deployment or startup is added.
+
 The first audit matches owner storage exactly: action, actor, device, original
 request ID, creation second, input hash and command hash. Retry appends only its
 retry audit and checks the original first audit. Deferred constraints require
@@ -81,11 +92,14 @@ claim that revocation can recall bytes already delivered to a client.
 ## Evidence and remaining integration
 
 `TestControlRouteDiagnosticSchemaReusesClosedAssignedProfile` exercises the actual
-catalog schema loader. Eight named roots in
+catalog schema loader. Nine named roots in
 `support_route_diagnostic_control_postgres_test.go` cover actual catalog HTTP and
 restricted SQL, exact signed activation, immutable retry/conflict, withdrawn
 authority, owner/Control concurrency, audit/caller rollback, role denial and
-postcommit loss. They use synthetic OIDC principals with real DPoP signatures,
+postcommit loss. The clock regression uses an actual PostgreSQL dispatch delay
+before the fixed function entry, verifies unchanged first bytes, rejects
+insufficient remaining authority and unbound time samples, and accepts TTL=60.
+They use synthetic OIDC principals with real DPoP signatures,
 real encrypted/signed policies and disposable PostgreSQL roles; no live issuer,
 device or external network is involved. The hosted gate checks every root's
 run/pass and package completion; its negative tests reject missing, skipped,

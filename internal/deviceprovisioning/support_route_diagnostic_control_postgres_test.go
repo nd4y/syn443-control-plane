@@ -183,6 +183,135 @@ func TestRouteDiagnosticControlPersistsAuthenticatedFirstProof(t *testing.T) {
 	}
 }
 
+func TestRouteDiagnosticControlClockCoversDelayBeforeSQLInvocation(t *testing.T) {
+	t.Run("first-row-is-not-future-after-dispatch-delay", func(t *testing.T) {
+		f := newRouteControlFixture(t)
+		f.now = f.owner.now.Add(500 * time.Millisecond)
+		first := routeControlView(t, f.call(t, f.operation(), f.owner.request))
+		before := f.snapshot(t)
+		scope, sealed := f.input(t)
+		defer clear(sealed)
+		tx, err := fixtureControl.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		// The first command is 150ms ahead of the caller's initial sample,
+		// but already in the past when this transaction dispatches its fence.
+		scope.ObservedAtMs = first.RequestedAtMs - 150
+		if _, err = tx.ExecContext(t.Context(), `SELECT pg_sleep(0.35)`); err != nil {
+			t.Fatal(err)
+		}
+		backend := f.backend.(*sqlRouteDiagnosticOperator)
+		candidate, err := backend.candidate(t.Context(), tx, scope, time.UnixMilli(scope.ObservedAtMs), true)
+		defer candidate.clear()
+		if err != nil || !bytes.Equal(candidate.raw, before.command) || candidate.created != first.RequestedAtMs || candidate.admissionUntil != before.until {
+			t.Fatal("pre-SQL elapsed time lost the first command", err)
+		}
+		if err = backend.Revalidate(t.Context(), tx, scope, time.UnixMilli(first.RequestedAtMs).Add(500*time.Millisecond)); err != nil {
+			t.Fatal("same transaction lost its original anchor", err)
+		}
+		if err = tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if after := f.snapshot(t); !sameRouteAdmission(before, after) || after.audits != before.audits {
+			t.Fatal("read fence changed first custody")
+		}
+		// SQL's conservative elapsed time never replaces the caller's live
+		// publication/command clock or permits an actual future command.
+		f.now = time.UnixMilli(first.RequestedAtMs).Add(-100 * time.Millisecond)
+		if reply := f.call(t, f.operation(), f.owner.request); reply.Code != http.StatusForbidden {
+			t.Fatal("genuinely future command became usable", reply.Code)
+		}
+		f.now = time.UnixMilli(first.RequestedAtMs).Add(750 * time.Millisecond)
+		if retry := routeControlView(t, f.call(t, f.operation(), f.owner.request)); retry != first {
+			t.Fatal("retry renewed immutable command metadata")
+		}
+		if after := f.snapshot(t); !sameRouteAdmission(before, after) || after.audits != before.audits+1 {
+			t.Fatal("exact retry changed original proof or audit lineage")
+		}
+	})
+	for _, mode := range []string{"minimum-authority-elapsed", "before-anchor", "future-sample", "minimum-command-ttl"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newRouteControlFixture(t)
+			f.owner.request.TTLSeconds = 60
+			scope, sealed := f.input(t)
+			defer clear(sealed)
+			tx, err := fixtureControl.BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if mode == "minimum-authority-elapsed" {
+				scope.ObservedAtMs = scope.PrincipalUntilMs - 60150
+			}
+			backend := f.backend.(*sqlRouteDiagnosticOperator)
+			at := time.UnixMilli(scope.ObservedAtMs)
+			candidate, err := backend.candidate(t.Context(), tx, scope, at, false)
+			defer candidate.clear()
+			if err != nil {
+				t.Fatal("verified restricted candidate", err)
+			}
+			command, err := candidateCommand(candidate, scope, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			live, err := backend.active(candidate, scope, command, at)
+			if err != nil {
+				t.Fatal("verified active fixture policy", err)
+			}
+			requested := scope.ObservedAtMs
+			switch mode {
+			case "before-anchor":
+				requested--
+			case "future-sample":
+				requested += 30000
+			default:
+				// Real elapsed time before the entry point, not an owner-written
+				// forged command or a weakened expiry assertion.
+				if _, err = tx.ExecContext(t.Context(), `SELECT pg_sleep(0.35)`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var raw []byte
+			var state string
+			var until int64
+			err = tx.QueryRowContext(t.Context(), `SELECT command,state,response_until_ms FROM public.managed_support_route_control_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+				scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, scope.ObservedAtMs,
+				sealed, candidate.activationHash, live.CheckCount, live.UntilMs, time.Hour.Milliseconds(), requested).Scan(&raw, &state, &until)
+			defer clear(raw)
+			if mode != "minimum-command-ttl" {
+				if !errors.Is(supportStatusAdmissionError(err), enrollment.ErrDenied) {
+					t.Fatal("late or unbound time was accepted", err)
+				}
+				if err = tx.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+				if after := f.snapshot(t); after.count != 0 || after.audits != 0 {
+					t.Fatal("rejected dispatch retained custody")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal("minimum command TTL rejected", err)
+			}
+			first, err := contract.DecodeCommand(raw)
+			if err != nil || state != "requested" || first.RequestedAtMs != requested || first.ExpiresAtMs != requested+60000 || until != first.ExpiresAtMs {
+				t.Fatal("minimum TTL or explicit first time was renewed", err)
+			}
+			if err = backend.Revalidate(t.Context(), tx, scope, at.Add(time.Second)); err != nil {
+				t.Fatal("valid minimum TTL lost live authority", err)
+			}
+			if err = tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if after := f.snapshot(t); after.count != 1 || after.audits != 1 || !bytes.Equal(after.command, raw) {
+				t.Fatal("first command/audit did not commit atomically")
+			}
+		})
+	}
+}
+
 func TestRouteDiagnosticControlRejectsProofMFAAndScopeSubstitution(t *testing.T) {
 	for _, mode := range []string{"dpop-body", "dpop-key", "mfa", "principal-short", "grant-short", "scope", "exact-grant", "foreign-device", "disabled", "noncanonical", "future-floor"} {
 		t.Run(mode, func(t *testing.T) {
@@ -481,6 +610,30 @@ func TestRouteDiagnosticControlRollsBackAuditAndCallerTransactions(t *testing.T)
 func TestRouteDiagnosticControlEnforcesRolesAndPostCommitFences(t *testing.T) {
 	t.Run("exact-role-no-raw-custody", func(t *testing.T) {
 		f := newRouteControlFixture(t)
+		// A repeatable owner upgrade removes the superseded callable overload
+		// in the same transaction as installing the three fixed entries.
+		upgrade, err := fixtureOwner.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer upgrade.Rollback()
+		if _, err = upgrade.Exec(`CREATE FUNCTION public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint)
+ RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
+ GRANT EXECUTE ON FUNCTION public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint) TO syn443_control_api`); err != nil {
+			t.Fatal("synthetic earlier entry", err)
+		}
+		for range 2 {
+			if _, err = upgrade.Exec(RouteDiagnosticControlSchema); err != nil {
+				t.Fatal("repeatable fixed entry migration", err)
+			}
+		}
+		var obsolete bool
+		if err = upgrade.QueryRow(`SELECT to_regprocedure('public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint)') IS NOT NULL`).Scan(&obsolete); err != nil || obsolete {
+			t.Fatal("earlier overload remained callable", err)
+		}
+		if err = upgrade.Commit(); err != nil {
+			t.Fatal(err)
+		}
 		scope, sealed := f.input(t)
 		defer clear(sealed)
 		for _, db := range []*sql.DB{fixtureOwner, fixtureDevice, fixtureSigner, fixtureSourceWorker} {

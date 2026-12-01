@@ -102,7 +102,6 @@ func (v routeDiagnosticCandidate) String() string   { return "RouteDiagnosticCan
 func (v routeDiagnosticCandidate) GoString() string { return v.String() }
 
 func (s *sqlRouteDiagnosticOperator) candidate(ctx context.Context, tx *sql.Tx, scope RouteDiagnosticOperatorScope, at time.Time, fence bool) (routeDiagnosticCandidate, error) {
-	started := time.Now()
 	var v routeDiagnosticCandidate
 	if !validRouteDiagnosticScope(scope) || at.Before(time.UnixMilli(scope.ObservedAtMs)) || at.After(time.UnixMilli(contract.MaxInteger-900000)) {
 		return v, enrollment.ErrDenied
@@ -124,9 +123,12 @@ func (s *sqlRouteDiagnosticOperator) candidate(ctx context.Context, tx *sql.Tx, 
 		name = "fence"
 	}
 	// Name is this closed local boolean, never input or an action selector.
+	// ObservedAtMs is sampled once after BEGIN. All SQL in this transaction
+	// advances that same anchor from transaction_timestamp(), including time
+	// spent before a later function is dispatched.
 	err = tx.QueryRowContext(ctx, `SELECT command,state,key_thumbprint,binding_hash,security_epoch,revocation_floor,grant_incarnation,authority_until_ms,
  publication,offline_until_ms,activation_hash,activation_generation,activation_at_ms,check_count,request_hash,created_at_ms,admission_until_ms
- FROM public.managed_support_route_control_`+name+`($1,$2,$3,$4,$5,$6,$7,$8,$9)`, scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, at.Add(time.Since(started)).UnixMilli()).
+ FROM public.managed_support_route_control_`+name+`($1,$2,$3,$4,$5,$6,$7,$8,$9)`, scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, scope.ObservedAtMs).
 		Scan(&v.raw, &v.state, &v.bound.KeyThumbprint, &v.bound.AuthorizationBinding, &v.bound.SecurityEpoch, &v.bound.RevocationFloor, &v.incarnation, &v.bound.UntilMs,
 			&v.encrypted, &v.offline, &v.activationHash, &v.generation, &v.received, &v.checkCount, &v.requestHash, &v.created, &v.admissionUntil)
 	if err != nil {
@@ -221,8 +223,8 @@ func (s *sqlRouteDiagnosticOperator) Request(ctx context.Context, tx *sql.Tx, sc
 	var persisted []byte
 	var state string
 	var until int64
-	err = tx.QueryRowContext(ctx, `SELECT command,state,response_until_ms FROM public.managed_support_route_control_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-		scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, current().UnixMilli(), sealed, v.activationHash, live.CheckCount, live.UntilMs, s.retention.Milliseconds()).Scan(&persisted, &state, &until)
+	err = tx.QueryRowContext(ctx, `SELECT command,state,response_until_ms FROM public.managed_support_route_control_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, scope.ObservedAtMs, sealed, v.activationHash, live.CheckCount, live.UntilMs, s.retention.Milliseconds(), current().UnixMilli()).Scan(&persisted, &state, &until)
 	if err != nil {
 		return zero, supportStatusAdmissionError(err)
 	}

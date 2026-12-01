@@ -40,7 +40,7 @@ RETURNS TABLE(key_thumbprint text,binding_hash text,security_epoch bigint,revoca
  publication bytea,offline_until_ms bigint,activation_hash text,activation_generation bigint,activation_at_ms bigint)
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE account_id text; actual_account text; enabled boolean; active boolean; approved boolean; account_until bigint;
- acl_until bigint; grant_hash text; af bigint; df bigint; offline bigint; started timestamptz:=clock_timestamp();
+ acl_until bigint; grant_hash text; af bigint; df bigint; offline bigint; started timestamptz:=transaction_timestamp();
 BEGIN
  IF session_user<>'syn443_control_api' OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=session_user
   AND NOT(r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole)
@@ -92,7 +92,7 @@ RETURNS TABLE(command bytea,state text,key_thumbprint text,binding_hash text,sec
  publication bytea,offline_until_ms bigint,activation_hash text,activation_generation bigint,activation_at_ms bigint,check_count integer,request_hash text,created_at_ms bigint,admission_until_ms bigint)
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a record; c public.managed_support_route_diagnostic_commands%ROWTYPE; original public.managed_support_route_diagnostic_admissions%ROWTYPE;
- ref bytea; expected_body bytea; expected_command bytea; exact_id text; now_ms bigint; n bigint; existed boolean; started timestamptz:=clock_timestamp();
+ ref bytea; expected_body bytea; expected_command bytea; exact_id text; now_ms bigint; n bigint; existed boolean; started timestamptz:=transaction_timestamp();
 BEGIN
  IF p_request IS NULL OR p_request !~ '^[A-Za-z0-9_-]{24,128}$' OR p_body_hash IS NULL OR p_body_hash !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
   OR p_accepted IS NULL OR p_accepted NOT BETWEEN 1 AND 9007199253840991 OR p_accepted%1000<>0
@@ -157,22 +157,26 @@ BEGIN
  RETURN QUERY SELECT a.command,a.state,a.key_thumbprint,a.binding_hash,a.security_epoch,a.revocation_floor,a.grant_incarnation,a.authority_until_ms,
   a.publication,a.offline_until_ms,a.activation_hash,a.activation_generation,a.activation_at_ms,a.check_count,a.request_hash,a.created_at_ms,a.admission_until_ms;
 END$$;
+-- Retire the earlier per-call-clock overload when an owner reapplies this
+-- additive schema. Only the fixed fifteen-argument entry is executable.
+DROP FUNCTION IF EXISTS public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint);
 CREATE OR REPLACE FUNCTION public.managed_support_route_control_admit(
  p_actor text,p_request text,p_device text,p_input bytea,p_body_hash text,p_accepted bigint,p_principal_until bigint,p_epoch bigint,p_at bigint,
- p_sealed bytea,p_activation_hash text,p_check_count integer,p_policy_until bigint,p_retention bigint)
+ p_sealed bytea,p_activation_hash text,p_check_count integer,p_policy_until bigint,p_retention bigint,p_requested_at bigint)
 RETURNS TABLE(command bytea,state text,response_until_ms bigint)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a record; c public.managed_support_route_diagnostic_commands%ROWTYPE; exact_id text; ref bytea; input_hash text;
  now_ms bigint; created_ms bigint; expires_ms bigint; proof_until bigint; ttl bigint; audited boolean; audit_action text; existed boolean; canonical_command bytea;
- started timestamptz:=clock_timestamp();
+ started timestamptz:=transaction_timestamp();
 BEGIN
  IF p_sealed IS NULL OR octet_length(p_sealed) NOT BETWEEN 29 AND 65564 OR p_check_count IS NULL OR p_check_count NOT BETWEEN 1 AND 4
   OR p_policy_until IS NULL OR p_policy_until NOT BETWEEN 1 AND 9007199254740991
-  OR p_retention IS NULL OR p_retention NOT BETWEEN 900000 AND 2592000000 THEN
+  OR p_retention IS NULL OR p_retention NOT BETWEEN 900000 AND 2592000000
+  OR p_requested_at IS NULL OR p_requested_at NOT BETWEEN 1 AND 9007199253840991 OR p_requested_at<p_at THEN
   RAISE EXCEPTION 'route diagnostic admission denied' USING ERRCODE='42501'; END IF;
  SELECT * INTO a FROM public.managed_support_route_control_scope(p_actor,p_request,p_device,p_input,p_body_hash,p_accepted,p_principal_until,p_epoch,p_at);
  now_ms:=p_at+GREATEST(0,ceil(extract(epoch FROM(clock_timestamp()-started))*1000)::bigint);
- IF p_activation_hash IS DISTINCT FROM a.activation_hash OR p_policy_until>a.authority_until_ms OR p_policy_until<=now_ms THEN
+ IF p_requested_at>now_ms OR p_activation_hash IS DISTINCT FROM a.activation_hash OR p_policy_until>a.authority_until_ms OR p_policy_until<=now_ms THEN
   RAISE EXCEPTION 'route diagnostic policy binding denied' USING ERRCODE='42501'; END IF;
  exact_id:=translate(encode(sha256(convert_to('support.route-diagnostic.request','UTF8')||decode('00','hex')||convert_to(p_actor,'UTF8')||decode('00','hex')||convert_to(p_request,'UTF8')),'base64'),'+/=','-_');
  existed:=a.command IS NOT NULL;
@@ -194,7 +198,10 @@ BEGIN
     AND convert_from(q.route_ref,'UTF8')::jsonb->>'policyRevision'=convert_from(p_input,'UTF8')::jsonb->'routeRef'->>'policyRevision'
     AND convert_from(q.route_ref,'UTF8')::jsonb->>'contentHash'=convert_from(p_input,'UTF8')::jsonb->'routeRef'->>'contentHash') THEN
    RAISE EXCEPTION 'route diagnostic pending slot full' USING ERRCODE='23505'; END IF;
-  created_ms:=p_at+GREATEST(0,floor(extract(epoch FROM(clock_timestamp()-started))*1000)::bigint);
+  -- Authority time conservatively includes the BEGIN round trip. The new
+  -- immutable request time is the separately bounded fresh caller sample,
+  -- so that conservatism cannot create a command in the caller's future.
+  created_ms:=p_requested_at;
   ttl:=(convert_from(p_input,'UTF8')::jsonb->>'ttlSeconds')::bigint;
   expires_ms:=created_ms+ttl*1000;
   IF created_ms>9007199253840991 OR expires_ms+p_retention>9007199254740991 THEN RAISE EXCEPTION 'route diagnostic time denied' USING ERRCODE='42501'; END IF;
@@ -224,12 +231,12 @@ BEGIN
 END$$;
 
 
-REVOKE ALL ON FUNCTION public.managed_support_route_control_input(bytea,text),public.managed_support_route_control_command(text,text,text,text,bigint,bigint,bigint,bigint,bytea),public.managed_support_route_control_authority(text,text,bigint,bigint,bigint),public.managed_support_route_control_scope(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.managed_support_route_control_input(bytea,text),public.managed_support_route_control_command(text,text,text,text,bigint,bigint,bigint,bigint,bytea),public.managed_support_route_control_authority(text,text,bigint,bigint,bigint),public.managed_support_route_control_scope(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint,bigint) FROM PUBLIC;
 DO $$ DECLARE role_name text; BEGIN
  FOR role_name IN SELECT rolname FROM pg_catalog.pg_roles WHERE rolname IN
  ('syn443_control_api','syn443_identity_api','syn443_identity_publisher','syn443_overlay_worker','syn443_source_worker',
   'syn443_telemetry_analysis','syn443_telemetry_ingest','syn443_telemetry_reader','syn443_telemetry_retention') LOOP
-  EXECUTE format('REVOKE ALL ON FUNCTION public.managed_support_route_control_input(bytea,text),public.managed_support_route_control_command(text,text,text,text,bigint,bigint,bigint,bigint,bytea),public.managed_support_route_control_authority(text,text,bigint,bigint,bigint),public.managed_support_route_control_scope(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint) FROM %I',role_name);
+  EXECUTE format('REVOKE ALL ON FUNCTION public.managed_support_route_control_input(bytea,text),public.managed_support_route_control_command(text,text,text,text,bigint,bigint,bigint,bigint,bytea),public.managed_support_route_control_authority(text,text,bigint,bigint,bigint),public.managed_support_route_control_scope(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint,bigint) FROM %I',role_name);
  END LOOP;
 END$$;
-GRANT EXECUTE ON FUNCTION public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint) TO syn443_control_api;
+GRANT EXECUTE ON FUNCTION public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint,bigint) TO syn443_control_api;
