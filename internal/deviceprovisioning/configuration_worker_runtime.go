@@ -86,6 +86,7 @@ type ConfigurationWorker struct {
 	clock                 configurationWorkerClock
 	supportStatusEpoch    supportstatusauthority.EpochHead
 	supportReconnectEpoch supportstatusauthority.EpochHead
+	supportArchiveEpoch   supportstatusauthority.EpochHead
 }
 
 // SQL persists seconds, while signed previews bind exact milliseconds. Keep a
