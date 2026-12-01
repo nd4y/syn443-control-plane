@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/supportarchive"
 	"github.com/nd4y/syn443-control-plane/internal/supportchat"
 )
 
@@ -29,6 +31,7 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		return identity.ErrInvalid
 	}
 	command := args[0]
+	var archiveBatch int
 	switch command {
 	case "support-status-align-epoch":
 		return runSupportStatusEpochAlignment(args[1:])
@@ -36,6 +39,12 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		return runSupportStatusMaintenance(args[1:])
 	case "support-reconnect-maintain":
 		return runSupportReconnectMaintenance(args[1:])
+	case "support-archive-maintain":
+		var err error
+		archiveBatch, err = supportArchiveBatch(args[1:])
+		if err != nil {
+			return err
+		}
 	case "retire-restored-device-sessions":
 		if len(args) != 3 {
 			return identity.ErrInvalid
@@ -57,7 +66,7 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		}
 		return summary(hour)
 	}
-	if len(args) != 1 {
+	if len(args) != 1 && archiveBatch == 0 {
 		return identity.ErrInvalid
 	}
 	if command == "telemetry-prune-worker" {
@@ -144,6 +153,21 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	case "configuration-roles":
 		_, e = store.DB.ExecContext(ctx, deviceprovisioning.ConfigurationRoles)
 		return e
+	case "support-archive-migrate":
+		_, e = store.DB.ExecContext(ctx, supportarchive.OwnerStorageSchema)
+		return e
+	case "support-archive-maintain":
+		var cutoff time.Time
+		if err := store.DB.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&cutoff); err != nil {
+			return enrollment.ErrUnavailable
+		}
+		purged, err := supportarchive.PurgeExpired(ctx, store.DB, cutoff.Truncate(time.Millisecond), archiveBatch)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			Purged int `json:"purged"`
+		}{Purged: purged})
 	case "chat-web-admin":
 		raw, e := enrollment.PrivateFile(os.Getenv("SYN443_CHAT_WEB_ADMIN_GRANT"), 8192)
 		if e != nil {
@@ -200,6 +224,17 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	default:
 		return identity.ErrInvalid
 	}
+}
+
+func supportArchiveBatch(args []string) (int, error) {
+	if len(args) != 2 || args[0] != "--batch" {
+		return 0, identity.ErrInvalid
+	}
+	batch, err := strconv.Atoi(args[1])
+	if err != nil || batch < 1 || batch > supportarchive.MaxArchivePurgeBatch || strconv.Itoa(batch) != args[1] {
+		return 0, identity.ErrInvalid
+	}
+	return batch, nil
 }
 func main() {
 	if run() != nil {

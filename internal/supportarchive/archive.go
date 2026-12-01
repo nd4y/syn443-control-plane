@@ -1,6 +1,6 @@
 // Package supportarchive verifies the framing and confirmed preview of the
-// diagnostic ZIP emitted by Android. Content projection, authorization and
-// storage are separate requirements for remote intake.
+// diagnostic ZIP emitted by Android. Remote verification also validates a
+// closed set of Android content projections.
 package supportarchive
 
 import (
@@ -88,7 +88,7 @@ func validReason(reason string) bool {
 	return false
 }
 
-func decodeManifest(raw []byte) (manifest, error) {
+func decodeManifest(raw []byte, remote bool) (manifest, error) {
 	var doc manifestWire
 	if len(raw) == 0 || len(raw) > MaxManifestBytes || identity.Decode(raw, &doc, true) != nil ||
 		doc.Version != 1 || doc.Product != "SYN443" || doc.Complete == nil || len(doc.Components) != len(names) {
@@ -97,7 +97,7 @@ func decodeManifest(raw []byte) (manifest, error) {
 	out := manifest{Complete: *doc.Complete}
 	total := 0
 	complete := true
-	for _, row := range doc.Components {
+	for position, row := range doc.Components {
 		i := componentIndex(row.Name)
 		if i < 0 || out.Components[i].Name != "" || !validReason(row.Reason) ||
 			row.Bytes == nil || *row.Bytes < 0 || *row.Bytes > maxComponentBytes {
@@ -114,6 +114,9 @@ func decodeManifest(raw []byte) (manifest, error) {
 				return manifest{}, ErrInvalid
 			}
 		default:
+			return manifest{}, ErrInvalid
+		}
+		if remote && (i != position || !validRemoteManifestComponent(part)) {
 			return manifest{}, ErrInvalid
 		}
 		complete = complete && part.State == "available" && part.Reason == "none"
@@ -177,11 +180,37 @@ func storedBody(raw []byte, cursor, directoryAt, limit int, file *zip.File) ([]b
 // digest and the same typed manifest the user previewed. It keeps no member
 // data and cannot attest that a member is a safe diagnostic projection.
 func VerifyFrame(raw []byte, previewHash string, previewManifest []byte) (Frame, error) {
-	if len(raw) < 22 || len(raw) > MaxArchiveBytes || !digest.MatchString(previewHash) || hash(raw) != previewHash {
-		return Frame{}, ErrInvalid
+	return verifyFrame(raw, previewHash, previewManifest, "", false)
+}
+
+// VerifyRemoteFrame additionally restricts each present member to a validated
+// Android diagnostic projection and matches the original manifest bytes.
+// It returns framing metadata only.
+func VerifyRemoteFrame(raw []byte, previewHash string, previewManifest []byte) (Frame, error) {
+	return verifyFrame(raw, previewHash, previewManifest, "", true)
+}
+
+// matchedManifest retrieves the bounded final entry after the archive hash and
+// central directory were checked. The full frame scan still checks its actual
+// position and every member. This returns only an in-memory slice of raw.
+func matchedManifest(raw []byte, directoryAt int, file *zip.File, manifestSHA256 string) ([]byte, error) {
+	if file.Name != manifestName || !digest.MatchString(manifestSHA256) {
+		return nil, ErrInvalid
 	}
-	expected, err := decodeManifest(previewManifest)
-	if err != nil {
+	const localHeaderBytes = 30 + len(manifestName)
+	offset, err := file.DataOffset()
+	if err != nil || offset < int64(localHeaderBytes) || offset > int64(directoryAt) {
+		return nil, ErrInvalid
+	}
+	body, end, err := storedBody(raw, int(offset)-localHeaderBytes, directoryAt, MaxManifestBytes, file)
+	if err != nil || end != directoryAt || hash(body) != manifestSHA256 {
+		return nil, ErrInvalid
+	}
+	return body, nil
+}
+
+func verifyFrame(raw []byte, previewHash string, previewManifest []byte, manifestSHA256 string, remote bool) (Frame, error) {
+	if len(raw) < 22 || len(raw) > MaxArchiveBytes || !digest.MatchString(previewHash) || hash(raw) != previewHash {
 		return Frame{}, ErrInvalid
 	}
 	directoryAt, count, err := directory(raw)
@@ -192,9 +221,20 @@ func VerifyFrame(raw []byte, previewHash string, previewManifest []byte) (Frame,
 	if err != nil || len(z.File) != count || z.Comment != "" {
 		return Frame{}, ErrInvalid
 	}
+	if manifestSHA256 != "" {
+		previewManifest, err = matchedManifest(raw, directoryAt, z.File[count-1], manifestSHA256)
+		if err != nil {
+			return Frame{}, ErrInvalid
+		}
+	}
+	expected, err := decodeManifest(previewManifest, remote)
+	if err != nil {
+		return Frame{}, ErrInvalid
+	}
 	present := 0
 	cursor := 0
 	centralSize := 0
+	lastIndex := -1
 	seen := [len(names)]bool{}
 	for i, file := range z.File {
 		centralSize += 46 + len(file.Name)
@@ -203,14 +243,15 @@ func VerifyFrame(raw []byte, previewHash string, previewManifest []byte) (Frame,
 				return Frame{}, ErrInvalid
 			}
 			body, end, err := storedBody(raw, cursor, directoryAt, MaxManifestBytes, file)
-			actual, decodeErr := decodeManifest(body)
-			if err != nil || decodeErr != nil || end != directoryAt || actual != expected {
+			actual, decodeErr := decodeManifest(body, remote)
+			if err != nil || decodeErr != nil || end != directoryAt || actual != expected ||
+				remote && !bytes.Equal(body, previewManifest) {
 				return Frame{}, ErrInvalid
 			}
 			break
 		}
 		index := componentIndex(file.Name)
-		if index < 0 || seen[index] || expected.Components[index].SHA256 == "" {
+		if index < 0 || seen[index] || expected.Components[index].SHA256 == "" || remote && index <= lastIndex {
 			return Frame{}, ErrInvalid
 		}
 		part := expected.Components[index]
@@ -218,7 +259,14 @@ func VerifyFrame(raw []byte, previewHash string, previewManifest []byte) (Frame,
 		if err != nil || len(body) != part.Bytes || hash(body) != part.SHA256 {
 			return Frame{}, ErrInvalid
 		}
+		if remote {
+			validate := remoteMemberValidators[file.Name]
+			if validate == nil || !validate(body) {
+				return Frame{}, ErrInvalid
+			}
+		}
 		cursor = end
+		lastIndex = index
 		seen[index] = true
 		present++
 	}

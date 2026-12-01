@@ -78,6 +78,14 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 	default:
 		return "", envelope, 0, enrollment.ErrDenied
 	}
+	return verifyConfigurationReceiptPrincipal(ctx, verifier, receipt, envelope, acr, now, requiresFreshMFA)
+}
+
+// Callers first validate their own closed purpose, envelope and receipt bounds.
+// This shared primitive authenticates only the original principal and proof;
+// it neither grants an action nor changes the existing action allowlist.
+func verifyConfigurationReceiptPrincipal(ctx context.Context, verifier invitation.Verifier, receipt invitation.Receipt,
+	envelope invitation.Envelope, acr string, now time.Time, requiresFreshMFA bool) (string, invitation.Envelope, int64, error) {
 	p, e := verifier.Verify(ctx, receipt.Token, now)
 	if e != nil || !p.HasScope("syn443.control") || p.Expires <= now.Unix() {
 		return "", envelope, 0, enrollment.ErrDenied
