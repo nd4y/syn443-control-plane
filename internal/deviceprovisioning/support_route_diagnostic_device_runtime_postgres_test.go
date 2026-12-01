@@ -234,7 +234,7 @@ func TestRouteDiagnosticDeviceRevalidatesSessionAndOriginalAuthority(t *testing.
 			case "account":
 				_, err = fixtureOwner.Exec(`UPDATE identity_accounts SET enabled=false WHERE owner=$1`, f.owner.base.owner)
 			case "device":
-				_, err = fixtureOwner.Exec(`UPDATE identity_devices SET approved=false WHERE id=$1`, f.command.TargetDevice)
+				_, err = fixtureOwner.Exec(`UPDATE identity_devices SET active=false WHERE id=$1`, f.command.TargetDevice)
 			case "session":
 				_, err = fixtureOwner.Exec(`UPDATE identity_sessions SET active=false WHERE id=$1`, f.session)
 			case "publication":

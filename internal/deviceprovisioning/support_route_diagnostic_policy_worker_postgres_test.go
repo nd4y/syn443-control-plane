@@ -18,6 +18,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract"
+	"github.com/nd4y/syn443-control-plane/internal/supportdiagnosticstore"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 )
 
@@ -450,8 +451,17 @@ func TestRouteDiagnosticPolicyRolesAndOwnerUpgradePreserveCustody(t *testing.T) 
 	}
 	f.advancePolicy(t)
 	defs := SupportRouteDiagnosticOwnerDefinitions()
-	if len(defs) != 5 {
-		t.Fatal("owner definition order")
+	// This POLICY fixture owns the original prefix. DEVICE and the activation
+	// reader append separately tested definitions; reinstall the complete list.
+	prefix := []string{supportdiagnosticstore.Schema, RouteDiagnosticAdmissionSchema,
+		RouteDiagnosticControlSchema, routeDiagnosticConfigSchema, routeDiagnosticPolicySchema}
+	if len(defs) < len(prefix) {
+		t.Fatal("missing POLICY owner definitions")
+	}
+	for index, definition := range prefix {
+		if defs[index] != definition {
+			t.Fatal("POLICY owner definition order or identity")
+		}
 	}
 	for _, late := range []bool{true, false, false} {
 		tx, err := fixtureOwner.BeginTx(t.Context(), nil)

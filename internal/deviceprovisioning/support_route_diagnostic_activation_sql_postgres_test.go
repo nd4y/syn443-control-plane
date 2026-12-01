@@ -130,7 +130,7 @@ func TestRouteActivationSQLRejectsChangedHolderGrantAndActivation(t *testing.T) 
 			case "account":
 				_, err = fixtureOwner.Exec(`UPDATE identity_accounts SET enabled=false WHERE owner=$1`, f.owner.base.owner)
 			case "device":
-				_, err = fixtureOwner.Exec(`UPDATE identity_devices SET approved=false WHERE id=$1`, f.command.TargetDevice)
+				_, err = fixtureOwner.Exec(`UPDATE identity_devices SET active=false WHERE id=$1`, f.command.TargetDevice)
 			case "floor":
 				_, err = fixtureOwner.Exec(`UPDATE managed_support_status_device_floors SET floor=floor+1 WHERE device=$1`, f.command.TargetDevice)
 			case "database-epoch":
