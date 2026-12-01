@@ -13,7 +13,7 @@ LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE account_id text; actual_account text; enabled boolean; active boolean; approved boolean;
  account_until bigint; acl_until bigint; grant_hash text; af bigint; df bigint; started timestamptz:=clock_timestamp();
 BEGIN
- IF session_user<>'syn443_control_api' OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=session_user
+ IF session_user NOT IN ('syn443_control_api','syn443_identity_publisher') OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=session_user
    AND NOT(r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole)
    AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid))
   OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname=current_database() AND pg_get_userbyid(d.datdba)=current_user)
@@ -62,7 +62,7 @@ DECLARE a record; c public.managed_support_archive_commands%ROWTYPE; original pu
  exact_id text; canonical_input bytea; canonical_body bytea; canonical_command bytea; now_ms bigint; created_ms bigint; proof_until bigint; existed boolean; audited boolean;
  started timestamptz:=clock_timestamp();
 BEGIN
- IF p_request IS NULL OR p_request !~ '^[A-Za-z0-9_-]{24,128}$'
+ IF session_user<>'syn443_control_api' OR p_request IS NULL OR p_request !~ '^[A-Za-z0-9_-]{24,128}$'
   OR p_input_hash IS NULL OR p_input_hash !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
   OR p_body_hash IS NULL OR p_body_hash !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
   OR p_ttl IS NULL OR p_ttl NOT BETWEEN 60 AND 900
@@ -152,7 +152,7 @@ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_
 DECLARE a record; c public.managed_support_archive_commands%ROWTYPE; original public.managed_support_archive_admissions%ROWTYPE;
  exact_id text; canonical_input bytea; canonical_body bytea; canonical_command bytea; now_ms bigint; started timestamptz:=clock_timestamp();
 BEGIN
- IF p_request IS NULL OR p_request !~ '^[A-Za-z0-9_-]{24,128}$'
+ IF session_user<>'syn443_control_api' OR p_request IS NULL OR p_request !~ '^[A-Za-z0-9_-]{24,128}$'
   OR p_input_hash IS NULL OR p_input_hash !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
   OR p_body_hash IS NULL OR p_body_hash !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
   OR p_ttl IS NULL OR p_ttl NOT BETWEEN 60 AND 900 OR p_accepted IS NULL OR p_accepted NOT BETWEEN 1 AND 9007199253840991 OR p_accepted%1000<>0
