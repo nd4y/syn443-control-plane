@@ -100,6 +100,10 @@ func TestAssignedRouteDeviceHTTPDefaultsClosedAndUsesExactDeviceProof(t *testing
 
 func TestAssignedRouteDeviceHTTPRequiresActualActivationAndReceiptsFirstExactResult(t *testing.T) {
 	f := newFixture(t, 1)
+	// A later HTTP retry must observe the first transaction's accepted time.
+	// Keep the deterministic epoch while advancing continuously across requests.
+	started := time.Now()
+	f.api.Clock = func() time.Time { return f.now.Add(time.Since(started)) }
 	k := key(t)
 	capabilities := []string{"engine-config.v1", "tun.lease.v1", "policy.keybound.v2", "route.health.v1", policy.RouteCheckPlanV2}
 	session, _, _ := f.registerWithCapabilities(t, k, capabilities)
