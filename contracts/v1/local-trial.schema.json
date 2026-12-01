@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://syn443.example/contracts/v1/local-trial.schema.json",
+  "title": "SYN443 local trial v1 closed data contract",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/trial"
+    },
+    {
+      "$ref": "#/$defs/permit"
+    }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "device": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "integer": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "timestamp": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "trial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "action",
+        "trialId",
+        "targetDevice",
+        "keyThumbprint",
+        "serviceAuthority",
+        "authorizationBinding",
+        "securityEpoch",
+        "revocationFloor",
+        "baselinePolicyRevision",
+        "baselineEnvelopeHash",
+        "baselineContentHash",
+        "candidateContentHash",
+        "proposalHash",
+        "createdAtMs",
+        "trialUntilMs",
+        "restoreUntilMs",
+        "completion"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "configuration.local-trial.v1"
+        },
+        "trialId": {
+          "$ref": "#/$defs/digest"
+        },
+        "targetDevice": {
+          "$ref": "#/$defs/device"
+        },
+        "keyThumbprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "serviceAuthority": {
+          "$ref": "#/$defs/digest"
+        },
+        "authorizationBinding": {
+          "$ref": "#/$defs/digest"
+        },
+        "securityEpoch": {
+          "$ref": "#/$defs/integer"
+        },
+        "revocationFloor": {
+          "$ref": "#/$defs/integer"
+        },
+        "baselinePolicyRevision": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "baselineEnvelopeHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "baselineContentHash": {
+          "$ref": "#/$defs/contentHash"
+        },
+        "candidateContentHash": {
+          "$ref": "#/$defs/contentHash"
+        },
+        "proposalHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "createdAtMs": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "trialUntilMs": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "restoreUntilMs": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "completion": {
+          "const": "restore_baseline"
+        }
+      },
+      "description": "Untrusted immutable server-compiled trial metadata, not a runtime or publication grant. Model validation additionally enforces fixed whole-second trial30..120s/reserve10..120s, epoch/floor and conservative authority bounds."
+    },
+    "permit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "audience",
+        "scope",
+        "trialHash",
+        "issuedAtMs",
+        "trial"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "audience": {
+          "const": "syn443-local-trial"
+        },
+        "scope": {
+          "const": "configuration.local-trial.v1"
+        },
+        "trialHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "issuedAtMs": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "trial": {
+          "$ref": "#/$defs/trial"
+        }
+      },
+      "description": "Claims only; ES256 typ syn443-local-trial+jws and independent trusted bindings are required. No ordinary configure/release permit, runtime, local consent or issuance endpoint exists in this contract slice."
+    },
+    "contentHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}
