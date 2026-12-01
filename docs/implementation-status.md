@@ -8,9 +8,32 @@ Assigning a profile requires a device with the approved capability. CHK-04 and
 AC58 still require broader expression support and checks on an enrolled handset.
 [Android capability negotiation](https://github.com/nd4y/syn443-android/pull/135)
 
-Snapshot updated on 2026-11-27. Specification 0.9 contains 292 requirements and 98 acceptance
+Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
+
+## Managed support source and physical Wi-Fi evidence
+
+The reviewed Control Plane supports an exact-device reconnect suggestion from
+the PatternFly console, with separate CONFIG approval and a first signed POLICY
+permit. An enrolled client can acknowledge or dismiss the suggestion. Hosted
+verification covers 51 named PostgreSQL outcomes including the complete
+producer-to-device API path and an exact authorized retry. The owner can prune
+expired records. The server also verifies stored ZIP framing and the typed
+preview. Deployment and physical client acceptance remain open.
+[Reconnect source and reviewed CI](https://github.com/nd4y/syn443-control-plane/actions/runs/46628501176) ·
+[ZIP framing verification](https://github.com/nd4y/syn443-control-plane/actions/runs/46627369632)
+
+The Android status request uses a foreground preview and an explicit send.
+Its reviewed run passed 610 JVM and 778 cases on each of three Android APIs.
+The earlier physical Wi-Fi test on installed version 161 kept the original
+device enrollment, accepted a newer signed policy after Keycloak sign-in and
+recovered app-tunnel traffic after Wi-Fi loss, native-process stop and reboot.
+The measured case used Wi-Fi with USB connected. Physical acceptance of
+managed support, cellular transitions and unplugged power behavior remains
+open.
+[Android status source](https://github.com/nd4y/syn443-android/actions/runs/46608641033) ·
+[Android Wi-Fi build](https://github.com/nd4y/syn443-android/actions/runs/46496046356)
 
 ## Embedded engine build identification (MOD-07)
 
@@ -78,7 +101,7 @@ The NetBird broker issues credentials for a specific overlay and provider resour
 
 The earlier Android v135 checkpoint covered installation and proxy recovery. GitHub Actions passed 553 JVM tests and 641 tests on each of API 29, 35 and 37. The signed upgrade fixture exercised version 135 to 136. Six measured recoveries after an ingress or egress proxy failure ranged from 8.946 to 10.964 seconds. The normal release APK and the system package installer cancellation were verified separately. [Protected Android run](https://github.com/nd4y/syn443-android/actions/runs/45037062087)
 
-The last verified physical installation was version 133. The source run passed 553 JVM tests and 622 cases on each of API 29, 35 and 37. It installed a signed higher-version fixture with ADB, checked the existing enrollment and sent real traffic through the restored VPN. An in-place update to version 133 preserved the enrolled pilot handset's identity. Four on-device package and DNS diagnostic checks passed. The device subsequently requested a fresh account login. Authenticated VPN recovery on this installation remains open. [Android source build and test evidence](https://github.com/nd4y/syn443-android/actions/runs/44990432637)
+An earlier physical installation used version 133. The source run passed 553 JVM tests and 622 cases on each of API 29, 35 and 37. It installed a signed higher-version fixture with ADB, checked the existing enrollment and sent real traffic through the restored VPN. An in-place update to version 133 preserved the enrolled test device's identity. Four on-device package and DNS diagnostic checks passed. The device subsequently requested a fresh account login, so that checkpoint did not include authenticated recovery. The version 161 checkpoint above covers reauthentication and physical Wi-Fi recovery. [Earlier Android source build and test evidence](https://github.com/nd4y/syn443-android/actions/runs/44990432637)
 
 A separate Android 15 hosted emulator opened the signed update through DocumentsUI, cancelled in the system package installer and verified that the enrolled policy still worked. The check completed in the APK job. [System installer check](https://github.com/nd4y/syn443-android/actions/runs/44998526541/job/137139114860)
 
