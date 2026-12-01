@@ -59,7 +59,7 @@ test('archive request uses exact canonical bytes for the confirmed device',async
  await expect(field(page,'confirm')).not.toBeChecked();
  await expect(field(page,'request')).toBeDisabled();
  await requestArchive(page);
- await expect(field(page,'metadata')).toHaveText(/Пользователь ещё не отправил архив/);
+ await expect(field(page,'metadata')).toHaveText(/Для отправки архива нужно подтверждение на устройстве/);
  await expect(field(page,'expires-at')).toHaveAttribute('datetime',new Date(time+900000).toISOString());
  expect(seen).toHaveLength(1);
  const parsed=JSON.parse(seen[0]);
