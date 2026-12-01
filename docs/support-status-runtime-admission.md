@@ -42,6 +42,63 @@ row, absent admission or changed epoch is denied rather than adopted. Negative
 SQL elapsed wall-clock deltas are clamped to zero; the operator retains its
 monotonic clock fence around the complete transaction.
 
+## One live pending status request per device
+
+Admission allows one eligible pending `runtime.status.v1` command per device.
+This conservative local v1 capacity matches the single foreground/manual status
+offer: a second independent capture request adds no useful parallel device work.
+Another new request receives the existing closed conflict response. There is no
+new wire field, remote capacity setting, grant or exception to exact retry.
+Prior-version rows are retained; admission cannot add another eligible request
+while any existing one occupies the slot.
+
+This is not redundant with ingress protection. The control API has 120 requests
+per IP/minute and three normal in-flight slots; its proof store holds up to 256
+unexpired proofs per actor for at most 120 seconds. Those limits do not bound the
+number of status commands for a device over their 60..900-second TTL, or across
+actors/processes. Status admission does not insert the ordinary configuration
+operation ledger rows that have their own quotas. Body/ciphertext size limits
+bound each record, not pending cardinality.
+
+The already verified device receives a transaction advisory lock before the
+command-ID lock. This avoids upgrading the adapter's existing shared device row
+lock, which concurrent requests may also hold. The capacity check is only on the
+new INSERT branch: exact established retries, including old requests while a
+newer command occupies the slot, retain the original metadata and receipt hash.
+The command/device lock order and original authority checks remain mandatory.
+
+Only requested commands with unexpired command and original admission windows,
+the live exact original request ACL/incarnation, and the current key, account
+binding, epoch and floor occupy the slot. Completed/canceled, expired and
+obsolete commands cannot block a fresh request. The original admission deadline
+also bounds CONFIG approval and subsequently signed permits, so an expired
+admission is not still deliverable under a longer command TTL. This check never
+deletes retained lineage or accepted results and does not refresh their times.
+A partial device/expiry index avoids scanning expired command history.
+
+New writes require READ COMMITTED; other transaction isolation levels fail
+closed. Exact readback retries need no new capacity check. The explicit VOLATILE
+function obtains a fresh snapshot for each internal query after the device lock
+wait, as described in PostgreSQL's [function volatility](https://www.postgresql.org/docs/current/xfunc-volatility.html)
+and [transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+documentation. A repeatable transaction snapshot must not admit from an old
+pending view after another creator commits.
+
+The hosted invitation PostgreSQL gate must retain all existing outcomes and add:
+
+- `TestSupportStatusAdmissionPendingCapPreservesExactRetryAndDeviceScope`
+- `TestSupportStatusAdmissionPendingCapReleasesOnlyIneligibleCommands`
+- `TestSupportStatusAdmissionPendingCapSerializesConcurrentRequestIDs`
+- `TestSupportStatusAdmissionPendingCapRetainsRoleAndIsolationBoundary`
+
+The concurrency fixture observes an actual advisory wait between distinct IDs
+before committing the first admission. Other cases exercise actual Control HTTP
+admission/retry/conflict, per-device isolation, both deadline boundaries,
+cancellation/completion, grant/epoch/floor changes, restricted SQL roles and the
+isolation refusal. No local Go/PostgreSQL execution is claimed by this source
+stage. This is a pending-work bound, not a total retained-history quota or purge
+implementation; those resource lifecycle gates remain open.
+
 ## Original candidate for independent CONFIG verification
 
 `managed_support_status_admissions` retains this private candidate:
@@ -79,8 +136,9 @@ Only the scoped [CONFIG worker](support-status-config-worker.md) can read pendin
 proofs through its bounded function.
 
 The proof cannot be updated. Approval or expiry removes its bytes while retaining
-the immutable hashes and lineage for exact retries. Before runtime enablement,
-integration must add admission caps and finish the operator and device backends.
+the immutable hashes and lineage for exact retries. The pending-work cap above
+does not bound retained history. Total storage quota/retention and explicit
+operator/device runtime activation remain separate integration gates.
 
 The hosted PostgreSQL gates use actual restricted-role transactions and control
 routing for exact encrypted readback, conflicts, regrant/epoch denial, malformed
