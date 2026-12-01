@@ -173,5 +173,16 @@ POLICY requires the independent external CONFIG signer. A missing pair
 fails startup. The ordinary queues keep their original behavior when both
 settings are absent.
 
-Running the private listener and enabling the feature in the pilot still
-require the Enrollment adapter, listener lifecycle and release checks.
+Pilot activation requires the explicit restricted owner upgrade, properly
+paired private runtime credentials and release acceptance.
+
+### Control console boundary
+
+The BFF accepts one canonical, validated assigned-route request through the
+existing Control action path when the deployment sets
+`controlSupportRouteDiagnostic` and configures Control step-up assurance.
+The browser request carries the exact assigned profile reference. The BFF
+preserves the original body in its Control DPoP proof and preserves the
+standard assurance challenge from Control. The action is unavailable by
+default. The Control role still checks exact per-device authorization and
+the active signed profile.
