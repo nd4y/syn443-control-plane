@@ -597,8 +597,9 @@ func TestSupportReconnectStorageOwnerMigrationKeepsRolesDenied(t *testing.T) {
 			t.Fatal("owner store accepted runtime connection")
 		}
 	}
-	if got, err := f.store.Issue(t.Context(), "reconnect-post-migration", f.command.CommandID, f.approval, f.issuer, f.base.now); err != nil || got != p {
-		t.Fatal("owner reapplication lost first permit")
+	retryAt := time.UnixMilli(p.IssuedAtMs)
+	if got, err := f.store.Issue(t.Context(), "reconnect-post-migration", f.command.CommandID, f.approval, f.issuer, retryAt); err != nil || got != p {
+		t.Fatal("owner reapplication lost first permit", err)
 	}
 	if _, err := supportreconnectstore.New(fixtureOwner, f.guard, nil); !errors.Is(err, supportreconnectstore.ErrDenied) {
 		t.Fatal("missing external epoch accepted")
