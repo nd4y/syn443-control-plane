@@ -16,7 +16,7 @@ class ArchiveAdmissionEvidenceTest(unittest.TestCase):
 
     def test_every_actual_admission_root_and_package_completion_are_required(self):
         rows = self.rows()
-        self.assertEqual(7, self.check(rows))
+        self.assertEqual(8, self.check(rows))
         for index in range(len(rows)):
             with self.assertRaises(AssertionError):
                 self.check(rows[:index] + rows[index + 1:])

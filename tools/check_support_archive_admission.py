@@ -15,6 +15,7 @@ REQUIRED = frozenset((
     'TestSupportArchiveOwnerAdmissionAuditFailureRollsBack',
     'TestSupportArchiveOwnerAdmissionProofExpiryKeepsLineage',
     'TestSupportArchiveOwnerAdmissionConcurrentRetryAndLateEpoch',
+    'TestSupportArchiveOwnerAdmissionBoundsConcurrentCommandsPerDevice',
     'TestSupportArchiveOwnerAdmissionLeavesRuntimeDisabled',
 ))
 

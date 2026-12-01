@@ -47,6 +47,11 @@ func newArchiveAdmissionFixture(t *testing.T) *archiveAdmissionFixture {
 func (f *archiveAdmissionFixture) receipt(t *testing.T, action string, request supportarchive.Request) (invitation.Receipt, []byte) {
 	t.Helper()
 	requestID := identity.Hash([]byte("synthetic closed owner archive admission"))
+	return f.receiptFor(t, action, request, requestID)
+}
+
+func (f *archiveAdmissionFixture) receiptFor(t *testing.T, action string, request supportarchive.Request, requestID string) (invitation.Receipt, []byte) {
+	t.Helper()
 	body, token, _ := configurationCall(t, f.f.n, f.f.control, action, requestID, request)
 	body, err := policy.Canonical(body)
 	if err != nil {
@@ -54,7 +59,7 @@ func (f *archiveAdmissionFixture) receipt(t *testing.T, action string, request s
 	}
 	proof := signed(t, f.f.n.f.key, f.f.control.Origin+"/v1/control/action", token, "", body, f.f.n.f.now)
 	original := invitation.Receipt{Token: token, Proof: proof, URI: f.f.control.Origin + "/v1/control/action", Body: body, AcceptedAt: f.f.n.f.now.Unix()}
-	return original, f.seal(t, original, archiveAdmissionAAD(f.id))
+	return original, f.seal(t, original, archiveAdmissionAAD(archiveCommandID(f.f.n.actor.ID, requestID)))
 }
 func (f *archiveAdmissionFixture) seal(t *testing.T, r invitation.Receipt, aad string) []byte {
 	t.Helper()
@@ -375,6 +380,72 @@ func TestSupportArchiveOwnerAdmissionConcurrentRetryAndLateEpoch(t *testing.T) {
 		t.Fatal("late epoch emitted success", err)
 	}
 	f.counts(t, 1, 1, 3)
+}
+
+func TestSupportArchiveOwnerAdmissionBoundsConcurrentCommandsPerDevice(t *testing.T) {
+	f := newArchiveAdmissionFixture(t)
+	f.request.TTLSeconds = 60
+	_, first := f.receipt(t, supportarchive.RequestGrant, f.request)
+	secondID := identity.Hash([]byte("synthetic concurrent alternate archive admission"))
+	_, second := f.receiptFor(t, supportarchive.RequestGrant, f.request, secondID)
+	type candidate struct {
+		id   string
+		seal []byte
+	}
+	candidates := []candidate{{f.id, first}, {archiveCommandID(f.f.n.actor.ID, secondID), second}}
+	block, err := fixtureOwner.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer block.Rollback()
+	if _, err := block.Exec(`SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "support-archive/device/"+f.request.TargetDevice); err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		entry candidate
+		view  ArchiveAdmissionView
+		err   error
+	}
+	results := make(chan outcome, len(candidates))
+	for _, item := range candidates {
+		go func() {
+			view, err := f.owner.Admit(t.Context(), item.id, item.seal, f.f.n.f.now)
+			results <- outcome{item, view, err}
+		}()
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var waiting int
+		if err := fixtureOwner.QueryRow(`SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("both commands did not contend for the same device slot")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := block.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	a, b := <-results, <-results
+	if a.err != nil {
+		a, b = b, a
+	}
+	if a.err != nil || !errors.Is(b.err, enrollment.ErrConflict) || a.view.Command.CommandID != a.entry.id {
+		t.Fatal("concurrent distinct requests escaped the device slot", a.err, b.err)
+	}
+	retry, err := f.owner.Admit(t.Context(), a.entry.id, a.entry.seal, f.f.n.f.now.Add(time.Second))
+	if err != nil || retry != a.view {
+		t.Fatal("device slot interrupted the exact original retry", err)
+	}
+	newTime := time.UnixMilli(a.view.AdmissionUntilMs)
+	next, err := f.owner.Admit(t.Context(), b.entry.id, b.entry.seal, newTime)
+	if err != nil || next.Command.CommandID != b.entry.id {
+		t.Fatal("expiring the first archive did not release the device slot", err)
+	}
 }
 
 func TestSupportArchiveOwnerAdmissionLeavesRuntimeDisabled(t *testing.T) {
