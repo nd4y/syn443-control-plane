@@ -154,6 +154,7 @@ func TestSupportReconnectPendingCapReleasesOnlyIneligibleCommands(t *testing.T) 
 				}
 			}
 			f.create(t)
+			var advancedDeviceFloor int64
 			switch kind {
 			case "canceled":
 				if _, err := f.store.Cancel(t.Context(), actor, "reconnect-cap-cancel", f.command.CommandID, at); err != nil {
@@ -196,11 +197,13 @@ func TestSupportReconnectPendingCapReleasesOnlyIneligibleCommands(t *testing.T) 
 					t.Fatal(err)
 				}
 			case "device-floor":
-				if _, err := fixtureOwner.Exec(`UPDATE identity_devices SET approved=false WHERE id=$1`, f.command.TargetDevice); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := fixtureOwner.Exec(`UPDATE identity_devices SET approved=true WHERE id=$1`, f.command.TargetDevice); err != nil {
-					t.Fatal(err)
+				// Isolate floor staleness while preserving the approved device.
+				// The owner fixture advances the same sequence as the real trigger.
+				if err := fixtureOwner.QueryRow(`UPDATE public.managed_support_status_device_floors
+				 SET floor=nextval('public.managed_support_status_authority_sequence'::regclass)
+				 WHERE device=$1 RETURNING floor`, f.command.TargetDevice).Scan(&advancedDeviceFloor); err != nil ||
+					advancedDeviceFloor <= f.command.RevocationFloor {
+					t.Fatal("fixture did not advance the effective revocation floor", err)
 				}
 			case "epoch":
 				if _, err := fixtureOwner.Exec(`UPDATE managed_support_status_epoch SET security_epoch=security_epoch+1 WHERE singleton`); err != nil {
@@ -216,6 +219,11 @@ func TestSupportReconnectPendingCapReleasesOnlyIneligibleCommands(t *testing.T) 
 			}
 			s := reconnectCapStore(t, f, fixtureOwner)
 			next := reconnectCapCandidate(t, actor, "reconnect-cap-replacement", f.command.TargetDevice, at)
+			if kind == "device-floor" && (next.command.TargetDevice != f.command.TargetDevice ||
+				next.command.KeyThumbprint != f.command.KeyThumbprint || next.command.AuthorizationBinding != f.command.AuthorizationBinding ||
+				next.command.SecurityEpoch != f.command.SecurityEpoch || next.command.RevocationFloor != advancedDeviceFloor) {
+				t.Fatal("new floor changed the holder's identity or was not stamped into the new command")
+			}
 			if admitted, err := next.create(t.Context(), s); err != nil || admitted.Command != next.command || admitted.State != "requested" {
 				t.Fatal("ineligible pending command retained capacity", err)
 			}
