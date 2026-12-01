@@ -28,6 +28,11 @@ func run() error {
 }
 
 func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
+	archiveConfigPath := os.Getenv(supportArchiveConfigEnvironment)
+	archiveEpochPath := os.Getenv(deviceprovisioning.SupportArchiveEpochEnvironment)
+	if (archiveConfigPath == "") != (archiveEpochPath == "") {
+		return identity.ErrInvalid
+	}
 	c, e := enrollment.ReadConfig(os.Getenv("SYN443_ENROLLMENT_CONFIG"))
 	if e != nil {
 		return e
@@ -38,6 +43,10 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	archive, e := loadEnrollmentSupportArchive(ctx, archiveConfigPath, archiveEpochPath, c, enrollment.PrivateFile)
+	if e != nil {
+		return e
+	}
 	statusHead, e := loadEnrollmentSupportStatusEpoch(ctx, os.Getenv("SYN443_SUPPORT_STATUS_EPOCH_FILE"))
 	if e != nil {
 		return e
@@ -74,6 +83,9 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 		return e
 	}
 	if e = installEnrollmentSupportReconnect(ctx, api, reconnectHead); e != nil {
+		return e
+	}
+	if e = installEnrollmentSupportArchive(ctx, api, archive); e != nil {
 		return e
 	}
 	api.EnableSessionRefreshTrace(ctx, os.Stderr)
