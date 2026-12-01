@@ -1,5 +1,11 @@
 # Testing and release gates
 
+The source-pending [local-trial contract](local-trial-contract.md) adds36 shared
+closed synthetic cases, six pure-model and four signed-shape verification roots
+to the existing core job. A named gate requires each actual outcome and at
+least90% statement coverage for both new files. It does not add an issuer,
+runtime command or Android acceptance; ordinary policy gates remain unchanged.
+
 The [native MFA/publication trace](native-publication-conformance.md) is a new
 source-pending hosted gate in the existing Keycloak job. A separate temporary
 realm and database execute real native-contract PKCE/DPoP and OTP, scoped draft

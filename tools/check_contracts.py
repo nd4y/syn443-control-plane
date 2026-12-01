@@ -1,6 +1,9 @@
 from pathlib import Path
 import base64,hashlib,json,re
 root=Path(__file__).resolve().parent.parent
+from check_local_trial_contract import verify_contract, verify_source
+verify_contract(root)
+verify_source(root)
 lock=json.loads((root/"contracts/lock.json").read_text())
 assert lock["version"]=="0.1.0"
 for name,digest in lock["files"].items():

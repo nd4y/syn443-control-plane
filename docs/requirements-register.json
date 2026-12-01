@@ -1992,10 +1992,13 @@
         "internal/chatweb/control.go",
         "internal/chatweb/control_test.go",
         "internal/chatweb/assets/control/app.js",
-        "web-tests/control.spec.js"
+        "web-tests/control.spec.js",
+        "docs/local-trial-contract.md",
+        "internal/localtrial/model_test.go",
+        "internal/policy/local_trial_verify_test.go"
       ],
-      "implementationScope": "Initial dark responsive control BFF/UI supports authorized source/profile metadata and private portable-network draft save/readback with exact-operation retries. Initial console Actions41447469608 all8 PASS, nine browser cases without skips; complete native/publish flow remains open.",
-      "remainingScope": "Full native editing, provenance/permissions, local experiments, independent preview/MFA publication, three-way conflict editing, assignments and complete settings remain required."
+      "implementationScope": "Initial dark responsive control BFF/UI supports authorized source/profile metadata and private portable-network draft save/readback with exact-operation retries. Initial console Actions41447469608 all8 PASS, nine browser cases without skips; complete native/publish flow remains open. Source-pending closed local-trial data and verification-only signed-shape contract binds the own device/key/current authority, exact baseline/candidate hashes and original finite test/restoration cutoffs.36 shared cases and10 named Go roots require exact GitHub Actions evidence. It adds no issuance API, journal, publication or Android/runtime effect.",
+      "remainingScope": "Full native editing, provenance/permissions, local experiments, independent preview/MFA publication, three-way conflict editing, assignments and complete settings remain required. Actual local-test permission/issuance, separate encrypted trial journal, candidate management-path proof, native apply/restore and end-to-end AC31 remain open; wire validation is not local trial acceptance."
     },
     {
       "id": "EDIT-04",
@@ -2093,8 +2096,14 @@
     {
       "id": "EDIT-11",
       "text": "Неудачный локальный тест имеет deadline, сохраняет диагностику и возвращает последнюю рабочую разрешённую конфигурацию. Применение проверяется до критических сетевых изменений; путь доступа к серверу управления и возможность возврата показываются заранее. Автоматический restart не маскирует ошибку.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/local-trial-contract.md",
+        "internal/localtrial/model_test.go",
+        "internal/policy/local_trial_verify_test.go"
+      ],
+      "implementationScope": "Source-pending closed local-trial data and verification-only signed-shape contract binds the own device/key/current authority, exact baseline/candidate hashes and original finite test/restoration cutoffs.36 shared cases and10 named Go roots require exact GitHub Actions evidence. It adds no issuance API, journal, publication or Android/runtime effect.",
+      "remainingScope": "Actual local-test permission/issuance, separate encrypted trial journal, candidate management-path proof, native apply/restore and end-to-end AC31 remain open; wire validation is not local trial acceptance."
     },
     {
       "id": "EDIT-12",
@@ -3420,7 +3429,13 @@
       "id": "AC31",
       "specRow": " Локальный эксперимент отрезает доступ к панели | Ограниченное восстановление возвращает рабочий разрешённый конфиг; нет ложного статуса опубликовано |",
       "status": "planned",
-      "evidence": []
+      "evidence": [
+        "docs/local-trial-contract.md",
+        "internal/localtrial/model_test.go",
+        "internal/policy/local_trial_verify_test.go"
+      ],
+      "implementationScope": "Source-pending closed local-trial data and verification-only signed-shape contract binds the own device/key/current authority, exact baseline/candidate hashes and original finite test/restoration cutoffs.36 shared cases and10 named Go roots require exact GitHub Actions evidence. It adds no issuance API, journal, publication or Android/runtime effect.",
+      "remainingScope": "Actual local-test permission/issuance, separate encrypted trial journal, candidate management-path proof, native apply/restore and end-to-end AC31 remain open; wire validation is not local trial acceptance."
     },
     {
       "id": "AC32",
