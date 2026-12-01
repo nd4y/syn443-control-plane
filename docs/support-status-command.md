@@ -199,9 +199,11 @@ bounded denial audit without exposing result existence/content. Command metadata
 and audit access remain separate from result-read authority.
 
 Completion is historical. Display capture bounds and original receipt age;
-`completed` never means currently online. Retention/cleanup, bounded per-device
-admission, transport routes, runtime DB role projections, signing workers and UI
-are still unimplemented and must be specified/tested before an endpoint is enabled.
+`completed` never means currently online. [Explicit bounded owner retention](support-status-retention.md)
+expires stale requests and purges terminal command/permit/result rows with atomic
+audit. Operational scheduling, bounded per-device admission, transport routes,
+runtime DB role projections, signing workers and UI still need their separate
+implementation/acceptance before an endpoint is enabled.
 
 ## Owner-only PostgreSQL storage boundary
 
@@ -210,7 +212,9 @@ are still unimplemented and must be specified/tested before an endpoint is enabl
 the migration owner. PUBLIC and all four current runtime roles have no table,
 column or trigger-function access; there is no new SECURITY DEFINER mutator.
 Every store operation checks `current_user = session_user = table owner` before
-reading a command or invoking its mandatory `Guard`.
+reading a command or invoking its mandatory `Guard`. Owner-only `Maintain` is
+housekeeping: it invokes no authorization guard, performs no result readback and
+can expire revoked requests without acquiring authority under a command lock.
 
 This is a storage seam, not a configured authorization service. The future
 adapter must use the supplied transaction to lock and revalidate original
