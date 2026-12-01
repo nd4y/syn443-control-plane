@@ -97,6 +97,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_device_store.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_control.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_config_worker.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_policy_worker.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -252,6 +253,7 @@ jobs:
           python3 tools/check_support_archive_authorization.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_upload.py exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-worker" and .Test == "TestArchivePolicyStartupRequiresAnExternalConfigurationSigner" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/configuration-worker" and .Test == "TestSupportArchiveApprovalUsesOnlyAnExplicitTrustedSerialStep" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/control-api" and .Test == "TestControlArchiveStartupRequiresExplicitOwnedEpochAndRestrictedSQL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and (.Test == "TestConsoleArchiveActionUsesOnlyCanonicalClosedRequests" or .Test == "TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsole") and .Action == "pass") | .Test] | sort == ["TestConsoleArchiveActionUsesOnlyCanonicalClosedRequests","TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsole"]' exit-country-core-tests.jsonl
@@ -986,6 +988,7 @@ jobs:
           python3 tools/check_support_archive_device_store.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_control.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_config_worker.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_policy_worker.py exit-country-postgres-tests.jsonl
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
             . as $stream | all([

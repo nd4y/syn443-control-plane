@@ -113,3 +113,14 @@ fixed SQL functions and verifies that its restricted session role has no
 direct table or column access to archive custody. These startup checks are
 read-only. This listener needs the separately installed worker and device
 pipeline before a complete archive round trip can be offered.
+
+## Worker startup
+
+`SYN443_SUPPORT_ARCHIVE_EPOCH_FILE` enables a bounded archive step in the
+configuration worker and in the separate policy worker. The CONFIG step
+runs after existing approval steps and verifies the original receipt.
+POLICY uses external configuration mode and its own signing key. It
+publishes at most one permit per step through the restricted SQL functions.
+Startup verifies the required SQL functions and table permissions. The
+epoch file must independently identify the same current authority for
+Control, CONFIG, policy issuance and device delivery.

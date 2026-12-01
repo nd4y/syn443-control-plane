@@ -49,3 +49,21 @@ func (w *ConfigurationWorker) RunSupportArchiveApprovalOnce(ctx context.Context,
 	}
 	return w.publisher.runSupportArchiveApproval(ctx, now, w.supportArchiveEpoch)
 }
+
+// CheckRuntime verifies the restricted POLICY entry points before scheduling.
+func (p *SupportArchivePolicyIssuer) CheckRuntime(ctx context.Context) error {
+	if p == nil || p.store == nil || p.key == nil || len(p.configRoots) == 0 || len(p.policyRoots) == 0 {
+		return enrollment.ErrDenied
+	}
+	return preflightSupportWorker(ctx, p.store.DB, p.head, []string{
+		"public.managed_support_archive_policy_candidate(bigint,bigint)",
+		"public.managed_support_archive_policy_fence(text,bigint,bigint)",
+		"public.managed_support_archive_policy_record(text,bigint,bigint,text,text,bytea,bigint,bigint)",
+	}, []string{"public.managed_support_archive_control_authority(text,text,bigint,bigint)"}, []string{
+		"public.managed_support_archive_commands",
+		"public.managed_support_archive_admissions",
+		"public.managed_support_archive_admission_proofs",
+		"public.managed_support_archive_approvals",
+		"public.managed_support_archive_permits",
+	})
+}

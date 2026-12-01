@@ -1,9 +1,9 @@
 # Restricted archive CONFIG step
 
 This source adds an explicit, bounded `ConfigurationPublisher` operation after
-restricted Control admission. It is not called from normal startup, RunOnce,
-an API or a scheduler. Installation remains an explicit owner prerequisite;
-there is no constructor migration, owner DSN or new role account.
+restricted Control admission. The configuration worker schedules this step
+only with the explicit archive epoch setting and the restricted startup
+preflight. An owner installs the schema separately.
 
 The existing `syn443_identity_publisher` receives EXECUTE only on three fixed
 functions: `managed_support_archive_config_candidates`,
@@ -61,7 +61,8 @@ distinct POLICY chain, original verification outside locks, exact first retry
 and concurrent workers, current authority/expiry, audit and proof-deletion
 rollback, pre/postcommit fences, role isolation and signer-purpose separation.
 The Actions evidence gate requires each actual named run/pass and successful
-package completion; source checks also reject a normal-startup call site.
+package completion. Source checks require the declared opt-in entry point
+and reject additional invocations.
 
 Local evidence is syntax, static readback and privacy only. Hosted Go/PostgreSQL
 execution, migration installation, worker activation and foreground/device/live
