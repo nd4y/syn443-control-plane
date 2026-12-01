@@ -990,7 +990,10 @@ jobs:
               "TestSupportReconnectRestrictedAdmissionDeniesForeignRolePurposeAndRegrant",
               "TestSupportReconnectRestrictedAdmissionRollsBackOnFinalExternalEpoch",
               "TestSupportReconnectRestrictedAdmissionProofRemovalPreservesExactRetry",
-              "TestSupportReconnectRestrictedOperatorRoundTrip"
+              "TestSupportReconnectRestrictedOperatorRoundTrip",
+              "TestReconnectConfigProofReopensOriginalAndClampsSignedApproval",
+              "TestReconnectConfigProofRejectsReboundExpiredAndCrossPurposeProof",
+              "TestReconnectConfigProofWithholdsSignatureAfterOriginalAuthorityChanges"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
