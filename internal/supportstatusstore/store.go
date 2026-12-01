@@ -3,6 +3,7 @@
 package supportstatusstore
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"database/sql"
@@ -16,6 +17,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 )
 
 //go:embed schema.sql
@@ -34,6 +36,7 @@ type Check struct {
 	Action, Actor, RequestID, RequestedBy, InputHash string
 	Command                                          supportstatus.Command
 	Result                                           *supportstatus.Result
+	RequestGrantIncarnation                          int64
 }
 
 func (Check) String() string   { return "SupportStatusStorageCheck([redacted])" }
@@ -52,10 +55,14 @@ type Guard interface {
 }
 
 type Store struct {
-	db    *sql.DB
-	guard Guard
+	db        *sql.DB
+	guard     Guard
+	authority *supportstatusauthority.Reader
 }
 
+// New retains the original unbound owner-fixture seam. It cannot operate on
+// bound commands. New production integration must use NewBound and still supply
+// a real authentication/admission/session Guard; neither constructor wires it.
 func New(db *sql.DB, guard Guard) (*Store, error) {
 	if db == nil || guard == nil {
 		return nil, ErrDenied
@@ -77,12 +84,13 @@ type stored struct {
 	command          supportstatus.Command
 	receipt          supportstatus.Receipt
 	actor, inputHash string
+	incarnation      int64
 }
 
 func owner(ctx context.Context, tx *sql.Tx) error {
 	var allowed bool
-	err := tx.QueryRowContext(ctx, `SELECT count(*)=2 AND bool_and(current_user=pg_get_userbyid(relowner) AND session_user=pg_get_userbyid(relowner))
-	 FROM pg_class WHERE oid IN ('public.managed_support_status_commands'::regclass,'public.managed_support_status_results'::regclass)`).Scan(&allowed)
+	err := tx.QueryRowContext(ctx, `SELECT count(*)=3 AND bool_and(current_user=pg_get_userbyid(relowner) AND session_user=pg_get_userbyid(relowner))
+	 FROM pg_class WHERE oid IN ('public.managed_support_status_commands'::regclass,'public.managed_support_status_results'::regclass,'public.managed_support_status_permits'::regclass)`).Scan(&allowed)
 	if err != nil || !allowed {
 		return ErrDenied
 	}
@@ -112,13 +120,14 @@ func read(ctx context.Context, tx *sql.Tx, id string, locked bool) (stored, erro
 	var raw []byte
 	var accepted sql.NullInt64
 	var hash sql.NullString
-	query := `SELECT c.command,c.request_hash,c.state,c.requested_by,c.input_hash,r.result_hash,r.accepted_at_ms
+	var incarnation sql.NullInt64
+	query := `SELECT c.command,c.request_hash,c.state,c.requested_by,c.input_hash,r.result_hash,r.accepted_at_ms,c.request_grant_incarnation
 	 FROM public.managed_support_status_commands c LEFT JOIN public.managed_support_status_results r ON r.command_id=c.id WHERE c.id=$1`
 	if locked {
 		query += ` FOR UPDATE OF c`
 	}
 	err := tx.QueryRowContext(ctx, query, id).
-		Scan(&raw, &value.receipt.RequestHash, &value.receipt.State, &value.actor, &value.inputHash, &hash, &accepted)
+		Scan(&raw, &value.receipt.RequestHash, &value.receipt.State, &value.actor, &value.inputHash, &hash, &accepted, &incarnation)
 	if err != nil {
 		return value, err
 	}
@@ -130,6 +139,7 @@ func read(ctx context.Context, tx *sql.Tx, id string, locked bool) (stored, erro
 	value.receipt.CommandID = id
 	value.receipt.ResultHash = hash.String
 	value.receipt.AcceptedAtMs = accepted.Int64
+	value.incarnation = incarnation.Int64
 	expected, _ := supportstatus.RequestHash(value.command)
 	if value.command.CommandID != id || expected != value.receipt.RequestHash || value.receipt.Validate() != nil {
 		return stored{}, ErrUnavailable
@@ -148,7 +158,7 @@ func advancing(now time.Time) func() time.Time {
 	started := time.Now()
 	return func() time.Time { return now.Add(time.Since(started)) }
 }
-func (s *Store) authorize(ctx context.Context, tx *sql.Tx, check Check, at time.Time) error {
+func (s *Store) revalidateGuard(ctx context.Context, tx *sql.Tx, check Check, at time.Time) error {
 	if check.Result != nil {
 		copy := *check.Result
 		check.Result = &copy
@@ -188,8 +198,14 @@ func (s *Store) Create(ctx context.Context, actor, requestID string, rawInput []
 		hash, _ := supportstatus.RequestHash(c)
 		prior = stored{command: c, receipt: supportstatus.Receipt{SchemaVersion: 1, CommandID: id, RequestHash: hash, State: "requested"}, actor: actor, inputHash: inputHash}
 	}
-	check := Check{Action: supportstatus.RequestGrant, Actor: actor, RequestID: requestID, RequestedBy: prior.actor, InputHash: prior.inputHash, Command: prior.command}
-	if err = s.authorize(ctx, tx, check, current()); err != nil {
+	check := Check{Action: supportstatus.RequestGrant, Actor: actor, RequestID: requestID, RequestedBy: prior.actor, InputHash: prior.inputHash, Command: prior.command, RequestGrantIncarnation: prior.incarnation}
+	if exists {
+		err = s.authorize(ctx, tx, check, current())
+	} else {
+		prior.incarnation, err = s.admit(ctx, tx, check, current())
+		check.RequestGrantIncarnation = prior.incarnation
+	}
+	if err != nil {
 		return supportstatus.Command{}, supportstatus.Receipt{}, err
 	}
 	if err = commandLock(ctx, tx, id); err != nil {
@@ -201,14 +217,14 @@ func (s *Store) Create(ctx context.Context, actor, requestID string, rawInput []
 		// Never acquire authority for a different device/binding under a command lock.
 		candidate := prior.command
 		candidate.RequestedAtMs, candidate.ExpiresAtMs = locked.command.RequestedAtMs, locked.command.ExpiresAtMs
-		if candidate != locked.command || prior.actor != locked.actor || prior.inputHash != locked.inputHash {
+		if candidate != locked.command || prior.actor != locked.actor || prior.inputHash != locked.inputHash || prior.incarnation != locked.incarnation {
 			return supportstatus.Command{}, supportstatus.Receipt{}, supportstatus.ErrConflict
 		}
 		prior, exists = locked, true
 	} else if !errors.Is(err, sql.ErrNoRows) || exists {
 		return supportstatus.Command{}, supportstatus.Receipt{}, ErrUnavailable
 	}
-	check.Command, check.InputHash = prior.command, prior.inputHash
+	check.Command, check.InputHash, check.RequestGrantIncarnation = prior.command, prior.inputHash, prior.incarnation
 	if err = s.authorize(ctx, tx, check, current()); err != nil {
 		return supportstatus.Command{}, supportstatus.Receipt{}, err
 	}
@@ -224,9 +240,12 @@ func (s *Store) Create(ctx context.Context, actor, requestID string, rawInput []
 		if at < c.RequestedAtMs || at >= c.ExpiresAtMs {
 			return supportstatus.Command{}, supportstatus.Receipt{}, ErrDenied
 		}
+		if err = s.newLifetime(ctx, tx, check, current()); err != nil {
+			return supportstatus.Command{}, supportstatus.Receipt{}, err
+		}
 		raw, _ := json.Marshal(c)
-		_, err = tx.ExecContext(ctx, `INSERT INTO public.managed_support_status_commands(id,device,requested_by,request_id,input_hash,request_hash,command,requested_at_ms,expires_at_ms,state)
-		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'requested')`, id, c.TargetDevice, actor, requestID, inputHash, prior.receipt.RequestHash, raw, c.RequestedAtMs, c.ExpiresAtMs)
+		_, err = tx.ExecContext(ctx, `INSERT INTO public.managed_support_status_commands(id,device,requested_by,request_id,input_hash,request_hash,command,requested_at_ms,expires_at_ms,state,request_grant_incarnation)
+		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'requested',$10)`, id, c.TargetDevice, actor, requestID, inputHash, prior.receipt.RequestHash, raw, c.RequestedAtMs, c.ExpiresAtMs, sql.NullInt64{Int64: prior.incarnation, Valid: prior.incarnation > 0})
 		if err != nil {
 			return supportstatus.Command{}, supportstatus.Receipt{}, ErrUnavailable
 		}
@@ -240,22 +259,28 @@ func (s *Store) Create(ctx context.Context, actor, requestID string, rawInput []
 	if !exists && current().UnixMilli() >= c.ExpiresAtMs {
 		return supportstatus.Command{}, supportstatus.Receipt{}, ErrDenied
 	}
+	if !exists {
+		if err = s.newLifetime(ctx, tx, check, current()); err != nil {
+			return supportstatus.Command{}, supportstatus.Receipt{}, err
+		}
+	}
 	if tx.Commit() != nil {
 		return supportstatus.Command{}, supportstatus.Receipt{}, ErrUnavailable
 	}
 	return prior.command, prior.receipt, nil
 }
 
-// Accept verifies the exact signed permit for a first result using server trust
-// roots. A completed exact retry uses the stored result hash, not an expired
-// permit as fresh authority; both paths still require the live transaction guard.
-func (s *Store) Accept(ctx context.Context, actor, requestID, id, signed string, rawResult []byte, roots map[string]*ecdsa.PublicKey, now time.Time) (supportstatus.Receipt, error) {
+// Accept loads the first stored permit under the command lock and verifies it
+// for a first result using server trust roots. A completed exact retry requires
+// the stored result bytes and canonical hash, not an expired permit as fresh
+// authority; both paths still require the live transaction guard.
+func (s *Store) Accept(ctx context.Context, actor, requestID, id string, rawResult []byte, roots map[string]*ecdsa.PublicKey, now time.Time) (supportstatus.Receipt, error) {
 	if len(rawResult) == 0 || len(rawResult) > supportstatus.MaxDocumentBytes {
 		return supportstatus.Receipt{}, supportstatus.ErrInvalid
 	}
 	rawResult = append([]byte(nil), rawResult...)
 	result, decodeErr := supportstatus.DecodeResult(rawResult)
-	if !identifier.MatchString(actor) || !identifier.MatchString(requestID) || decodeErr != nil || result.CommandID != id || len(signed) == 0 || len(signed) > supportstatus.MaxSignedBytes || identity.Hash([]byte(signed)) != result.PermitHash {
+	if !identifier.MatchString(actor) || !identifier.MatchString(requestID) || decodeErr != nil || result.CommandID != id {
 		return supportstatus.Receipt{}, supportstatus.ErrInvalid
 	}
 	current := advancing(now)
@@ -271,7 +296,7 @@ func (s *Store) Accept(ctx context.Context, actor, requestID, id, signed string,
 	if err != nil {
 		return supportstatus.Receipt{}, ErrUnavailable
 	}
-	check := Check{Action: "support.status.result.accept", Actor: actor, RequestID: requestID, RequestedBy: prior.actor, InputHash: prior.inputHash, Command: prior.command, Result: &result}
+	check := Check{Action: "support.status.result.accept", Actor: actor, RequestID: requestID, RequestedBy: prior.actor, InputHash: prior.inputHash, Command: prior.command, Result: &result, RequestGrantIncarnation: prior.incarnation}
 	if actor != prior.command.TargetDevice {
 		return supportstatus.Receipt{}, ErrDenied
 	}
@@ -292,15 +317,34 @@ func (s *Store) Accept(ctx context.Context, actor, requestID, id, signed string,
 		return supportstatus.Receipt{}, err
 	}
 	first := prior.receipt.State != "completed"
+	if !first {
+		var original []byte
+		if err = tx.QueryRowContext(ctx, `SELECT result FROM public.managed_support_status_results WHERE command_id=$1`, id).Scan(&original); err != nil {
+			return supportstatus.Receipt{}, ErrUnavailable
+		}
+		if !bytes.Equal(original, rawResult) {
+			return supportstatus.Receipt{}, supportstatus.ErrConflict
+		}
+	}
+	issued, issueErr := readIssued(ctx, tx, id)
+	if issueErr != nil && !errors.Is(issueErr, sql.ErrNoRows) {
+		return supportstatus.Receipt{}, ErrUnavailable
+	}
+	if issueErr == nil && issued.value.Hash != result.PermitHash || first && errors.Is(issueErr, sql.ErrNoRows) {
+		return supportstatus.Receipt{}, ErrDenied
+	}
 	validate := func(at time.Time) error {
 		if !first {
 			return nil
 		}
-		permit, err := policy.VerifySupportStatusPermit(signed, prior.command, roots, at)
+		permit, err := policy.VerifySupportStatusPermit(issued.value.Compact, prior.command, roots, at)
 		if err != nil {
 			return ErrDenied
 		}
-		return supportstatus.ValidateResultForCommand(result, permit, prior.command, identity.Hash([]byte(signed)), at.UnixMilli())
+		if permit.IssuedAtMs != issued.value.IssuedAtMs || permit.ExpiresAtMs != issued.value.ExpiresAtMs {
+			return ErrDenied
+		}
+		return supportstatus.ValidateResultForCommand(result, permit, prior.command, issued.value.Hash, at.UnixMilli())
 	}
 	if err = validate(at); err != nil {
 		return supportstatus.Receipt{}, err
@@ -357,7 +401,7 @@ func (s *Store) terminal(ctx context.Context, actor, requestID, id, event string
 	if event == "expire" {
 		action = "support.status.expire"
 	}
-	check := Check{Action: action, Actor: actor, RequestID: requestID, RequestedBy: prior.actor, InputHash: prior.inputHash, Command: prior.command}
+	check := Check{Action: action, Actor: actor, RequestID: requestID, RequestedBy: prior.actor, InputHash: prior.inputHash, Command: prior.command, RequestGrantIncarnation: prior.incarnation}
 	if err = s.authorize(ctx, tx, check, current()); err != nil {
 		return supportstatus.Receipt{}, err
 	}
@@ -400,7 +444,7 @@ func serializeExisting(ctx context.Context, tx *sql.Tx, prior stored) (stored, e
 	if err != nil {
 		return stored{}, ErrUnavailable
 	}
-	if locked.command != prior.command || locked.actor != prior.actor || locked.inputHash != prior.inputHash {
+	if locked.command != prior.command || locked.actor != prior.actor || locked.inputHash != prior.inputHash || locked.incarnation != prior.incarnation {
 		return stored{}, supportstatus.ErrConflict
 	}
 	return locked, nil

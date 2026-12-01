@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 )
 
 const consoleActionLimit = 278528
@@ -15,7 +16,7 @@ const consoleImportLimit = 14*1024*1024 + 65536
 // This BFF exposes only explicitly allowed control actions. It cannot
 // turn a browser draft into publication authority, accept arbitrary upstream
 // paths, or use a support-chat session to access the control audience.
-func validConsoleAction(raw []byte, sourceImport bool) bool {
+func validConsoleAction(raw []byte, sourceImport, supportStatusEnabled bool) bool {
 	var request struct {
 		Version   int             `json:"version"`
 		Action    string          `json:"action"`
@@ -33,6 +34,12 @@ func validConsoleAction(raw []byte, sourceImport bool) bool {
 		return request.Action == "source.import"
 	}
 	switch request.Action {
+	case supportstatus.RequestGrant, supportstatus.GetGrant, supportstatus.CancelGrant, supportstatus.ReadResultGrant:
+		if !supportStatusEnabled || len(raw) > 4096 || !supportStatusConsoleRequestID.MatchString(request.RequestID) {
+			return false
+		}
+		_, err := supportstatus.DecodeAdminAction(request.Action, request.Payload)
+		return err == nil
 	case "source.review":
 		return len(raw) <= 2048 && validSourceReview(request.Payload)
 	case "resource.put":
@@ -51,6 +58,7 @@ func validConsoleAction(raw []byte, sourceImport bool) bool {
 
 var resourceEditID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,48}$`)
 var snapshotReviewID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var supportStatusConsoleRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{24,128}$`)
 
 func validSourceReview(raw json.RawMessage) bool {
 	var body struct {
