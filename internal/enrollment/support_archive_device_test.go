@@ -266,6 +266,12 @@ func TestSupportArchiveUploadRejectsForeignOrExpiredAuthorityBeforeStorage(t *te
 	if _, err := f.service.accept(ctx, nil, f.device, body, parts, f.policyRoots, expired); err != ErrDenied || f.backend.stored != nil {
 		t.Fatal("expiry was ignored", err)
 	}
+	retention := f.backend.authority.retentionEnd
+	f.backend.authority.retentionEnd = f.backend.authority.command.ExpiresAtMs - 1
+	if _, err := f.service.accept(ctx, nil, f.device, body, parts, f.policyRoots, current); err != ErrUnavailable || f.backend.stored != nil {
+		t.Fatal("archive retention could end before the original replay window", err)
+	}
+	f.backend.authority.retentionEnd = retention
 	f.backend.authority.operator.GrantIncarnation++
 	if _, err := f.service.accept(ctx, nil, f.device, body, parts, f.policyRoots, current); err != ErrDenied || f.backend.stored != nil {
 		t.Fatal("recreated grant accepted", err)
