@@ -96,6 +96,9 @@ The existing Control console has an independent, default-off
 receives the corresponding capability. The BFF accepts the single closed
 archive action and forwards the exact canonical bytes with a fresh
 body-bound DPoP proof. The original Control backend still decides grants
-and MFA. This setting gives the browser neither archive content nor a
-different endpoint. The PatternFly request and physical acceptance remain
-separate.
+and MFA. The PatternFly device card shows the recipient and chosen lifetime,
+requires a separate confirmation and displays bounded pending metadata. An
+uncertain reply can only repeat the original canonical envelope by a further
+explicit choice. Changing device or leaving the card drops its local state.
+No archive contents come through the browser action. Exact hosted and physical
+acceptance remain separate.
