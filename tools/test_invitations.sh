@@ -76,7 +76,7 @@ GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 2 -tags postgres -race -count=1 -timeo
 
 # The full provisioning suite adds real archive SQL and HTTP round trips.
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=6m \
-  -coverpkg=./internal/invitation,./internal/deviceprovisioning,./internal/enrollment,./internal/supportstatusstore,./internal/supportreconnectstore \
+  -coverpkg=./internal/invitation,./internal/deviceprovisioning,./internal/enrollment,./internal/supportstatusstore,./internal/supportreconnectstore,./internal/supportdiagnosticstore \
   -coverprofile=provisioning-coverage.out ./internal/deviceprovisioning
 
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=2m \
