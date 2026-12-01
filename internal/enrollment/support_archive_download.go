@@ -16,8 +16,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 )
 
-// This is a protected read boundary, not an installed HTTP handler. A future
-// dedicated POST adapter must bound its body and use exactly this proof URI.
+// SupportArchiveDownloadPath is the fixed operator proof URI for retained archives.
 const SupportArchiveDownloadPath = "/v1/admin/support-archive/download"
 const archiveDownloadBudget = 5 * time.Second
 

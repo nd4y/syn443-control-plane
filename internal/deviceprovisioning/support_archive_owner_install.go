@@ -17,5 +17,6 @@ func SupportArchiveOwnerDefinitions() []string {
 		SupportArchiveDeviceSchema,
 		SupportArchiveDeviceRoles,
 		SupportArchiveDeviceStoreSchema,
+		SupportArchiveDownloadSchema,
 	}
 }
