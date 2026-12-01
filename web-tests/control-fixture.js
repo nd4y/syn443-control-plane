@@ -53,6 +53,7 @@ const server=http.createServer(async(req,res)=>{
    ...(options.reauthentication?{reauthenticationAvailable:true,reauthenticationFresh:freshAssurance,reauthenticationIssuer:'http://127.0.0.1:17851/fixture/id'}:{}),
    ...(options.supportStatusActions===true?{supportStatusActions:true}:{}),
    ...(options.supportReconnectActions===true?{supportReconnectActions:true}:{}),
+   ...(options.supportArchiveActions===true?{supportArchiveActions:true}:{}),
   });
   return;
  }

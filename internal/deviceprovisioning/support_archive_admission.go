@@ -146,6 +146,9 @@ func (s *ArchiveOwnerAdmission) Admit(ctx context.Context, id string, protected 
 	if err != nil {
 		return zero, err
 	}
+	if _, err = tx.ExecContext(step, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "support-archive/device/"+v.request.TargetDevice); err != nil {
+		return zero, enrollment.ErrUnavailable
+	}
 	if _, err = tx.ExecContext(step, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "support-archive/"+id); err != nil {
 		return zero, enrollment.ErrUnavailable
 	}
@@ -184,6 +187,24 @@ func (s *ArchiveOwnerAdmission) Admit(ctx context.Context, id string, protected 
 		at := current().UnixMilli()
 		if authority.until-at < 60000 {
 			return zero, enrollment.ErrDenied
+		}
+		var pending bool
+		err = tx.QueryRowContext(step, `SELECT EXISTS(SELECT 1 FROM public.managed_support_archive_commands c
+ JOIN public.managed_support_archive_admissions a ON a.command_id=c.id
+ JOIN public.catalog_acl acl ON acl.actor=c.requested_by AND acl.action='support.archive.request'
+  AND acl.target_kind='device' AND acl.target_id=c.device
+ JOIN public.managed_support_archive_incarnations i ON i.actor=acl.actor AND i.action=acl.action
+  AND i.target_kind=acl.target_kind AND i.target_id=acl.target_id AND i.incarnation=c.request_grant_incarnation
+ WHERE c.device=$1 AND c.expires_at_ms>$2 AND a.admission_until_ms>$2 AND acl.expires>$2/1000
+  AND convert_from(c.command,'UTF8')::jsonb->>'securityEpoch'=$3::bigint::text
+  AND convert_from(c.command,'UTF8')::jsonb->>'revocationFloor'=$4::bigint::text
+  AND convert_from(c.command,'UTF8')::jsonb->>'authorizationBinding'=$5)`, v.request.TargetDevice,
+			at, authority.epoch, authority.floor, authority.binding).Scan(&pending)
+		if err != nil {
+			return zero, enrollment.ErrUnavailable
+		}
+		if pending {
+			return zero, enrollment.ErrConflict
 		}
 		command = supportarchive.Command{SchemaVersion: 1, Action: supportarchive.UploadAction, CommandID: id, TargetDevice: v.request.TargetDevice,
 			KeyThumbprint: authority.key, AuthorizationBinding: authority.binding, SecurityEpoch: authority.epoch, RevocationFloor: authority.floor,

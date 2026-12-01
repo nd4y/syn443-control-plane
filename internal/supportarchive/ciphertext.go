@@ -61,6 +61,15 @@ type CiphertextCodec struct {
 func (*CiphertextCodec) String() string   { return "SupportArchiveCiphertextCodec([redacted])" }
 func (*CiphertextCodec) GoString() string { return "SupportArchiveCiphertextCodec([redacted])" }
 
+// Clone pins an initialized immutable codec without retaining a caller-owned
+// struct or header slice. No key material or key selector is returned.
+func (c *CiphertextCodec) Clone() (*CiphertextCodec, error) {
+	if c == nil || c.box == nil || len(c.header) < 11 || len(c.header) > 74 {
+		return nil, ErrInvalid
+	}
+	return &CiphertextCodec{box: c.box, header: bytes.Clone(c.header)}, nil
+}
+
 func NewCiphertextCodec(keyID string, rootKey []byte) (*CiphertextCodec, error) {
 	if !ciphertextKeyID.MatchString(keyID) || len(rootKey) != 32 {
 		return nil, ErrInvalid

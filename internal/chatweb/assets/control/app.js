@@ -21,6 +21,7 @@ let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnostic
 let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
 let supportStatusActions=false,supportStatusRequest=null,supportStatusRetry=null,supportStatusTerminal='';
 let supportReconnectActions=false,supportReconnectRequest=null,supportReconnectRetry=null;
+let supportArchiveActions=false,supportArchiveRequest=null,supportArchiveRetry=null;
 let sourceShares=null;
 let providerContext=null,providerEpoch=0;
 let providerEdit=null;
@@ -74,8 +75,8 @@ function updateSectionNav(focus=false){
   window.scrollTo(0,0);
  }
  syncRuntimeVisibility();
- if(heading.id!=='inventory-title'){clearSupportStatus();clearSupportReconnect();}
- else {supportStatusControls();supportReconnectControls();}
+ if(heading.id!=='inventory-title'){clearSupportStatus();clearSupportReconnect();clearSupportArchive();}
+ else {supportStatusControls();supportReconnectControls();supportArchiveControls();}
  if(heading.id!=='layer-title')clearRolloutRead();
 }
 function actionButton(){
@@ -640,6 +641,7 @@ function controls(){
  diagnosticWindowControls();
  supportStatusControls();
  supportReconnectControls();
+ supportArchiveControls();
  drawRouteChecks();
 }
 function clearInventory(){
@@ -659,6 +661,7 @@ function clearInventory(){
  clearDiagnosticWindow();
  clearSupportStatus();
  clearSupportReconnect();
+ clearSupportArchive();
  for(const id of ['inventory-meta','inventory-layers','inventory-effective','inventory-fields','inventory-restrictions','inventory-issued-config','inventory-state','inventory-issued','inventory-issued-algorithm','inventory-report','inventory-report-time'])$(id).replaceChildren();
  for(const id of ['inventory-state','inventory-issued','inventory-report'])delete $(id).dataset.tone;
  $('inventory-issued-algorithm').hidden=true;
@@ -673,6 +676,7 @@ function erase(){
  reauthenticationAvailable=false;reauthenticationNeeded=false;reauthenticationIssuer='';reauthenticationFocus=false;
  supportStatusActions=false;
  supportReconnectActions=false;
+ supportArchiveActions=false;
  clearCohortPreview();$('cohort-device').value='';
  resetReplay();clearDevices(true);clearInventory();clearLayers();clearTelemetry();referenceRecipient=null;pending=null;revision=0;opened=null;next='';listedOwner='';clearSource();
  for(const id of ['owner','inventory-device','draft-id','target-id','base-hash','plan','route-check-target','route-check-ip','route-check-country-class'])$(id).value='';
@@ -798,6 +802,8 @@ function sessionCapabilities(value){
  if(!supportStatusActions)clearSupportStatus();
  supportReconnectActions=value.supportReconnectActions===true;
  if(!supportReconnectActions)clearSupportReconnect();
+ supportArchiveActions=value.supportArchiveActions===true;
+ if(!supportArchiveActions)clearSupportArchive();
  return available&&value.reauthenticationFresh===true;
 }
 async function beginReauthentication(){
@@ -826,6 +832,11 @@ async function checkReauthentication(){
   if(reconnect){
    supportReconnectRetry=reconnect;
    reconnectField('notice').textContent='Ответ прежней сессии не подтверждён. Повторите отправку при необходимости.';
+  }
+  const archive=resetSupportArchiveRead();
+  if(archive){
+   supportArchiveRetry=archive;
+   archiveField('notice').textContent='Ответ прежней сессии не подтверждён. Повторите запрос при необходимости.';
   }
   reauthenticationNeeded=false;status('Вход подтверждён. Проверьте правки и повторите выбранную операцию.');
  }
@@ -1620,6 +1631,98 @@ async function supportReconnectRun(retry){
   }
  }
 }
+const archiveField=field=>$('device-support-archive-'+field);
+const archivePurpose='diagnostic.archive.upload.v1';
+const archiveDurations=new Set([60,300,900]);
+function supportArchiveControls(){
+ const selected=foregroundSupportDevice(supportArchiveActions);
+ const blocked=!selected||busy||!!pending||!!supportArchiveRequest||reauthenticationNeeded;
+ const retry=!!supportArchiveRetry;
+ $('device-support-archive').hidden=!selected;
+ archiveField('device').textContent=selected?.device??'';
+ archiveField('duration').disabled=blocked||retry;
+ archiveField('confirm').disabled=blocked||retry;
+ archiveField('request').disabled=blocked||retry||!archiveField('confirm').checked||
+  !archiveDurations.has(Number(archiveField('duration').value));
+ archiveField('retry').hidden=!retry;
+ archiveField('retry').disabled=blocked||!retry;
+}
+function resetSupportArchiveRead(){
+ const prior=supportArchiveRequest;
+ supportArchiveRequest=null;
+ prior?.controller.abort();
+ archiveField('metadata').hidden=true;
+ const time=archiveField('expires-at');
+ time.textContent='';
+ time.removeAttribute('datetime');
+ return prior?.operation;
+}
+function clearSupportArchive(){
+ resetSupportArchiveRead();
+ supportArchiveRetry=null;
+ $('device-support-archive').open=false;
+ archiveField('notice').textContent='';
+ archiveField('duration').value='300';
+ archiveField('confirm').checked=false;
+ supportArchiveControls();
+}
+function showSupportArchiveReply(value,operation){
+ const keys=['schemaVersion','action','targetDevice','commandId','state','requestedAtMs','expiresAtMs'];
+ if(!closedObject(value,keys)||Object.keys(value).length!==keys.length||value.schemaVersion!==1||
+  value.action!==archivePurpose||value.targetDevice!==operation.device||value.state!=='pending'||
+  typeof value.commandId!=='string'||!supportStatusID.test(value.commandId)||
+  ![value.requestedAtMs,value.expiresAtMs].every(supportStatusTimestamp)||
+  value.expiresAtMs-value.requestedAtMs!==operation.ttl*1000)throw Error('invalid_reply');
+ const time=archiveField('expires-at');
+ time.dateTime=inventoryDate(value.expiresAtMs);
+ time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'short',timeStyle:'medium'}).format(value.expiresAtMs);
+ archiveField('metadata').hidden=false;
+}
+async function supportArchiveRun(retry){
+ if(archiveField(retry?'retry':'request').disabled||!$('device-support-archive').open||document.hidden)return;
+ const selected=foregroundSupportDevice(supportArchiveActions);
+ const ttl=Number(archiveField('duration').value);
+ if(!selected||!retry&&!archiveDurations.has(ttl))return;
+ const operation=retry?supportArchiveRetry:{device:selected.device,ttl,
+  body:JSON.stringify({action:'support.archive.request',payload:{action:archivePurpose,schemaVersion:1,
+   targetDevice:selected.device,ttlSeconds:ttl},requestId:crypto.randomUUID(),version:1})};
+ if(!operation||operation.device!==selected.device)return;
+ const owner={selected,operation,epoch:inventoryEpoch,session:sessionEpoch,controller:new AbortController()};
+ resetSupportArchiveRead();
+ supportArchiveRequest=owner;
+ supportArchiveRetry=null;
+ archiveField('confirm').checked=false;
+ const notice=archiveField('notice');
+ notice.textContent='Отправляем запрос…';
+ supportArchiveControls();
+ const current=()=>supportArchiveRequest===owner&&foregroundSupportDevice(supportArchiveActions)===selected&&
+  inventoryEpoch===owner.epoch&&sessionEpoch===owner.session;
+ try{
+  const value=await request('/control/action',operation.body,owner.controller.signal);
+  if(!current())return;
+  showSupportArchiveReply(value,operation);
+  notice.textContent='';
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){status('Вход завершён или доступ к запросу закрыт.','danger');controls();}
+   return;
+  }
+  if(['timeout','network','reauth','invalid_reply'].includes(error.message)||error instanceof TypeError||error instanceof SyntaxError)
+   supportArchiveRetry=operation;
+  notice.textContent=({
+   reauth:'Подтвердите вход и повторите запрос.',
+   conflict:'Для устройства уже есть запрос или возник конфликт.',
+   invalid_reply:'Ответ не соответствует выбранному устройству или запросу.',
+   invalid:'Сервер отклонил параметры запроса.',
+  })[error.message]||'Не удалось подтвердить запрос архива.';
+ }finally{
+  if(current()){
+   supportArchiveRequest=null;
+   controls();
+   if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}
+  }
+ }
+}
 function clearDiagnosticResult(){
  diagnosticResultRequest?.abort();diagnosticResultRequest=null;diagnosticResultClock=null;
  clearTimeout(diagnosticResultTimer);
@@ -1808,7 +1911,13 @@ reconnectField('duration').onchange=()=>{reconnectField('confirm').checked=false
 reconnectField('confirm').onchange=supportReconnectControls;
 reconnectField('request').onclick=()=>void supportReconnectRun(false);
 reconnectField('retry').onclick=()=>void supportReconnectRun(true);
+archiveField('duration').onchange=()=>{archiveField('confirm').checked=false;supportArchiveControls();};
+archiveField('confirm').onchange=supportArchiveControls;
+archiveField('request').onclick=()=>void supportArchiveRun(false);
+archiveField('retry').onclick=()=>void supportArchiveRun(true);
+$('device-support-archive').ontoggle=event=>{if(!event.currentTarget.open)clearSupportArchive();};
 window.addEventListener('pagehide',clearSupportReconnect);
+window.addEventListener('pagehide',clearSupportArchive);
 document.addEventListener('visibilitychange',expireDiagnosticWindow);
 document.addEventListener('visibilitychange',expireDiagnosticResult);
 window.addEventListener('pageshow',expireDiagnosticWindow);

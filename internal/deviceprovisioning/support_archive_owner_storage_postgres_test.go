@@ -30,7 +30,7 @@ func ownerArchiveSyntheticSHA(raw []byte) string {
 
 func ownerArchiveFixture(t *testing.T) time.Time {
 	t.Helper()
-	const reset = `TRUNCATE public.managed_support_archive_ciphertexts,public.managed_support_archive_receipts`
+	const reset = `TRUNCATE public.managed_support_archive_ciphertexts,public.managed_support_archive_receipts CASCADE`
 	if _, err := fixtureOwner.Exec(supportarchive.OwnerStorageSchema); err != nil {
 		t.Fatal("disposable owner archive migration", err)
 	}

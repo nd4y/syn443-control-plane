@@ -6,6 +6,48 @@ import (
 	"time"
 )
 
+func TestControlArchiveSchemaIsClosedAndNamed(t *testing.T) {
+	schema, err := loadControlSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const action = `{"version":1,"action":"support.archive.request","requestId":"synthetic-archive-request","payload":{"schemaVersion":1,"action":"diagnostic.archive.upload.v1","targetDevice":"synthetic-device","ttlSeconds":300}}`
+	decode := func() (map[string]any, map[string]any) {
+		t.Helper()
+		var envelope map[string]any
+		if err := json.Unmarshal([]byte(action), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		return envelope, envelope["payload"].(map[string]any)
+	}
+	for _, ttl := range []float64{60, 300, 900} {
+		envelope, request := decode()
+		request["ttlSeconds"] = ttl
+		if err := schema.Validate(envelope); err != nil {
+			t.Fatal("valid archive request rejected", err)
+		}
+	}
+	for member, replacements := range map[string][]any{
+		"schemaVersion": {nil, float64(2)},
+		"action":        {nil, "diagnostic.archive.upload.v2"},
+		"targetDevice":  {nil, "*"},
+		"ttlSeconds":    {nil, float64(59), 60.5, float64(901)},
+		"destination":   {"https://receiver.example.invalid"},
+	} {
+		for _, replacement := range replacements {
+			envelope, request := decode()
+			if replacement == nil {
+				delete(request, member)
+			} else {
+				request[member] = replacement
+			}
+			if schema.Validate(envelope) == nil {
+				t.Fatalf("invalid archive request accepted for %s", member)
+			}
+		}
+	}
+}
+
 func TestControlWireRequiresExplicitMutableFields(t *testing.T) {
 	schema, e := loadControlSchema()
 	if e != nil {

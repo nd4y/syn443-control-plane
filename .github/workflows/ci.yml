@@ -89,6 +89,13 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_signing.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_admission.py'
+      - run: python3 tools/check_support_archive_upload.py
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_upload.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_config.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_policy.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_device_read.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_device_store.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_control.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -170,6 +177,11 @@ jobs:
                 "TestRemoteArchiveRequiresExactPreviewManifestBytes",
                 "TestArchiveCiphertextStoredOpenBindsTheReceiptManifestDigest",
                 "TestArchiveCiphertextStoredOpenRechecksAllAuthenticatedMembers"
+              ]) and passed("enrollment"; [
+                "TestSupportArchiveUploadRequiresExactClosedHTTPBodyAndStaysDisabledByDefault",
+                "TestSupportArchiveUploadSealsOnceAndReturnsImmutableReceipt",
+                "TestSupportArchiveUploadRejectsForeignOrExpiredAuthorityBeforeStorage",
+                "TestSupportArchiveOfferReturnsOnlyTheCurrentPortablePermit"
               ]) and passed("supportstatusauthority"; [
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
@@ -251,6 +263,9 @@ jobs:
           python3 tools/check_check_plan_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_support_archive_authorization.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
+          python3 tools/check_support_archive_upload.py exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and (.Test == "TestConsoleArchiveActionUsesOnlyCanonicalClosedRequests" or .Test == "TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsole") and .Action == "pass") | .Test] | sort == ["TestConsoleArchiveActionUsesOnlyCanonicalClosedRequests","TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsole"]' exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestControlArchiveSchemaIsClosedAndNamed" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == "TestIdenticalDNSSelectorsConflictWithoutChangingOrderedOverlaps" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestManualRouteExplanationDoesNotForwardOrRetainTheDestination" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '
@@ -975,6 +990,11 @@ jobs:
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_producer_e2e.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_admission.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_config.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_policy.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_device_read.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_device_store.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_control.py exit-country-postgres-tests.jsonl
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
             . as $stream | all([

@@ -1,19 +1,22 @@
 package chatweb
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"regexp"
 	"strings"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/policy"
+	"github.com/nd4y/syn443-control-plane/internal/supportarchive"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 )
 
 const consoleActionLimit = 278528
 const consoleImportLimit = 14*1024*1024 + 65536
 
-type consoleActionCapabilities struct{ status, reconnect bool }
+type consoleActionCapabilities struct{ status, reconnect, archive bool }
 
 // This BFF exposes only explicitly allowed control actions. It cannot
 // turn a browser draft into publication authority, accept arbitrary upstream
@@ -47,6 +50,16 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 			return false
 		}
 		_, err := supportstatus.DecodeReconnectRequest(request.Payload)
+		return err == nil
+	case supportarchive.RequestGrant:
+		if !capabilities.archive || len(raw) > 4096 || !supportConsoleRequestID.MatchString(request.RequestID) {
+			return false
+		}
+		canonical, err := policy.Canonical(raw)
+		if err != nil || !bytes.Equal(raw, canonical) {
+			return false
+		}
+		_, err = supportarchive.DecodeRequest(request.Payload)
 		return err == nil
 	case "source.review":
 		return len(raw) <= 2048 && validSourceReview(request.Payload)

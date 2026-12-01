@@ -1150,6 +1150,28 @@
             "required": ["version", "action", "requestId", "payload"],
             "properties": {
               "version": {"const": 1},
+              "action": {"const": "support.archive.request"},
+              "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["schemaVersion", "action", "targetDevice", "ttlSeconds"],
+                "properties": {
+                  "schemaVersion": {"const": 1},
+                  "action": {"const": "diagnostic.archive.upload.v1"},
+                  "targetDevice": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$"},
+                  "ttlSeconds": {"type": "integer", "minimum": 60, "maximum": 900}
+                }
+              }
+            },
+            "description": "Requests one closed diagnostic archive for an approved device. Current exact-body DPoP, fresh MFA and the exact device grant are required. The response contains only pending command metadata. Device preparation and explicit submission use a separate verified permit."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "action", "requestId", "payload"],
+            "properties": {
+              "version": {"const": 1},
               "action": {"enum": ["support.status.get", "support.status.cancel", "support.status.result.read"]},
               "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
               "payload": {

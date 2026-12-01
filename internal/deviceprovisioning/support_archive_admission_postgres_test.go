@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
@@ -47,6 +48,11 @@ func newArchiveAdmissionFixture(t *testing.T) *archiveAdmissionFixture {
 func (f *archiveAdmissionFixture) receipt(t *testing.T, action string, request supportarchive.Request) (invitation.Receipt, []byte) {
 	t.Helper()
 	requestID := identity.Hash([]byte("synthetic closed owner archive admission"))
+	return f.receiptFor(t, action, request, requestID)
+}
+
+func (f *archiveAdmissionFixture) receiptFor(t *testing.T, action string, request supportarchive.Request, requestID string) (invitation.Receipt, []byte) {
+	t.Helper()
 	body, token, _ := configurationCall(t, f.f.n, f.f.control, action, requestID, request)
 	body, err := policy.Canonical(body)
 	if err != nil {
@@ -54,7 +60,7 @@ func (f *archiveAdmissionFixture) receipt(t *testing.T, action string, request s
 	}
 	proof := signed(t, f.f.n.f.key, f.f.control.Origin+"/v1/control/action", token, "", body, f.f.n.f.now)
 	original := invitation.Receipt{Token: token, Proof: proof, URI: f.f.control.Origin + "/v1/control/action", Body: body, AcceptedAt: f.f.n.f.now.Unix()}
-	return original, f.seal(t, original, archiveAdmissionAAD(f.id))
+	return original, f.seal(t, original, archiveAdmissionAAD(archiveCommandID(f.f.n.actor.ID, requestID)))
 }
 func (f *archiveAdmissionFixture) seal(t *testing.T, r invitation.Receipt, aad string) []byte {
 	t.Helper()
@@ -375,6 +381,116 @@ func TestSupportArchiveOwnerAdmissionConcurrentRetryAndLateEpoch(t *testing.T) {
 		t.Fatal("late epoch emitted success", err)
 	}
 	f.counts(t, 1, 1, 3)
+}
+
+func TestSupportArchiveOwnerAdmissionBoundsConcurrentCommandsPerDevice(t *testing.T) {
+	f := newArchiveAdmissionFixture(t)
+	f.request.TTLSeconds = 60
+	_, first := f.receipt(t, supportarchive.RequestGrant, f.request)
+	secondID := identity.Hash([]byte("synthetic concurrent alternate archive admission"))
+	_, second := f.receiptFor(t, supportarchive.RequestGrant, f.request, secondID)
+	type candidate struct {
+		id   string
+		seal []byte
+	}
+	candidates := []candidate{{f.id, first}, {archiveCommandID(f.f.n.actor.ID, secondID), second}}
+	block, err := fixtureOwner.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer block.Rollback()
+	if _, err := block.Exec(`SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "support-archive/device/"+f.request.TargetDevice); err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		entry candidate
+		view  ArchiveAdmissionView
+		err   error
+	}
+	results := make(chan outcome, len(candidates))
+	for _, item := range candidates {
+		go func() {
+			view, err := f.owner.Admit(t.Context(), item.id, item.seal, f.f.n.f.now)
+			results <- outcome{item, view, err}
+		}()
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var waiting int
+		if err := fixtureOwner.QueryRow(`SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("both commands did not contend for the same device slot")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := block.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	a, b := <-results, <-results
+	if a.err != nil {
+		a, b = b, a
+	}
+	if a.err != nil || !errors.Is(b.err, enrollment.ErrConflict) || a.view.Command.CommandID != a.entry.id {
+		t.Fatal("concurrent distinct requests escaped the device slot", a.err, b.err)
+	}
+	retry, err := f.owner.Admit(t.Context(), a.entry.id, a.entry.seal, f.f.n.f.now.Add(time.Second))
+	if err != nil || retry != a.view {
+		t.Fatal("device slot interrupted the exact original retry", err)
+	}
+	newTime := time.UnixMilli(a.view.AdmissionUntilMs)
+	next, err := f.owner.Admit(t.Context(), b.entry.id, b.entry.seal, newTime)
+	if err != nil || next.Command.CommandID != b.entry.id {
+		t.Fatal("expiring the first archive did not release the device slot", err)
+	}
+}
+
+func TestSupportArchiveOperatorBindsOriginalMFAProofAndScope(t *testing.T) {
+	f := newArchiveAdmissionFixture(t)
+	receipt, _ := f.receipt(t, supportarchive.RequestGrant, f.request)
+	now := f.f.n.f.now
+	control := f.f.control
+	verify := func(r invitation.Receipt, at time.Time) (ArchiveOperatorScope, error) {
+		return verifyArchiveOperator(context.Background(), control.Verifier, r, control.Origin, control.AssuranceACR, at)
+	}
+	var envelope invitation.Envelope
+	if err := identity.DecodeConfiguration(receipt.Body, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := verify(receipt, now)
+	if err != nil || scope.Actor != f.f.n.actor.ID || scope.RequestID != envelope.RequestID ||
+		scope.Device != f.request.TargetDevice || scope.CommandID != f.id || scope.TTLSeconds != f.request.TTLSeconds ||
+		scope.PayloadHash != identity.Hash(envelope.Payload) || scope.BodyHash != identity.Hash(receipt.Body) ||
+		scope.AcceptedAtMs != now.Unix()*1000 || scope.PrincipalUntilMs <= now.UnixMilli() ||
+		scope.PrincipalUntilMs > (now.Unix()+180)*1000 {
+		t.Fatal("original archive purpose lost", err)
+	}
+	for _, mutate := range []func(*invitation.Receipt){
+		func(r *invitation.Receipt) { r.Body = append([]byte(" "), r.Body...) },
+		func(r *invitation.Receipt) {
+			r.Body = bytes.Replace(r.Body, []byte(`"ttlSeconds":300`), []byte(`"ttlSeconds":301`), 1)
+		},
+		func(r *invitation.Receipt) { r.URI = control.Origin + "/v1/control/other" },
+	} {
+		invalid := receipt
+		mutate(&invalid)
+		if scope, err := verify(invalid, now); !errors.Is(err, enrollment.ErrDenied) || scope != (ArchiveOperatorScope{}) {
+			t.Fatal("mutated original admitted")
+		}
+	}
+	if _, err := verify(receipt, now.Add(180*time.Second)); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("expired original admitted")
+	}
+	f.f.n.f.v.p.ACR = "0"
+	f.f.n.f.v.p.Methods = nil
+	if _, err := verify(receipt, now); !errors.Is(err, catalog.ErrReauthentication) {
+		t.Fatal("fresh MFA not required", err)
+	}
+	f.counts(t, 0, 0, 0)
 }
 
 func TestSupportArchiveOwnerAdmissionLeavesRuntimeDisabled(t *testing.T) {
