@@ -1,6 +1,7 @@
 # Decision contract 0.1.0
 
-The independent `support-status.schema.json` and `support-status-vectors.json`
+The independent `support-status.schema.json`, `support-status-vectors.json`
+and `support-status-openapi.json`
 define the first LOG-07 `runtime.status.v1` data/model contract. Normative trust,
 time and transition rules are in [support-status-command.md](../docs/support-status-command.md).
 This is not an implemented support endpoint or signed permit verifier.
