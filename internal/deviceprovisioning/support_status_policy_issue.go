@@ -105,11 +105,11 @@ func (p *SupportStatusPolicyIssuer) RunOnce(ctx context.Context, now time.Time) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	started := time.Now()
+	current := func() time.Time { return now.Add(time.Since(started)) }
 	if supportStatusPolicyIssueRole(ctx, p.store.DB) != nil {
 		return false, enrollment.ErrDenied
 	}
-	started := time.Now()
-	current := func() time.Time { return now.Add(time.Since(started)) }
 	head, err := p.head(ctx)
 	if err != nil || head < 1 || head > supportstatus.MaxInteger || ctx.Err() != nil {
 		return false, enrollment.ErrDenied

@@ -1920,9 +1920,12 @@
         "docs/support-status-retention.md",
         "internal/deviceprovisioning/support_status_maintenance_postgres_test.go",
         "docs/support-status-policy-scope.md",
-        "internal/enrollment/support_status_policy_postgres_test.go"
+        "internal/enrollment/support_status_policy_postgres_test.go",
+        "docs/support-status-api-startup.md",
+        "docs/support-status-policy-worker.md",
+        "internal/deviceprovisioning/support_status_device_runtime_postgres_test.go"
       ],
-      "remainingScope": "runtime.status.v1 has a closed contract, CONFIG/POLICY signing helpers, owner-only PostgreSQL command/result transactions and explicit bounded maintenance with atomic audit. The production authority adapter, runtime role projections, API delivery/upload/readback, admission, maintenance scheduling/configuration, signing workers, Android consent/capture, other support commands and end-to-end acceptance remain open."
+      "remainingScope": "runtime.status.v1 has a closed contract, scoped admission and device/administrator projections, separate CONFIG/POLICY worker source, explicit API startup and bounded audited retention. Exact integrated CI, a coordinated enabled rollout, Android consent/capture acceptance, operator rate and retention operation, the other support commands and end-to-end physical acceptance remain open."
     },
     {
       "id": "UI-01",

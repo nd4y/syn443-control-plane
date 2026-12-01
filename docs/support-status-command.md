@@ -5,12 +5,16 @@ The closed [JSON Schema](../contracts/v1/support-status.schema.json), cross-fiel
 rules below and [synthetic vectors](../contracts/v1/support-status-vectors.json)
 are normative together. The Go model validates data and transitions. The signing
 helpers seal and verify distinct CONFIG approvals and POLICY permits against the
-immutable command. An owner-only PostgreSQL layer stores immutable commands,
-the first signed approval/permit and one accepted result/receipt with mandatory
-transactional revalidation and audit.
-The production path still requires API routes, a real live-authority adapter,
-runtime role projections, signing workers, delivery and Android consent.
-LOG-07 remains planned through end-to-end acceptance.
+immutable command. Private PostgreSQL tables store the first approval, permit
+and accepted result. Scoped adapters revalidate live authority and audit each
+operation.
+
+The [CONFIG worker](support-status-config-worker.md), [POLICY worker](support-status-policy-worker.md)
+and [trusted API startup](support-status-api-startup.md) provide the optional
+server paths. The [device test](support-status-device-runtime.md) exercises signed
+issuance, delivery, submission and operator readback using the real SQL roles.
+Live rollout, Android consent on Xperia, owner retention scheduling and the
+other LOG-07 commands have separate acceptance checks.
 
 ## Device transport
 
