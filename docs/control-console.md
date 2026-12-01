@@ -92,6 +92,10 @@ are still checked by the control API on every operation. Browser code never gets
 tokens or a private key. CSRF/origin checks, restrictive CSP and no-store/no-referrer
 remain in effect. There is no arbitrary URL/action forwarding.
 
+The device card's optional support status controls use the same session and
+scoped Control API. Activation and operating details are documented in
+[Requesting VPN status](support-status-console.md).
+
 The dark layout supports narrow phone screens. UI data uses text nodes, no HTML
 injection. Drafts live in tab memory until saved; there is no localStorage,
 sessionStorage, telemetry or browser console logging of configuration. Lost save

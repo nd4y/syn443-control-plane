@@ -48,7 +48,13 @@ const server=http.createServer(async(req,res)=>{
  if(req.url==='/fixture/advance'){options.remoteChanged=true;send(200,{});return;}
  if(req.headers['x-syn443-csrf']!=='1'||req.headers.origin!=='http://127.0.0.1:17851'){send(403,{});return;}
  if(!auth){send(401,{});return;}
- if(req.url==='/session'){send(200,{authenticated:true,...(options.reauthentication?{reauthenticationAvailable:true,reauthenticationFresh:freshAssurance,reauthenticationIssuer:'http://127.0.0.1:17851/fixture/id'}:{})});return;}
+ if(req.url==='/session'){
+  send(200,{authenticated:true,
+   ...(options.reauthentication?{reauthenticationAvailable:true,reauthenticationFresh:freshAssurance,reauthenticationIssuer:'http://127.0.0.1:17851/fixture/id'}:{}),
+   ...(options.supportStatusActions===true?{supportStatusActions:true}:{}),
+  });
+  return;
+ }
  if(req.url==='/reauth'){
   if(!options.reauthentication){send(404,{});return;}
   authenticationStarts++;
