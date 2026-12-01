@@ -1908,8 +1908,8 @@
         "docs/implementation-status.md#physical-wi-fi-recovery-and-support---2026-11-20",
         "docs/implementation-status.md#hosted-assigned-route-and-support-archive-evidence"
       ],
-      "implementationScope": "Android Actions cover separate collection, preview, explicit document export and cancellation. Temporary storage is private and encrypted. Collection has no network probes or automatic upload.",
-      "remainingScope": "Physical Android preservation and export, remote consent and transfer, complete retention and download auditing."
+      "implementationScope": "Android Actions cover separate collection, preview, explicit document export and cancellation with private encrypted temporary storage. The protected Control Plane has hosted verification of audited ZIP retrieval and explicit browser download.",
+      "remainingScope": "Physical Android preservation and export, joined remote consent and upload, pilot enablement, and retention and download acceptance on deployed services."
     },
     {
       "id": "LOG-07",
@@ -1935,8 +1935,8 @@
         "docs/implementation-status.md#managed-support-source-and-physical-wi-fi-evidence",
         "docs/implementation-status.md#hosted-assigned-route-and-support-archive-evidence"
       ],
-      "implementationScope": "Hosted checks cover exact status command authorization and consent. The merged reconnect suggestion includes the operator console, restricted storage and worker authorization, signed permit, both enrolled dispositions and first-receipt retry. Owner pruning is explicit.",
-      "remainingScope": "Enabled service and console activation, physical consent and capture, real retention operation, assigned active diagnostics and remote archive transfer."
+      "implementationScope": "Hosted checks cover exact status command authorization and consent, both enrolled reconnect dispositions and first-receipt retry, and archived attachments with an audit before release. The assigned-route device contract and storage candidates have separate exact Action evidence.",
+      "remainingScope": "Enabled service and console activation, joined operator-to-device route diagnostics, physical consent and archive transfer, and live retention operation."
     },
     {
       "id": "UI-01",
