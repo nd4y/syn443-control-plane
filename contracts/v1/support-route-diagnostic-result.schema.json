@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://syn443.example.invalid/contracts/v1/support-route-diagnostic-result.schema.json",
+  "title": "Retained assigned-route result read",
+  "description": "Closed internal operator read contract. Retained observations are not current health. Acceptance is server receipt time. No endpoint or runtime registration. Historical signature bounds, exact authority and retention arithmetic are independently checked by the reader.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/result"
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policyRevision",
+        "contentHash",
+        "outboundTag",
+        "profileId",
+        "profileRevision"
+      ],
+      "properties": {
+        "policyRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "contentHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "outboundTag": {
+          "$ref": "#/$defs/id"
+        },
+        "profileId": {
+          "$ref": "#/$defs/id"
+        },
+        "profileRevision": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "action",
+        "targetDevice",
+        "commandId"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "runtime.diagnostics.route.v1"
+        },
+        "targetDevice": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "commandId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "action",
+        "targetDevice",
+        "commandId",
+        "routeRef",
+        "state",
+        "observation",
+        "acceptedAtMs",
+        "retainedUntilMs",
+        "outcome",
+        "checks"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "runtime.diagnostics.route.v1"
+        },
+        "targetDevice": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "commandId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+        },
+        "routeRef": {
+          "$ref": "#/$defs/reference"
+        },
+        "state": {
+          "const": "completed"
+        },
+        "observation": {
+          "const": "retained"
+        },
+        "acceptedAtMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "retainedUntilMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "outcome": {
+          "enum": [
+            "TRUE",
+            "FALSE",
+            "UNKNOWN"
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "outcome",
+                  "code"
+                ],
+                "properties": {
+                  "outcome": {
+                    "const": "TRUE"
+                  },
+                  "code": {
+                    "enum": [
+                      "ok"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "outcome",
+                  "code"
+                ],
+                "properties": {
+                  "outcome": {
+                    "const": "FALSE"
+                  },
+                  "code": {
+                    "enum": [
+                      "dial_failed",
+                      "check_timeout",
+                      "tls_failed",
+                      "ssh_banner_mismatch",
+                      "request_failed",
+                      "response_failed",
+                      "http_response_mismatch",
+                      "exit_evidence_invalid",
+                      "exit_ip_mismatch",
+                      "exit_country_mismatch"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "outcome",
+                  "code"
+                ],
+                "properties": {
+                  "outcome": {
+                    "const": "UNKNOWN"
+                  },
+                  "code": {
+                    "enum": [
+                      "probe_unavailable",
+                      "cancelled",
+                      "check_timeout",
+                      "unsupported",
+                      "outbound_unavailable"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "outcome",
+                  "code"
+                ],
+                "properties": {
+                  "outcome": {
+                    "const": "SKIPPED"
+                  },
+                  "code": {
+                    "enum": [
+                      "not_checked"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
