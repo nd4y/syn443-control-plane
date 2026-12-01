@@ -32,7 +32,8 @@ var supportStatusDeviceSchema string
 var ConfigurationSchema = configurationSchema + "\n" + supportstatusstore.Schema + "\n" + supportstatusauthority.Schema + "\n" +
 	supportStatusAdmissionSchema + "\n" + supportStatusConfigSchema + "\n" +
 	SupportStatusPolicyIssueSchema + "\n" + supportStatusRuntimeSchema + "\n" + supportStatusDeviceSchema + "\n" +
-	supportreconnectstore.Schema + "\n" + reconnectAdmissionSchema + "\n" + reconnectConfigSchema + "\n" + reconnectPolicySchema
+	supportreconnectstore.Schema + "\n" + reconnectAdmissionSchema + "\n" + reconnectConfigSchema + "\n" +
+	reconnectPolicySchema + "\n" + SupportReconnectDeviceSchema
 
 //go:embed layer_roles.sql
 var configurationRoles string
@@ -49,7 +50,8 @@ var supportStatusDeviceRoles string
 var ConfigurationRoles = configurationRoles + "\n" + supportstatusauthority.Roles + "\n" +
 	supportStatusAdmissionRoles + "\n" + supportStatusConfigRoles + "\n" +
 	SupportStatusPolicyIssueRoles + "\n" + supportStatusRuntimeRoles + "\n" + supportStatusDeviceRoles + "\n" +
-	supportreconnectstore.Roles + "\n" + reconnectAdmissionRoles + "\n" + reconnectConfigRoles + "\n" + reconnectPolicyRoles
+	supportreconnectstore.Roles + "\n" + reconnectAdmissionRoles + "\n" + reconnectConfigRoles + "\n" +
+	reconnectPolicyRoles + "\n" + SupportReconnectDeviceRoles
 
 type LayerBundle = configuration.LayerBundle
 

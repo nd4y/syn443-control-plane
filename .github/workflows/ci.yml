@@ -176,6 +176,7 @@ jobs:
               ["control-api", "TestControlReconnectStartupRequiresExplicitValidEpochAndConfiguredService"],
               ["enrollment-api", "TestEnrollmentSupportStatusStartupRemainsDisabledWithoutEpochPath"],
               ["enrollment-api", "TestEnrollmentSupportStatusStartupRejectsExplicitInvalidOrCancelledEpoch"],
+              ["enrollment-api", "TestEnrollmentSupportReconnectStartupRequiresExplicitValidEpochAndStore"],
               ["enrollment-worker", "TestSupportStatusPolicyEpochOptInIsAbsentByDefaultAndRequiresRuntime"],
               ["enrollment-worker", "TestSupportStatusPolicyEpochUsesTheSharedOwnedBoundedReader"],
               ["enrollment-worker", "TestSupportStatusPolicyInstallUsesExistingDistinctTrustAndInstalledAuthority"],
