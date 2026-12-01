@@ -95,6 +95,8 @@ type Config struct {
 	FixtureHTTP         bool   `json:"fixtureHttp"`
 	ControlConsole      bool   `json:"controlConsole,omitempty"`
 	ReauthenticationACR string `json:"reauthenticationAcr,omitempty"`
+
+	ControlSupportStatus bool `json:"controlSupportStatus,omitempty"`
 }
 type verifier interface {
 	Verify(context.Context, string, time.Time) (identity.Principal, error)
@@ -133,6 +135,9 @@ func validURL(raw string, origin, fixture bool) bool {
 		(u.Scheme == "https" || fixture && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "")
 }
 func New(ctx context.Context, c Config, transport http.RoundTripper) (*Server, error) {
+	if c.ControlSupportStatus && !c.ControlConsole {
+		return nil, invalid
+	}
 	if c.ReauthenticationACR != "" && (!c.ControlConsole || !reauthenticationACR.MatchString(c.ReauthenticationACR)) {
 		return nil, invalid
 	}
@@ -337,7 +342,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if explain || groupImpact {
 		defer clear(raw)
 	}
-	if control && !bounds && !profileCheck && !replay && !explain && !cohorts && !groupImpact && !validConsoleAction(raw, sourceImport) {
+	if control && !bounds && !profileCheck && !replay && !explain && !cohorts && !groupImpact && !validConsoleAction(raw, sourceImport, s.config.ControlSupportStatus) {
 		fail(w, 400)
 		return
 	}
