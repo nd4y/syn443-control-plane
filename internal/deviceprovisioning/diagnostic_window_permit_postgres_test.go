@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
@@ -55,7 +56,7 @@ func TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice(t *testing.T) 
 	session := completed.Session
 	api := n.f.invitationAPI(t, n.deviceStore)
 	counterBody := func(id string) string {
-		return `{"windowId":"` + id + `","counters":{"lifecycle":1,"recovery":0,"network":0,"dns":2,"transport":0,"engine":0,"engine_failure":0}}`
+		return `{"windowId":"` + id + `","counters":{"lifecycle":1,"recovery":2,"network":3,"dns":4,"transport":5,"engine":6,"engine_failure":7}}`
 	}
 	counterRequest := func(key *ecdsa.PrivateKey, payload, proofBody string) *http.Request {
 		t.Helper()
@@ -147,7 +148,7 @@ func TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice(t *testing.T) 
 	if r := postCounters(n.f.phone, missing, missing); r.Code != http.StatusForbidden {
 		t.Fatal("an unrelated window could receive a result", r.Code)
 	}
-	changed := strings.Replace(counters, `"dns":2`, `"dns":3`, 1)
+	changed := strings.Replace(counters, `"dns":4`, `"dns":5`, 1)
 	if r := postCounters(n.f.phone, changed, counters); r.Code != http.StatusUnauthorized {
 		t.Fatal("a changed raw body kept a valid DPoP proof", r.Code)
 	}
@@ -197,9 +198,64 @@ func TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice(t *testing.T) 
 		t.Fatal("a changed result replaced the first accepted body", r.Code)
 	}
 	var received int64
-	if err = fixtureOwner.QueryRow(`SELECT received_at_ms FROM managed_diagnostic_window_results WHERE window_id=$1 AND counters=ARRAY[1,0,0,2,0,0,0]`, window.WindowID).Scan(&received); err != nil {
+	if err = fixtureOwner.QueryRow(`SELECT received_at_ms FROM managed_diagnostic_window_results WHERE window_id=$1 AND counters=ARRAY[1,2,3,4,5,6,7]`, window.WindowID).Scan(&received); err != nil {
 		t.Fatal("stored closed counters missing", err)
 	}
+	supportAPI, err := catalog.NewAPI(n.api, n.f.v, control.Origin, control.AssuranceACR, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	supportAPI.Clock = func() time.Time { return n.f.now }
+	supportAPI.Configurations = control.ControlAction
+	readResult := func(t *testing.T, name string, want int) []byte {
+		t.Helper()
+		raw, token, proof := configurationCall(t, n, control, diagnosticWindowResultRead, identity.Hash([]byte(name)),
+			map[string]string{"id": device, "windowId": window.WindowID})
+		req := httptest.NewRequest(http.MethodPost, control.Origin+"/v1/control/action", bytes.NewReader(raw))
+		req.RemoteAddr = "127.0.0.1:8000"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "DPoP "+token)
+		req.Header.Set("DPoP", proof)
+		rec := httptest.NewRecorder()
+		supportAPI.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("diagnostic read returned HTTP %d, wanted %d", rec.Code, want)
+		}
+		return rec.Body.Bytes()
+	}
+	assertReadAudit := func(t *testing.T, want int) {
+		t.Helper()
+		var audits int
+		if err := fixtureOwner.QueryRow(`SELECT count(*) FROM catalog_audit WHERE actor=$1 AND action=$2 AND target=$3
+		  AND before_hash='' AND after_hash='' AND outcome='read'`, n.actor.ID, diagnosticWindowResultRead, device).
+			Scan(&audits); err != nil || audits != want {
+			t.Fatal("successful diagnostic reads do not match the scoped audit", err)
+		}
+	}
+	t.Run("accepted_counters_require_separate_read_authority_and_preserve_audit", func(t *testing.T) {
+		requireWindowGrant(t, n, diagnosticWindowGet, device, grantUntil)
+		readResult(t, "accepted counters without read authority", http.StatusForbidden)
+		assertReadAudit(t, 0)
+		requireWindowGrant(t, n, diagnosticWindowResultRead, device, grantUntil)
+		raw := readResult(t, "accepted counters with read authority", http.StatusOK)
+		var uploaded struct {
+			WindowID string                   `json:"windowId"`
+			Counters diagnosticResultCounters `json:"counters"`
+		}
+		var result DiagnosticCounterResult
+		if identity.Decode([]byte(counters), &uploaded, true) != nil || identity.Decode(raw, &result, true) != nil ||
+			result != (DiagnosticCounterResult{Device: device, WindowID: uploaded.WindowID, ReceivedAtMs: received, Counters: uploaded.Counters}) {
+			t.Fatal("operator did not receive the exact accepted diagnostic result")
+		}
+		var fields map[string]json.RawMessage
+		var counterFields map[string]int
+		if json.Unmarshal(raw, &fields) != nil || len(fields) != 4 ||
+			json.Unmarshal(fields["counters"], &counterFields) != nil || len(counterFields) != 7 ||
+			bytes.Contains(raw, []byte(identity.Hash([]byte(counters)))) {
+			t.Fatal("diagnostic result omitted closed fields or disclosed receipt metadata")
+		}
+		assertReadAudit(t, 1)
+	})
 	if _, err = fixtureDevice.Exec(`SELECT counters FROM managed_diagnostic_window_results`); err == nil {
 		t.Fatal("identity API can read counters directly")
 	}
@@ -243,6 +299,20 @@ func TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice(t *testing.T) 
 	if r := postCounters(n.f.phone, counters, counters); r.Code != http.StatusForbidden {
 		t.Fatal("canceled diagnostic window still accepted a retry", r.Code)
 	}
+	t.Run("canceled_window_hides_retained_counters", func(t *testing.T) {
+		var retained int
+		if err := fixtureOwner.QueryRow(`SELECT count(*) FROM managed_diagnostic_window_results
+		  WHERE window_id=$1 AND received_at_ms=$2 AND body_hash=$3`, window.WindowID, received, identity.Hash([]byte(counters))).
+			Scan(&retained); err != nil || retained != 1 {
+			t.Fatal("accepted diagnostic result was replaced or removed before retention", err)
+		}
+		raw := readResult(t, "canceled accepted counters", http.StatusNotFound)
+		var unavailable map[string]string
+		if identity.Decode(raw, &unavailable, true) != nil || len(unavailable) != 1 || unavailable["code"] != "diagnostic_result_unavailable" {
+			t.Fatal("canceled diagnostic result exposed private availability")
+		}
+		assertReadAudit(t, 1)
+	})
 	next := admin(diagnosticWindowCreate, "superseding diagnostic request", map[string]any{"id": device, "ttlSeconds": 60})
 	n.f.now = n.f.now.Add(2 * time.Second)
 	if err = configWorker.RunDiagnosticApprovalOnce(ctx, n.f.now); err != nil {
