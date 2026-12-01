@@ -106,14 +106,9 @@ func (s *Store) begin(ctx context.Context, id string) (*sql.Tx, error) {
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	var owner bool
-	err = tx.QueryRowContext(ctx, `SELECT count(*)=7 AND bool_and(current_user=pg_get_userbyid(relowner) AND session_user=pg_get_userbyid(relowner))
-	 FROM pg_class WHERE oid IN ('public.managed_support_reconnect_commands'::regclass,'public.managed_support_reconnect_permits'::regclass,
-	 'public.managed_support_reconnect_results'::regclass,'public.managed_support_reconnect_incarnations'::regclass,
-	 'public.managed_support_status_epoch'::regclass,'public.managed_support_status_account_floors'::regclass,'public.managed_support_status_device_floors'::regclass)`).Scan(&owner)
-	if err != nil || !owner {
+	if err = owner(ctx, tx); err != nil {
 		_ = tx.Rollback()
-		return nil, ErrDenied
+		return nil, err
 	}
 	return tx, nil
 }

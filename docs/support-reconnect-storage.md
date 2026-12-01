@@ -79,11 +79,48 @@ audit rollback while a second request waits, and the existing owner/status
 isolation. The workflow requires their actual run/pass outcomes without
 replacing or relaxing the prior storage and status gates.
 
+Owner maintenance is explicit and has no CLI, worker, timer or boot hook in
+this slice. `supportreconnectstore.Maintain` and `Store.Maintain` require an
+actual owner connection, a trusted whole-millisecond cutoff, retention from
+24 hours through 30 days, and a batch from 1 through 64. There is no default.
+The cutoff must come from a trusted owner clock, never a device/operator wire
+claim. A call uses one transaction bounded to five seconds and returns only
+`expired` and `purged` counts. Existing runtime roles remain denied.
+
+Maintenance takes bounded command rows in original expiry/ID order with
+`FOR UPDATE SKIP LOCKED`; it takes no later account/device/ACL or advisory lock
+and calls neither the original Guard nor the external epoch reader. Requested
+commands become expired only at the original command deadline, even after
+original authority is withdrawn or their immutable first permit expires.
+Terminal commands are purged only at original command expiry plus retention.
+An overdue requested record first receives its expiry audit and may be purged
+by a later call, never silently deleted in that first transition. These rules
+do not change command or permit lifetimes, receipt bytes or acceptance times.
+
+The same transaction records one exact `support.reconnect.expire` or
+`support.reconnect.purge` audit for each changed command. It uses the database
+service actor, original command ID/device and request digest (expiry only),
+not a fabricated administrator or device response. A required audit failure
+rolls back the entire batch, including declared permit/result child cascades.
+Audit history and shared account/device/ACL/floor/epoch rows are not purged.
+Five named `TestSupportReconnectMaintenance` PostgreSQL roots and an exact
+source-bound outcome gate cover deadlines, preserved receipts and status
+isolation, concurrent batches/locked rows, audit rollback and owner/input
+bounds. Hosted coverage must include this maintenance source at 80% or above.
+The gate has negative Python tests; local source checks are not PostgreSQL
+execution evidence.
+
+Exact request idempotence is retained only while the original row exists.
+After retention purge, reusing an old ID with a fresh current authorization
+can begin a new lifecycle; this slice adds no indefinite tombstone. Future
+admission/proof sidecars must retain declared child-cascade protection and
+receive joined migration/retention evidence before runtime integration.
+
 Release boundaries remain open: restricted-role transaction adapter,
 cryptographically reopened original admission guard, approved runtime worker
 and device transport, action-specific operator readback, pending admission
-integration for a future restricted runtime backend, bounded retention/purge
-and revoked-row housekeeping. Owner Expire
-still requires live original authority; it is not a housekeeping bypass for
-withdrawn grants. Device deletion cascades these records. No live migration,
+integration for a future restricted runtime backend and approved operational
+maintenance scheduling/retention selection. Owner Expire still requires live
+original authority; only explicit owner Maintain performs revoked-row
+housekeeping. Device deletion cascades these records. No live migration,
 runtime activation or physical acceptance is claimed by this slice.
