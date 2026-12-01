@@ -139,6 +139,27 @@ assert reconnect_action["properties"] == {
 }
 print("HTTP reconnect admission matches the closed informational request")
 
+route_actions = [action for action in profile_api["Action"]["oneOf"]
+                 if action.get("properties", {}).get("action") == {"const": "support.route-diagnostic.request"}]
+assert len(route_actions) == 1
+route_action = route_actions[0]
+assert route_action["additionalProperties"] is False
+assert route_action["required"] == ["version", "action", "requestId", "payload"]
+route_schema_id = json.loads((root / "contracts/v1/support-assigned-route-diagnostic.schema.json").read_text())["$id"]
+assert route_action["properties"] == {
+    "version": {"const": 1}, "action": {"const": "support.route-diagnostic.request"},
+    "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+    "payload": {"$ref": route_schema_id},
+}
+route_metadata = profile_api["SupportRouteDiagnosticMetadata"]
+assert route_metadata["additionalProperties"] is False
+assert set(route_metadata["required"]) == set(route_metadata["properties"]) == {
+    "schemaVersion", "action", "targetDevice", "commandId", "state", "requestedAtMs", "expiresAtMs",
+}
+assert route_metadata["properties"]["action"] == {"const": "runtime.diagnostics.route.v1"}
+assert route_metadata["properties"]["state"] == {"enum": ["requested", "completed", "canceled"]}
+print("HTTP route diagnostic admission reuses the locked reference and seven-field metadata")
+
 reconnect_transport = json.loads((root / "contracts/v1/support-reconnect-openapi.json").read_text())
 assert "support-reconnect-openapi.json" in lock["files"]
 assert reconnect_transport["components"] == status_transport["components"]

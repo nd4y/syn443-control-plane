@@ -126,6 +126,7 @@ type stored struct {
 	input                                    []byte
 	incarnation, retention, created          int64
 	checkCount                               int
+	admissionUntil                           sql.NullInt64
 }
 
 func (r stored) check(stage, actor, body string) Check {
@@ -166,11 +167,11 @@ func read(ctx context.Context, tx *sql.Tx, id string, locked bool) (stored, erro
 	var raw, ref []byte
 	var device string
 	var requested, expires int64
-	query := `SELECT command,state,requested_by,request_id,input,input_hash,request_hash,request_grant_incarnation,device,requested_at_ms,expires_at_ms,route_ref,check_count,retention_until_ms,created_at_ms FROM public.managed_support_route_diagnostic_commands WHERE id=$1`
+	query := `SELECT command,state,requested_by,request_id,input,input_hash,request_hash,request_grant_incarnation,device,requested_at_ms,expires_at_ms,route_ref,check_count,retention_until_ms,created_at_ms,admission_until_ms FROM public.managed_support_route_diagnostic_commands WHERE id=$1`
 	if locked {
 		query += ` FOR UPDATE`
 	}
-	err := tx.QueryRowContext(ctx, query, id).Scan(&raw, &r.State, &r.actor, &r.requestID, &r.input, &r.inputHash, &r.requestHash, &r.incarnation, &device, &requested, &expires, &ref, &r.checkCount, &r.retention, &r.created)
+	err := tx.QueryRowContext(ctx, query, id).Scan(&raw, &r.State, &r.actor, &r.requestID, &r.input, &r.inputHash, &r.requestHash, &r.incarnation, &device, &requested, &expires, &ref, &r.checkCount, &r.retention, &r.created, &r.admissionUntil)
 	if err != nil {
 		return stored{}, err
 	}
@@ -183,10 +184,13 @@ func read(ctx context.Context, tx *sql.Tx, id string, locked bool) (stored, erro
 		!stamp(r.incarnation) || !stamp(r.retention) || r.retention <= expires || !stamp(r.created) || r.created < requested || r.created >= expires || r.checkCount < 1 || r.checkCount > 4 || contract.ValidateCommandForRequest(r.Command, input) != nil {
 		return stored{}, ErrUnavailable
 	}
+	if r.admissionUntil.Valid && (r.admissionUntil.Int64 <= requested || r.admissionUntil.Int64 > expires) {
+		return stored{}, ErrUnavailable
+	}
 	return r, nil
 }
 func same(a, b stored) bool {
-	return a.Command == b.Command && a.actor == b.actor && a.requestID == b.requestID && a.inputHash == b.inputHash && a.requestHash == b.requestHash && a.incarnation == b.incarnation && a.retention == b.retention && a.created == b.created && a.checkCount == b.checkCount && bytes.Equal(a.input, b.input)
+	return a.Command == b.Command && a.actor == b.actor && a.requestID == b.requestID && a.inputHash == b.inputHash && a.requestHash == b.requestHash && a.incarnation == b.incarnation && a.retention == b.retention && a.created == b.created && a.checkCount == b.checkCount && a.admissionUntil == b.admissionUntil && bytes.Equal(a.input, b.input)
 }
 func alive(c contract.Command, at time.Time) error {
 	if !validTime(at) || at.UnixMilli() < c.RequestedAtMs || at.UnixMilli() >= c.ExpiresAtMs {
@@ -248,6 +252,10 @@ func (s *Store) revalidate(ctx context.Context, op *operation) (authority, error
 	}
 	a.live.UntilMs = min(a.live.UntilMs, op.until)
 	a.operator.UntilMs = min(a.operator.UntilMs, op.until)
+	if op.row.admissionUntil.Valid {
+		a.live.UntilMs = min(a.live.UntilMs, op.row.admissionUntil.Int64)
+		a.operator.UntilMs = min(a.operator.UntilMs, op.row.admissionUntil.Int64)
+	}
 	if alive(op.row.Command, op.current()) != nil || op.current().UnixMilli() >= a.live.UntilMs || op.current().UnixMilli() >= op.row.retention || a.live.CheckCount != op.row.checkCount {
 		return authority{}, ErrDenied
 	}
