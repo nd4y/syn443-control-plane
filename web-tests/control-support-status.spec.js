@@ -4,7 +4,7 @@ const origin='http://127.0.0.1:17851';
 const prefix='support.status.';
 const requestedID='E'.repeat(42)+'A';
 const completedID='F'.repeat(42)+'A';
-const panel=(page,part)=>page.locator('#support-status'+(part?'-'+part:''));
+const panel=(page,part)=>page.locator('#device-support-status'+(part?'-'+part:''));
 
 function metadata(device,commandId,state,requestedAtMs,ttlSeconds){
  return {schemaVersion:1,targetDevice:device,commandId,state,requestedAtMs,expiresAtMs:requestedAtMs+ttlSeconds*1000};
@@ -35,13 +35,15 @@ async function open(page,request,enabled=true,reauthentication=false){
  await page.goto(origin+'/#inventory-title');
  await expect(page.locator('#load-inventory')).toBeEnabled();
  await select(page,'device-a');
- if(enabled)await page.locator('#support-status summary').click();
+ if(enabled)await page.locator('#device-support-status summary').click();
 }
 
 test('support status stays hidden without a trusted session capability',async({page,request})=>{
  const seen=[];
  await intercept(page,async(route,body)=>{seen.push(body);return route.fulfill({status:403,json:{}});});
  await open(page,request,false);
+ await expect(page.locator('#support-status')).toHaveCount(1);
+ await expect(panel(page)).toHaveCount(1);
  await expect(panel(page)).toBeHidden();
  await expect(panel(page,'request')).toBeDisabled();
  await expect(panel(page,'result-read')).toBeDisabled();
@@ -127,7 +129,7 @@ test('device status discards late results after device and session changes',asyn
  try{await select(page,'device-b');}
  finally{release();}
  await settled;
- await page.locator('#support-status summary').click();
+ await page.locator('#device-support-status summary').click();
  await expect(panel(page,'device')).toHaveText('device-b');
  await expect(panel(page,'result')).toBeHidden();
  await expect(panel(page,'command')).toHaveValue('');
@@ -139,6 +141,7 @@ test('device status discards late results after device and session changes',asyn
  await expect(panel(page,'result')).toBeVisible();
  await panel(page,'result-read').click();
  await expect(page.locator('#workspace')).toBeHidden();
+ await expect(page.locator('#status')).toHaveText('Вход завершён или нет доступа к статусу VPN.');
  await expect(panel(page)).toBeHidden();
  await expect(panel(page,'result-facts')).toBeEmpty();
  await expect(panel(page,'accepted-at')).not.toHaveAttribute('datetime',/.+/);

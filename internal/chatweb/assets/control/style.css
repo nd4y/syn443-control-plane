@@ -275,8 +275,8 @@ pre:not(:empty) {
 .diagnostic-window-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
 .diagnostic-window-actions .pf-v6-c-button { margin: 0; }
 .diagnostic-window-actions label { display: block; margin-block-end: 0.25rem; }
-.support-status-command-actions { margin-block-start: 0.75rem; }
-.support-status-command-actions > div { min-width: 0; }
+.device-support-status-command-actions { margin-block-start: 0.75rem; }
+.device-support-status-command-actions > div { min-width: 0; }
 #diagnostic-window-result { margin-block-start: 0.75rem; }
 .inventory-summary p {
   display: inline-block;
@@ -302,8 +302,8 @@ pre:not(:empty) {
 .inventory-summary #inventory-issued-algorithm { display: block; margin-block-start: 0.5rem; color: var(--muted); font-size: 0.875rem; font-weight: 400; }
 .inventory-summary #inventory-issued-algorithm::before { content: none; }
 #inventory-view:focus-visible { outline: 2px solid var(--action); outline-offset: 4px; }
-:is(#inventory-details, #inventory-issued-settings, #diagnostic-window, #support-status) { border-block-start: 1px solid var(--border); padding-block-start: 0.5rem; }
-:is(#inventory-details, #inventory-issued-settings, #diagnostic-window, #support-status) summary { cursor: pointer; padding: 0.625rem 0; color: var(--action); }
+:is(#inventory-details, #inventory-issued-settings, #diagnostic-window, #device-support-status) { border-block-start: 1px solid var(--border); padding-block-start: 0.5rem; }
+:is(#inventory-details, #inventory-issued-settings, #diagnostic-window, #device-support-status) summary { cursor: pointer; padding: 0.625rem 0; color: var(--action); }
 #inventory-meta { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr); gap: 0.5rem 1rem; }
 #inventory-meta dt { color: var(--muted); }
 #inventory-meta dd { margin: 0; }
