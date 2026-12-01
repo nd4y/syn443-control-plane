@@ -221,21 +221,31 @@ func (s *RouteDiagnosticConfigApprover) fence(ctx context.Context, tx *sql.Tx, r
 
 func (s *RouteDiagnosticConfigApprover) activationBinding(ctx context.Context, r routeConfigCandidate, f routeConfigFence, current func() time.Time) (contract.LiveBinding, error) {
 	c := r.command
-	if s.activation == nil || f.until <= current().UnixMilli() || f.until > min(r.until, c.ExpiresAtMs) || f.offline < f.until || f.offline > contract.MaxInteger ||
-		!routeDiagnosticDigest(f.envelopeHash) || f.generation < 1 || f.generation > contract.MaxInteger || f.activated < 1 || f.activated > current().UnixMilli() || f.count < 1 || f.count > 4 {
+	if f.until > min(r.until, c.ExpiresAtMs) {
 		return contract.LiveBinding{}, enrollment.ErrDenied
 	}
 	e := RouteDiagnosticActivationEvidence{Command: c, Authority: supportstatus.ReconnectBinding{TargetDevice: c.TargetDevice, KeyThumbprint: c.KeyThumbprint, AuthorizationBinding: c.AuthorizationBinding, SecurityEpoch: c.SecurityEpoch, RevocationFloor: c.RevocationFloor, UntilMs: f.until},
 		EnvelopeHash: f.envelopeHash, Generation: f.generation, ActivatedAtMs: f.activated, OfflineUntilMs: f.offline, CheckCount: f.count}
+	return verifyRouteDiagnosticActivation(ctx, s.activation, e, current)
+}
+
+// Shared comparison/timeout only. The caller supplies the independently locked
+// nonsecret evidence and retains its original authority/command deadline.
+func verifyRouteDiagnosticActivation(ctx context.Context, verifier RouteDiagnosticActivationVerifier, e RouteDiagnosticActivationEvidence, current func() time.Time) (contract.LiveBinding, error) {
+	if ctx == nil || ctx.Err() != nil || verifier == nil || current == nil || e.Authority.UntilMs <= current().UnixMilli() ||
+		e.OfflineUntilMs < e.Authority.UntilMs || e.OfflineUntilMs > contract.MaxInteger || !routeDiagnosticDigest(e.EnvelopeHash) ||
+		e.Generation < 1 || e.Generation > contract.MaxInteger || e.ActivatedAtMs < 1 || e.ActivatedAtMs > current().UnixMilli() || e.CheckCount < 1 || e.CheckCount > 4 {
+		return contract.LiveBinding{}, enrollment.ErrDenied
+	}
 	check, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	live, err := s.activation.VerifyRouteDiagnosticActivation(check, e, current())
+	live, err := verifier.VerifyRouteDiagnosticActivation(check, e, current())
 	if err != nil || check.Err() != nil {
 		return contract.LiveBinding{}, enrollment.ErrUnavailable
 	}
 	expected := e.Authority
 	expected.UntilMs = live.UntilMs
-	if live.ReconnectBinding != expected || live.RouteRef != c.RouteRef || live.CheckCount != e.CheckCount || live.UntilMs <= current().UnixMilli() || live.UntilMs > f.until {
+	if live.ReconnectBinding != expected || live.RouteRef != e.Command.RouteRef || live.CheckCount != e.CheckCount || live.UntilMs <= current().UnixMilli() || live.UntilMs > e.Authority.UntilMs {
 		return contract.LiveBinding{}, enrollment.ErrDenied
 	}
 	return live, nil

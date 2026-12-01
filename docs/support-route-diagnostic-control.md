@@ -17,7 +17,8 @@ private. The device transport contract is unchanged.
 
 `enrollment-admin upgrade-support-route-diagnostic` installs only the current
 owner storage, admission sidecar, three restricted Control entry points, then
-the [three fixed CONFIG entries](support-route-diagnostic-config-worker.md), in
+the [three fixed CONFIG entries](support-route-diagnostic-config-worker.md) and
+[three fixed POLICY entries](support-route-diagnostic-policy-worker.md), in
 that order. It requires the existing protected owner configuration and an
 already initialized Control Plane with runtime roles. The common owner/session
 check and `syn443/control-plane-upgrade/v1` lock cover all definitions in one
@@ -143,5 +144,5 @@ shorter cutoff. The explicit [restricted CONFIG component](support-route-diagnos
 adds original-proof consumption and first approval; its independent production
 activation verifier is not wired. Owner retention/pruning still needs its own
 implementation and tests. No background cleanup or runtime activation is added.
-Required next work includes POLICY issuance, restricted device integration,
+Required next work includes restricted device integration,
 explicit deployment configuration and full joined hosted acceptance.
