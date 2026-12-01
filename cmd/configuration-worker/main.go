@@ -27,6 +27,11 @@ type diagnosticApprovalWorker interface {
 	RunDiagnosticApprovalOnce(context.Context, time.Time) error
 }
 
+type supportStatusApprovalWorker interface {
+	SupportStatusApprovalEnabled() bool
+	RunSupportStatusApprovalOnce(context.Context, time.Time) error
+}
+
 func waitTick(ctx context.Context) bool {
 	timer := time.NewTimer(2 * time.Second)
 	defer timer.Stop()
@@ -73,6 +78,26 @@ func runLoop(ctx context.Context, worker configurationWorker, output io.Writer, 
 			}
 			if err != nil {
 				_, _ = fmt.Fprintln(output, "diagnostic_approval_step_unavailable")
+			}
+		}
+		if status, supported := worker.(supportStatusApprovalWorker); supported && status.SupportStatusApprovalEnabled() {
+			step, cancel := context.WithTimeout(ctx, 4*time.Second)
+			now, err := worker.Now(step, time.Now())
+			if err == nil && (now.IsZero() || step.Err() != nil) {
+				err = errWorkerFailed
+			}
+			if err == nil {
+				err = status.RunSupportStatusApprovalOnce(step, now)
+			}
+			if err == nil {
+				err = step.Err()
+			}
+			cancel()
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				_, _ = fmt.Fprintln(output, "support_status_approval_step_unavailable")
 			}
 		}
 		if !wait(ctx) {
