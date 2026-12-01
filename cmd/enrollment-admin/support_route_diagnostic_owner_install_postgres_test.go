@@ -131,12 +131,15 @@ func checkRouteOwnerUpgradeRoles(t *testing.T, owner *sql.DB, database string) {
   AND p.proname LIKE 'managed_support_route_config_%' AND has_function_privilege('syn443_identity_publisher',p.oid,'EXECUTE'))
  AND (SELECT count(*)=3 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
   AND p.proname LIKE 'managed_support_route_policy_%' AND has_function_privilege('syn443_identity_publisher',p.oid,'EXECUTE'))
+ AND (SELECT count(*)=4 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
+  AND p.proname LIKE 'managed_support_route_device_%' AND has_function_privilege('syn443_identity_api',p.oid,'EXECUTE'))
  AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace,
   (VALUES('syn443_control_api'),('syn443_identity_api'),('syn443_identity_publisher'),('syn443_source_worker')) roles(name)
   WHERE n.nspname='public' AND p.proname LIKE 'managed_support_route_%' AND has_function_privilege(roles.name,p.oid,'EXECUTE')
    AND NOT(roles.name='syn443_control_api' AND p.proname IN('managed_support_route_control_candidate','managed_support_route_control_admit','managed_support_route_control_fence'))
    AND NOT(roles.name='syn443_identity_publisher' AND p.proname IN('managed_support_route_config_candidates','managed_support_route_config_fence','managed_support_route_config_record',
-    'managed_support_route_policy_candidate','managed_support_route_policy_fence','managed_support_route_policy_record'))),
+    'managed_support_route_policy_candidate','managed_support_route_policy_fence','managed_support_route_policy_record'))
+   AND NOT(roles.name='syn443_identity_api' AND p.proname IN('managed_support_route_device_candidate','managed_support_route_device_lock','managed_support_route_device_deliver','managed_support_route_device_complete'))),
  EXISTS(SELECT 1 FROM (VALUES('syn443_control_api'),('syn443_identity_api'),('syn443_identity_publisher'),('syn443_source_worker')) roles(name)
   CROSS JOIN (VALUES('commands'),('approvals'),('permits'),('deliveries'),('results'),('incarnations'),('admissions'),('proofs')) part(name)
   WHERE has_table_privilege(roles.name,'public.managed_support_route_diagnostic_'||part.name,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

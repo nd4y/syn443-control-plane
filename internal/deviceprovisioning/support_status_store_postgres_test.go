@@ -43,6 +43,7 @@ type statusStoreFixture struct {
 	signed, approval, actor, request, owner string
 	issuer                                  supportstatusstore.Issuer
 	configKey                               *ecdsa.PrivateKey
+	phone                                   *ecdsa.PrivateKey
 	roots                                   map[string]*ecdsa.PublicKey
 	now                                     time.Time
 }
@@ -55,7 +56,7 @@ func statusResultWire(value supportstatus.Result) []byte {
 func newStatusStoreFixture(t *testing.T) *statusStoreFixture {
 	t.Helper()
 	base := newFixture(t)
-	f := &statusStoreFixture{actor: identity.Hash([]byte(base.v.p.Issuer + "\x00" + base.v.p.Subject)), request: "status-request-0001", owner: base.owner, now: base.now}
+	f := &statusStoreFixture{actor: identity.Hash([]byte(base.v.p.Issuer + "\x00" + base.v.p.Subject)), request: "status-request-0001", owner: base.owner, now: base.now, phone: base.phone}
 	id, err := supportstatusstore.CommandID(f.actor, f.request)
 	if err != nil {
 		t.Fatal(err)
