@@ -134,6 +134,9 @@ jobs:
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_support_archive_download.py exit-country-core-tests.jsonl --stage ordinary
+          for scenario in TestConsoleArchiveDownloadRequiresFreshMFAAndExactScopedProof TestConsoleArchiveDownloadRejectsMalformedBinaryAndClosedSession; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-api" and .Test == "TestArchiveDownloadStartupRequiresSeparateClosedControlOIDC" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '
             . as $stream

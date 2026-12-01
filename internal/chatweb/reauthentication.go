@@ -57,6 +57,9 @@ func (s *Server) sessionStatus(w http.ResponseWriter, r *http.Request, id string
 		if s.config.ControlConsole && s.config.ControlSupportArchive {
 			result["supportArchiveActions"] = true
 		}
+		if s.supportArchiveDownloadEnabled() {
+			result["supportArchiveDownloads"] = true
+		}
 		if s.config.ControlConsole && s.config.ReauthenticationACR != "" {
 			result["reauthenticationAvailable"] = true
 			result["reauthenticationFresh"] = v.principal.MFAUntil(s.config.ReauthenticationACR, s.clock()) > s.clock().Unix()

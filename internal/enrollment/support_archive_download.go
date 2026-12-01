@@ -6,7 +6,6 @@ import (
 	"crypto/ecdsa"
 	"database/sql"
 	"net/url"
-	"regexp"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
@@ -17,20 +16,8 @@ import (
 )
 
 // SupportArchiveDownloadPath is the fixed operator proof URI for retained archives.
-const SupportArchiveDownloadPath = "/v1/admin/support-archive/download"
+const SupportArchiveDownloadPath = supportarchive.DownloadPath
 const archiveDownloadBudget = 5 * time.Second
-
-var archiveDownloadRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{24,128}$`)
-
-type archiveDownloadRequest struct {
-	Version   int    `json:"version"`
-	Action    string `json:"action"`
-	RequestID string `json:"requestId"`
-	Payload   struct {
-		TargetDevice string `json:"targetDevice"`
-		CommandID    string `json:"commandId"`
-	} `json:"payload"`
-}
 
 // SupportArchiveDownloadBounds is a value snapshot. The callback receives the
 // same verified ZIP only after the authorized-attempt audit committed. It must
@@ -148,10 +135,8 @@ func (d *SupportArchiveDownloader) Download(ctx context.Context, token, compact 
 	}
 	input := bytes.Clone(raw)
 	defer clear(input)
-	canonical, err := policy.Canonical(input)
-	var request archiveDownloadRequest
-	if err != nil || !bytes.Equal(input, canonical) || identity.Decode(input, &request, true) != nil || request.Version != 1 || request.Action != "support.archive.download" ||
-		!archiveDownloadRequestID.MatchString(request.RequestID) || !idPattern.MatchString(request.Payload.TargetDevice) || !overlayDigest(request.Payload.CommandID) {
+	request, err := supportarchive.DecodeDownloadRequest(input)
+	if err != nil {
 		return ErrDenied
 	}
 	p, err := d.verifier.Verify(ctx, token, current())
@@ -261,7 +246,7 @@ func (s *archiveDownloadStored) scan(row *sql.Row) error {
 	return row.Scan(&s.command, &s.requestHash, &s.approval, &s.approvalHash, &s.approved, &s.approvalUntil, &s.permit, &s.permitHash, &s.issued, &s.permitUntil,
 		&s.requester, &s.incarnation, &s.wire, &s.confirmation, &s.archiveID, &s.accepted, &s.retention, &s.zipHash, &s.manifestHash, &s.cipherHash, &s.size, &s.keyID, &s.sealed, &s.until, &s.readerXID)
 }
-func (d *SupportArchiveDownloader) open(s archiveDownloadStored, r archiveDownloadRequest, epoch int64, now time.Time) ([]byte, error) {
+func (d *SupportArchiveDownloader) open(s archiveDownloadStored, r supportarchive.DownloadRequest, epoch int64, now time.Time) ([]byte, error) {
 	c, err := supportarchive.DecodeCommand(s.command)
 	hash, e := supportarchive.CommandHash(c)
 	if err != nil || e != nil || hash != s.requestHash || identity.Hash(s.command) != hash || c.CommandID != r.Payload.CommandID || c.TargetDevice != r.Payload.TargetDevice || c.SecurityEpoch != epoch ||

@@ -52,7 +52,7 @@ func (a *API) serveSupportArchiveDownload(w http.ResponseWriter, r *http.Request
 	}
 	defer func() { <-a.requests.slots }()
 
-	const maxRequestBytes = 1024
+	const maxRequestBytes = supportarchive.MaxDocumentBytes
 	if r.ContentLength > maxRequestBytes {
 		http.Error(w, "invalid_archive_download", http.StatusRequestEntityTooLarge)
 		return
@@ -80,8 +80,8 @@ func (a *API) serveSupportArchiveDownload(w http.ResponseWriter, r *http.Request
 			if control.SetWriteDeadline(deadline) != nil || ctx.Err() != nil {
 				return ErrUnavailable
 			}
-			w.Header().Set("Content-Type", "application/zip")
-			w.Header().Set("Content-Disposition", `attachment; filename="syn443-support.zip"`)
+			w.Header().Set("Content-Type", supportarchive.DownloadMediaType)
+			w.Header().Set("Content-Disposition", supportarchive.DownloadDisposition)
 			w.Header().Set("Content-Length", strconv.Itoa(len(plain)))
 			wrote = true
 			n, err := w.Write(plain)

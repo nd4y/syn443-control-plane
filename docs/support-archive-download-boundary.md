@@ -107,5 +107,17 @@ browser Origin headers, alternate methods and query parameters are rejected.
 A successful response uses `application/zip`, `no-store`, and the fixed
 attachment filename `syn443-support.zip`. The server flushes the bounded
 original archive through the authorized callback under its deadline. Retrying
-with the same DPoP proof is denied. The separate Control web action still
-needs its browser-facing authorization and binary proxy.
+with the same DPoP proof is denied. Control web opts in separately with `controlArchiveDownloadOrigin` in its
+owner configuration, alongside its existing fresh-login ACR. The pinned
+origin serves the same fixed Enrollment API route. Control derives the
+proof from the current server-side Keycloak session and proxies one bounded
+attachment. It never exposes access tokens, DPoP keys, archive encryption
+keys or a download URL to the browser.
+
+In the selected device card, open «Запросить диагностический архив». The
+request ID fills the download field after a newly confirmed request. When
+returning to a retained archive, enter its request ID in that device card.
+Click «Скачать архив». An expired MFA session asks for fresh confirmation
+and keeps the previously selected ID available for another explicit click.
+Switching devices, closing the card or logging out cancels the pending local
+download and clears its selection.
