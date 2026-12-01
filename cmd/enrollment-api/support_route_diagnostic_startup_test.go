@@ -40,7 +40,10 @@ func (f routeStartupFiles) write(t *testing.T) {
 	archiveStartupWrite(t, f.path, raw)
 }
 func routeStartupStatus(api *enrollment.API) int {
-	req := httptest.NewRequest(http.MethodPost, "https://archive-startup.example.invalid/v1/device/support-route-diagnostic/offer", bytes.NewReader([]byte("{}")))
+	return routeStartupPathStatus(api, "/v1/device/support-route-diagnostic/offer")
+}
+func routeStartupPathStatus(api *enrollment.API, path string) int {
+	req := httptest.NewRequest(http.MethodPost, "https://archive-startup.example.invalid"+path, bytes.NewReader([]byte("{}")))
 	req.Header.Set("Content-Type", "application/json")
 	reply := httptest.NewRecorder()
 	api.ServeHTTP(reply, req)
@@ -181,7 +184,7 @@ func TestEnrollmentRouteDiagnosticStartupLeavesDefaultRoutesAbsent(t *testing.T)
 	if err = installEnrollmentRouteDiagnostic(t.Context(), api, nil); err != nil || routeStartupStatus(api) != http.StatusNotFound {
 		t.Fatal("default path became registered")
 	}
-	if archiveStartupOfferStatus(api) != http.StatusNotFound {
+	if routeStartupPathStatus(api, "/v1/device/support-archive/offer") != http.StatusNotFound {
 		t.Fatal("default enabled an unrelated archive path")
 	}
 }
