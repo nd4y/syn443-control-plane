@@ -195,3 +195,34 @@ func (v *StoredRouteDiagnosticActivationVerifier) VerifyRouteDiagnosticActivatio
 	}
 	return result, nil
 }
+
+// CONTROL's purpose learns only count/cutoff. It still uses this enrollment
+// owner's newer clock, durable read floor and fresh external epoch, never a
+// wire timestamp or the caller's decryption key. Known verification is unchanged.
+func (v *StoredRouteDiagnosticActivationVerifier) InspectRouteDiagnosticActivation(ctx context.Context, e RouteDiagnosticActivationInspectionEvidence, at time.Time) (contract.LiveBinding, error) {
+	zero := contract.LiveBinding{}
+	if v == nil || v.verifier == nil || ctx == nil || at.Before(time.UnixMilli(1)) || at.After(time.UnixMilli(contract.MaxInteger-900000)) {
+		return zero, ErrDenied
+	}
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	now, err := v.now(ctx)
+	if err != nil || now.Before(at) {
+		return zero, ErrUnavailable
+	}
+	result, err := v.verifier.InspectRouteDiagnosticActivation(ctx, e, now)
+	if err != nil {
+		return zero, err
+	}
+	cutoff := min(result.UntilMs, e.Command.ExpiresAtMs)
+	settled, err := v.now(ctx)
+	if err != nil || settled.Before(now) || settled.UnixMilli() >= cutoff {
+		return zero, ErrUnavailable
+	}
+	epoch, err := v.epoch(ctx)
+	if err != nil || epoch != e.Authority.SecurityEpoch || now.Add(time.Since(started)).UnixMilli() >= cutoff || ctx.Err() != nil {
+		return zero, ErrUnavailable
+	}
+	return result, nil
+}

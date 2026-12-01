@@ -1,9 +1,11 @@
 # Opt-in private activation-verifier process
 
 `cmd/route-activation-verifier` is a separate process for the existing closed
-CONFIG/POLICY activation-verification method. It is not attached to the public
-Enrollment router and has no device, browser, readiness or CONTROL-inspector
-route. No Compose entry, process scheduling, packaged-release inventory change,
+CONFIG/POLICY activation-verification method. Its default remains that exact
+two-role method. A distinct optional [CONTROL inspection purpose](support-route-diagnostic-control-inspection.md)
+has a separately pinned path. Neither path is attached to the public
+Enrollment router or exposes device, browser or readiness routes.
+No Compose entry, process scheduling, packaged-release inventory change,
 credential or deployment is added. The existing nine-executable release package
 remains unchanged. Hosted Go and PostgreSQL acceptance is still required.
 
@@ -25,8 +27,9 @@ fail closed. The schema is fixed to these fields:
 | `tlsKeyFile` | Absolute owner-only file, at most 16384 bytes; exactly one matching TLS private key |
 | `configClientSpkiSha256` | Exact nonzero lowercase SHA-256 of the permitted CONFIG client SPKI |
 | `policyClientSpkiSha256` | Exact nonzero lowercase SHA-256 of the permitted POLICY client SPKI |
+| `controlClientSpkiSha256` | Optional exact nonzero lowercase SHA-256 of the distinct CONTROL client SPKI; absent disables inspection, explicit empty/null is invalid |
 
-The two client pins must differ and neither can reuse the server's public key.
+The client pins must differ and none can reuse the server's public key.
 The server key must also differ from every POLICY verification root. Files have
 distinct canonical paths; symlinks and permissive secret-file modes are denied
 by the existing `PrivateFile` parser. The nonsecret epoch retains its existing
@@ -75,3 +78,11 @@ denial, in-flight cancellation and fixed output/default-off behavior. Startup
 tests inject the already separately tested verifier capability instead of a
 database; the six actual-role PostgreSQL reader roots remain independently
 required. This is not a deployed-process or complete production acceptance.
+
+The optional CONTROL pin also cannot reuse a POLICY verification root. Outer
+mTLS accepts the configured union, but each inner method checks only its own
+role pins: CONTROL cannot call CONFIG/POLICY verification, and neither worker
+can call inspection. The default constructor and old wire remain unchanged.
+The additional seven ordinary and three PostgreSQL cases are independently
+mandatory through `tools/check_route_control_inspection.py`; hosted execution
+of this additive source is still required.
