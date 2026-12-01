@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS public.managed_support_reconnect_commands(
  CHECK((expires_at_ms-requested_at_ms)%1000=0)
 );
 CREATE INDEX IF NOT EXISTS managed_support_reconnect_expiry ON public.managed_support_reconnect_commands(expires_at_ms,id);
+CREATE INDEX IF NOT EXISTS managed_support_reconnect_pending_device ON public.managed_support_reconnect_commands(device,expires_at_ms,id) WHERE state='requested';
 CREATE TABLE IF NOT EXISTS public.managed_support_reconnect_permits(
  command_id text PRIMARY KEY REFERENCES public.managed_support_reconnect_commands(id) ON DELETE CASCADE,
  approval bytea NOT NULL CHECK(octet_length(approval) BETWEEN 1 AND 2048), approval_hash text NOT NULL,

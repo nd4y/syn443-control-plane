@@ -106,14 +106,9 @@ func (s *Store) begin(ctx context.Context, id string) (*sql.Tx, error) {
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	var owner bool
-	err = tx.QueryRowContext(ctx, `SELECT count(*)=7 AND bool_and(current_user=pg_get_userbyid(relowner) AND session_user=pg_get_userbyid(relowner))
-	 FROM pg_class WHERE oid IN ('public.managed_support_reconnect_commands'::regclass,'public.managed_support_reconnect_permits'::regclass,
-	 'public.managed_support_reconnect_results'::regclass,'public.managed_support_reconnect_incarnations'::regclass,
-	 'public.managed_support_status_epoch'::regclass,'public.managed_support_status_account_floors'::regclass,'public.managed_support_status_device_floors'::regclass)`).Scan(&owner)
-	if err != nil || !owner {
+	if err = owner(ctx, tx); err != nil {
 		_ = tx.Rollback()
-		return nil, ErrDenied
+		return nil, err
 	}
 	return tx, nil
 }
@@ -277,6 +272,9 @@ func (s *Store) Create(ctx context.Context, actor, requestID string, rawInput []
 		row.incarnation = a.operator.GrantIncarnation
 		check.RequestGrantIncarnation = row.incarnation
 	}
+	if err = pendingLock(ctx, tx, row.Command.TargetDevice); err != nil {
+		return Metadata{}, err
+	}
 	if lock(ctx, tx, id) != nil {
 		return Metadata{}, ErrUnavailable
 	}
@@ -318,6 +316,9 @@ func (s *Store) Create(ctx context.Context, actor, requestID string, rawInput []
 		return Metadata{}, err
 	}
 	if !exists {
+		if err = pendingAvailable(ctx, tx, row.Command, current()); err != nil {
+			return Metadata{}, err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO public.managed_support_reconnect_commands
 		 (id,device,requested_by,request_id,input,input_hash,request_hash,command,request_grant_incarnation,requested_at_ms,expires_at_ms,state)
 		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'requested')`, id, command.TargetDevice, actor, requestID, rawInput, row.inputHash, row.requestHash, canonical(command), row.incarnation, command.RequestedAtMs, command.ExpiresAtMs)
