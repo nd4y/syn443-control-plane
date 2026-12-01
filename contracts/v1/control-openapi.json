@@ -121,7 +121,7 @@
         },
         "responses": {
           "200": {
-            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization. Support status request, get and cancel return closed metadata. Only support.status.result.read can return the accepted coarse snapshot."
+            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization. Support status request, get and cancel return closed metadata. Only support.status.result.read can return the accepted coarse snapshot. The fixed support.route-diagnostic.request returns SupportRouteDiagnosticMetadata."
           },
           "400": {
             "description": "Closed or bounded request rejected"
@@ -154,6 +154,21 @@
       }
     },
     "schemas": {
+      "SupportRouteDiagnosticMetadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schemaVersion", "action", "targetDevice", "commandId", "state", "requestedAtMs", "expiresAtMs"],
+        "properties": {
+          "schemaVersion": {"const": 1},
+          "action": {"const": "runtime.diagnostics.route.v1"},
+          "targetDevice": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$"},
+          "commandId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "state": {"enum": ["requested", "completed", "canceled"]},
+          "requestedAtMs": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "expiresAtMs": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        },
+        "description": "Current-authority metadata only. The original requested TTL is 60..900 whole seconds. A private shorter original admission deadline can deny later reads; metadata never renews it and never authorizes device work. No operator identity, proof, permit, route target, private cutoff or result is exposed."
+      },
       "AdvisoryResetDigest": {
         "type": "string",
         "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
@@ -1143,6 +1158,18 @@
               "payload": {"$ref": "#/components/schemas/SupportReconnectRequestPayload"}
             },
             "description": "Requests a fixed informational reconnect suggestion for one approved device. Requires current exact-body DPoP, fresh MFA and the named exact-device grant. Envelope limit 4096 bytes; payload limit 1024 bytes. Exact retries preserve the first command and TTL. The response contains command metadata."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "action", "requestId", "payload"],
+            "properties": {
+              "version": {"const": 1},
+              "action": {"const": "support.route-diagnostic.request"},
+              "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+              "payload": {"$ref": "https://syn443.example.invalid/contracts/v1/support-assigned-route-diagnostic.schema.json"}
+            },
+            "description": "Canonical UTF-8 envelope at most 4096 bytes and payload at most 1024. Requests one whole existing signed active route profile for this exact approved device. Requires current OIDC DPoP, fresh MFA and the exact support.route-diagnostic.request/device grant. No URL, network, probe or executable parameter can be supplied. Exact same-body retries with fresh proof retain the original command, route, ciphertext and deadlines. Returns SupportRouteDiagnosticMetadata; no signing or execution authority is returned."
           },
           {
             "type": "object",

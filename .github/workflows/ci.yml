@@ -87,6 +87,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_sql_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_producer_e2e.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_store.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_control.py'
       - run: python3 tools/check_support_archive_authorization.py
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_signing.py'
@@ -278,6 +279,7 @@ jobs:
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
           python3 tools/check_local_trial_contract.py exit-country-core-tests.jsonl --coverage coverage.out
           python3 tools/check_support_archive_upload.py exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestControlRouteDiagnosticSchemaReusesClosedAssignedProfile" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-worker" and .Test == "TestArchivePolicyStartupRequiresAnExternalConfigurationSigner" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/configuration-worker" and .Test == "TestSupportArchiveApprovalUsesOnlyAnExplicitTrustedSerialStep" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/control-api" and .Test == "TestControlArchiveStartupRequiresExplicitOwnedEpochAndRestrictedSQL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
@@ -1025,6 +1027,7 @@ jobs:
           python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_route_diagnostic_store.py exit-country-postgres-tests.jsonl
+          python3 tools/check_route_diagnostic_control.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_reconnect_producer_e2e.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_admission.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_config.py exit-country-postgres-tests.jsonl

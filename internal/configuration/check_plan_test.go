@@ -10,7 +10,6 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/contracts"
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func v2Profile(checks ...OutboundCheck) *OutboundCheckProfile {
@@ -242,19 +241,11 @@ func TestCheckPlanV2DoesNotOptLegacySelectorFailoverIntoMixedObservations(t *tes
 }
 
 func TestCheckPlanV2EmbeddedOpenAPIAndActualCompilerPreserveClosedRows(t *testing.T) {
-	raw, e := contracts.Files.ReadFile("v1/control-openapi.json")
+	compiler, e := contracts.NewControlCompiler()
 	if e != nil {
 		t.Fatal(e)
 	}
-	var document any
-	if json.Unmarshal(raw, &document) != nil {
-		t.Fatal("invalid embedded OpenAPI")
-	}
-	compiler := jsonschema.NewCompiler()
-	const base = "https://contracts.example.invalid/control-openapi.json"
-	if e := compiler.AddResource(base, document); e != nil {
-		t.Fatal(e)
-	}
+	const base = contracts.ControlSchemaURL
 	rowSchema, e := compiler.Compile(base + "#/components/schemas/PlanOutboundChecks")
 	if e != nil {
 		t.Fatal(e)

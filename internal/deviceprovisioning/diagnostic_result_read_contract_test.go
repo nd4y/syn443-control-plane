@@ -6,23 +6,14 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/contracts"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func TestDiagnosticResultReadContractClosesActionAndResult(t *testing.T) {
-	raw, err := contracts.Files.ReadFile("v1/control-openapi.json")
+	compiler, err := contracts.NewControlCompiler()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc any
-	if err = json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	const base = "https://contracts.example.invalid/control-openapi.json"
-	compiler := jsonschema.NewCompiler()
-	if err = compiler.AddResource(base, doc); err != nil {
-		t.Fatal(err)
-	}
+	const base = contracts.ControlSchemaURL
 	action, err := compiler.Compile(base + "#/components/schemas/Action")
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +34,7 @@ func TestDiagnosticResultReadContractClosesActionAndResult(t *testing.T) {
 	}
 	response := DiagnosticCounterResult{Device: "device-a", WindowID: window, ReceivedAtMs: 1800000000000,
 		Counters: diagnosticResultCounters{EngineFailure: 3}}
-	raw, err = json.Marshal(response)
+	raw, err := json.Marshal(response)
 	var value map[string]any
 	if err != nil || json.Unmarshal(raw, &value) != nil {
 		t.Fatal("bounded response did not round-trip", err)

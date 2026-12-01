@@ -1138,8 +1138,12 @@
     {
       "id": "ALG-01",
       "text": "Основной цикл работает на устройстве и не ждёт онлайн-ответа control plane для каждого решения. Клиент обязан искать полезный путь в доступном разрешённом пространстве при сохранении bounded ресурсов. Ошибка неизвестного типа переводится в диагностируемое состояние, а не подавляется без следа или превращается в бесконечный restart.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#hosted-adaptive-android-recovery-and-search"
+      ],
+      "implementationScope": "Hosted Android verifies local finite route exploration, reusable cursor state, admission limits and existing owner recovery.",
+      "remainingScope": "Active signed policy rollout, broader fault classification and physical offline recovery with managed chains."
     },
     {
       "id": "ALG-02",
@@ -1162,8 +1166,12 @@
     {
       "id": "ALG-05",
       "text": "Стабильность оценивается по доле релевантных успехов, сериям отказов, длительности непрерывной работы, потерям/таймаутам, обрывам прикладных запросов и времени восстановления в скользящих окнах. Для редких/новых кандидатов есть состояние insufficient data: отсутствие истории не выдаётся за идеальную стабильность.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#hosted-adaptive-android-recovery-and-search"
+      ],
+      "implementationScope": "Hosted tests cover attributable success and failure windows, insufficient evidence and the stability requirement for optional replacement.",
+      "remainingScope": "Additional application and recovery metrics, full rolling-window policy, and physical comparison under changing links."
     },
     {
       "id": "ALG-06",
@@ -1252,8 +1260,12 @@
     {
       "id": "ALG-19",
       "text": "Сценарная матрица включает Wi-Fi/LTE/5G handover, captive portal, DNS poisoning/timeout/NXDOMAIN, IPv6-only/dual-stack по capabilities, UDP blocked, TLS/clock/cert failure, proxy auth/quota/expiry, отказ отдельного hop/target, sleep/Doze, service revoke, process death, offline control plane и переполненные очереди. Комбинации покрываются fault injection; невозможность доказать все будущие внешние события не оправдывает отсутствующую обработку unknown.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#hosted-adaptive-android-recovery-and-search"
+      ],
+      "implementationScope": "Exact hosted lifecycle evidence covers Wi-Fi underlay loss and recovery, native owner fault, Stop, and mixed-family routing scenarios.",
+      "remainingScope": "Complete incident combinations, actual portal acceptance, physical recovery of the new build, cellular networks and natural idle."
     },
     {
       "id": "ALG-20",
@@ -1276,8 +1288,12 @@
     {
       "id": "ALG-23",
       "text": "Выходы поиска различаются: usable route found, degraded usable route, all currently relevant candidates failed, search incomplete/budget limited, waiting network/credentials/policy. Надпись «доступных маршрутов нет» не выводится лишь потому, что истёк бюджет одного шага. При незавершённом поиске остаётся возможность продолжения.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#hosted-adaptive-android-recovery-and-search"
+      ],
+      "implementationScope": "Hosted status tests distinguish verified active paths, incomplete work and budget waits. A replacement network or policy invalidates the previous projection.",
+      "remainingScope": "Validate all required operator states on an assigned physical device and complete the combined recipient and policy-denial scenarios."
     },
     {
       "id": "ALG-24",
@@ -1905,10 +1921,11 @@
       "status": "partial",
       "evidence": [
         "docs/implementation-status.md#observability-source-and-integration---2026-11-18",
-        "docs/implementation-status.md#physical-wi-fi-recovery-and-support---2026-11-20"
+        "docs/implementation-status.md#physical-wi-fi-recovery-and-support---2026-11-20",
+        "docs/implementation-status.md#hosted-assigned-route-and-support-archive-evidence"
       ],
-      "implementationScope": "Android Actions cover separate collection, preview, explicit document export and cancellation. Temporary storage is private and encrypted. Collection has no network probes or automatic upload.",
-      "remainingScope": "Physical Android preservation and export, remote consent and transfer, complete retention and download auditing."
+      "implementationScope": "Android Actions cover separate collection, preview, explicit document export and cancellation with private encrypted temporary storage. The protected Control Plane has hosted verification of audited ZIP retrieval and explicit browser download.",
+      "remainingScope": "Physical Android preservation and export, joined remote consent and upload, pilot enablement, and retention and download acceptance on deployed services."
     },
     {
       "id": "LOG-07",
@@ -1931,10 +1948,11 @@
         "docs/support-reconnect-restricted-admission.md",
         "docs/support-reconnect-console.md",
         "internal/deviceprovisioning/support_reconnect_producer_e2e_postgres_test.go",
-        "docs/implementation-status.md#managed-support-source-and-physical-wi-fi-evidence"
+        "docs/implementation-status.md#managed-support-source-and-physical-wi-fi-evidence",
+        "docs/implementation-status.md#hosted-assigned-route-and-support-archive-evidence"
       ],
-      "implementationScope": "Hosted checks cover exact status command authorization and consent. The merged reconnect suggestion includes the operator console, restricted storage and worker authorization, signed permit, both enrolled dispositions and first-receipt retry. Owner pruning is explicit.",
-      "remainingScope": "Enabled service and console activation, physical consent and capture, real retention operation, assigned active diagnostics and remote archive transfer."
+      "implementationScope": "Hosted checks cover exact status command authorization and consent, both enrolled reconnect dispositions and first-receipt retry, and archived attachments with an audit before release. The assigned-route device contract and storage candidates have separate exact Action evidence.",
+      "remainingScope": "Enabled service and console activation, joined operator-to-device route diagnostics, physical consent and archive transfer, and live retention operation."
     },
     {
       "id": "UI-01",
@@ -2076,7 +2094,8 @@
         "internal/deviceprovisioning/layer_publisher_postgres_test.go",
         "internal/deviceprovisioning/layer_inventory_postgres_test.go",
         "internal/enrollment/activation_status_postgres_test.go",
-        "docs/implementation-status.md#publication-history-and-provider-operations"
+        "docs/implementation-status.md#publication-history-and-provider-operations",
+        "docs/m2-m3-completion.md#native-keycloak-publication-reconciliation"
       ]
     },
     {
@@ -2865,7 +2884,8 @@
         "docs/service-discovery.md",
         "internal/bootstrap/service_discovery_test.go",
         "cmd/enrollment-api/service_discovery_startup_test.go",
-        "tools/check_service_discovery_evidence.py"
+        "tools/check_service_discovery_evidence.py",
+        "docs/m2-m3-completion.md#installed-apk-trust-transition"
       ],
       "remainingScope": "Optional public signed-service discovery source and seven mandatory ordinary/race outcomes await Actions. Live deployment, Android metadata-only integration and production root custody remain separate acceptance gates; no requirement is promoted by this source contribution."
     },
@@ -2893,7 +2913,8 @@
         "docs/invitations.md",
         "internal/invitation/publication_postgres_test.go",
         "internal/enrollment/invited_postgres_test.go",
-        "internal/deviceprovisioning/invitations_postgres_test.go"
+        "internal/deviceprovisioning/invitations_postgres_test.go",
+        "docs/m2-m3-completion.md#installed-apk-trust-transition"
       ],
       "implementationScope": "The ordinary key-bound session requires a committed authorized device policy and shares the OIDC revocation and generation fences. An already published invitation completes and obtains a device-bound policy during an IdP outage.",
       "remainingScope": "Verify subsequent phone policy refresh and administrator separation for a newly invited pilot device."
@@ -3041,7 +3062,8 @@
         "docs/enrollment-pilot.md",
         "docs/enrollment-pilot.md#grant-expiry-and-cold-start",
         "docs/identity-lifecycle.md",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/m2-m3-completion.md#installed-apk-trust-transition"
       ]
     },
     {

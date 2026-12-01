@@ -15,6 +15,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/contracts"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/supportarchive"
+	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 	"github.com/nd4y/syn443-control-plane/internal/telemetry"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -26,23 +27,12 @@ var controlSchemaError error
 
 func loadControlSchema() (*jsonschema.Schema, error) {
 	controlSchemaOnce.Do(func() {
-		raw, e := contracts.Files.ReadFile("v1/control-openapi.json")
+		compiler, e := contracts.NewControlCompiler()
 		if e != nil {
 			controlSchemaError = ErrInvalid
 			return
 		}
-		var value any
-		if json.Unmarshal(raw, &value) != nil {
-			controlSchemaError = ErrInvalid
-			return
-		}
-		compiler := jsonschema.NewCompiler()
-		const base = "https://contracts.example.invalid/control-openapi.json"
-		if compiler.AddResource(base, value) != nil {
-			controlSchemaError = ErrInvalid
-			return
-		}
-		controlSchema, controlSchemaError = compiler.Compile(base + "#/components/schemas/Action")
+		controlSchema, controlSchemaError = compiler.Compile(contracts.ControlSchemaURL + "#/components/schemas/Action")
 	})
 	return controlSchema, controlSchemaError
 }
@@ -268,7 +258,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		value, e = a.Invitations(ctx, token, r.Header.Get("DPoP"), raw, now)
 	} else if action.Action == "configuration.preview.request" || action.Action == "configuration.publish" || action.Action == "configuration.request.get" || action.Action == "configuration.inventory.get" || action.Action == "configuration.devices.list" || action.Action == "configuration.runtime.get" || action.Action == "configuration.layers.draft.get" || action.Action == "configuration.layers.draft.put" || action.Action == "configuration.layers.drafts.list" || action.Action == "configuration.layers.draft.discard" || action.Action == "configuration.history.get" || action.Action == "configuration.protocol.get" ||
 		action.Action == "diagnostics.window.create" || action.Action == "diagnostics.window.get" || action.Action == "diagnostics.window.cancel" || action.Action == "diagnostics.window.result.read" || action.Action == "configuration.rollout.preflight" || supportstatus.IsAdminGrant(action.Action) ||
-		action.Action == supportstatus.ReconnectRequestGrant || action.Action == supportarchive.RequestGrant {
+		action.Action == supportstatus.ReconnectRequestGrant || action.Action == supportarchive.RequestGrant || action.Action == contract.RequestGrant {
 		if a.Configurations == nil {
 			apiFailure(w, ErrDenied)
 			return
@@ -277,8 +267,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ctx = context.WithValue(ctx, configurationReviewContextKey{}, true)
 		}
 		configurationNow := now
-		if action.Action == supportarchive.RequestGrant {
-			// Archive admission persists millisecond request times. Preserve the
+		if action.Action == supportarchive.RequestGrant || action.Action == contract.RequestGrant {
+			// These admissions persist millisecond request times. Preserve the
 			// original subsecond and elapsed verification/body-read time without
 			// bypassing the durable clock floor or changing other action paths.
 			if wall.Unix() != now.Unix() {
