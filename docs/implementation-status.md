@@ -14,13 +14,15 @@ This document supersedes repository-wide readiness claims in historical stage no
 
 ## Managed support source and physical Wi-Fi evidence
 
-The reviewed Control Plane emits a bounded reconnect suggestion with an exact
-device target, separate CONFIG approval, a first signed POLICY permit and
-owner pruning. PostgreSQL verification covers 39 named cases, including the
-persisted proof and scoped grants. The server also verifies the exact stored
-ZIP framing and typed preview before later processing. Operator and enrolled
-device activation, consent and receipt verification are tracked separately.
-[Source and reviewed CI](https://github.com/nd4y/syn443-control-plane/actions/runs/46624722210)
+The reviewed Control Plane supports an exact-device reconnect suggestion from
+the PatternFly console, with separate CONFIG approval and a first signed POLICY
+permit. An enrolled client can acknowledge or dismiss the suggestion. Hosted
+verification covers 51 named PostgreSQL outcomes including the complete
+producer-to-device API path and an exact authorized retry. The owner can prune
+expired records. The server also verifies stored ZIP framing and the typed
+preview. Deployment and physical client acceptance remain open.
+[Reconnect source and reviewed CI](https://github.com/nd4y/syn443-control-plane/actions/runs/46628501176) ·
+[ZIP framing verification](https://github.com/nd4y/syn443-control-plane/actions/runs/46627369632)
 
 The Android status request uses a foreground preview and an explicit send.
 Its reviewed run passed 610 JVM and 778 cases on each of three Android APIs.

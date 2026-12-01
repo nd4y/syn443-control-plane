@@ -1929,9 +1929,11 @@
         "internal/policy/support_reconnect_signing_test.go",
         "internal/enrollment/support_reconnect_device_postgres_test.go",
         "docs/support-reconnect-restricted-admission.md",
+        "docs/support-reconnect-console.md",
+        "internal/deviceprovisioning/support_reconnect_producer_e2e_postgres_test.go",
         "docs/implementation-status.md#managed-support-source-and-physical-wi-fi-evidence"
       ],
-      "implementationScope": "Hosted checks cover exact status command authorization and consent. The merged reconnect suggestion source includes restricted storage, CONFIG approval, POLICY permit issuance, scoped operator and device HTTP and owner pruning.",
+      "implementationScope": "Hosted checks cover exact status command authorization and consent. The merged reconnect suggestion includes the operator console, restricted storage and worker authorization, signed permit, both enrolled dispositions and first-receipt retry. Owner pruning is explicit.",
       "remainingScope": "Enabled service and console activation, physical consent and capture, real retention operation, assigned active diagnostics and remote archive transfer."
     },
     {
