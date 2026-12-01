@@ -23,3 +23,12 @@ Remote intake still requires a signed device-scoped request, explicit
 foreground preview and consent, restricted encrypted storage, retention and
 audited readback. GitHub Actions requires the exact named framing and
 projection outcomes.
+
+`CiphertextCodec` accepts one configured key ID and derives a dedicated
+AES-GCM key for that ID and the remote archive purpose. The header contains
+`SYN443AR`, one byte for version 1, one byte for the key ID length and
+the bounded key ID. A random 12-byte nonce and authenticated ciphertext follow.
+It binds the original command, device, key thumbprint, approved ZIP digest
+and envelope expiry. Both seal and open verify the exact approved manifest
+and the remote projection. The caller must independently authorize the
+upload or read and enforce its own deadline. No content is unpacked on disk.
