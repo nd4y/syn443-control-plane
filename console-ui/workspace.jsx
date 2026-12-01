@@ -292,6 +292,28 @@ function Devices() {
             <dl id="device-support-status-result-facts" className="inventory-list"></dl>
           </section>
         </details>
+        <details id="device-support-reconnect" hidden>
+          <summary>Предложить переподключение</summary>
+          <p>Устройство <strong id="device-support-reconnect-device"></strong></p>
+          <p>Пользователь решит на устройстве, когда переподключиться.</p>
+          <div className="diagnostic-window-actions">
+            <div>
+              <label htmlFor="device-support-reconnect-duration">Срок предложения</label>
+              <Select id="device-support-reconnect-duration" defaultValue="300" disabled>
+                <option value="60">1 минута</option><option value="300">5 минут</option>
+                <option value="600">10 минут</option><option value="900">15 минут</option>
+              </Select>
+            </div>
+            <label><input id="device-support-reconnect-confirm" type="checkbox" disabled /> Подтверждаю отправку предложения</label>
+            <Button id="device-support-reconnect-request" variant="secondary" isDisabled>Отправить предложение</Button>
+            <Button id="device-support-reconnect-retry" variant="secondary" isDisabled hidden>Повторить отправку предложения</Button>
+          </div>
+          <p id="device-support-reconnect-notice" role="status" aria-atomic="true"></p>
+          <section id="device-support-reconnect-metadata" aria-label="Состояние предложения переподключиться" hidden>
+            <p id="device-support-reconnect-state"></p>
+            <p>Создано <time id="device-support-reconnect-requested-at"></time> · срок до <time id="device-support-reconnect-expires-at"></time></p>
+          </section>
+        </details>
         <details id="inventory-history" hidden>
           <summary>Последние изменения конфигурации</summary>
           <Button id="inventory-history-load" variant="secondary">Сравнить опубликованные версии</Button>

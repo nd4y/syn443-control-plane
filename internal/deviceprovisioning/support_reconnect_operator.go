@@ -49,6 +49,10 @@ type ReconnectOperatorBackend interface {
 	RevalidateOriginal(context.Context, *sql.Tx, ReconnectOperatorScope, time.Time) error
 }
 
+type reconnectOperatorEpochFence interface {
+	reconnectEpoch(context.Context) (int64, error)
+}
+
 func supportReconnectAdmissionAAD(commandID string) string {
 	return "support-reconnect/admission/v1/" + commandID
 }
@@ -102,6 +106,15 @@ func (c *ConfigurationControl) supportReconnectOperator(ctx context.Context, act
 	if scope.ObservedAtMs >= scope.UntilMs {
 		return nil, enrollment.ErrDenied
 	}
+	fence, guarded := c.SupportReconnect.(reconnectOperatorEpochFence)
+	var epoch int64
+	if guarded {
+		var err error
+		epoch, err = fence.reconnectEpoch(ctx)
+		if err != nil {
+			return nil, enrollment.ErrUnavailable
+		}
+	}
 	view, err := c.SupportReconnect.Request(ctx, tx, scope, sealed)
 	if err == nil && !validSupportReconnectMetadata(view, scope) {
 		err = enrollment.ErrDenied
@@ -109,6 +122,12 @@ func (c *ConfigurationControl) supportReconnectOperator(ctx context.Context, act
 	if err == nil {
 		if err := c.finishSupportReconnectOperator(ctx, tx, scope, current, "allowed", nil); err != nil {
 			return nil, err
+		}
+		if guarded {
+			after, err := fence.reconnectEpoch(ctx)
+			if err != nil || after != epoch || current().UnixMilli() >= scope.UntilMs || ctx.Err() != nil {
+				return nil, enrollment.ErrUnavailable
+			}
 		}
 		return view, nil
 	}
