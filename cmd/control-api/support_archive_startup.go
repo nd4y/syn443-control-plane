@@ -8,8 +8,6 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 )
 
-const controlSupportArchiveEpochEnvironment = "SYN443_SUPPORT_ARCHIVE_EPOCH_FILE"
-
 func installControlSupportArchive(ctx context.Context, control *deviceprovisioning.ConfigurationControl,
 	head supportstatusauthority.EpochHead) error {
 	if head == nil {

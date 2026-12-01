@@ -37,6 +37,11 @@ type supportReconnectApprovalWorker interface {
 	RunSupportReconnectApprovalOnce(context.Context, time.Time) error
 }
 
+type supportArchiveApprovalWorker interface {
+	SupportArchiveApprovalEnabled() bool
+	RunSupportArchiveApprovalOnce(context.Context, time.Time) error
+}
+
 func runApprovalStep(ctx context.Context, worker configurationWorker, approve func(context.Context, time.Time) error) error {
 	step, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -119,6 +124,15 @@ func runLoop(ctx context.Context, worker configurationWorker, output io.Writer, 
 				_, _ = fmt.Fprintln(output, "support_reconnect_approval_step_unavailable")
 			}
 		}
+		if archive, supported := worker.(supportArchiveApprovalWorker); supported && archive.SupportArchiveApprovalEnabled() {
+			err := runApprovalStep(ctx, worker, archive.RunSupportArchiveApprovalOnce)
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				_, _ = fmt.Fprintln(output, "support_archive_approval_step_unavailable")
+			}
+		}
 		if !wait(ctx) {
 			return nil
 		}
@@ -138,6 +152,10 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 	if e != nil {
 		return errWorkerFailed
 	}
+	archiveHead, e := deviceprovisioning.LoadSupportArchiveWorkerEpoch(ctx, getenv(deviceprovisioning.SupportArchiveEpochEnvironment))
+	if e != nil {
+		return errWorkerFailed
+	}
 	key, e := enrollment.PrivateKey(getenv("SYN443_CONFIGURATION_SIGNING_KEY_FILE"))
 	if e != nil {
 		return errWorkerFailed
@@ -148,6 +166,9 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 	}
 	defer worker.Close()
 	if e := worker.InstallSupportReconnectApproval(ctx, reconnectHead); e != nil {
+		return errWorkerFailed
+	}
+	if e := worker.InstallSupportArchiveApproval(ctx, archiveHead); e != nil {
 		return errWorkerFailed
 	}
 	return runLoop(ctx, worker, output, waitTick)
