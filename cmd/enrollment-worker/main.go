@@ -14,6 +14,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 )
 
 func activePublicationGrants(configured []enrollment.Grant, issuer string, now time.Time) (map[string]enrollment.Grant, error) {
@@ -41,6 +42,10 @@ func activePublicationGrants(configured []enrollment.Grant, issuer string, now t
 
 func run() error {
 	configuration, e := readConfigurationStartup(os.Getenv, deviceprovisioning.ReadConfigurationRuntime)
+	if e != nil {
+		return e
+	}
+	supportStatus, e := readSupportStatusPolicyStartup(os.Getenv, configuration, supportstatusauthority.FileEpochHead)
 	if e != nil {
 		return e
 	}
@@ -127,6 +132,10 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	supportStatusIssuer, e := supportStatus.install(ctx, &p, configuration, c)
+	if e != nil {
+		return e
+	}
 	var diagnostics *enrollment.DiagnosticPermitPublisher
 	if configuration != nil {
 		roots, err := configuration.config.PublicRoots()
@@ -193,6 +202,11 @@ func run() error {
 				fmt.Fprintln(os.Stderr, "diagnostic_result_prune_unavailable")
 			}
 			stopRetention()
+		}
+		if supportStatusIssuer != nil && ctx.Err() == nil {
+			if err := runSupportStatusPolicyStep(ctx, supportStatusIssuer, store.Now); err != nil && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "support_status_policy_step_unavailable")
+			}
 		}
 		if ctx.Err() != nil {
 			return nil

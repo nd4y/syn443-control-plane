@@ -46,6 +46,8 @@ type API struct {
 	ChatEnabled      bool
 	ChatVerifier     Verifier
 	ChatWebOrigin    string
+	// Nil by default: no owner/env wiring or production capability is added here.
+	supportStatus supportStatusDeviceBackend
 }
 type bucket struct {
 	minute int64
@@ -185,6 +187,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isActivation := path == activationStatusPath && r.Method == "POST"
 	isRuntime := path == runtimeObservationPath && r.Method == "POST"
 	isDiagnosticResult := path == diagnosticResultPath && r.Method == http.MethodPost
+	isSupportStatus := a.supportStatus != nil && supportStatusDevicePath(path) && r.Method == http.MethodPost
 	isControlPanel := a.ControlPanelDiscovery && path == controlPanelPath && r.Method == "GET"
 	if a.TelemetryStore != nil && path == telemetryPath && r.Method == http.MethodPost {
 		serveTelemetry(w, r, a.TelemetryStore, a.Origin, a.Clock, &a.uploads)
@@ -196,7 +199,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isInvite := path == "/v1/invitations/time" || path == "/v1/invitations/claim" || path == "/v1/invitations/status" || path == "/v1/invitations/complete" || path == "/v1/invitations/abandon"
 	isRefresh := path == sessionRefreshPath && r.Method == http.MethodPost
 	allowed := isCapabilities && (r.Method == "GET" || r.Method == "POST") || isOverlay && r.Method == "POST" || isInvite && a.Invitations != nil && (r.Method == "POST" && path != "/v1/invitations/time" || r.Method == "GET" && path == "/v1/invitations/time") || isRefresh || r.Method == "POST" && (path == "/v1/devices/enroll" || path == "/v1/identity/devices/revoke" || path == "/v1/device/revoke") || r.Method == "GET" && path == "/v1/device/policy"
-	if !allowed && !isActivation && !isRuntime && !isDiagnosticResult && !isControlPanel && !isFetchClaim && !isFetchResult {
+	if !allowed && !isActivation && !isRuntime && !isDiagnosticResult && !isSupportStatus && !isControlPanel && !isFetchClaim && !isFetchResult {
 		http.NotFound(w, r)
 		return
 	}
@@ -262,6 +265,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	maxBody := int64(8192)
+	if isSupportStatus {
+		maxBody = supportStatusDeviceBodyLimit
+		if len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" {
+			supportStatusBadRequest(w, http.StatusBadRequest)
+			return
+		}
+	}
 	if isRuntime {
 		maxBody = maxRuntimeObservationBody
 	}
@@ -286,6 +296,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	raw, e := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if isSupportStatus && int64(len(raw)) > maxBody {
+		supportStatusBadRequest(w, http.StatusRequestEntityTooLarge)
+		return
+	}
+	if isSupportStatus && e != nil {
+		supportStatusBadRequest(w, http.StatusBadRequest)
+		return
+	}
 	if isFetchResult {
 		defer func() { clear(raw) }()
 	}
@@ -351,6 +369,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if (!binding.Active && path != "/v1/device/revoke") || binding.Jkt != proof.Thumbprint {
 		failure(w, ErrDenied)
+		return
+	}
+	if isSupportStatus {
+		a.serveSupportStatusDevice(ctx, w, r, binding, token, proof, raw, now)
 		return
 	}
 	if isDiagnosticResult {

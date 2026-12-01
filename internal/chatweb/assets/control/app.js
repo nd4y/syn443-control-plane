@@ -19,6 +19,7 @@ let inventoryEpoch=0,cardExpiries=[],cardReceiptTimer;
 let historyRequest=null,historyDecisionRollback=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
 let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
+let supportStatusActions=false,supportStatusRequest=null,supportStatusRetry=null,supportStatusTerminal='';
 let sourceShares=null;
 let providerContext=null,providerEpoch=0;
 let providerEdit=null;
@@ -72,6 +73,8 @@ function updateSectionNav(focus=false){
   window.scrollTo(0,0);
  }
  syncRuntimeVisibility();
+ if(heading.id!=='inventory-title')clearSupportStatus();
+ else supportStatusControls();
  if(heading.id!=='layer-title')clearRolloutRead();
 }
 function actionButton(){
@@ -634,6 +637,7 @@ function controls(){
  layerControls();
  rolloutReadControls();
  diagnosticWindowControls();
+ supportStatusControls();
  drawRouteChecks();
 }
 function clearInventory(){
@@ -651,6 +655,7 @@ function clearInventory(){
  for(const id of ['issued-path-select','issued-path-note','issued-path-steps'])$(id).replaceChildren();
  layerInventory=null;
  clearDiagnosticWindow();
+ clearSupportStatus();
  for(const id of ['inventory-meta','inventory-layers','inventory-effective','inventory-fields','inventory-restrictions','inventory-issued-config','inventory-state','inventory-issued','inventory-issued-algorithm','inventory-report','inventory-report-time'])$(id).replaceChildren();
  for(const id of ['inventory-state','inventory-issued','inventory-report'])delete $(id).dataset.tone;
  $('inventory-issued-algorithm').hidden=true;
@@ -663,6 +668,7 @@ function erase(){
  sessionEpoch++;
  window.dispatchEvent(new Event('syn443-console-session-ended'));
  reauthenticationAvailable=false;reauthenticationNeeded=false;reauthenticationIssuer='';reauthenticationFocus=false;
+ supportStatusActions=false;
  clearCohortPreview();$('cohort-device').value='';
  resetReplay();clearDevices(true);clearInventory();clearLayers();clearTelemetry();referenceRecipient=null;pending=null;revision=0;opened=null;next='';listedOwner='';clearSource();
  for(const id of ['owner','inventory-device','draft-id','target-id','base-hash','plan','route-check-target','route-check-ip','route-check-country-class'])$(id).value='';
@@ -784,6 +790,8 @@ function sessionCapabilities(value){
   if(issuer.username||issuer.password||issuer.search||issuer.hash||issuer.protocol!=='https:'&&!(issuer.protocol==='http:'&&issuer.hostname==='127.0.0.1'))throw Error('invalid');
  }
  reauthenticationAvailable=available;reauthenticationIssuer=available?value.reauthenticationIssuer:'';
+ supportStatusActions=value.supportStatusActions===true;
+ if(!supportStatusActions)clearSupportStatus();
  return available&&value.reauthenticationFresh===true;
 }
 async function beginReauthentication(){
@@ -801,7 +809,15 @@ async function beginReauthentication(){
 }
 async function checkReauthentication(){
  const fresh=sessionCapabilities(await request('/session',{}));
- if(fresh){reauthenticationNeeded=false;status('Вход подтверждён. Проверьте правки и повторите выбранную операцию.');}
+ if(fresh){
+  const interrupted=resetSupportStatusRead();
+  if(interrupted&&supportStatusMutation(interrupted.kind)){
+   supportStatusRetry=interrupted;
+   $('device-support-status-notice').textContent='Ответ прежней сессии не подтверждён. Повторите отправку при необходимости.';
+  }
+  if(!supportStatusRetry)$('device-support-status-notice').textContent='';
+  reauthenticationNeeded=false;status('Вход подтверждён. Проверьте правки и повторите выбранную операцию.');
+ }
  else $('reauthentication-status').textContent='Свежий вход с подтверждением ещё не получен. Завершите вход в новой вкладке или повторите его.';
 }
 function textItem(list,text){const item=document.createElement('li');item.textContent=text;list.append(item);return item;}
@@ -1331,6 +1347,172 @@ function diagnosticWindowControls(){
  $('diagnostic-window-result-load').hidden=!resultAvailable;
  $('diagnostic-window-result-load').disabled=blocked||!resultAvailable||!!diagnosticResultRequest||!!diagnosticRetry;
 }
+const supportStatusID=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const supportStatusDevice=/^[A-Za-z0-9_-]{8,64}$/;
+const supportStatusDurations=new Set([60,300,600,900]);
+const supportStatusStates={
+ requested:'Запрос создан. Снимок ещё не принят.',
+ completed:'Снимок принят сервером.',
+ canceled:'Запрос отменён.',
+ expired:'Срок запроса истёк.',
+};
+const supportStatusPhases={
+ off:'Выключен',starting:'Подключался',online:'Работал',recovering:'Восстанавливался',
+ no_network:'Ожидал сеть',blocked:'Доступ ограничен',unknown:'Неизвестно',
+};
+const supportStatusNetworks={none:'Нет сети',wifi:'Wi-Fi',cellular:'Мобильная сеть',unknown:'Неизвестно'};
+const supportStatusTimeFields=['requested-at','expires-at','captured-after','captured-before','accepted-at'];
+const supportStatusMutation=kind=>kind==='request'||kind==='cancel';
+function supportStatusSelection(){
+ const visible=!$('inventory-title').closest('.workspace-page').hidden&&!$('inventory-view').hidden;
+ const device=layerInventory?.device;
+ return supportStatusActions&&authenticated&&visible&&typeof device==='string'&&supportStatusDevice.test(device)&&
+  $('inventory-device').value.trim()===device?layerInventory:null;
+}
+function supportStatusControls(){
+ const selected=supportStatusSelection();
+ const blocked=!selected||busy||!!pending||!!supportStatusRequest;
+ const frozen=!!supportStatusRetry;
+ const command=$('device-support-status-command').value.trim();
+ const addressed=supportStatusID.test(command);
+ const terminal=addressed&&supportStatusTerminal===command;
+ $('device-support-status').hidden=!selected;
+ $('device-support-status-device').textContent=selected?.device??'';
+ for(const field of ['duration','request-confirm','command'])$('device-support-status-'+field).disabled=blocked||frozen;
+ $('device-support-status-cancel-confirm').disabled=blocked||frozen||!addressed||terminal;
+ $('device-support-status-request').disabled=blocked||frozen||!$('device-support-status-request-confirm').checked;
+ for(const kind of ['get','result-read'])$('device-support-status-'+kind).disabled=blocked||frozen||!addressed;
+ $('device-support-status-cancel').disabled=blocked||frozen||!addressed||terminal||!$('device-support-status-cancel-confirm').checked;
+ $('device-support-status-retry').hidden=!frozen;
+ $('device-support-status-retry').disabled=blocked||!frozen;
+}
+function clearSupportStatusReview(){
+ supportStatusTerminal='';
+ for(const id of ['metadata','result'])$('device-support-status-'+id).hidden=true;
+ for(const id of ['state','result-facts'])$('device-support-status-'+id).replaceChildren();
+ for(const id of supportStatusTimeFields){
+  const time=$('device-support-status-'+id);time.textContent='';time.removeAttribute('datetime');
+ }
+}
+function resetSupportStatusRead(){
+ const prior=supportStatusRequest;supportStatusRequest=null;prior?.controller.abort();
+ clearSupportStatusReview();
+ return prior?.operation;
+}
+function clearSupportStatus(){
+ resetSupportStatusRead();supportStatusRetry=null;
+ $('device-support-status').open=false;
+ $('device-support-status-notice').textContent='';
+ $('device-support-status-command').value='';
+ $('device-support-status-duration').value='300';
+ for(const id of ['request-confirm','cancel-confirm'])$('device-support-status-'+id).checked=false;
+ supportStatusControls();
+}
+function supportStatusTimestamp(value){
+ return Number.isSafeInteger(value)&&value>0&&Number.isFinite(new Date(value).getTime());
+}
+function showSupportStatusTime(field,value){
+ const time=$('device-support-status-'+field);
+ time.dateTime=inventoryDate(value);
+ time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'short',timeStyle:'medium'}).format(value);
+}
+function showSupportStatusReply(value,operation){
+ const exact=(v,keys)=>closedObject(v,keys)&&Object.keys(v).length===keys.length;
+ const common=['schemaVersion','targetDevice','commandId'];
+ if(value?.schemaVersion!==1||value.targetDevice!==operation.device||typeof value.commandId!=='string'||
+  !supportStatusID.test(value.commandId)||operation.command&&value.commandId!==operation.command)throw Error('invalid');
+ if(operation.kind!=='result-read'){
+  if(!exact(value,[...common,'state','requestedAtMs','expiresAtMs'])||!Object.hasOwn(supportStatusStates,value.state)||
+   !supportStatusTimestamp(value.requestedAtMs)||!supportStatusTimestamp(value.expiresAtMs)||
+   value.expiresAtMs-value.requestedAtMs<60000||value.expiresAtMs-value.requestedAtMs>900000||
+   (value.expiresAtMs-value.requestedAtMs)%1000!==0||
+   operation.kind==='request'&&value.expiresAtMs-value.requestedAtMs!==operation.ttl*1000||
+   operation.kind==='cancel'&&value.state!=='canceled')throw Error('invalid');
+  clearSupportStatusReview();
+  if(value.state!=='requested')supportStatusTerminal=value.commandId;
+  $('device-support-status-command').value=value.commandId;
+  $('device-support-status-state').textContent=supportStatusStates[value.state];
+  showSupportStatusTime('requested-at',value.requestedAtMs);
+  showSupportStatusTime('expires-at',value.expiresAtMs);
+  $('device-support-status-metadata').hidden=false;
+  return;
+ }
+ const {snapshot,capturedAfterMs,capturedBeforeMs,acceptedAtMs}=value;
+ const snapshotFields=['build','phase','policyRevision','engineKnown','engineActive','network'];
+ if(!exact(value,[...common,'capturedAfterMs','capturedBeforeMs','acceptedAtMs','snapshot'])||!exact(snapshot,snapshotFields)||
+  ![capturedAfterMs,capturedBeforeMs,acceptedAtMs].every(supportStatusTimestamp)||
+  capturedBeforeMs<capturedAfterMs||capturedBeforeMs-capturedAfterMs>50000||
+  acceptedAtMs<capturedAfterMs||acceptedAtMs-capturedAfterMs>120000||capturedBeforeMs-acceptedAtMs>30000||
+  !Number.isSafeInteger(snapshot.build)||snapshot.build<1||snapshot.build>2100000000||
+  !Number.isSafeInteger(snapshot.policyRevision)||snapshot.policyRevision<0||
+  !Object.hasOwn(supportStatusPhases,snapshot.phase)||!Object.hasOwn(supportStatusNetworks,snapshot.network)||
+  typeof snapshot.engineKnown!=='boolean'||typeof snapshot.engineActive!=='boolean'||
+  snapshot.engineActive&&(!snapshot.engineKnown||snapshot.policyRevision===0)||
+  snapshot.phase==='off'&&(!snapshot.engineKnown||snapshot.engineActive)||
+  snapshot.phase==='online'&&(!snapshot.engineKnown||!snapshot.engineActive))throw Error('invalid');
+ clearSupportStatusReview();
+ supportStatusTerminal=value.commandId;
+ for(const [field,time] of [['captured-after',capturedAfterMs],['captured-before',capturedBeforeMs],['accepted-at',acceptedAtMs]])
+  showSupportStatusTime(field,time);
+ const facts=$('device-support-status-result-facts');
+ inventoryPair(facts,'VPN в момент снимка',supportStatusPhases[snapshot.phase]);
+ inventoryPair(facts,'Движок',snapshot.engineKnown?(snapshot.engineActive?'Активен':'Неактивен'):'Неизвестно');
+ inventoryPair(facts,'Сеть',supportStatusNetworks[snapshot.network]);
+ inventoryPair(facts,'Сборка',String(snapshot.build));
+ inventoryPair(facts,'Ревизия политики',snapshot.policyRevision===0?'Не указана':String(snapshot.policyRevision));
+ $('device-support-status-result').hidden=false;
+}
+async function supportStatusRun(kind){
+ const known=['request','get','cancel','result-read','retry'];
+ if(!known.includes(kind)||$('device-support-status-'+kind).disabled)return;
+ const selected=supportStatusSelection();
+ if(!selected)return;
+ const command=$('device-support-status-command').value.trim();
+ const ttl=Number($('device-support-status-duration').value);
+ if(kind==='request'&&!supportStatusDurations.has(ttl))return;
+ const operation=kind==='retry'?supportStatusRetry:{
+  kind,device:selected.device,command:kind==='request'?'':command,ttl,
+  body:envelope(kind==='result-read'?'support.status.result.read':'support.status.'+kind,
+   kind==='request'?{schemaVersion:1,action:'runtime.status.v1',targetDevice:selected.device,ttlSeconds:ttl}:
+    {schemaVersion:1,targetDevice:selected.device,commandId:command}),
+ };
+ if(!operation||operation.device!==selected.device)return;
+ const owner={selected,operation,epoch:inventoryEpoch,session:sessionEpoch,controller:new AbortController()};
+ supportStatusRequest=owner;supportStatusRetry=null;
+ clearSupportStatusReview();
+ for(const id of ['request-confirm','cancel-confirm'])$('device-support-status-'+id).checked=false;
+ const notice=$('device-support-status-notice');
+ notice.textContent='Отправляем запрос…';
+ supportStatusControls();
+ const current=()=>supportStatusRequest===owner&&supportStatusSelection()===owner.selected&&
+  inventoryEpoch===owner.epoch&&sessionEpoch===owner.session;
+ try{
+  const value=await request('/control/action',operation.body,owner.controller.signal);
+  if(!current())return;
+  showSupportStatusReply(value,operation);
+  notice.textContent='';
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){
+    status('Вход завершён или нет доступа к статусу VPN.','danger');controls();
+   }
+   return;
+  }
+  const uncertain=['timeout','network','reauth'].includes(error.message)||error instanceof TypeError;
+  if(uncertain&&supportStatusMutation(operation.kind))supportStatusRetry=operation;
+  notice.textContent=({
+   reauth:'Подтвердите вход и повторите действие.',
+   conflict:'Запрос изменился. Проверьте его состояние.',
+   invalid:'Ответ не соответствует запросу или выбранному устройству.',
+   not_found:'Результат недоступен.',
+  })[error.message]||'Не удалось подтвердить ответ сервера.';
+ }finally{
+  if(current()){
+   supportStatusRequest=null;controls();
+   if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}
+  }
+ }
+}
 function clearDiagnosticResult(){
  diagnosticResultRequest?.abort();diagnosticResultRequest=null;diagnosticResultClock=null;
  clearTimeout(diagnosticResultTimer);
@@ -1504,6 +1686,17 @@ async function loadDiagnosticResult(){
 for(const action of ['read','create','cancel','retry'])
  $('diagnostic-window-'+action).onclick=()=>void runDiagnosticWindow(action==='read'?'get':action);
 $('diagnostic-window-result-load').onclick=()=>void loadDiagnosticResult();
+for(const kind of ['request','get','cancel','result-read','retry'])
+ $('device-support-status-'+kind).onclick=()=>void supportStatusRun(kind);
+for(const field of ['duration','request-confirm','cancel-confirm'])
+ $('device-support-status-'+field).onchange=supportStatusControls;
+$('device-support-status-command').oninput=()=>{
+ resetSupportStatusRead();supportStatusRetry=null;
+ $('device-support-status-cancel-confirm').checked=false;
+ $('device-support-status-notice').textContent='';
+ supportStatusControls();
+};
+window.addEventListener('pagehide',clearSupportStatus);
 document.addEventListener('visibilitychange',expireDiagnosticWindow);
 document.addEventListener('visibilitychange',expireDiagnosticResult);
 window.addEventListener('pageshow',expireDiagnosticWindow);

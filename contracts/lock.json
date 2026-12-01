@@ -12,7 +12,7 @@
     "enrollment-openapi.json": "47a9bcc1a65825fb46c250e057312d195f6859639798aac77db5023a7bee97c9",
     "policy-device-signature.json": "08d74647c816787c85ddd00a9089e3efdaa278b48848723f51a71e26ce5bf15e",
     "chat-openapi.json": "8b26f61450e695efb53ce7cd94db7960c62616100656a57c6ec68eb472986a39",
-    "control-openapi.json": "f48103edcab6c94f9b09459d76aea5d6b8fa17abc2e251f8f3341ce31e14d125",
+    "control-openapi.json": "5b2f72769141187fea967419524182d915e483e255fdf7196a02276595b68ed5",
     "bootstrap.schema.json": "694da88729da43385252603f120f2c85eacd7283e119ec3986968f136437918b",
     "bootstrap-wire-vectors.json": "e7ed68b385ba61d0788b74680f3b8d41117f5acc960150a651a5eb2c30f9af19",
     "invitation-openapi.json": "0aaf6cf59826265613ce522c7789ea14ec4a00d0392b42a34728911394cf9d2f",
@@ -25,6 +25,9 @@
     "route-check-profile-v2.schema.json": "c2d41d941a5d054d2a0357b6bf86a2b32e47dc425474800753fe0315be8302f3",
     "route-check-profile-v2-vectors.json": "d5fc690b3570afc9a83703cbef49d9721ab9ac48bf2921e1bc70d5f46462d319",
     "https-status-check-vectors.json": "f1235f7c218fbb486644bd9942f980045ebd12531f1aafc96ec2f646c0dc2db2",
-    "decision-program.schema.json": "6e59ce4de3eac6d71f76876ba868cc7c84ef2a113f6274d1e0a0baf3136bdbb9"
+    "decision-program.schema.json": "6e59ce4de3eac6d71f76876ba868cc7c84ef2a113f6274d1e0a0baf3136bdbb9",
+    "support-status.schema.json": "60d2f3cd90f910631498a9f4f268d0d560941a023222f8c73464190bb73c8297",
+    "support-status-vectors.json": "80fd78cf93dbd08ea25f8bb88fd1c152c8d72441fc6bdf95e21a177bd7cf445b",
+    "support-status-openapi.json": "ccd5e92c2161b4546d7df0732347325282b96c9db12e6a769cc1e856e0b6b4f8"
   }
 }

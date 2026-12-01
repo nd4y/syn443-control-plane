@@ -13,6 +13,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 )
 
 var configurationObjectID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -69,6 +70,7 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 		requiresFreshMFA = false
 	case "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.draft.discard", "configuration.history.get":
 	case diagnosticWindowCreate, diagnosticWindowGet, diagnosticWindowCancel, diagnosticWindowResultRead:
+	case supportstatus.RequestGrant, supportstatus.GetGrant, supportstatus.CancelGrant, supportstatus.ReadResultGrant:
 	default:
 		return "", envelope, 0, enrollment.ErrDenied
 	}
@@ -109,6 +111,7 @@ type ConfigurationControl struct {
 	Verifier                    invitation.Verifier
 	Origin, AssuranceACR        string
 	ConfigurationRequestVersion int
+	SupportStatus               SupportStatusOperatorBackend
 }
 
 func (*ConfigurationControl) String() string   { return "ConfigurationControl([redacted])" }
@@ -178,6 +181,9 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	}
 	receipt := invitation.Receipt{Token: token, Proof: proof, URI: c.Origin + "/v1/control/action", Body: append([]byte(nil), raw...), AcceptedAt: now.Unix()}
 	actor, envelope, authorityUntil, e := verifyConfigurationReceipt(ctx, c.Verifier, receipt, c.Origin, c.AssuranceACR, now)
+	if supportstatus.IsAdminGrant(envelope.Action) && (e == nil || errors.Is(e, catalog.ErrReauthentication)) {
+		return c.supportStatusOperator(ctx, actor, envelope, authorityUntil, current, receipt, e == nil)
+	}
 	if e != nil {
 		if errors.Is(e, catalog.ErrReauthentication) {
 			if envelope.Action == diagnosticWindowResultRead {

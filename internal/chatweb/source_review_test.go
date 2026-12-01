@@ -20,7 +20,7 @@ func TestConsoleSourceReviewRequiresAnExplicitAndBoundDecision(t *testing.T) {
 		}
 		delete(payload, remove)
 		body, err := json.Marshal(map[string]any{"version": 1, "action": "source.review", "requestId": "synthetic-review-request", "payload": payload})
-		if err != nil || validConsoleAction(body, false) != want || validConsoleAction(body, true) {
+		if err != nil || validConsoleAction(body, false, false) != want || validConsoleAction(body, true, false) {
 			t.Fatalf("unexpected console review admission for changed fields %v, removed %q", changes, remove)
 		}
 	}

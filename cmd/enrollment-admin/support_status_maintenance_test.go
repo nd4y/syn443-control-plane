@@ -1,0 +1,42 @@
+package main
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/nd4y/syn443-control-plane/internal/identity"
+)
+
+func TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments(t *testing.T) {
+	for _, option := range []struct {
+		hours, batch string
+		retention    time.Duration
+		limit        int
+	}{
+		{"24", "1", 24 * time.Hour, 1},
+		{"168", "32", 168 * time.Hour, 32},
+		{"720", "64", 720 * time.Hour, 64},
+	} {
+		retention, batch, err := supportStatusMaintenanceOptions([]string{"--retention-hours", option.hours, "--batch", option.batch})
+		if err != nil || retention != option.retention || batch != option.limit {
+			t.Fatal("explicit bounded arguments did not preserve the requested batch", err)
+		}
+	}
+	t.Setenv("SYN443_ENROLLMENT_CONFIG", "")
+	for _, args := range [][]string{
+		nil,
+		{"--batch", "1"},
+		{"--retention-hours", "23", "--batch", "1"},
+		{"--retention-hours", "721", "--batch", "1"},
+		{"--retention-hours", "24", "--batch", "0"},
+		{"--retention-hours", "24", "--batch", "65"},
+		{"--retention-hours", "024", "--batch", "+1"},
+		{"--retention-hours", "720.0", "--batch", "1"},
+		{"--retention-hours", "24", "--batch", "64", "--batch", "65"},
+	} {
+		if err := runArguments(append([]string{"support-status-maintain"}, args...), nil, nil); !errors.Is(err, identity.ErrInvalid) {
+			t.Fatal("invalid maintenance arguments reached the owner configuration", err)
+		}
+	}
+}

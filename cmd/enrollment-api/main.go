@@ -37,6 +37,10 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	statusHead, e := loadEnrollmentSupportStatusEpoch(ctx, os.Getenv("SYN443_SUPPORT_STATUS_EPOCH_FILE"))
+	if e != nil {
+		return e
+	}
 	store, e := enrollment.OpenStore(c)
 	if e != nil {
 		return e
@@ -59,6 +63,9 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	}
 	api, e := enrollment.NewAPI(store, provider, c.Origin, roots, c.FixtureHTTP)
 	if e != nil {
+		return e
+	}
+	if e = installEnrollmentSupportStatus(ctx, api, statusHead); e != nil {
 		return e
 	}
 	api.EnableSessionRefreshTrace(ctx, os.Stderr)

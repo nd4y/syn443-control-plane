@@ -1,0 +1,16 @@
+REVOKE ALL ON public.managed_support_status_epoch,public.managed_support_status_account_floors,
+ public.managed_support_status_device_floors,public.managed_support_status_grant_incarnations
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(singleton,security_epoch) ON public.managed_support_status_epoch
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(owner,floor) ON public.managed_support_status_account_floors
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(device,floor) ON public.managed_support_status_device_floors
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(actor,action,target_kind,target_id,incarnation) ON public.managed_support_status_grant_incarnations
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL ON SEQUENCE public.managed_support_status_authority_sequence
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL ON FUNCTION public.managed_support_status_keep_epoch(),public.managed_support_status_account_floor(),
+ public.managed_support_status_device_floor(),public.managed_support_status_grant_incarnation()
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;

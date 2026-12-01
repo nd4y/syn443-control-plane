@@ -12,13 +12,41 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatusstore"
 )
 
 //go:embed layer_schema.sql
-var ConfigurationSchema string
+var configurationSchema string
+
+//go:embed support_status_admission_schema.sql
+var supportStatusAdmissionSchema string
+
+//go:embed support_status_config_schema.sql
+var supportStatusConfigSchema string
+
+//go:embed support_status_device_schema.sql
+var supportStatusDeviceSchema string
+
+var ConfigurationSchema = configurationSchema + "\n" + supportstatusstore.Schema + "\n" + supportstatusauthority.Schema + "\n" +
+	supportStatusAdmissionSchema + "\n" + supportStatusConfigSchema + "\n" +
+	SupportStatusPolicyIssueSchema + "\n" + supportStatusRuntimeSchema + "\n" + supportStatusDeviceSchema
 
 //go:embed layer_roles.sql
-var ConfigurationRoles string
+var configurationRoles string
+
+//go:embed support_status_admission_roles.sql
+var supportStatusAdmissionRoles string
+
+//go:embed support_status_config_roles.sql
+var supportStatusConfigRoles string
+
+//go:embed support_status_device_roles.sql
+var supportStatusDeviceRoles string
+
+var ConfigurationRoles = configurationRoles + "\n" + supportstatusauthority.Roles + "\n" +
+	supportStatusAdmissionRoles + "\n" + supportStatusConfigRoles + "\n" +
+	SupportStatusPolicyIssueRoles + "\n" + supportStatusRuntimeRoles + "\n" + supportStatusDeviceRoles
 
 type LayerBundle = configuration.LayerBundle
 

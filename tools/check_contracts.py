@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib,json,re
+import base64,hashlib,json,re
 root=Path(__file__).resolve().parent.parent
 lock=json.loads((root/"contracts/lock.json").read_text())
 assert lock["version"]=="0.1.0"
@@ -16,6 +16,52 @@ for case in data["cases"]:
     assert result["selectedPathId"]==(order[0] if order else None)
     assert {r["pathId"] for r in result["rejected"]}==ids-set(order)
 print(f'Contract {lock["version"]}: hashes, {len(data["cases"])} valid and {len(data["invalidCases"])} invalid fixtures verified')
+
+# LOG-07 is a data/model contract, not an enabled endpoint or trusted permit.
+assert {"support-status.schema.json", "support-status-vectors.json"} <= lock["files"].keys()
+status = json.loads((root/"contracts/v1/support-status-vectors.json").read_text())
+assert set(status) == {"schemaVersion", "nowMs", "documents", "hashes", "cases", "transitions"}
+assert status["schemaVersion"] == 1
+assert set(status["documents"]) == {"request", "command", "approval", "permit", "result", "receipt"}
+assert len(status["cases"]) == 58 and len(status["transitions"]) == 16
+for group in (status["cases"], status["transitions"]):
+    assert len({case["name"] for case in group}) == len(group)
+assert {"off-without-policy", "unknown-engine-is-not-off", "active-requires-positive-revision",
+        "permit-mismatched-keyThumbprint", "permit-mismatched-securityEpoch",
+        "diagnostic-permit-substitution", "cached-before-permit", "capture-crosses-expiry"} <= {case["name"] for case in status["cases"]}
+assert {"exact-retry-after-expiry", "changed-completion-retry", "cancel-wins", "expiry-wins"} <= {case["name"] for case in status["transitions"]}
+for name in ("command", "result"):
+    canonical = json.dumps(status["documents"][name], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    assert base64.urlsafe_b64encode(hashlib.sha256(canonical).digest()).decode().rstrip("=") == status["hashes"][name]
+assert "support-status-openapi.json" in lock["files"]
+status_transport = json.loads((root / "contracts/v1/support-status-openapi.json").read_text())
+paths = status_transport["paths"]
+offer_path, result_path = "/v1/device/support-status/offer", "/v1/device/support-status/result"
+assert status_transport["openapi"] == "3.1.0" and set(paths) == {offer_path, result_path}
+security = status_transport["components"]["securitySchemes"]
+assert set(security) == {"deviceDPoP"} and security["deviceDPoP"]["scheme"] == "DPoP"
+for path, response_size in ((offer_path, 4096), (result_path, 1024)):
+    assert set(paths[path]) == {"post"}
+    action = paths[path]["post"]
+    assert action["security"] == [{"deviceDPoP": []}]
+    assert [(header["name"], header["in"], header["required"]) for header in action["parameters"]] == [("DPoP", "header", True)]
+    assert action["x-syn443-max-request-bytes"] == 1024 and action["x-syn443-max-success-response-bytes"] == response_size
+    assert action["requestBody"]["required"]
+offer = paths[offer_path]["post"]
+result = paths[result_path]["post"]
+assert offer["requestBody"]["content"]["application/json"]["schema"] == {
+    "type": "object", "additionalProperties": False, "maxProperties": 0
+}
+assert "content" not in offer["responses"]["204"] and "204" not in result["responses"]
+pair = offer["responses"]["200"]["content"]["application/json"]["schema"]
+assert pair["additionalProperties"] is False and set(pair["required"]) == set(pair["properties"]) == {"command", "permit"}
+assert pair["properties"]["command"]["$ref"] == "support-status.schema.json#/$defs/command"
+assert pair["properties"]["permit"]["maxLength"] == 2048
+assert result["requestBody"]["content"]["application/json"]["schema"]["$ref"] == "support-status.schema.json#/$defs/result"
+receipt = result["responses"]["200"]["content"]["application/json"]["schema"]["allOf"]
+assert receipt[0]["$ref"] == "support-status.schema.json#/$defs/receipt"
+assert receipt[1]["properties"]["state"] == {"const": "completed"}
+print("Support status v1: closed fixtures, cross-language hashes and two device transport shapes verified")
 
 
 route_graph=json.loads((root/"contracts/v1/route-graph-vectors.json").read_text())

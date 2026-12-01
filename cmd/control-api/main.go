@@ -40,6 +40,11 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	configurationPath := os.Getenv("SYN443_CONFIGURATION_CONFIG")
+	statusHead, e := loadControlSupportStatusEpoch(ctx, configurationPath, os.Getenv("SYN443_SUPPORT_STATUS_EPOCH_FILE"))
+	if e != nil {
+		return e
+	}
 	store, e := catalog.OpenStore(c)
 	if e != nil {
 		return e
@@ -73,8 +78,8 @@ func run() error {
 			return telemetry.ReportHour(ctx, db, hour, now)
 		}
 	}
-	if path := os.Getenv("SYN443_CONFIGURATION_CONFIG"); path != "" {
-		cc, err := deviceprovisioning.ReadConfigurationRuntime(path)
+	if configurationPath != "" {
+		cc, err := deviceprovisioning.ReadConfigurationRuntime(configurationPath)
 		if err != nil || cc.ControlOrigin != c.Origin || cc.Issuer != c.Issuer || cc.Audience != c.Audience || cc.AssuranceACR != c.AssuranceACR || !slices.Equal(cc.ClientIDs, c.ClientIDs) || cc.SourceEncryptionKey != c.EncryptionKey {
 			return identity.ErrInvalid
 		}
@@ -85,6 +90,9 @@ func run() error {
 			return err
 		}
 		service := &deviceprovisioning.ConfigurationControl{Store: layers, Verifier: providers, Origin: c.Origin, AssuranceACR: c.AssuranceACR, ConfigurationRequestVersion: cc.ConfigurationRequestVersion}
+		if err := installControlSupportStatus(ctx, service, statusHead); err != nil {
+			return err
+		}
 		api.Configurations = service.ControlAction
 		api.ConfigurationReconcile = service.ReconcileAction
 	}

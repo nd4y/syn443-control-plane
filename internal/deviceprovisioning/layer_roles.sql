@@ -52,3 +52,16 @@ GRANT EXECUTE ON FUNCTION diagnostic_window_result_authority(bigint,text,text,te
 GRANT EXECUTE ON FUNCTION diagnostic_window_record_result(bigint,text,text,text,text,text,integer[]) TO syn443_identity_api;
 GRANT EXECUTE ON FUNCTION diagnostic_window_prune_results() TO syn443_identity_publisher;
 GRANT EXECUTE ON FUNCTION diagnostic_window_support_result(bigint,text,text,text) TO syn443_control_api;
+
+-- Owner-only status storage stage. Runtime routing and guarded role projections
+-- are deliberately not enabled by this schema addition.
+REVOKE ALL ON managed_support_status_commands,managed_support_status_permits,managed_support_status_results
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(id,device,requested_by,request_id,input_hash,request_hash,command,requested_at_ms,expires_at_ms,state,request_grant_incarnation)
+ ON managed_support_status_commands FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(command_id,result_hash,permit_hash,result,accepted_at_ms)
+ ON managed_support_status_results FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(command_id,approval,approval_hash,permit,permit_hash,issued_at_ms,expires_at_ms)
+ ON managed_support_status_permits FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL ON FUNCTION managed_support_status_immutable(),managed_support_status_consistent()
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
