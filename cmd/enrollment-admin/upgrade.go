@@ -14,6 +14,16 @@ import (
 // upgradeControlPlane runs against an existing, dedicated installation with
 // its runtime roles already provisioned. It never reads an authorization file.
 func upgradeControlPlane(ctx context.Context, db *sql.DB) error {
+	// The catalog creates a compatibility view. The configuration schema
+	// installs its final indexed definition after all dependencies are present.
+	return upgradeControlPlaneDefinitions(ctx, db, []string{
+		enrollment.Schema, enrollment.Roles,
+		catalog.Schema, invitation.Schema, catalog.Roles, invitation.Roles,
+		deviceprovisioning.ConfigurationSchema, deviceprovisioning.ConfigurationRoles,
+	})
+}
+
+func upgradeControlPlaneDefinitions(ctx context.Context, db *sql.DB, definitions []string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -48,13 +58,7 @@ func upgradeControlPlane(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 
-	// The catalog creates a compatibility view. The configuration schema
-	// installs its final indexed definition after all dependencies are present.
-	for _, definition := range []string{
-		enrollment.Schema, enrollment.Roles,
-		catalog.Schema, invitation.Schema, catalog.Roles, invitation.Roles,
-		deviceprovisioning.ConfigurationSchema, deviceprovisioning.ConfigurationRoles,
-	} {
+	for _, definition := range definitions {
 		if _, err = tx.ExecContext(ctx, definition); err != nil {
 			return err
 		}

@@ -26,7 +26,8 @@ var _ supportArchiveUploadBackend = (*supportArchiveSQLDevice)(nil)
 func (*supportArchiveSQLDevice) String() string   { return "SupportArchiveSQLDevice([redacted])" }
 func (*supportArchiveSQLDevice) GoString() string { return "SupportArchiveSQLDevice([redacted])" }
 
-// InstallSupportArchive is an explicit pre-serve opt-in, with no startup caller.
+// InstallSupportArchive is an explicit pre-serve opt-in. Enrollment startup
+// calls it only with both the private archive configuration and epoch source.
 // It accepts only the existing restricted identity Store. Schema installation,
 // an independently current external epoch source and both pinned trust domains
 // remain deployment prerequisites, never inferred from a successful constructor.

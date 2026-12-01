@@ -79,6 +79,10 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	archiveHead, e := readSupportArchivePolicyStartup(ctx, os.Getenv(deviceprovisioning.SupportArchiveEpochEnvironment), configuration)
+	if e != nil {
+		return e
+	}
 	check, cancelRole := context.WithTimeout(ctx, 5*time.Second)
 	e = store.RuntimeRole(check, true)
 	cancelRole()
@@ -141,6 +145,10 @@ func run() error {
 		return e
 	}
 	supportReconnectIssuer, e := installSupportReconnectPolicy(ctx, reconnectHead, &p, configuration, c)
+	if e != nil {
+		return e
+	}
+	supportArchiveIssuer, e := installSupportArchivePolicy(ctx, archiveHead, &p, configuration, c)
 	if e != nil {
 		return e
 	}
@@ -219,6 +227,11 @@ func run() error {
 		if supportReconnectIssuer != nil && ctx.Err() == nil {
 			if err := runSupportPolicyStep(ctx, supportReconnectIssuer, store.Now); err != nil && ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "support_reconnect_policy_step_unavailable")
+			}
+		}
+		if supportArchiveIssuer != nil && ctx.Err() == nil {
+			if err := runSupportPolicyStep(ctx, supportArchiveIssuer, store.Now); err != nil && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "support_archive_policy_step_unavailable")
 			}
 		}
 		if ctx.Err() != nil {

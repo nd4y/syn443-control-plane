@@ -102,6 +102,11 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		return e
 	}
 	defer store.DB.Close()
+	if command == "upgrade-support-archive" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		return upgradeControlPlaneDefinitions(ctx, store.DB, deviceprovisioning.SupportArchiveOwnerDefinitions())
+	}
 	if command == "upgrade-control-plane" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()

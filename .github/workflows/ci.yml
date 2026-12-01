@@ -58,6 +58,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_nekobox_migration_preview.py'
       - run: python3 -m unittest discover -s tools -p 'test_overlay_image.py'
       - run: python3 -m unittest discover -s tools -p 'test_web_image_acceptance.py'
+      - run: python3 -m unittest discover -s tools -p 'test_native_publication_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_enrollment_release.py'
       - run: python3 -m unittest discover -s tools -p 'test_release_licenses.py'
       - run: python3 tools/product_requirements.py .android-register/docs/requirements-register.json --csv "${RUNNER_TEMP}/product-requirements.csv"
@@ -97,6 +98,9 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_device_read.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_device_store.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_control.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_config_worker.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_policy_worker.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_enrollment_startup.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -129,6 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
+          python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
           jq -es '
             . as $stream
             | def passed($package; $names):
@@ -265,6 +270,9 @@ jobs:
           python3 tools/check_support_archive_authorization.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_upload.py exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-worker" and .Test == "TestArchivePolicyStartupRequiresAnExternalConfigurationSigner" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/configuration-worker" and .Test == "TestSupportArchiveApprovalUsesOnlyAnExplicitTrustedSerialStep" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/control-api" and .Test == "TestControlArchiveStartupRequiresExplicitOwnedEpochAndRestrictedSQL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and (.Test == "TestConsoleArchiveActionUsesOnlyCanonicalClosedRequests" or .Test == "TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsole") and .Action == "pass") | .Test] | sort == ["TestConsoleArchiveActionUsesOnlyCanonicalClosedRequests","TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsole"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestControlArchiveSchemaIsClosedAndNamed" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == "TestIdenticalDNSSelectorsConflictWithoutChangingOrderedOverlaps" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
@@ -903,6 +911,19 @@ jobs:
           (cd "$RUNNER_TEMP/web-runtime-image" && sha256sum -c SHA256SUMS)
           python3 tools/check_public_data.py "$RUNNER_TEMP/web-runtime-image"
           bash tools/scan_secrets.sh "$RUNNER_TEMP/web-runtime-image"
+      - name: Exercise native MFA and lost publication reply in a fresh fixture
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/native-publication-outcome"
+          GOFLAGS=-json bash tools/test_keycloak.sh --native-publication | python3 tools/check_native_publication_evidence.py "$RUNNER_TEMP/native-publication-outcome/acceptance.json"
+          python3 tools/check_public_data.py "$RUNNER_TEMP/native-publication-outcome"
+          bash tools/scan_secrets.sh "$RUNNER_TEMP/native-publication-outcome"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-publication-keycloak-outcome
+          path: ${{ runner.temp }}/native-publication-outcome/
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: web-runtime-image-linux-amd64
@@ -986,6 +1007,7 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_enrollment_startup.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
@@ -997,6 +1019,9 @@ jobs:
           python3 tools/check_support_archive_device_read.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_device_store.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_control.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_config_worker.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_policy_worker.py exit-country-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestArchiveOwnerUpgradePreservesBindingsAndRollsBackLateDDL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
             . as $stream | all([
