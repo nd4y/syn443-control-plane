@@ -252,6 +252,7 @@ jobs:
           python3 tools/check_support_archive_authorization.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_upload.py exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/control-api" and .Test == "TestControlArchiveStartupRequiresExplicitOwnedEpochAndRestrictedSQL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and (.Test == "TestConsoleArchiveActionUsesOnlyCanonicalClosedRequests" or .Test == "TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsole") and .Action == "pass") | .Test] | sort == ["TestConsoleArchiveActionUsesOnlyCanonicalClosedRequests","TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsole"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestControlArchiveSchemaIsClosedAndNamed" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == "TestIdenticalDNSSelectorsConflictWithoutChangingOrderedOverlaps" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl

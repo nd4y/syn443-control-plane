@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
@@ -18,10 +19,32 @@ func installControlSupportReconnect(ctx context.Context, control *deviceprovisio
 		control.Store.DB == nil || control.SupportReconnect != nil {
 		return identity.ErrInvalid
 	}
+	if !controlSupportSchemaAvailable(ctx, control.Store.DB, []string{
+		"public.managed_support_reconnect_admit(text,text,text,text,integer,bigint,bigint,bytea,bytea,bigint,bigint)",
+		"public.managed_support_reconnect_admission_revalidate(text,text,text,text,integer,bigint,bigint)",
+	}, []string{
+		"public.managed_support_reconnect_commands",
+		"public.managed_support_reconnect_admissions",
+		"public.managed_support_reconnect_admission_proofs",
+		"public.managed_support_reconnect_approvals",
+		"public.managed_support_reconnect_permits",
+		"public.managed_support_reconnect_results",
+	}) {
+		return identity.ErrInvalid
+	}
+	backend, err := deviceprovisioning.NewSupportReconnectOperator(control.Store, head)
+	if err != nil {
+		return identity.ErrInvalid
+	}
+	control.SupportReconnect = backend
+	return nil
+}
+
+func controlSupportSchemaAvailable(ctx context.Context, db *sql.DB, entryPoints, protectedTables []string) bool {
 	check, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var allowed bool
-	err := control.Store.DB.QueryRowContext(check, `SELECT current_user='syn443_control_api' AND session_user='syn443_control_api'
+	err := db.QueryRowContext(check, `SELECT current_user='syn443_control_api' AND session_user='syn443_control_api'
  AND NOT EXISTS (
   SELECT 1 FROM pg_catalog.unnest($1::text[]) AS need(signature)
   WHERE NOT COALESCE(pg_catalog.has_function_privilege(pg_catalog.to_regprocedure(need.signature),'EXECUTE'),false)
@@ -32,24 +55,6 @@ func installControlSupportReconnect(ctx context.Context, control *deviceprovisio
          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),true)
      OR COALESCE(pg_catalog.has_any_column_privilege(pg_catalog.to_regclass(raw.relation),
          'SELECT,INSERT,UPDATE,REFERENCES'),true)
- )`, []string{
-		"public.managed_support_reconnect_admit(text,text,text,text,integer,bigint,bigint,bytea,bytea,bigint,bigint)",
-		"public.managed_support_reconnect_admission_revalidate(text,text,text,text,integer,bigint,bigint)",
-	}, []string{
-		"public.managed_support_reconnect_commands",
-		"public.managed_support_reconnect_admissions",
-		"public.managed_support_reconnect_admission_proofs",
-		"public.managed_support_reconnect_approvals",
-		"public.managed_support_reconnect_permits",
-		"public.managed_support_reconnect_results",
-	}).Scan(&allowed)
-	if err != nil || !allowed || check.Err() != nil {
-		return identity.ErrInvalid
-	}
-	backend, err := deviceprovisioning.NewSupportReconnectOperator(control.Store, head)
-	if err != nil {
-		return identity.ErrInvalid
-	}
-	control.SupportReconnect = backend
-	return nil
+ )`, entryPoints, protectedTables).Scan(&allowed)
+	return err == nil && allowed && check.Err() == nil
 }
