@@ -92,3 +92,39 @@ func TestSupportReconnectRestrictedOperatorRoundTrip(t *testing.T) {
 		t.Fatal("restricted-role round trip failed command, admission or audit cardinality", err)
 	}
 }
+
+func TestReconnectOperatorWithholdsCommittedMetadataAfterExternalEpochChanges(t *testing.T) {
+	f := newReconnectAdmissionFixture(t)
+	control := f.f.control
+	request := reconnectOperatorTestRequest(f.f.supportOperatorTestFixture)
+	operation := identity.Hash([]byte("synthetic reconnect postcommit epoch fence"))
+	commandID, err := supportreconnectstore.CommandID(f.f.n.actor.ID, operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch := f.f.head.Load()
+	backend, err := NewSupportReconnectOperator(control.Store, func(ctx context.Context) (int64, error) {
+		var committed bool
+		err := fixtureOwner.QueryRowContext(ctx, `SELECT EXISTS(
+		 SELECT 1 FROM public.managed_support_reconnect_commands WHERE id=$1)`, commandID).Scan(&committed)
+		if committed {
+			return epoch + 1, err
+		}
+		return epoch, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	control.SupportReconnect = backend
+	body, _ := f.f.call(t, supportstatus.ReconnectRequestGrant, operation, request, http.StatusServiceUnavailable)
+	if bytes.Contains(body, []byte(commandID)) {
+		t.Fatal("unknown delivery exposed committed metadata")
+	}
+	var commands, audits int
+	if err := fixtureOwner.QueryRow(`SELECT
+	 (SELECT count(*) FROM public.managed_support_reconnect_commands WHERE id=$1),
+	 (SELECT count(*) FROM public.catalog_audit WHERE request_id=$2 AND action='support.reconnect.suggest' AND outcome='allowed')`,
+		commandID, operation).Scan(&commands, &audits); err != nil || commands != 1 || audits != 1 {
+		t.Fatal("the committed outcome or required audit was lost", err)
+	}
+}

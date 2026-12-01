@@ -15,6 +15,7 @@ type sqlReconnectOperator struct {
 }
 
 var _ ReconnectOperatorBackend = (*sqlReconnectOperator)(nil)
+var _ reconnectOperatorEpochFence = (*sqlReconnectOperator)(nil)
 
 // NewSupportReconnectOperator binds request admission to Control's existing
 // restricted transaction and its independently trusted epoch source.
@@ -44,4 +45,8 @@ func (o *sqlReconnectOperator) Request(ctx context.Context, tx *sql.Tx, scope Re
 
 func (o *sqlReconnectOperator) RevalidateOriginal(ctx context.Context, tx *sql.Tx, scope ReconnectOperatorScope, now time.Time) error {
 	return o.admission.RevalidateOriginal(ctx, tx, ReconnectAdmissionScope(scope), now)
+}
+
+func (o *sqlReconnectOperator) reconnectEpoch(ctx context.Context) (int64, error) {
+	return o.admission.epoch(ctx)
 }

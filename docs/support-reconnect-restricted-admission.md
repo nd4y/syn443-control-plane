@@ -57,6 +57,11 @@ approval, signs with a distinct key and atomically writes the first permit
 and audit. Exact retry preserves the original signature, approval and
 expiry. A late external epoch change leaves the commit outcome unconfirmed.
 
+The existing owner commands `configuration-migrate` and
+`configuration-roles` install the reconnect storage, admission, CONFIG and
+POLICY objects in order. Reapplication preserves the first issued permit and
+revokes stale direct table and column grants.
+
 Scheduling, startup opt-in and device delivery remain separate. A device
 delivery transaction must independently recheck the permit and current
 identity and epoch.
