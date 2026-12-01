@@ -42,7 +42,7 @@ DECLARE account_id text; actual_account text; live boolean; approved boolean; en
  account_until bigint; acl_until bigint; grant_hash text; account_floor bigint; device_floor bigint;
  started timestamptz:=clock_timestamp();
 BEGIN
- IF session_user NOT IN ('syn443_control_api','syn443_identity_publisher') OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles p WHERE p.rolname=session_user
+ IF session_user NOT IN ('syn443_control_api','syn443_identity_publisher','syn443_identity_api') OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles p WHERE p.rolname=session_user
     AND NOT(p.rolsuper OR p.rolinherit OR p.rolbypassrls OR p.rolcreatedb OR p.rolcreaterole)
     AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=p.oid))
     OR actor_id IS NULL OR actor_id !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'

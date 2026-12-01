@@ -25,8 +25,11 @@ var supportStatusAdmissionSchema string
 //go:embed support_status_config_schema.sql
 var supportStatusConfigSchema string
 
+//go:embed support_status_device_schema.sql
+var supportStatusDeviceSchema string
+
 var ConfigurationSchema = configurationSchema + "\n" + supportstatusstore.Schema + "\n" + supportstatusauthority.Schema + "\n" +
-	supportStatusAdmissionSchema + "\n" + supportStatusConfigSchema
+	supportStatusAdmissionSchema + "\n" + supportStatusConfigSchema + "\n" + supportStatusDeviceSchema
 
 //go:embed layer_roles.sql
 var configurationRoles string
@@ -37,7 +40,11 @@ var supportStatusAdmissionRoles string
 //go:embed support_status_config_roles.sql
 var supportStatusConfigRoles string
 
-var ConfigurationRoles = configurationRoles + "\n" + supportstatusauthority.Roles + "\n" + supportStatusAdmissionRoles + "\n" + supportStatusConfigRoles
+//go:embed support_status_device_roles.sql
+var supportStatusDeviceRoles string
+
+var ConfigurationRoles = configurationRoles + "\n" + supportstatusauthority.Roles + "\n" +
+	supportStatusAdmissionRoles + "\n" + supportStatusConfigRoles + "\n" + supportStatusDeviceRoles
 
 type LayerBundle = configuration.LayerBundle
 

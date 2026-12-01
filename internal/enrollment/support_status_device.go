@@ -18,8 +18,8 @@ const supportStatusOfferPath = "/v1/device/support-status/offer"
 const supportStatusResultPath = "/v1/device/support-status/result"
 const supportStatusDeviceBodyLimit = supportstatus.MaxDocumentBytes
 
-// This private, nil-by-default seam cannot be enabled by HTTP input or runtime
-// configuration. A future backend must lock the original request and revalidate
+// This private, nil-by-default seam requires trusted API initialization.
+// The backend locks the original request and revalidates
 // approved-device authority, current operator grant/epoch/floor and the stored
 // signed permit in this tx.
 // Result must distinguish first acceptance from an exact historical retry itself;
@@ -48,8 +48,9 @@ func (supportStatusDeviceReceipt) String() string   { return "SupportStatusDevic
 func (supportStatusDeviceReceipt) GoString() string { return "SupportStatusDeviceReceipt([redacted])" }
 
 type supportStatusDeviceReply struct {
-	status int
-	body   []byte
+	status  int
+	body    []byte
+	untilMs int64
 }
 
 func supportStatusDevicePath(path string) bool {
@@ -95,13 +96,14 @@ func (a *API) serveSupportStatusDevice(ctx context.Context, w http.ResponseWrite
 	current := func() time.Time { return now.Add(time.Since(started)) }
 	value, err := a.Store.WithDeviceSession(ctx, binding, token, proof, now,
 		func(ctx context.Context, tx *sql.Tx, authority DeviceAuthority) (DeviceResult, error) {
+			sessionUntil := min(authority.AccountUntilMs, authority.Binding.AccessUntil*1000, authority.Binding.RefreshUntil*1000)
 			if r.URL.Path == supportStatusOfferPath {
 				offer, err := a.supportStatus.Offer(ctx, tx, authority, current())
 				if err != nil {
 					return DeviceResult{}, err
 				}
 				if offer == nil {
-					return DeviceResult{Value: supportStatusDeviceReply{status: http.StatusNoContent}, UntilMs: authority.AccountUntilMs}, nil
+					return DeviceResult{Value: supportStatusDeviceReply{status: http.StatusNoContent, untilMs: sessionUntil}, UntilMs: sessionUntil}, nil
 				}
 				command := offer.Command
 				if command.TargetDevice != authority.Binding.Device || command.KeyThumbprint != authority.Binding.Jkt ||
@@ -113,8 +115,8 @@ func (a *API) serveSupportStatusDevice(ctx context.Context, w http.ResponseWrite
 					return DeviceResult{}, ErrDenied
 				}
 				body, err := supportStatusCanonical(*offer, 4096)
-				return DeviceResult{Value: supportStatusDeviceReply{status: http.StatusOK, body: body},
-					UntilMs: min(authority.AccountUntilMs, permit.ExpiresAtMs, offer.UntilMs)}, err
+				until := min(sessionUntil, permit.ExpiresAtMs, offer.UntilMs)
+				return DeviceResult{Value: supportStatusDeviceReply{status: http.StatusOK, body: body, untilMs: until}, UntilMs: until}, err
 			}
 			backendRaw := append([]byte(nil), raw...)
 			defer clear(backendRaw)
@@ -133,8 +135,8 @@ func (a *API) serveSupportStatusDevice(ctx context.Context, w http.ResponseWrite
 				return DeviceResult{}, ErrUnavailable
 			}
 			body, err := supportStatusCanonical(receipt, supportstatus.MaxDocumentBytes)
-			return DeviceResult{Value: supportStatusDeviceReply{status: http.StatusOK, body: body},
-				UntilMs: min(authority.AccountUntilMs, result.UntilMs)}, err
+			until := min(sessionUntil, result.UntilMs)
+			return DeviceResult{Value: supportStatusDeviceReply{status: http.StatusOK, body: body, untilMs: until}, UntilMs: until}, err
 		})
 	if err != nil {
 		if errors.Is(err, supportstatus.ErrConflict) {
@@ -146,6 +148,16 @@ func (a *API) serveSupportStatusDevice(ctx context.Context, w http.ResponseWrite
 	response, ok := value.(supportStatusDeviceReply)
 	if !ok {
 		failure(w, ErrUnavailable)
+		return
+	}
+	if current().UnixMilli() >= response.untilMs {
+		if r.URL.Path == supportStatusResultPath {
+			// A tight deadline can elapse while COMMIT is already in flight.
+			// The exact signed request can be reconciled under fresh authority.
+			failure(w, ErrUnavailable)
+		} else {
+			failure(w, ErrDenied)
+		}
 		return
 	}
 	if response.status == http.StatusOK {
