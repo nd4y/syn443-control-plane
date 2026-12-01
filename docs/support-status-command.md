@@ -5,8 +5,10 @@ The closed [JSON Schema](../contracts/v1/support-status.schema.json), cross-fiel
 rules below and [synthetic vectors](../contracts/v1/support-status-vectors.json)
 are normative together. The Go model validates data and transitions. The signing
 helpers seal and verify distinct CONFIG approvals and POLICY permits against the
-immutable command. The production path still requires API routes, live authority
-checks, durable storage, signing workers, delivery and Android consent.
+immutable command. An owner-only PostgreSQL layer stores immutable commands and
+one accepted result/receipt with mandatory transactional revalidation and audit.
+The production path still requires API routes, a real live-authority adapter,
+runtime role projections, signing workers, delivery and Android consent.
 LOG-07 remains planned through end-to-end acceptance.
 
 ## Device transport
@@ -156,7 +158,7 @@ remain unknown. A client observation is not an independent traffic attestation.
 
 ## Serialized transitions and audit
 
-The future database transaction must lock the command, recheck current authority
+The production database transaction must lock the command, recheck current authority
 and time, validate a first result and atomically store the immutable result hash,
 server receipt and content-free audit. Pure model transitions do not do this.
 
@@ -185,8 +187,59 @@ and audit access remain separate from result-read authority.
 
 Completion is historical. Display capture bounds and original receipt age;
 `completed` never means currently online. Retention/cleanup, bounded per-device
-admission, transport routes, least-privilege DB roles, signing workers and UI are
-still unimplemented and must be specified/tested before any endpoint is enabled.
+admission, transport routes, runtime DB role projections, signing workers and UI
+are still unimplemented and must be specified/tested before an endpoint is enabled.
+
+## Owner-only PostgreSQL storage boundary
+
+`internal/supportstatusstore` is included in the existing owner
+`ConfigurationSchema`/`ConfigurationRoles` upgrade. Both tables remain owned by
+the migration owner. PUBLIC and all four current runtime roles have no table,
+column or trigger-function access; there is no new SECURITY DEFINER mutator.
+Every store operation checks `current_user = session_user = table owner` before
+reading a command or invoking its mandatory `Guard`.
+
+This is a storage seam, not a configured authorization service. The future
+adapter must use the supplied transaction to lock and revalidate original
+request/MFA authority, exact caller action, device/account/key/grant/epoch/floor,
+session and active-policy authority. The original validated raw request hash is
+available as `Check.InputHash`; the adapter must bind the original sealed admission
+to it. A bool or echoed request claims cannot implement this interface. The first
+guard call takes authority locks in account -> device -> session order before
+any command lock; subsequent calls revalidate the same locked authority after
+command serialization and after audit, before commit. Context and server time come from trusted caller
+code; elapsed lock/audit waits advance the supplied server time. API code must
+not use the migration-owner credentials. No existing runtime path calls this
+store, and no actor grant or background worker is enabled by this stage.
+
+The command ID advisory lock covers simultaneous creation before a row exists;
+`FOR UPDATE` then serializes result, cancel and expiry. A request retry compares
+the hash of the supplied closed-validated raw bytes and returns the original
+timestamps; different whitespace/member order is not the same authorized body.
+Result retry uses the normative canonical result hash while retaining the first
+validated raw result bytes and acceptance timestamp unchanged. SQL triggers
+reject immutable-field/result updates and require exactly one receipt for the
+completed state at transaction commit. First acceptance additionally verifies
+the actual POLICY JWS with server-supplied roots and rechecks its deadline after
+audit. An exact completed retry matches the persisted result hash and returns
+the old receipt; it still revalidates live authority but cannot treat an expired
+permit as fresh execution permission. Failed required `catalog_audit` insertion
+rolls back the complete mutation. At this stage `Accept` takes the compact permit
+from the trusted owner invocation; no persisted issuance record exists yet.
+Production must store the first exact signed permit/original admission and load
+that offer within the transaction. A future endpoint must not use a client-supplied
+permit argument as proof of issuance. Denied-read auditing, readback projections,
+admission caps and result purge/retention are still blockers for endpoint/worker
+integration. This slice adds no pruning or service capable of receiving commands.
+
+The PostgreSQL fixture uses real identity/account/ACL rows and SQL locks, plus an
+explicitly synthetic epoch/session context. That fixture guard demonstrates the
+transaction boundary; it is not the missing production authority adapter.
+Named hosted tests cover concurrent create/result retries, cancel/expiry races,
+grant rotation during an authority-lock wait, audit failure at every mutation,
+mandatory final revalidation, immutable SQL state, repeat owner upgrade and
+runtime role denial. The existing historical upgrade test also checks new-table
+isolation while preserving prior identity/session/grant rows.
 
 ## Conformance and outstanding acceptance
 
@@ -204,4 +257,4 @@ type/audience and diagnostic-token substitution; inactive without policy versus
 active without a live lease; cached/late/duplicate/changed result; transactional
 cancel/accept race and rollback; revoked readback; no consent, logout/Stop and
 session replacement; offline expiry and cleanup/quotas. Production grants,
-schema migration, HTTP routes and live acceptance remain open.
+deployed migration, HTTP routes and live acceptance remain open.

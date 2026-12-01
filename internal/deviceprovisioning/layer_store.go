@@ -12,10 +12,13 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatusstore"
 )
 
 //go:embed layer_schema.sql
-var ConfigurationSchema string
+var configurationSchema string
+
+var ConfigurationSchema = configurationSchema + "\n" + supportstatusstore.Schema
 
 //go:embed layer_roles.sql
 var ConfigurationRoles string
