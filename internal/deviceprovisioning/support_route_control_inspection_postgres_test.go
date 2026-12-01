@@ -127,8 +127,8 @@ func TestRouteControlInspectionStartupRejectsRawAndAlteredSQLCapabilities(t *tes
 				q = `GRANT EXECUTE ON FUNCTION public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint) TO syn443_control_api`
 				undo = RouteDiagnosticControlSchema
 			case "raw-column":
-				q = `GRANT SELECT(publication) ON identity_devices TO syn443_control_api`
-				undo = `REVOKE SELECT(publication) ON identity_devices FROM syn443_control_api`
+				q = `GRANT SELECT(floor) ON managed_support_status_device_floors TO syn443_control_api`
+				undo = `REVOKE SELECT(floor) ON managed_support_status_device_floors FROM syn443_control_api`
 			case "overload":
 				q = `CREATE FUNCTION public.managed_support_route_control_candidate_projection(text) RETURNS boolean LANGUAGE sql AS $$SELECT true$$`
 				undo = `DROP FUNCTION public.managed_support_route_control_candidate_projection(text)`

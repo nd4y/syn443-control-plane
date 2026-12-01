@@ -106,7 +106,6 @@ func RouteDiagnosticControlSchemaAvailable(ctx context.Context, store *enrollmen
   ('managed_support_status_epoch'),('managed_support_status_account_floors'),('managed_support_status_device_floors')) t(name)
   WHERE COALESCE(pg_catalog.has_table_privilege(current_user,pg_catalog.to_regclass('public.'||t.name),'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),true)
    OR COALESCE(pg_catalog.has_any_column_privilege(current_user,pg_catalog.to_regclass('public.'||t.name),'SELECT,INSERT,UPDATE,REFERENCES'),true))
- AND NOT pg_catalog.has_column_privilege(current_user,'public.identity_devices','publication','SELECT')
  FROM pg_catalog.pg_roles r WHERE r.rolname=session_user`).Scan(&allowed)
 	if err != nil || !allowed || ctx.Err() != nil {
 		return enrollment.ErrDenied

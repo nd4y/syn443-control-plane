@@ -52,7 +52,7 @@ def verify_boundary(root):
     assert 'json.Marshal(response)' in transport and 'untilMs' in transport and 'checkCount' in transport, 'Inspection reply changed'
     assert 'SYN443_SUPPORT_ROUTE_DIAGNOSTIC_CONTROL_CONFIG' in runtime and '4096' in runtime, 'Control opt-in changed'
     assert '.Exec' not in runtime and 'publication bytea' not in runtime and 'SELECT publication' not in runtime, 'Startup installed or obtained raw custody'
-    for marker in ('p.prosecdef', 'p.proowner=d.datdba', 'p.proargnames', 'p.proallargtypes', 'has_column_privilege', 'pg_auth_members'):
+    for marker in ('p.prosecdef', 'p.proowner=d.datdba', 'p.proargnames', 'p.proallargtypes', 'has_any_column_privilege', 'pg_auth_members'):
         assert marker in runtime, 'Metadata preflight weakened'
     assert 'routePath != "" && configurationPath == ""' in startup and 'installControlSupportRouteDiagnostic(ctx, service, routeRuntime)' in startup, 'Control runtime bypassed existing configuration'
     assert 'cutoff := min(result.UntilMs, e.Command.ExpiresAtMs)' in owner and 'settled.UnixMilli() >= cutoff' in owner, 'Owned command cutoff lost'
