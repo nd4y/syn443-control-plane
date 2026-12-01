@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
