@@ -61,9 +61,12 @@ Metadata-only startup preflight requires exact `syn443_control_api` current and
 session identity without elevated/inherited membership; the three owner-defined
 SECURITY DEFINER entries (candidate projection, fence projection and admit),
 fixed `pg_catalog,pg_temp` search path and exact output names/types. Raw wrappers,
-private helpers and callable overloads are rejected, as are raw diagnostic
-table/column grants or publication-column access. Startup neither calls these
-functions nor installs grants. The owner upgrade remains a separate operation.
+private helpers and callable overloads are rejected, as are raw diagnostic and
+private epoch/floor table/column grants. Startup neither calls these functions
+nor installs grants. The owner upgrade remains a separate operation. Existing
+LayerStore inventory rights are preserved, including its ciphertext-hash query;
+the new route caller adds no publication query, decryption key or raw-wrapper
+EXECUTE capability. This preflight does not claim to remove legacy table rights.
 
 Seven exact ordinary roots and three actual-role PostgreSQL roots are required
 by `tools/check_route_control_inspection.py`. Its five checker tests reject

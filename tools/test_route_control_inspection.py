@@ -53,6 +53,13 @@ class RouteControlInspectionEvidenceTest(unittest.TestCase):
     def test_source_and_closed_boundaries_match(self):
         root = Path(__file__).resolve().parent.parent
         verify_boundary(root)
+        runtime = (root / 'internal/deviceprovisioning/support_route_diagnostic_control_runtime.go').read_text(encoding='utf-8')
+        fixture = (root / 'internal/deviceprovisioning/support_route_control_inspection_postgres_test.go').read_text(encoding='utf-8')
+        roles = (root / 'internal/deviceprovisioning/layer_roles.sql').read_text(encoding='utf-8')
+        self.assertIn('GRANT SELECT,UPDATE(configuration_guard) ON identity_devices TO syn443_control_api;', roles)
+        self.assertNotIn("has_column_privilege(current_user,'public.identity_devices','publication','SELECT')", runtime)
+        self.assertIn('GRANT SELECT(floor) ON managed_support_status_device_floors TO syn443_control_api', fixture)
+        self.assertNotIn('GRANT SELECT(publication)', fixture)
         for postgres in (False, True):
             verify_source(root, postgres)
             with tempfile.TemporaryDirectory() as directory:
