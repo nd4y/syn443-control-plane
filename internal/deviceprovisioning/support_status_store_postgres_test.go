@@ -60,8 +60,8 @@ func newStatusStoreFixture(t *testing.T) *statusStoreFixture {
 	}
 	// Session/epoch data is fixture-only. No new production source of authority is
 	// introduced: the future adapter must obtain these under its real auth locks.
-	if _, err = fixtureOwner.Exec(`CREATE TABLE support_status_fixture_authority(device text PRIMARY KEY REFERENCES identity_devices(id) ON DELETE CASCADE,security_epoch bigint NOT NULL,revocation_floor bigint NOT NULL,session_live boolean NOT NULL);
-	 INSERT INTO support_status_fixture_authority VALUES('status-device-0001',0,0,true)`); err != nil {
+	if _, err = fixtureOwner.Exec(`CREATE TABLE support_status_fixture_authority(device text PRIMARY KEY REFERENCES identity_devices(id) ON DELETE CASCADE,security_epoch bigint NOT NULL,revocation_floor bigint NOT NULL,session_live boolean NOT NULL,session_key text NOT NULL);
+	 INSERT INTO support_status_fixture_authority SELECT id,0,0,true,jkt FROM identity_devices WHERE id='status-device-0001'`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -84,18 +84,18 @@ func newStatusStoreFixture(t *testing.T) *statusStoreFixture {
 		if tx.QueryRowContext(ctx, `SELECT id FROM identity_devices WHERE id=$1 FOR SHARE`, check.Command.TargetDevice).Scan(&locked) != nil {
 			return supportstatusstore.ErrDenied
 		}
-		var key, grant, publicationGrant string
+		var key, sessionKey, grant, publicationGrant string
 		var epoch, floor, revision, offline int64
 		var session bool
-		err := tx.QueryRowContext(ctx, `SELECT d.jkt,a.grant_hash,s.security_epoch,s.revocation_floor,s.session_live,d.revision,d.offline_until,d.publication_grant_hash
+		err := tx.QueryRowContext(ctx, `SELECT d.jkt,a.grant_hash,s.security_epoch,s.revocation_floor,s.session_live,d.revision,d.offline_until,d.publication_grant_hash,s.session_key
 		 FROM identity_devices d JOIN identity_accounts a ON a.owner=d.owner JOIN support_status_fixture_authority s ON s.device=d.id
 		 JOIN catalog_acl acl ON acl.actor=$1 AND acl.action=$2 AND acl.target_kind='device' AND acl.target_id=d.id
 		 WHERE d.id=$3 AND d.active AND d.approved AND a.enabled AND a.valid_until>$4 AND acl.expires>$4 FOR SHARE OF d,a,s,acl`, check.RequestedBy, supportstatus.RequestGrant, check.Command.TargetDevice, at.Unix()).
-			Scan(&key, &grant, &epoch, &floor, &session, &revision, &offline, &publicationGrant)
+			Scan(&key, &grant, &epoch, &floor, &session, &revision, &offline, &publicationGrant, &sessionKey)
 		if err != nil || key != check.Command.KeyThumbprint || identity.Hash([]byte(key+"\x00"+grant)) != check.Command.AuthorizationBinding || epoch != check.Command.SecurityEpoch || floor != check.Command.RevocationFloor {
 			return supportstatusstore.ErrDenied
 		}
-		if check.Result != nil && (!session || check.Result.Snapshot.EngineActive && (check.Result.Snapshot.PolicyRevision != revision || offline <= at.Unix() || publicationGrant != grant)) {
+		if check.Result != nil && (!session || sessionKey != key || check.Result.Snapshot.EngineActive && (check.Result.Snapshot.PolicyRevision != revision || offline <= at.Unix() || publicationGrant != grant)) {
 			return supportstatusstore.ErrDenied
 		}
 		if check.Action == supportstatus.CancelGrant {
@@ -432,7 +432,17 @@ func TestSupportStatusStorageRevalidatesLiveAuthorityInsideTransaction(t *testin
 			case "grant":
 				_, err = fixtureOwner.Exec(`UPDATE identity_accounts SET grant_hash=$1 WHERE owner=$2`, identity.Hash([]byte("synthetic changed grant")), f.owner)
 			case "key":
-				_, err = fixtureOwner.Exec(`UPDATE identity_devices SET jkt=$1 WHERE id=$2`, identity.Hash([]byte("synthetic changed key")), f.command.TargetDevice)
+				// Device identity is immutable. Present a different valid P-256 key
+				// in the fixture's device-session context instead of mutating d.jkt.
+				foreign, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+				if keyErr != nil {
+					t.Fatal(keyErr)
+				}
+				thumb, keyErr := identity.PublicJWK(&foreign.PublicKey).Thumbprint()
+				if keyErr != nil {
+					t.Fatal(keyErr)
+				}
+				_, err = fixtureOwner.Exec(`UPDATE support_status_fixture_authority SET session_key=$1`, thumb)
 			case "epoch":
 				_, err = fixtureOwner.Exec(`UPDATE support_status_fixture_authority SET security_epoch=1`)
 			case "floor":
@@ -454,6 +464,12 @@ func TestSupportStatusStorageRevalidatesLiveAuthorityInsideTransaction(t *testin
 			}
 			if state, count := statusStored(t, f.command.CommandID); state != "requested" || count != 0 {
 				t.Fatal("denial mutated command")
+			}
+			if change == "key" {
+				var original string
+				if err = fixtureOwner.QueryRow(`SELECT jkt FROM identity_devices WHERE id=$1`, f.command.TargetDevice).Scan(&original); err != nil || original != f.command.KeyThumbprint {
+					t.Fatal("foreign-session rejection changed immutable device identity")
+				}
 			}
 		})
 	}
