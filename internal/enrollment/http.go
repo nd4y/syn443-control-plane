@@ -49,6 +49,7 @@ type API struct {
 	// Nil by default: no owner/env wiring or production capability is added here.
 	supportStatus    supportStatusDeviceBackend
 	supportReconnect supportReconnectDeviceBackend
+	supportArchive   *supportArchiveDevice
 }
 type bucket struct {
 	minute int64
@@ -179,6 +180,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
+	if a.supportArchive != nil && path == supportArchiveUploadPath && r.Method == http.MethodPost {
+		a.serveSupportArchiveUpload(w, r)
+		return
+	}
 	if strings.HasPrefix(path, "/v1/chat/") || strings.HasPrefix(path, "/v1/admin/chat/") {
 		a.chatHTTP(w, r)
 		return

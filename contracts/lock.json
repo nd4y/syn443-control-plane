@@ -31,6 +31,8 @@
     "support-status-openapi.json": "ccd5e92c2161b4546d7df0732347325282b96c9db12e6a769cc1e856e0b6b4f8",
     "support-reconnect-openapi.json": "3013c992da5ddc4b3a4936a73cdf5bd790aedbe6a0faff41e80dfccd991f26c3",
     "support-archive-authorization.schema.json": "d7c96371515ae8612bd43201fe9e21a8e127c170857db25855bd59362cafcbff",
-    "support-archive-authorization-vectors.json": "b9ffc2ab55293b955d87dc95184fec16194536b1af07669861741b48b760c47a"
+    "support-archive-authorization-vectors.json": "b9ffc2ab55293b955d87dc95184fec16194536b1af07669861741b48b760c47a",
+    "support-archive-upload-receipt.schema.json": "71a186f43f58c894ef9144a74b6094d7d8f6e8c1d296f361aee03589306a434d",
+    "support-archive-upload-vectors.json": "5984895c9b756734e89f328c9e04260b6bf6091f32acb1ea86b5425a5ad19472"
   }
 }

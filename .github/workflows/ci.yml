@@ -89,6 +89,8 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_signing.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_admission.py'
+      - run: python3 tools/check_support_archive_upload.py
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_upload.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -167,6 +169,10 @@ jobs:
                 "TestRemoteArchiveRequiresExactPreviewManifestBytes",
                 "TestArchiveCiphertextStoredOpenBindsTheReceiptManifestDigest",
                 "TestArchiveCiphertextStoredOpenRechecksAllAuthenticatedMembers"
+              ]) and passed("enrollment"; [
+                "TestSupportArchiveUploadRequiresExactClosedHTTPBodyAndStaysDisabledByDefault",
+                "TestSupportArchiveUploadSealsOnceAndReturnsImmutableReceipt",
+                "TestSupportArchiveUploadRejectsForeignOrExpiredAuthorityBeforeStorage"
               ]) and passed("supportstatusauthority"; [
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
@@ -238,6 +244,7 @@ jobs:
           python3 tools/check_check_plan_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_support_archive_authorization.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
+          python3 tools/check_support_archive_upload.py exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == "TestIdenticalDNSSelectorsConflictWithoutChangingOrderedOverlaps" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestManualRouteExplanationDoesNotForwardOrRetainTheDestination" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '
