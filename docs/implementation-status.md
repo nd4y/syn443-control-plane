@@ -406,6 +406,41 @@ managed Cloud enrollment and private-peer checks are documented in the
 Multiple Remnawave resources, x-ui/3x-ui and Tailscale/ZeroTier remain extension
 contracts by design, not implemented version1.0 requirements.
 
+## Hosted assigned-route and support archive evidence
+
+The private assigned-route HTTP adapter verifies a real enrolled PostgreSQL
+session and the exact signed active publication. The test delivers only the
+portable permit and records one closed result. An exact retry returns the
+same receipt. Different bytes, wrong check counts and a stale final fence
+are rejected. The locked device OpenAPI is checked against the Go transport.
+Nine additional PostgreSQL cases exercise command custody, concurrent admission,
+revocation, exact retry and audit rollback. Operator admission, device foreground
+integration and a live assignment still require joined acceptance.
+[Hosted Control Plane adapter evidence](https://github.com/nd4y/syn443-control-plane/actions/runs/46711439923)
+[Device contract](https://github.com/nd4y/syn443-control-plane/pull/271)
+[Route storage candidate](https://github.com/nd4y/syn443-control-plane/actions/runs/46723724182)
+
+The isolated archive migration and service startup exercised repeated
+installation, a late DDL rollback, and separate least-privilege roles.
+In the joined PostgreSQL and HTTP case, a fresh operator downloaded the
+actual first retained ZIP after the server wrote the audit. The protected browser
+path requires an explicit action, checks fresh assurance and discards a reply
+after the selected device changes. All 221 browser cases passed. Pilot enablement
+and physical submission remain pending.
+[Archive role and installation CI](https://github.com/nd4y/syn443-control-plane/actions/runs/46687107206)
+[Joined HTTP and browser evidence](https://github.com/nd4y/syn443-control-plane/actions/runs/46723238779)
+
+## Hosted adaptive Android recovery and search
+
+The API 29 candidate passed all 816 cases. This includes 21 VPN lifecycle cases,
+33 adaptive route coordinator cases, six managed search status cases and nine
+route status cases. The exact JVM report includes six cursor resume cases and
+four attributable stability window cases. The fixtures cover finite local
+search, active path confirmation, retained progress during budget limits,
+and recovery after owner loss. The complete scenario matrix, rollout and
+physical device checks remain open.
+[Android candidate and raw reports](https://github.com/nd4y/syn443-android/actions/runs/46712367028)
+
 ## Evidence index and register semantics
 
 The registers track product requirements, including cross-component contributions.
