@@ -256,6 +256,16 @@ jobs:
             | all(["TestMeasurementScopeBindsExactPolicyAndSameTrustedSigner","TestMeasurementScopeRejectsChangedFieldsPurposeShapeAndLease","TestMeasurementScopeRejectsIneligiblePolicyAndUnboundedInputs"][];
                 . as $name | [$events[] | select(.Test == $name) | .Action] == ["run","pass"])
           ' exit-country-core-tests.jsonl
+          jq -es '
+            map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action != "output")) as $events
+            | all([
+                "TestRouteActivationTransportReturnsOnlyExactPinnedProof",
+                "TestRouteActivationTransportRefusesWrongOrMissingPins",
+                "TestRouteActivationTransportRejectsAlteredWireBeforeVerification",
+                "TestRouteActivationTransportRejectsExpiredOrInconsistentProof"
+              ][];
+              . as $name | [$events[] | select(.Test == $name) | .Action] == ["run", "pass"])
+          ' exit-country-core-tests.jsonl
           python3 tools/check_exit_country_evidence.py exit-country-core-tests.jsonl --stage core
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleResourceEditsKeepCredentialsAndRequireReviewedExistingRevision" and .Action == "pass")' exit-country-core-tests.jsonl
           jq -es '
