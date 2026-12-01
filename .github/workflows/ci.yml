@@ -158,7 +158,11 @@ jobs:
               ]) and passed("supportdiagnostic"; [
                 "TestAssignedRouteDiagnosticRequestIsClosedAndBounded",
                 "TestAssignedRouteDiagnosticRequiresAuthenticActiveRecipientAndExactReference",
-                "TestAssignedRouteDiagnosticRejectsSignedVariablePathsAndUnnamedChecks"
+                "TestAssignedRouteDiagnosticRejectsSignedVariablePathsAndUnnamedChecks",
+                "TestAssignedRouteDiagnosticCommandBindsCanonicalReference",
+                "TestAssignedRouteDiagnosticCanonicalVectorsCoverWireBoundaries",
+                "TestAssignedRouteDiagnosticPermitFollowsCurrentPolicyAndAuthority",
+                "TestAssignedRouteDiagnosticPermitSeparatesPurposesAndConfiguredRoots"
               ])
           ' exit-country-core-tests.jsonl
           jq -es '

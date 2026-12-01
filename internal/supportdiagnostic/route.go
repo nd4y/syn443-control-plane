@@ -6,48 +6,26 @@ import (
 	"crypto/ecdsa"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"regexp"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
-	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 	"github.com/nd4y/syn443-control-plane/internal/routecheck"
+	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 )
 
 const (
-	Action                 = "runtime.diagnostics.route.v1"
-	MaxDocumentBytes       = 1024
-	MinTTLSeconds          = 60
-	MaxTTLSeconds          = 900
-	maxSafeInteger   int64 = 9007199254740991
+	Action           = contract.Action
+	MaxDocumentBytes = contract.MaxDocumentBytes
+	MinTTLSeconds    = contract.MinTTLSeconds
+	MaxTTLSeconds    = contract.MaxTTLSeconds
 )
 
-var (
-	ErrInvalid  = errors.New("invalid_assigned_route_diagnostic")
-	deviceID    = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
-	profileID   = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
-	contentHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
-)
+var ErrInvalid = contract.ErrInvalid
 
-// RouteReference names a whole existing v2 profile. The signed outbound tag
-// is not the Android UI's position-derived route ID.
-type RouteReference struct {
-	PolicyRevision  int64  `json:"policyRevision"`
-	ContentHash     string `json:"contentHash"`
-	OutboundTag     string `json:"outboundTag"`
-	ProfileID       string `json:"profileId"`
-	ProfileRevision int64  `json:"profileRevision"`
-}
-
-type Request struct {
-	SchemaVersion int            `json:"schemaVersion"`
-	Action        string         `json:"action"`
-	TargetDevice  string         `json:"targetDevice"`
-	TTLSeconds    int            `json:"ttlSeconds"`
-	RouteRef      RouteReference `json:"routeRef"`
-}
+type RouteReference = contract.RouteReference
+type Request = contract.Request
 
 // ActivePolicy is trusted caller evidence of the current activation and its
 // device key. Construct it from verified activation state, never request JSON
@@ -59,35 +37,10 @@ type ActivePolicy struct {
 	ContentHash   string
 }
 
-func (Request) String() string          { return "AssignedRouteDiagnosticRequest([redacted])" }
-func (Request) GoString() string        { return "AssignedRouteDiagnosticRequest([redacted])" }
-func (RouteReference) String() string   { return "AssignedRouteDiagnosticReference([redacted])" }
-func (RouteReference) GoString() string { return "AssignedRouteDiagnosticReference([redacted])" }
-func (ActivePolicy) String() string     { return "AssignedRouteDiagnosticActivePolicy([redacted])" }
-func (ActivePolicy) GoString() string   { return "AssignedRouteDiagnosticActivePolicy([redacted])" }
+func (ActivePolicy) String() string   { return "AssignedRouteDiagnosticActivePolicy([redacted])" }
+func (ActivePolicy) GoString() string { return "AssignedRouteDiagnosticActivePolicy([redacted])" }
 
-func positive(value int64) bool { return value > 0 && value <= maxSafeInteger }
-
-func (r Request) Validate() error {
-	ref := r.RouteRef
-	if r.SchemaVersion != 1 || r.Action != Action || !deviceID.MatchString(r.TargetDevice) ||
-		r.TTLSeconds < MinTTLSeconds || r.TTLSeconds > MaxTTLSeconds ||
-		!positive(ref.PolicyRevision) || !contentHash.MatchString(ref.ContentHash) ||
-		!profileID.MatchString(ref.OutboundTag) || !profileID.MatchString(ref.ProfileID) ||
-		!positive(ref.ProfileRevision) {
-		return ErrInvalid
-	}
-	return nil
-}
-
-func DecodeRequest(raw []byte) (Request, error) {
-	var request Request
-	if len(raw) == 0 || len(raw) > MaxDocumentBytes ||
-		identity.Decode(raw, &request, true) != nil || request.Validate() != nil {
-		return Request{}, ErrInvalid
-	}
-	return request, nil
-}
+func DecodeRequest(raw []byte) (Request, error) { return contract.DecodeRequest(raw) }
 
 // VerifyActiveRouteReference verifies the signed device-bound policy and exact
 // active route reference. It returns only the current policy's offline cutoff,
@@ -96,18 +49,49 @@ func DecodeRequest(raw []byte) (Request, error) {
 // caller sources; this resolver does not authenticate or authorize the caller.
 func VerifyActiveRouteReference(envelope string, roots map[string]*ecdsa.PublicKey,
 	active ActivePolicy, request Request, now time.Time) (int64, error) {
-	ref := request.RouteRef
-	if request.Validate() != nil || !positive(now.UnixMilli()) || active.DeviceID != request.TargetDevice ||
-		active.Revision != ref.PolicyRevision || active.ContentHash != ref.ContentHash {
+	if request.Validate() != nil || active.DeviceID != request.TargetDevice {
 		return 0, ErrInvalid
+	}
+	p, err := verifyActiveRoute(envelope, roots, active, request.RouteRef, now)
+	return p.OfflineUntilMs, err
+}
+
+// VerifyActiveRouteForPermit combines verified active-publication evidence
+// with current device authority to cap issuance and subsequent readback. The
+// runtime adapter must obtain active and authority from protected current state.
+func VerifyActiveRouteForPermit(envelope string, roots map[string]*ecdsa.PublicKey, active ActivePolicy,
+	command contract.Command, authority supportstatus.ReconnectBinding, now time.Time) (contract.LiveBinding, error) {
+	if command.Validate() != nil || command.TargetDevice != active.DeviceID || command.KeyThumbprint != active.KeyThumbprint ||
+		command.TargetDevice != authority.TargetDevice || command.KeyThumbprint != authority.KeyThumbprint ||
+		command.AuthorizationBinding != authority.AuthorizationBinding || command.SecurityEpoch != authority.SecurityEpoch ||
+		command.RevocationFloor != authority.RevocationFloor || authority.UntilMs > contract.MaxInteger {
+		return contract.LiveBinding{}, ErrInvalid
+	}
+	p, err := verifyActiveRoute(envelope, roots, active, command.RouteRef, now)
+	if err != nil || p.SecurityEpoch != authority.SecurityEpoch || p.RevocationFloor != authority.RevocationFloor {
+		return contract.LiveBinding{}, ErrInvalid
+	}
+	authority.UntilMs = min(authority.UntilMs, p.OfflineUntilMs)
+	current := now.UnixMilli()
+	if current < command.RequestedAtMs || current >= command.ExpiresAtMs || current >= authority.UntilMs {
+		return contract.LiveBinding{}, ErrInvalid
+	}
+	return contract.LiveBinding{ReconnectBinding: authority, RouteRef: command.RouteRef}, nil
+}
+
+func verifyActiveRoute(envelope string, roots map[string]*ecdsa.PublicKey, active ActivePolicy,
+	ref RouteReference, now time.Time) (policy.Payload, error) {
+	if now.Before(time.UnixMilli(1)) || now.After(time.UnixMilli(contract.MaxInteger)) ||
+		active.Revision != ref.PolicyRevision || active.ContentHash != ref.ContentHash {
+		return policy.Payload{}, ErrInvalid
 	}
 	p, err := policy.VerifyBound(envelope, roots, active.DeviceID, active.KeyThumbprint, now)
 	if err != nil || p.Operation != "configure" || p.Revision != active.Revision || p.ContentHash != active.ContentHash {
-		return 0, ErrInvalid
+		return policy.Payload{}, ErrInvalid
 	}
 	engine, err := base64.RawURLEncoding.Strict().DecodeString(p.EngineConfigB64)
 	if err != nil {
-		return 0, ErrInvalid
+		return policy.Payload{}, ErrInvalid
 	}
 	var shape struct {
 		Checks   json.RawMessage `json:"route_checks"`
@@ -116,19 +100,19 @@ func VerifyActiveRouteReference(envelope string, roots map[string]*ecdsa.PublicK
 	}
 	if json.Unmarshal(engine, &shape) != nil || len(shape.Adaptive) != 0 || len(shape.Failover) != 0 ||
 		configuration.ValidateIssuedCheckPlans(engine) != nil {
-		return 0, ErrInvalid
+		return policy.Payload{}, ErrInvalid
 	}
 	plans, err := routecheck.DecodePlans(shape.Checks)
 	if err != nil {
-		return 0, ErrInvalid
+		return policy.Payload{}, ErrInvalid
 	}
 	// ValidateIssuedCheckPlans requires unique outbounds and checks the whole
 	// concrete v2 path against actual engine nodes, with no implicit direct.
 	for _, plan := range plans {
 		if plan.Outbound == ref.OutboundTag && plan.Profile != nil &&
 			plan.Profile.ID == ref.ProfileID && plan.Profile.Revision == ref.ProfileRevision {
-			return p.OfflineUntilMs, nil
+			return p, nil
 		}
 	}
-	return 0, ErrInvalid
+	return policy.Payload{}, ErrInvalid
 }

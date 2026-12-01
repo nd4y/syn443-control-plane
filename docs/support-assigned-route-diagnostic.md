@@ -37,9 +37,32 @@ SSH paths permitted by the existing validator. A directly configured
 `direct` row follows the existing terminal-direct rule and requires its
 own matching signed profile and explicit user consent. Unknown or indirect
 targets, variably selected paths, NetBird, legacy unnamed checks, adaptive
-runtime and legacy failover configurations fail closed. The verifier returns
-only the signed policy's offline cutoff. A later command permit must expire
-by that cutoff and the original command, caller and device authority windows.
+runtime and legacy failover configurations fail closed. The permit binding
+also confirms the signed policy and current device authority carry the same
+security epoch and revocation floor.
+
+## Command and signatures
+
+The immutable command includes the original request's exact `routeRef` and
+lifetime, plus the command ID, target device, key thumbprint, authorization
+binding, security epoch and revocation floor. `requestHash` is the unpadded
+base64url SHA-256 of the canonical command. Canonical encoding sorts both
+levels of object keys and preserves the validated integer representation.
+The protected original HTTP request has its own exact raw digest.
+[Shared canonical vectors](../contracts/v1/support-assigned-route-diagnostic-vectors.json)
+cover both request TTL limits and the largest supported nested revision.
+
+The source defines a separate `support.route-diagnostic.request` grant.
+CONFIG signs a `syn443-support-route-diagnostic-approval+jws` with audience
+`syn443-support-route-diagnostic-publisher`, binding the command digest and
+the original operator grant incarnation. POLICY verifies that approval
+before signing `syn443-support-route-diagnostic+jws` with audience
+`syn443-support-route-diagnostic` and scope `runtime.diagnostics.route.v1`.
+The trust sets have disjoint identifiers and P-256 public points. Server
+readback verifies both first assertions against the same current grant,
+device authority and active route. Only the POLICY assertion is portable.
+It expires by the earliest original command, grant, device authority and
+signed policy deadline. The exact deadline is exclusive.
 
 ## Android execution boundary
 
@@ -63,7 +86,7 @@ and activation gates. Owner loss, Stop, a change of scope or expiry must
 close the operation. Off, busy and unavailable states can return a closed
 diagnostic outcome without launching a VPN or trying a fallback route.
 
-Future Control Plane admission, device-bound command signing, delivery,
-Android ownership and request-specific cancellation, separate consent to
-submit a coarse result, retention and audit require their own runtime and
-hosted evidence. The current contract and resolver cover the reference check.
+Control Plane admission and first-assertion persistence, grant installation,
+delivery, Android foreground ownership and separate consent to submit a coarse
+result, retention and audit require runtime integration and hosted evidence.
+The source here implements the reference and signature checks.
