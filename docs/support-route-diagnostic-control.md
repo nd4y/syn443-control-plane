@@ -29,9 +29,10 @@ publication schedules. It grants no operator ACL or runtime table access.
 The command does not install a Control backend, configure workers, supply a
 publication decryption capability or expose a CONFIG/POLICY signing key. The
 ordinary API/worker constructors remain unchanged and disabled for this action.
-CONFIG's independent active-publication verifier has a closed injected interface
-but still requires its own production capability; a key shared in a fixture is not a
-production initialization contract.
+CONTROL's independent active-publication inspector and CONFIG/POLICY's exact-count
+verifier have separate closed injected purposes. Their production transport and
+installation remain explicit prerequisites. The current PostgreSQL fixture uses
+layer key91 for CONTROL/CONFIG and independently owned publication key83.
 
 ## Authentication and current assignment
 
@@ -48,11 +49,16 @@ its original incarnation, durable epoch and account/device floors. Wildcard ACLs
 do not replace this exact grant. A separately provided trusted epoch head must
 match the SQL epoch. No owner connection or signing key is a backend argument.
 
-The encrypted current policy publication and activation witness are read under
-the same locks. Go reopens the publication with the existing codec, verifies its
-POLICY signature and holder/epoch/floor, matches the recorded activation envelope
-hash and policy revision, and resolves the exact outbound/profile reference.
-Only the check count and bounded policy deadline are passed back to admission.
+Current activation metadata is read under the same locks through projection-only
+SQL wrappers. CONTROL receives no publication ciphertext and cannot reopen it
+using its unrelated layer key. A typed independent Enrollment inspector retrieves
+and opens its own publication, verifies POLICY signature/holder/epoch/floor,
+matches the exact activation tuple and resolves the complete assigned profile.
+Its first-admission evidence has no caller-supplied CheckCount; only the verified
+1..4 count and bounded LiveBinding return. Established retries still compare the
+persisted count exactly. CONFIG/POLICY's existing separate verifier continues to
+require its exact independently locked count1..4; zero never becomes valid there.
+CONTROL's Store codec is used only to authenticate the original sealed receipt.
 The SQL runtime role is a trusted staging capability, not an OIDC or signature
 verifier. A later restricted CONFIG worker must independently reopen and verify
 the original encrypted receipt and current assigned profile before signing.
@@ -60,9 +66,11 @@ the original encrypted receipt and current assigned profile before signing.
 ## Atomic first admission and retry
 
 Explicit owner schema installation grants only three fixed SECURITY DEFINER
-entries: candidate, admit and fence. Their fixed `search_path` is
+entries: candidate_projection, admit and fence_projection. Their fixed `search_path` is
 `pg_catalog,pg_temp`; all data references are schema-qualified. Private helpers
-and all route custody tables remain inaccessible to runtime roles.
+and all route custody tables remain inaccessible to runtime roles. Owner reinstall
+withdraws EXECUTE on both obsolete raw-publication wrappers, even if an earlier
+owner definition had explicitly granted it to CONTROL. No table grants are added.
 
 The shared lock order is account, device, exact request ACL, epoch/floors and
 incarnation, publication/activation, per-device advisory lock, command advisory

@@ -54,7 +54,7 @@ func newRouteConfigFixture(t *testing.T) *routeConfigFixture {
 	defer clear(sealed)
 	// Original authentication and active-publication verification use the real
 	// existing rules, then actual restricted CONTROL SQL stages the first proof.
-	// This does not pretend the single-key HTTP fixture is split-key startup.
+	// CONTROL/CONFIG use key91; only the independent enrollment owner has key83.
 	tx, err := fixtureControl.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func newRouteConfigFixture(t *testing.T) *routeConfigFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, err := backend.active(candidate, scope, command, f.now)
+	live, err := backend.active(t.Context(), candidate, scope, command, func() time.Time { return f.now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func (f *routeConfigFixture) verifyActivation(ctx context.Context, e RouteDiagno
 // owner connection and key83. CONFIG keeps key91; POLICY gets neither. Plain
 // SELECT avoids waiting on the caller's authority/activation row locks. The
 // actual CONFIG/POLICY final fences still reject concurrent committed changes.
-func (f *routeConfigFixture) readActivation(ctx context.Context, ref enrollment.RouteDiagnosticPublicationRef) (enrollment.RouteDiagnosticPublication, error) {
+func (f *routeControlFixture) readActivation(ctx context.Context, ref enrollment.RouteDiagnosticPublicationRef) (enrollment.RouteDiagnosticPublication, error) {
 	var p enrollment.RouteDiagnosticPublication
 	err := fixtureOwner.QueryRowContext(ctx, `SELECT d.id,d.jkt,d.revision,
  CASE WHEN octet_length(d.publication) BETWEEN 29 AND $4 THEN d.publication ELSE NULL END,

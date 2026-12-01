@@ -5,6 +5,13 @@ existing CONFIG/POLICY `RouteDiagnosticActivationVerifier` capability. It does
 not install a runtime adapter, SQL grant, transport, listener, startup option or
 worker. Hosted Go and PostgreSQL acceptance remains pending for this source.
 
+The distinct CONTROL inspection purpose uses
+`RouteDiagnosticActivationInspectionEvidence` without a CheckCount field. The
+Enrollment owner derives the complete signed profile's count1..4 and returns
+only LiveBinding. This does not relax CONFIG/POLICY: their original evidence and
+Verify entry still require exact count1..4 before any protected read and compare
+it with the signed result. CONTROL never receives either reader/opener or bytes.
+
 The reader receives only an exact device/key/publication-revision selector. It
 must independently read current protected account/device/grant/epoch/floor and
 activation state. The verifier compares that tuple with the caller's separately
@@ -40,21 +47,24 @@ verification is not durable authorization, an engine health report or evidence
 of a deployed cross-process boundary. Transport ownership and installation
 remain separate work.
 
-The existing split-key CONFIG fixture now constructs this component using its
+The split-key CONTROL/CONFIG fixture constructs this component using its
 separate enrollment reader/opener; the POLICY fixture inherits the same path.
 The reader uses plain SELECT via the existing disposable owner connection and
 compares its protected epoch with the existing external head. CONFIG retains
 key91 and cannot open publication ciphertext encrypted under key83. All seven
 CONFIG and eight POLICY required PostgreSQL roots and their real restricted-role
-assertions remain unchanged. No SQL definitions or grants are changed.
+assertions remain unchanged. The CONTROL owner schema adds two metadata-only
+wrappers and withdraws old raw-wrapper EXECUTE. No table grants are added.
 
-Eight additional ordinary enrollment test roots in
+Ten mandatory ordinary enrollment test roots in
 `internal/enrollment/support_route_diagnostic_activation_test.go` are required
 by `tools/check_route_diagnostic_activation.py` against the existing core JSON
 stream. They cover genuine signed compiled profiles and authenticated storage,
 independent grant/epoch/floor/holder/activation/reference substitution,
 malformed ciphertext/signers/roots, immutable installed roots, exact deadline
 and cancellation boundaries, late/error buffer cleanup and redaction. The gate
+also requires the two distinct inspection roots, covering unknown-count discovery
+without weakening exact CONFIG/POLICY counts or authority/clock/buffer fences. The gate
 requires each exact run/pass plus one successful enrollment package completion;
 its own negative tests reject missing, skipped, foreign, repeated and late
 outcomes. This is additive to existing source, privacy, role and rollback gates.
