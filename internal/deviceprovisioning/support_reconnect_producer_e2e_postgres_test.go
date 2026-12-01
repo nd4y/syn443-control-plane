@@ -148,6 +148,7 @@ func runReconnectProducerDeviceFlow(t *testing.T, disposition supportstatus.Reco
 		receipt.AcceptedAtMs < issuedAt || receipt.AcceptedAtMs >= expiresAt {
 		t.Fatal("real disposition did not return the bound first receipt", first.Code, err)
 	}
+	f.n.f.now = time.UnixMilli(receipt.AcceptedAtMs).Add(10 * time.Millisecond)
 	if retry := f.post(t, runtimeReconnectResultPath, rawResult, f.n.f.phone); retry.Code != http.StatusOK || !bytes.Equal(retry.Body.Bytes(), first.Body.Bytes()) {
 		t.Fatal("exact live disposition retry changed produced receipt", retry.Code)
 	}

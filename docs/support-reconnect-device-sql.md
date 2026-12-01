@@ -49,6 +49,10 @@ HTTP test backends keep their existing seam; only the real SQL backend supplies
 this mandatory postcommit check. No CONFIG tokens, original encrypted proofs,
 operator IDs or SQL internals enter the wire response.
 
+The enrollment HTTP boundary keeps the wall fraction of the trusted server
+second for millisecond permit deadlines. If the durable clock is ahead of the
+wall second, the request fails before opening a device transaction.
+
 Six mandatory PostgreSQL roots cover actual restricted Control and CONFIG,
 current device HTTP/session/SQL, both dispositions and exact live retries,
 unapproved first-permit lineage, rotated authority, role/scope denial, audit and
