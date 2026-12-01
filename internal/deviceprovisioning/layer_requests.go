@@ -13,6 +13,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
+	"github.com/nd4y/syn443-control-plane/internal/supportarchive"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 )
 
@@ -125,6 +126,7 @@ type ConfigurationControl struct {
 	ConfigurationRequestVersion int
 	SupportStatus               SupportStatusOperatorBackend
 	SupportReconnect            ReconnectOperatorBackend
+	SupportArchive              ArchiveOperatorBackend
 }
 
 func (*ConfigurationControl) String() string   { return "ConfigurationControl([redacted])" }
@@ -194,6 +196,10 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	}
 	receipt := invitation.Receipt{Token: token, Proof: proof, URI: c.Origin + "/v1/control/action", Body: append([]byte(nil), raw...), AcceptedAt: now.Unix()}
 	actor, envelope, authorityUntil, e := verifyConfigurationReceipt(ctx, c.Verifier, receipt, c.Origin, c.AssuranceACR, now)
+	if c.SupportArchive != nil && envelope.Action == supportarchive.RequestGrant {
+		defer clear(receipt.Body)
+		return c.requestArchive(ctx, receipt, current)
+	}
 	if supportstatus.IsAdminGrant(envelope.Action) && (e == nil || errors.Is(e, catalog.ErrReauthentication)) {
 		return c.supportStatusOperator(ctx, actor, envelope, authorityUntil, current, receipt, e == nil)
 	}

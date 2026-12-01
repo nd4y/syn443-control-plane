@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
@@ -446,6 +447,50 @@ func TestSupportArchiveOwnerAdmissionBoundsConcurrentCommandsPerDevice(t *testin
 	if err != nil || next.Command.CommandID != b.entry.id {
 		t.Fatal("expiring the first archive did not release the device slot", err)
 	}
+}
+
+func TestSupportArchiveOperatorBindsOriginalMFAProofAndScope(t *testing.T) {
+	f := newArchiveAdmissionFixture(t)
+	receipt, _ := f.receipt(t, supportarchive.RequestGrant, f.request)
+	now := f.f.n.f.now
+	control := f.f.control
+	verify := func(r invitation.Receipt, at time.Time) (ArchiveOperatorScope, error) {
+		return verifyArchiveOperator(context.Background(), control.Verifier, r, control.Origin, control.AssuranceACR, at)
+	}
+	var envelope invitation.Envelope
+	if err := identity.DecodeConfiguration(receipt.Body, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := verify(receipt, now)
+	if err != nil || scope.Actor != f.f.n.actor.ID || scope.RequestID != envelope.RequestID ||
+		scope.Device != f.request.TargetDevice || scope.CommandID != f.id || scope.TTLSeconds != f.request.TTLSeconds ||
+		scope.PayloadHash != identity.Hash(envelope.Payload) || scope.BodyHash != identity.Hash(receipt.Body) ||
+		scope.AcceptedAtMs != now.Unix()*1000 || scope.PrincipalUntilMs <= now.UnixMilli() ||
+		scope.PrincipalUntilMs > (now.Unix()+180)*1000 {
+		t.Fatal("original archive purpose lost", err)
+	}
+	for _, mutate := range []func(*invitation.Receipt){
+		func(r *invitation.Receipt) { r.Body = append([]byte(" "), r.Body...) },
+		func(r *invitation.Receipt) {
+			r.Body = bytes.Replace(r.Body, []byte(`"ttlSeconds":300`), []byte(`"ttlSeconds":301`), 1)
+		},
+		func(r *invitation.Receipt) { r.URI = control.Origin + "/v1/control/other" },
+	} {
+		invalid := receipt
+		mutate(&invalid)
+		if scope, err := verify(invalid, now); !errors.Is(err, enrollment.ErrDenied) || scope != (ArchiveOperatorScope{}) {
+			t.Fatal("mutated original admitted")
+		}
+	}
+	if _, err := verify(receipt, now.Add(180*time.Second)); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("expired original admitted")
+	}
+	f.f.n.f.v.p.ACR = "0"
+	f.f.n.f.v.p.Methods = nil
+	if _, err := verify(receipt, now); !errors.Is(err, catalog.ErrReauthentication) {
+		t.Fatal("fresh MFA not required", err)
+	}
+	f.counts(t, 0, 0, 0)
 }
 
 func TestSupportArchiveOwnerAdmissionLeavesRuntimeDisabled(t *testing.T) {
