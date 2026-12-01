@@ -87,3 +87,34 @@ vectors, original authority and lifetime, exact preview bytes, and redacted log
 representations. The vectors use an explicit all-zero thumbprint placeholder,
 not a real key or a signed device identity. Model/source acceptance is not
 signing, upload, foreground UI, database, deployed or physical user acceptance.
+
+The policy package now supplies actual `IssueSupportArchiveApproval` and
+`IssueSupportArchivePermit` signing functions using the existing canonical
+ES256/P-256 primitives. POLICY verifies the original CONFIG assertion before
+signing. Every configured root must be valid P-256, with separate CONFIG/POLICY
+key IDs and public points, including unselected rotation roots. The exact
+archive JWS type, audience and scope cannot be replaced by status, reconnect or
+technical-counter purposes. Existing shared signing behavior is unchanged.
+
+`VerifySupportArchivePermit` is a server-only proof-chain check. Its caller
+supplies the first retained CONFIG and POLICY compacts and independently trusted
+current device and original operator authority. Both signatures and canonical
+headers/payloads are checked before the shared lifetime/binding model. The result
+contains only permit claims and SHA-256/base64url digests of both exact compact
+byte strings. It contains neither CONFIG token nor original requester proof.
+No API response or Android interface exposing CONFIG material is introduced.
+
+Canonical payloads are stable; ECDSA signatures retain their ordinary randomness.
+Exact retry therefore reads the retained first compact and receipt rather than
+calling a signer again. Signature verification alone cannot identify a newly
+signed assertion as the original stored assertion; trusted immutable custody
+and exact compact hashes remain mandatory. The server must still revalidate
+authority after asynchronous work and at commit. Local possession and explicit
+foreground consent are not supplied by a valid signature.
+
+Seven additional named Actions roots cover real separate signatures, current
+incarnation/holder, closed purposes, correctly signed noncanonical documents,
+strict deadlines, malformed/foreign roots and exact redacted metadata. Their
+gate is additive to the model and existing signing gates. This source adds no
+store, HTTP handler, CLI, runtime grant, worker, upload activation or client change;
+hosted execution and the full consent/upload integration remain separate stages.

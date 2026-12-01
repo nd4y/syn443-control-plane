@@ -175,7 +175,10 @@ func ValidatePermitForCommand(p PermitClaims, c Command, live LiveBinding, nowMs
 	}
 	return nil
 }
-func validateUploadAuthority(p PermitClaims, a ApprovalClaims, c Command, live LiveBinding, operator OperatorBinding, nowMs int64) error {
+
+// ValidatePermitAuthority compares first retained claims with the current
+// original authority. Signatures and first-assertion provenance are separate.
+func ValidatePermitAuthority(p PermitClaims, a ApprovalClaims, c Command, live LiveBinding, operator OperatorBinding, nowMs int64) error {
 	if ValidateApprovalForCommand(a, c, operator, nowMs) != nil || ValidatePermitForCommand(p, c, live, nowMs) != nil ||
 		p.IssuedAtMs < a.ApprovedAtMs || p.ExpiresAtMs > a.ExpiresAtMs {
 		return ErrInvalid
@@ -183,7 +186,7 @@ func validateUploadAuthority(p PermitClaims, a ApprovalClaims, c Command, live L
 	return nil
 }
 func ValidateIssuance(p PermitClaims, a ApprovalClaims, c Command, live LiveBinding, operator OperatorBinding, nowMs int64) error {
-	if validateUploadAuthority(p, a, c, live, operator, nowMs) != nil || p.IssuedAtMs != nowMs || nowMs-a.ApprovedAtMs > 180_000 {
+	if ValidatePermitAuthority(p, a, c, live, operator, nowMs) != nil || p.IssuedAtMs != nowMs || nowMs-a.ApprovedAtMs > 180_000 {
 		return ErrInvalid
 	}
 	return nil
@@ -196,7 +199,7 @@ func ValidateIssuance(p PermitClaims, a ApprovalClaims, c Command, live LiveBind
 // A valid declaration is not evidence of foreground possession or user consent.
 func ValidateConfirmationForCommand(confirmation DeviceConfirmation, p PermitClaims, a ApprovalClaims, c Command,
 	live LiveBinding, operator OperatorBinding, permitHash string, nowMs int64) error {
-	if confirmation.Validate() != nil || validateUploadAuthority(p, a, c, live, operator, nowMs) != nil ||
+	if confirmation.Validate() != nil || ValidatePermitAuthority(p, a, c, live, operator, nowMs) != nil ||
 		!ciphertextDigestID.MatchString(permitHash) || confirmation.PermitHash != permitHash ||
 		confirmation.CommandID != c.CommandID || confirmation.RequestHash != p.RequestHash {
 		return ErrInvalid
