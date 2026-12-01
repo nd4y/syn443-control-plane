@@ -27,31 +27,12 @@ var controlSchemaError error
 
 func loadControlSchema() (*jsonschema.Schema, error) {
 	controlSchemaOnce.Do(func() {
-		raw, e := contracts.Files.ReadFile("v1/control-openapi.json")
+		compiler, e := contracts.NewControlCompiler()
 		if e != nil {
 			controlSchemaError = ErrInvalid
 			return
 		}
-		var value any
-		if json.Unmarshal(raw, &value) != nil {
-			controlSchemaError = ErrInvalid
-			return
-		}
-		compiler := jsonschema.NewCompiler()
-		// Register this single embedded, locked contract explicitly. The closed
-		// route request reuses its existing schema without a network resolver.
-		routeRaw, e := contracts.Files.ReadFile("v1/support-assigned-route-diagnostic.schema.json")
-		var routeSchema any
-		if e != nil || json.Unmarshal(routeRaw, &routeSchema) != nil || compiler.AddResource("https://syn443.example.invalid/contracts/v1/support-assigned-route-diagnostic.schema.json", routeSchema) != nil {
-			controlSchemaError = ErrInvalid
-			return
-		}
-		const base = "https://contracts.example.invalid/control-openapi.json"
-		if compiler.AddResource(base, value) != nil {
-			controlSchemaError = ErrInvalid
-			return
-		}
-		controlSchema, controlSchemaError = compiler.Compile(base + "#/components/schemas/Action")
+		controlSchema, controlSchemaError = compiler.Compile(contracts.ControlSchemaURL + "#/components/schemas/Action")
 	})
 	return controlSchema, controlSchemaError
 }
