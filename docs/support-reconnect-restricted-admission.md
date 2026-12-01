@@ -38,11 +38,15 @@ purpose domain and invokes `RevalidateOriginal` after its audit. Its
 READ COMMITTED transaction remains open throughout. The normal Control API
 action runs through this adapter in the disposable PostgreSQL fixture.
 
-The CONFIG worker must reopen and verify the first stored OIDC/DPoP/MFA
-receipt and revalidate its exact scope under locks before signing. It must
-use the earliest of the persisted admission deadline and current original
-authority. A separate owner migration and worker step will record the first
-approval and remove the original ciphertext in the same transaction. A
-bounded cleanup step must remove expired proof rows. POLICY issuance,
-delivery, device response and post-commit live epoch readback use separately
-guarded runtime paths.
+The CONFIG step reopens and independently verifies the first stored
+OIDC/DPoP/MFA receipt before taking SQL locks. It then validates original
+authority and epoch, takes the command advisory lock, and locks the exact
+command and proof. It signs with the earliest current authority, original
+admission deadline and command expiry. One restricted transaction stores the
+first approval, consumes the proof and writes the CONFIG audit. If auditing
+or final head and deadline validation fails, the transaction rolls back.
+
+The separate CONFIG schema gives `syn443_identity_publisher` only the
+fence, record and bounded expired-proof cleanup functions. Scheduling
+and startup opt-in remain separate. POLICY must independently verify the
+approval, current epoch and identity before issuing a reconnect permit.
