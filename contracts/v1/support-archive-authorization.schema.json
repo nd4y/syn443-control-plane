@@ -1,0 +1,265 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://syn443.example.invalid/contracts/v1/support-archive-authorization.schema.json",
+  "title": "SYN443 diagnostic archive authorization and exact preview declaration",
+  "description": "Claims only; signature, foreground consent, trusted authority and lifetime rules are in docs/support-archive-authorization.md.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/command"
+    },
+    {
+      "$ref": "#/$defs/approval"
+    },
+    {
+      "$ref": "#/$defs/permit"
+    },
+    {
+      "$ref": "#/$defs/confirmation"
+    }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "device": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "positiveSafeInteger": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "action": {
+      "const": "diagnostic.archive.upload.v1"
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "action",
+        "targetDevice",
+        "ttlSeconds"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "$ref": "#/$defs/action"
+        },
+        "targetDevice": {
+          "$ref": "#/$defs/device"
+        },
+        "ttlSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 900
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "action",
+        "commandId",
+        "targetDevice",
+        "keyThumbprint",
+        "authorizationBinding",
+        "securityEpoch",
+        "revocationFloor",
+        "requestedAtMs",
+        "expiresAtMs"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "$ref": "#/$defs/action"
+        },
+        "commandId": {
+          "$ref": "#/$defs/digest"
+        },
+        "targetDevice": {
+          "$ref": "#/$defs/device"
+        },
+        "keyThumbprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "authorizationBinding": {
+          "$ref": "#/$defs/digest"
+        },
+        "securityEpoch": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "revocationFloor": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "requestedAtMs": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "expiresAtMs": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "audience",
+        "commandId",
+        "requestHash",
+        "requestedBy",
+        "requestGrantIncarnation",
+        "approvedAtMs",
+        "expiresAtMs"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "audience": {
+          "const": "syn443-support-archive-publisher"
+        },
+        "commandId": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestedBy": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestGrantIncarnation": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "approvedAtMs": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "expiresAtMs": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        }
+      }
+    },
+    "permit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "audience",
+        "scope",
+        "commandId",
+        "requestHash",
+        "targetDevice",
+        "keyThumbprint",
+        "authorizationBinding",
+        "securityEpoch",
+        "revocationFloor",
+        "requestedAtMs",
+        "issuedAtMs",
+        "expiresAtMs"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "audience": {
+          "const": "syn443-support-archive"
+        },
+        "scope": {
+          "$ref": "#/$defs/action"
+        },
+        "commandId": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "targetDevice": {
+          "$ref": "#/$defs/device"
+        },
+        "keyThumbprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "authorizationBinding": {
+          "$ref": "#/$defs/digest"
+        },
+        "securityEpoch": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "revocationFloor": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "requestedAtMs": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "issuedAtMs": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "expiresAtMs": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "action",
+        "commandId",
+        "requestHash",
+        "permitHash",
+        "decision",
+        "zipSha256",
+        "manifestSha256",
+        "archiveBytes"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "$ref": "#/$defs/action"
+        },
+        "commandId": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "permitHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "decision": {
+          "const": "approved"
+        },
+        "zipSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "manifestSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "archiveBytes": {
+          "type": "integer",
+          "minimum": 22,
+          "maximum": 524288
+        }
+      }
+    }
+  }
+}
