@@ -16,7 +16,8 @@ private. The device transport contract is unchanged.
 ## Explicit owner upgrade
 
 `enrollment-admin upgrade-support-route-diagnostic` installs only the current
-owner storage, admission sidecar and three restricted Control entry points, in
+owner storage, admission sidecar, three restricted Control entry points, then
+the [three fixed CONFIG entries](support-route-diagnostic-config-worker.md), in
 that order. It requires the existing protected owner configuration and an
 already initialized Control Plane with runtime roles. The common owner/session
 check and `syn443/control-plane-upgrade/v1` lock cover all definitions in one
@@ -27,8 +28,8 @@ publication schedules. It grants no operator ACL or runtime table access.
 The command does not install a Control backend, configure workers, supply a
 publication decryption capability or expose a CONFIG/POLICY signing key. The
 ordinary API/worker constructors remain unchanged and disabled for this action.
-CONFIG's independent active-publication verification remains a separate design
-dependency; an encryption key shared only in a synthetic fixture is not a
+CONFIG's independent active-publication verifier has a closed injected interface
+but still requires its own production capability; a key shared in a fixture is not a
 production initialization contract.
 
 ## Authentication and current assignment
@@ -138,8 +139,9 @@ required independently.
 
 Retention is an explicit backend constructor bound of 15 minutes to 30 days
 after the immutable command deadline. The admission proof is unusable after its
-shorter cutoff; later CONFIG consumption and owner retention/pruning still need
-their own restricted implementation and tests. No background cleanup or runtime
-activation is added. Required next work is independent protected CONFIG proof
-reopening, POLICY issuance, restricted device integration, explicit deployment
-configuration and full joined hosted acceptance.
+shorter cutoff. The explicit [restricted CONFIG component](support-route-diagnostic-config-worker.md)
+adds original-proof consumption and first approval; its independent production
+activation verifier is not wired. Owner retention/pruning still needs its own
+implementation and tests. No background cleanup or runtime activation is added.
+Required next work includes POLICY issuance, restricted device integration,
+explicit deployment configuration and full joined hosted acceptance.

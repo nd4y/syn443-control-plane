@@ -42,7 +42,7 @@ LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE account_id text; actual_account text; enabled boolean; active boolean; approved boolean; account_until bigint;
  acl_until bigint; grant_hash text; af bigint; df bigint; offline bigint; started timestamptz:=transaction_timestamp();
 BEGIN
- IF session_user<>'syn443_control_api' OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=session_user
+ IF session_user NOT IN ('syn443_control_api','syn443_identity_publisher') OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=session_user
   AND NOT(r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole)
   AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid))
   OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname=current_database() AND pg_get_userbyid(d.datdba)=current_user)
@@ -143,6 +143,7 @@ RETURNS TABLE(command bytea,state text,key_thumbprint text,binding_hash text,sec
  publication bytea,offline_until_ms bigint,activation_hash text,activation_generation bigint,activation_at_ms bigint,check_count integer,request_hash text,created_at_ms bigint,admission_until_ms bigint)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
+ IF session_user<>'syn443_control_api' THEN RAISE EXCEPTION 'route diagnostic CONTROL required' USING ERRCODE='42501'; END IF;
  RETURN QUERY SELECT * FROM public.managed_support_route_control_scope(p_actor,p_request,p_device,p_input,p_body_hash,p_accepted,p_principal_until,p_epoch,p_at);
 END$$;
 CREATE OR REPLACE FUNCTION public.managed_support_route_control_fence(
@@ -152,6 +153,7 @@ RETURNS TABLE(command bytea,state text,key_thumbprint text,binding_hash text,sec
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a record;
 BEGIN
+ IF session_user<>'syn443_control_api' THEN RAISE EXCEPTION 'route diagnostic CONTROL required' USING ERRCODE='42501'; END IF;
  SELECT * INTO a FROM public.managed_support_route_control_scope(p_actor,p_request,p_device,p_input,p_body_hash,p_accepted,p_principal_until,p_epoch,p_at);
  IF a.command IS NULL THEN RAISE EXCEPTION 'route diagnostic original required' USING ERRCODE='42501'; END IF;
  RETURN QUERY SELECT a.command,a.state,a.key_thumbprint,a.binding_hash,a.security_epoch,a.revocation_floor,a.grant_incarnation,a.authority_until_ms,
@@ -169,6 +171,7 @@ DECLARE a record; c public.managed_support_route_diagnostic_commands%ROWTYPE; ex
  now_ms bigint; created_ms bigint; expires_ms bigint; proof_until bigint; ttl bigint; audited boolean; audit_action text; existed boolean; canonical_command bytea;
  started timestamptz:=transaction_timestamp();
 BEGIN
+ IF session_user<>'syn443_control_api' THEN RAISE EXCEPTION 'route diagnostic CONTROL required' USING ERRCODE='42501'; END IF;
  IF p_sealed IS NULL OR octet_length(p_sealed) NOT BETWEEN 29 AND 65564 OR p_check_count IS NULL OR p_check_count NOT BETWEEN 1 AND 4
   OR p_policy_until IS NULL OR p_policy_until NOT BETWEEN 1 AND 9007199254740991
   OR p_retention IS NULL OR p_retention NOT BETWEEN 900000 AND 2592000000
