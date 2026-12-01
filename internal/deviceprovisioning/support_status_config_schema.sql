@@ -106,8 +106,8 @@ BEGIN
   VALUES(exact_id,signed,approval_until_ms);
  DELETE FROM public.managed_support_status_admission_proofs WHERE command_id=exact_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'support status approval denied' USING ERRCODE='42501'; END IF;
- INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome,service_actor)
-  VALUES(actor_id,'support.status.config.approve',device_id,exact_id,at_ms/1000,'',exact_request_hash,'allowed',session_user);
+ INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+  VALUES(actor_id,'support.status.config.approve',device_id,exact_id,at_ms/1000,'',exact_request_hash,'allowed');
  RETURN true;
 END$$;
 REVOKE ALL ON FUNCTION public.managed_support_status_config_record(text,text,text,text,text,bigint,bigint,bigint,bigint,bytea) FROM PUBLIC;

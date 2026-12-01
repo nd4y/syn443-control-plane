@@ -85,8 +85,8 @@ func (s *Store) Maintain(ctx context.Context, now time.Time, retention time.Dura
 		if err != nil || count != 1 {
 			return empty, ErrUnavailable
 		}
-		// Deleting a command uses only the two schema-defined child FKs (permit
-		// and result). No device/account/authority row is deleted or looked up.
+		// Deleting a command uses its declared child FKs. No device, account or
+		// authority row is deleted or looked up.
 		// A service actor is distinct from the original requesting administrator.
 		check := Check{RequestID: c.id, Command: supportstatus.Command{CommandID: c.id, TargetDevice: c.device}}
 		if audit(ctx, tx, check, action, after, now) != nil {

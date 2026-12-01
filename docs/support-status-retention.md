@@ -51,8 +51,9 @@ Locked rows are left for later calls; no loop waits or retries them. Only small
 command metadata is read, never the command JSON, result or signed permit.
 
 Each selected requested row is conditionally changed to expired. Each selected
-terminal row is conditionally deleted; the existing two schema-defined child
-foreign keys remove its permit and result in the same transaction. No general
+terminal row is conditionally deleted. Schema-defined foreign keys remove its
+permit, result, CONFIG approval and admission with any remaining proof in the
+same transaction. No general
 `CASCADE` statement, device/account deletion, other child traversal, or new
 security-definer function is introduced. The existing deferred invariants apply
 at commit. Every changed row must produce exactly one affected parent row.

@@ -72,12 +72,13 @@ func TestSupportStatusConfigWorkerApprovesOnceAndRemovesOnlyReceipt(t *testing.T
 	}
 	var first, raw []byte
 	var approvedUntil, originalUntil int64
-	var serviceActor string
+	var serviceActor, functionOwner string
 	err := fixtureOwner.QueryRow(`SELECT c.command,a.admission_until_ms,s.approval,s.expires_at_ms,
-	 (SELECT service_actor FROM catalog_audit WHERE request_id=c.id AND action='support.status.config.approve')
+	 (SELECT service_actor FROM catalog_audit WHERE request_id=c.id AND action='support.status.config.approve'),
+	 current_user
 	 FROM managed_support_status_commands c JOIN managed_support_status_admissions a ON a.command_id=c.id
 	 JOIN managed_support_status_approvals s ON s.command_id=c.id WHERE c.id=$1`, view.CommandID).
-		Scan(&raw, &originalUntil, &first, &approvedUntil, &serviceActor)
+		Scan(&raw, &originalUntil, &first, &approvedUntil, &serviceActor, &functionOwner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestSupportStatusConfigWorkerApprovesOnceAndRemovesOnlyReceipt(t *testing.T
 		t.Fatal(err)
 	}
 	claims, err := policy.VerifySupportStatusApproval(string(first), command, f.n.actor.ID, worker.publisher.Roots, now.Add(time.Second))
-	if err != nil || claims.ExpiresAtMs != approvedUntil || approvedUntil > originalUntil || serviceActor != "syn443_identity_publisher" {
+	if err != nil || claims.ExpiresAtMs != approvedUntil || approvedUntil > originalUntil || serviceActor != functionOwner {
 		t.Fatal("stored CONFIG signature or audit identity was unexpected", err)
 	}
 	if retry := requestStatusForConfigWorker(t, f); retry != view {
