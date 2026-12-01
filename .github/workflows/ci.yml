@@ -138,6 +138,10 @@ jobs:
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
               ]) and passed("deviceprovisioning"; [
                 "TestConfigurationWorkerRuntimeStatusEpochIsOptionalAndAbsolute"
+              ]) and passed("supportdiagnostic"; [
+                "TestAssignedRouteDiagnosticRequestIsClosedAndBounded",
+                "TestAssignedRouteDiagnosticRequiresAuthenticActiveRecipientAndExactReference",
+                "TestAssignedRouteDiagnosticRejectsSignedVariablePathsAndUnnamedChecks"
               ])
           ' exit-country-core-tests.jsonl
           jq -es '
