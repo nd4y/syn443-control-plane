@@ -17,12 +17,52 @@ Protected shadow rows assign a higher floor on real changes to identity rights
 or binding. The effective floor is the greater of the account and device floor.
 Only an exact `support.status.request` row for `target_kind=device` receives a
 grant incarnation. Deletion and reissue, or a changed expiry or target, produces
-a new incarnation. The caller retains the original incarnation with the
-immutable admission record. Ordinary runtime revision and lock-guard writes
+a new incarnation. The strict owner storage entry retains the original
+incarnation with the immutable command. Ordinary runtime revision and lock-guard writes
 do not relabel current authority. The effective permit deadline is bounded by
 current account and grant expiry as well as the protocol's other deadlines.
 Historical reads still check current authority against the original command
 and admission. They cannot reseal or extend an expired permit.
+
+## Durable command binding
+
+`supportstatusstore.NewBound` requires the existing transaction Guard and an
+independent `EpochHead`. Its first Create locks caller authority through Guard,
+then reads the exact account/device/request ACL and epoch with Reader before
+taking the command lock. The same insert stores `request_grant_incarnation`.
+Later Create retries, issuance, acceptance, cancellation, expiry and metadata
+reads compare that persisted value through Reader.Check while retaining all
+Guard checks. Reader checks run again after command waits and required audit;
+elapsed Guard/Reader/deadline waits advance trusted server time. A broad caller
+deadline cannot exceed the current exact authority deadline for a permit.
+New command insertion and commit also require at least the normative 60 seconds
+of remaining authority. An exact request retry retains its original timestamps
+and does not acquire a new minimum lifetime.
+
+The additive column has no default or backfill. Historical null rows cannot be
+adopted by NewBound, and a revoked/regranted ACL cannot relabel a prior command.
+The immutable command trigger also rejects updates to the original incarnation.
+There is no foreign key to the current grant: deleting an ACL must leave the
+old command's original value available to reject revival. The older `New` entry
+remains an unbound owner-fixture seam and rejects bound commands. No runtime role
+has access to the new column, and neither entry supplies an owner DSN or route.
+
+The binding identifies the original operator authorization incarnation, not an
+OIDC/MFA assertion. The existing CONFIG approval is separate signed evidence for
+the actor and immutable command. A protected original request/MFA receipt bound
+to the stored raw input hash and its production validator remain required before
+integration; no JWT, bearer token or DPoP proof is stored by this change. The
+owner metadata method returns only the command and receipt under a separate
+exact get grant and required audit; accepted result contents and signing bytes
+are not part of that projection. Runtime denied-read audit integration remains open.
+
+These owner methods open their own transactions and are not an implementation
+of the operator/device backend that receives an existing transaction. A future
+adapter must share that caller transaction and compare its exact selected device
+before any mutation or commit; it must not nest these methods and check the
+target afterward. Expire also enforces current original authority, so withdrawn
+or superseded commands need a separately specified bounded housekeeping/pruning
+path. This slice adds no such worker and no authority bypass for cleanup.
 
 ## Restores
 
@@ -45,3 +85,8 @@ configuration is supplied by this change.
 The disposable PostgreSQL suite covers a real custom-format dump and isolated
 restore, fail-closed epoch mismatch, preserved policy-less binding, changed
 account/grant and exact revoke/reissue, post-lock expiry and least privilege.
+The binding fixture adds real persisted commands through CONFIG/POLICY issuance,
+exact retries, eight denied operations after regrant, unbound historical rows,
+actual lock waits, post-audit head change rollback, separate metadata permissions
+and audit failure, unchanged runtime column denials and exact deadline clamping.
+These are hosted synthetic acceptance gates, not an enabled production flow.

@@ -91,7 +91,7 @@ func (s *Store) Issue(ctx context.Context, requestID, id, approval string, issue
 	if err != nil {
 		return IssuedPermit{}, ErrUnavailable
 	}
-	check := Check{Action: "support.status.permit.issue", RequestID: requestID, RequestedBy: prior.actor, InputHash: prior.inputHash, Command: prior.command}
+	check := Check{Action: "support.status.permit.issue", RequestID: requestID, RequestedBy: prior.actor, InputHash: prior.inputHash, Command: prior.command, RequestGrantIncarnation: prior.incarnation}
 	if err = s.authorize(ctx, tx, check, current()); err != nil {
 		return IssuedPermit{}, err
 	}
@@ -106,7 +106,8 @@ func (s *Store) Issue(ctx context.Context, requestID, id, approval string, issue
 		return IssuedPermit{}, supportstatus.ErrConflict
 	}
 	at := current()
-	until, err := guard.PermitUntil(ctx, tx, check, at)
+	until, err := s.permitUntil(ctx, tx, guard, check, at)
+	at = current()
 	if err != nil || until <= at.UnixMilli() || until > supportstatus.MaxInteger {
 		return IssuedPermit{}, ErrDenied
 	}
@@ -163,7 +164,8 @@ func (s *Store) Issue(ctx context.Context, requestID, id, approval string, issue
 		return IssuedPermit{}, err
 	}
 	at = current()
-	until, err = guard.PermitUntil(ctx, tx, check, at)
+	until, err = s.permitUntil(ctx, tx, guard, check, at)
+	at = current()
 	if err != nil || until <= at.UnixMilli() || until > supportstatus.MaxInteger {
 		return IssuedPermit{}, ErrDenied
 	}

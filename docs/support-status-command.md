@@ -212,6 +212,15 @@ column or trigger-function access; there is no new SECURITY DEFINER mutator.
 Every store operation checks `current_user = session_user = table owner` before
 reading a command or invoking its mandatory `Guard`.
 
+The strict `NewBound` entry also requires the independent external epoch and the
+existing [authority Reader](support-status-authority.md). First creation records
+the exact request-grant incarnation in a nullable immutable command column in the
+same transaction. All later checks use that stored value; current authority is
+never adopted for an old command after revoke/regrant. Historical null rows fail
+closed through NewBound. The older New entry is retained only for unbound owner
+fixtures and cannot downgrade bound commands. No migration guesses or backfills
+original authorization, and no runtime privilege or owner connection is added.
+
 This is a storage seam, not a configured authorization service. The future
 adapter must use the supplied transaction to lock and revalidate original
 request/MFA authority, exact caller action, device/account/key/grant/epoch/floor,
@@ -224,6 +233,10 @@ command serialization and after audit, before commit. Context and server time co
 code; elapsed lock/audit waits advance the supplied server time. API code must
 not use the migration-owner credentials. No existing runtime path calls this
 store, and no actor grant or background worker is enabled by this stage.
+For NewBound, Reader follows the Guard's account/device/session locks with exact
+original request ACL and epoch checks before command serialization. These
+immutable incarnation checks supplement the Guard; they do not prove original
+operator authentication/MFA, caller scope, session or active-policy authority.
 
 The command ID advisory lock covers simultaneous creation before a row exists;
 `FOR UPDATE` then serializes issuance, result, cancel and expiry. A request retry compares
@@ -241,6 +254,7 @@ completed state at transaction commit.
 trusted server roots while holding the same authority and command locks. Its
 `IssuanceGuard.PermitUntil` derives the deadline from the already locked original
 authority; a request field or a deadline from a different grant is not accepted.
+NewBound additionally clamps it to the current exact bound authority deadline.
 The separate POLICY signing key must match trusted POLICY roots. Before commit,
 the store verifies both signatures, exact command binding and current expiry,
 persists the first compact bytes and their hashes, requires the issuance audit,
@@ -269,12 +283,18 @@ canonical hash and returns
 the old receipt; it still revalidates live authority but cannot treat an expired
 permit as fresh execution permission or require a fresh signature. The additive
 upgrade does not fabricate/backfill permits for already completed historical rows;
-their exact receipt retries still require current authority. No new result can use
+their unbound owner-fixture exact retries still require their Guard. Strict
+NewBound rejects historical rows lacking an original incarnation. No new result can use
 that historical path. Failed required `catalog_audit` insertion rolls back the
 complete mutation. Production still needs the original sealed request/MFA
 admission bound to the raw input hash and a real authority adapter. Denied-read auditing, readback projections,
 admission caps and result purge/retention are still blockers for endpoint/worker
 integration. This slice adds no pruning or service capable of receiving commands.
+
+The owner-only `Metadata` projection returns the command/receipt, never result
+bytes, snapshot, signed permits or incarnation. It requires a separate exact get
+grant from Guard, rechecks original bound authority and requires read audit before
+returning. It is not an operator endpoint or a replacement for denied-read audit.
 
 The PostgreSQL fixture uses real identity/account/ACL rows and SQL locks, plus an
 explicitly synthetic epoch/session context. That fixture guard demonstrates the

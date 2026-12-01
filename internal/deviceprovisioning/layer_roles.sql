@@ -57,7 +57,7 @@ GRANT EXECUTE ON FUNCTION diagnostic_window_support_result(bigint,text,text,text
 -- are deliberately not enabled by this schema addition.
 REVOKE ALL ON managed_support_status_commands,managed_support_status_permits,managed_support_status_results
  FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
-REVOKE ALL(id,device,requested_by,request_id,input_hash,request_hash,command,requested_at_ms,expires_at_ms,state)
+REVOKE ALL(id,device,requested_by,request_id,input_hash,request_hash,command,requested_at_ms,expires_at_ms,state,request_grant_incarnation)
  ON managed_support_status_commands FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
 REVOKE ALL(command_id,result_hash,permit_hash,result,accepted_at_ms)
  ON managed_support_status_results FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;

@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS managed_support_status_commands(
  CHECK(expires_at_ms-requested_at_ms BETWEEN 60000 AND 900000),
  CHECK((expires_at_ms-requested_at_ms)%1000=0)
 );
+-- Historical commands remain unbound. Never infer original admission from a
+-- currently present ACL, which may have been revoked and granted again.
+ALTER TABLE managed_support_status_commands ADD COLUMN IF NOT EXISTS
+ request_grant_incarnation bigint CHECK(request_grant_incarnation BETWEEN 1 AND 9007199254740991);
 CREATE INDEX IF NOT EXISTS managed_support_status_expiry ON managed_support_status_commands(expires_at_ms,id) WHERE state='requested';
 CREATE TABLE IF NOT EXISTS managed_support_status_permits(
  command_id text PRIMARY KEY REFERENCES managed_support_status_commands(id) ON DELETE CASCADE,
