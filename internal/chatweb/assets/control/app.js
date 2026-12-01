@@ -802,7 +802,7 @@ function sessionCapabilities(value){
  if(!supportStatusActions)clearSupportStatus();
  supportReconnectActions=value.supportReconnectActions===true;
  if(!supportReconnectActions)clearSupportReconnect();
-+
+ supportArchiveActions=value.supportArchiveActions===true;
  supportArchiveDownloads=value.supportArchiveDownloads===true;
  if(!supportArchiveActions&&!supportArchiveDownloads)clearSupportArchive();
  return available&&value.reauthenticationFresh===true;

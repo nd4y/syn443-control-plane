@@ -22,14 +22,14 @@ async function select(page,device){
  await page.locator('#load-inventory').click();
  await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
 }
-async function open(page,request,enabled=true,reauthentication=false){
+async function open(page,request,enabled=true,reauthentication=false,downloads=false){
  await request.post(origin+'/fixture/reset',{data:{runtimeSecondDevice:true,supportStatusActions:true,
-  supportArchiveActions:enabled,reauthentication}});
+  supportArchiveActions:enabled,supportArchiveDownloads:downloads,reauthentication}});
  await page.setViewportSize({width:390,height:844});
  await page.goto(origin+'/#inventory-title');
  await expect(page.locator('#load-inventory')).toBeEnabled();
  await select(page,'device-a');
- if(enabled)await field(page).locator('summary').click();
+ if(enabled||downloads)await field(page).locator('summary').click();
 }
 async function requestArchive(page){
  await field(page,'confirm').check();
@@ -124,26 +124,18 @@ test('archive request discards late responses and substituted content',async({pa
  expect(seen).toEqual(['device-a','device-b']);
 });
 
-async function enableDownloads(page){
- await page.route('**/session',async route=>{
-  const upstream=await route.fetch();
-  const data=await upstream.json();
-  await route.fulfill({response:upstream,json:{...data,supportArchiveDownloads:true}});
- });
-}
 const archiveZIP=Buffer.from('504b030473796e7468657469632d617263686976652d7061796c6f6164','hex');
 const zipHeaders={'Content-Type':'application/zip','Content-Disposition':'attachment; filename="syn443-support.zip"',
  'Content-Length':String(archiveZIP.length),'Cache-Control':'no-store'};
 
 test('archive download follows explicit selection with the exact device and attachment',async({page,request})=>{
  const seen=[];
- await enableDownloads(page);
  await intercept(page,(route,body)=>route.fulfill({json:pending(body.payload.targetDevice,Date.now()-1000,body.payload.ttlSeconds)}));
  await page.route('**/control/archive/download',route=>{
   seen.push(route.request().postData());
   return route.fulfill({status:200,headers:zipHeaders,body:archiveZIP});
  });
- await open(page,request);
+ await open(page,request,true,false,true);
  await expect(field(page,'download')).toBeDisabled();
  await requestArchive(page);
  await expect(field(page,'download-command')).toHaveValue(commandId);
@@ -161,13 +153,12 @@ test('archive download follows explicit selection with the exact device and atta
 
 test('archive download requires another click after fresh Keycloak assurance',async({page,request})=>{
  const seen=[];
- await enableDownloads(page);
  await page.route('**/control/archive/download',route=>{
   seen.push(route.request().postDataJSON());
   if(seen.length===1)return route.fulfill({status:403,json:{code:'catalog_reauthentication_required'}});
   return route.fulfill({status:200,headers:zipHeaders,body:archiveZIP});
  });
- await open(page,request,true,true);
+ await open(page,request,true,true,true);
  await field(page,'download-command').fill(commandId);
  await field(page,'download').click();
  await expect(field(page,'notice')).toHaveText('Подтвердите вход и нажмите «Скачать архив» ещё раз.');
@@ -189,7 +180,6 @@ test('archive download discards a late ZIP after the selected device changes',as
  const entered=new Promise(resolve=>{enter=resolve;});
  const held=new Promise(resolve=>{release=resolve;});
  const finished=new Promise(resolve=>{finish=resolve;});
- await enableDownloads(page);
  await page.route('**/control/archive/download',async route=>{
   enter();
   try{
@@ -197,7 +187,7 @@ test('archive download discards a late ZIP after the selected device changes',as
    await route.fulfill({status:200,headers:zipHeaders,body:archiveZIP}).catch(()=>{});
   }finally{finish();}
  });
- await open(page,request);
+ await open(page,request,false,false,true);
  await field(page,'download-command').fill(commandId);
  await field(page,'download').click();
  await entered;

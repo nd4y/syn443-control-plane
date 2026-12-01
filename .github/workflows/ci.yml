@@ -957,6 +957,11 @@ jobs:
           npm run build
         working-directory: console-ui
       - run: python3 tools/check_web_sources.py
+      - name: Parse the browser-served JavaScript modules
+        run: |
+          for asset in app.js control/app.js control/layer-merge.js; do
+            node --input-type=module --check < "internal/chatweb/assets/${asset}" || exit 1
+          done
       - run: npm ci --ignore-scripts
         working-directory: web-tests
       - run: npx playwright install --with-deps chromium
