@@ -116,3 +116,25 @@ assert profile_row["additionalProperties"] is False and profile_row["required"]=
 assert profile_row["properties"]["profile"]=={"$ref":"#/components/schemas/RouteCheckProfileV2"}
 assert profile_row["oneOf"]==[{"required":["checks"],"not":{"required":["profile"]}},{"required":["profile"],"not":{"required":["checks"]}}]
 print("HTTP control Action uses the same closed check profile and exact XOR row")
+
+reconnect = json.loads((root / "contracts/v1/support-reconnect.schema.json").read_text())["$defs"]
+request_schema = reconnect["request"]
+request_properties = dict(request_schema["properties"])
+request_properties["action"] = reconnect["action"]
+request_properties["targetDevice"] = reconnect["device"]
+assert profile_api["SupportReconnectRequestPayload"] == {**request_schema, "properties": request_properties}
+reconnect_actions = [
+    action for action in profile_api["Action"]["oneOf"]
+    if action.get("properties", {}).get("action") == {"const": "support.reconnect.suggest"}
+]
+assert len(reconnect_actions) == 1
+reconnect_action = reconnect_actions[0]
+assert reconnect_action["additionalProperties"] is False
+assert reconnect_action["required"] == ["version", "action", "requestId", "payload"]
+assert reconnect_action["properties"] == {
+    "version": {"const": 1},
+    "action": {"const": "support.reconnect.suggest"},
+    "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+    "payload": {"$ref": "#/components/schemas/SupportReconnectRequestPayload"},
+}
+print("HTTP reconnect admission matches the closed informational request")
