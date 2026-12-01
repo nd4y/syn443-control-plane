@@ -79,8 +79,18 @@ audit rollback while a second request waits, and the existing owner/status
 isolation. The workflow requires their actual run/pass outcomes without
 replacing or relaxing the prior storage and status gates.
 
-Owner maintenance is explicit and has no CLI, worker, timer or boot hook in
-this slice. `supportreconnectstore.Maintain` and `Store.Maintain` require an
+Owner maintenance is explicit. The owner-only `enrollment-admin` command
+`support-reconnect-maintain --retention-hours N --batch N` requires both options
+in that order with canonical decimal integers: 24-720 hours and 1-64 records.
+Missing, repeated, reordered or out-of-range options fail before configuration
+or database access. It uses the existing private enrollment configuration,
+reads PostgreSQL `clock_timestamp()` and truncates it to whole milliseconds;
+there is no user-supplied cutoff, default retention, timer or boot hook. The
+command opens one bounded maintenance call and prints only its closed count
+summary. Running it requires a separately authorized owner connection and
+operational retention choice; runtime credentials are rejected.
+
+`supportreconnectstore.Maintain` and `Store.Maintain` require an
 actual owner connection, a trusted whole-millisecond cutoff, retention from
 24 hours through 30 days, and a batch from 1 through 64. There is no default.
 The cutoff must come from a trusted owner clock, never a device/operator wire
@@ -103,7 +113,7 @@ service actor, original command ID/device and request digest (expiry only),
 not a fabricated administrator or device response. A required audit failure
 rolls back the entire batch, including declared permit/result child cascades.
 Audit history and shared account/device/ACL/floor/epoch rows are not purged.
-Five named `TestSupportReconnectMaintenance` PostgreSQL roots and an exact
+Six named `TestSupportReconnectMaintenance` PostgreSQL roots and an exact
 source-bound outcome gate cover deadlines, preserved receipts and status
 isolation, concurrent batches/locked rows, audit rollback and owner/input
 bounds. Hosted coverage must include this maintenance source at 80% or above.
@@ -112,9 +122,13 @@ execution evidence.
 
 Exact request idempotence is retained only while the original row exists.
 After retention purge, reusing an old ID with a fresh current authorization
-can begin a new lifecycle; this slice adds no indefinite tombstone. Future
-admission/proof sidecars must retain declared child-cascade protection and
-receive joined migration/retention evidence before runtime integration.
+can begin a new lifecycle; this slice adds no indefinite tombstone. The installed
+admission/proof sidecars retain declared child-cascade protection. The joined
+PostgreSQL fixture creates the original through the actual restricted Control
+admission, then checks exact retained sealed bytes, the full command/admission/
+proof cascade, denied runtime maintenance/direct proof access and required
+purge-audit rollback. It leaves grant lineage unchanged. This is synthetic
+hosted acceptance scope; no target migration or live cleanup is claimed.
 
 Release boundaries remain open: restricted-role transaction adapter,
 cryptographically reopened original admission guard, approved runtime worker

@@ -34,6 +34,8 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		return runSupportStatusEpochAlignment(args[1:])
 	case "support-status-maintain":
 		return runSupportStatusMaintenance(args[1:])
+	case "support-reconnect-maintain":
+		return runSupportReconnectMaintenance(args[1:])
 	case "retire-restored-device-sessions":
 		if len(args) != 3 {
 			return identity.ErrInvalid

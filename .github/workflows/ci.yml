@@ -146,6 +146,10 @@ jobs:
                 "TestSupportReconnectSigningRejectsWrongSignaturesAndOpenPayloads",
                 "TestSupportReconnectSigningEnforcesExpiryAndImmutableRequest",
                 "TestSupportReconnectSigningRejectsMalformedKeysWithoutPanic"
+              ]) and passed("supportarchive"; [
+                "TestArchiveFrameMatchesApprovedContentAndTypedManifest",
+                "TestArchiveFrameRejectsWrongMembersCRCAndOpenZipFraming",
+                "TestArchiveFrameManifestHashAndLimitsAreClosed"
               ]) and passed("supportstatusauthority"; [
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
@@ -175,6 +179,7 @@ jobs:
               ["enrollment-worker", "TestSupportStatusPolicyStepUsesTrustedClockAndKeepsOwnBoundedContext"],
               ["enrollment-worker", "TestSupportStatusPolicyStepFailureAndCancellationDoNotRetryOrLeakErrors"],
               ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"],
+              ["enrollment-admin", "TestSupportReconnectMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportStatusEpochCLIRequiresExactExpectation"]
             ][];
               . as [$package, $name] | [$stream[] | select(.Package == ("github.com/nd4y/syn443-control-plane/cmd/" + $package)
@@ -996,6 +1001,15 @@ jobs:
               "TestReconnectConfigProofReopensOriginalAndClampsSignedApproval",
               "TestReconnectConfigProofRejectsReboundExpiredAndCrossPurposeProof",
               "TestReconnectConfigProofWithholdsSignatureAfterOriginalAuthorityChanges",
+              "TestSupportReconnectConfigWorkerApprovesOnceAndConsumesOriginal",
+              "TestSupportReconnectConfigWorkerRejectsRegrantAndPrunesExpiredProof",
+              "TestSupportReconnectConfigWorkerAuditAndFinalEpochRollBack",
+              "TestSupportReconnectConfigWorkerRolesCannotBypassOrReadRaw",
+              "TestSupportReconnectPolicyWorkerIssuesOnceAndKeepsExactRetry",
+              "TestSupportReconnectPolicyWorkerRejectsWrongAuthorities",
+              "TestSupportReconnectPolicyWorkerSerializesConcurrentFirstIssue",
+              "TestSupportReconnectPolicyWorkerAuditAndEpochFences",
+              "TestSupportReconnectPolicyWorkerRolesHaveClosedProjections",
               "TestSupportReconnectPendingCapPreservesExactRetryAndDeviceScope",
               "TestSupportReconnectPendingCapReleasesOnlyIneligibleCommands",
               "TestSupportReconnectPendingCapSerializesDistinctConcurrentRequests",

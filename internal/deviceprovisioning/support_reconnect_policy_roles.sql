@@ -1,0 +1,15 @@
+REVOKE ALL ON public.managed_support_reconnect_commands,public.managed_support_reconnect_approvals,public.managed_support_reconnect_permits
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(id,device,requested_by,request_id,input,input_hash,request_hash,command,request_grant_incarnation,requested_at_ms,expires_at_ms,state)
+ ON public.managed_support_reconnect_commands FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(command_id,approval,expires_at_ms) ON public.managed_support_reconnect_approvals
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(command_id,approval,approval_hash,permit,permit_hash,issued_at_ms,expires_at_ms) ON public.managed_support_reconnect_permits
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL ON FUNCTION public.managed_support_reconnect_policy_scope(text,bigint,bigint),
+ public.managed_support_reconnect_policy_candidate(bigint,bigint),
+ public.managed_support_reconnect_policy_finish(text,bigint,bigint,text,text,bytea,bigint,bigint)
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+GRANT EXECUTE ON FUNCTION public.managed_support_reconnect_policy_candidate(bigint,bigint),
+ public.managed_support_reconnect_policy_finish(text,bigint,bigint,text,text,bytea,bigint,bigint)
+ TO syn443_identity_publisher;
