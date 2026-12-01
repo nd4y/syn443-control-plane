@@ -76,12 +76,14 @@ func (f *archiveDeviceReadFixture) read(t *testing.T, offer, fail bool) (archive
 	var r archiveDeviceReadRecord
 	path := f.api.Origin + "/v1/device/support-archive/offer"
 	raw := []byte("{}")
-	signedProof := signed(t, f.f.n.f.phone, path, f.session.AccessToken, f.session.Nonce, raw, f.at)
-	proof, err := identity.VerifyProof(signedProof, identity.ProofContext{Method: "POST", URI: path, Token: f.session.AccessToken, BodyHash: identity.Hash(raw), Now: f.at})
+	binding, err := f.api.Store.Lookup(t.Context(), f.session.AccessToken, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, err := f.api.Store.Lookup(t.Context(), f.session.AccessToken, false)
+	signedProof := signed(t, f.f.n.f.phone, path, f.session.AccessToken, binding.Nonce, raw, f.at)
+	proof, err := identity.VerifyProof(signedProof, identity.ProofContext{
+		Method: "POST", URI: path, Token: f.session.AccessToken, Nonce: binding.Nonce, BodyHash: identity.Hash(raw), Now: f.at,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
