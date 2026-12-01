@@ -87,6 +87,17 @@ func TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess(t *testing.T) {
 			if err != nil || !installed || !isolated {
 				t.Fatal("diagnostic schema or role boundaries are incomplete", installed, isolated, err)
 			}
+			var statusInstalled, statusIsolated bool
+			err = db.QueryRow(`SELECT
+				to_regclass('public.managed_support_status_commands') IS NOT NULL
+				 AND to_regclass('public.managed_support_status_results') IS NOT NULL,
+				NOT EXISTS(SELECT 1 FROM (VALUES('syn443_control_api'),('syn443_identity_api'),('syn443_identity_publisher'),('syn443_source_worker')) roles(name)
+				 CROSS JOIN (VALUES('managed_support_status_commands'),('managed_support_status_results')) tables(name)
+				 WHERE has_table_privilege(roles.name,tables.name,'SELECT,INSERT,UPDATE,DELETE')
+				 OR has_any_column_privilege(roles.name,tables.name,'SELECT,INSERT,UPDATE,REFERENCES'))`).Scan(&statusInstalled, &statusIsolated)
+			if err != nil || !statusInstalled || !statusIsolated {
+				t.Fatal("owner status storage missing or exposed to runtime roles", err)
+			}
 		})
 	}
 }

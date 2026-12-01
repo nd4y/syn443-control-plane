@@ -869,6 +869,21 @@ jobs:
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
           jq -es '
+            . as $stream | all([
+              "TestSupportStatusStorageCreateAndResultIdempotence",
+              "TestSupportStatusStorageCancelAndExpirySerializeWithAcceptance",
+              "TestSupportStatusStorageAuditFailureRollsBackEveryMutation",
+              "TestSupportStatusStorageRevalidatesLiveAuthorityInsideTransaction",
+              "TestSupportStatusStorageOwnerUpgradeKeepsRuntimeRolesDenied",
+              "TestSupportStatusAuthorityOffRequiresExactLiveExternalEpoch",
+              "TestSupportStatusAuthorityFloorAndIncarnationPreventRevival",
+              "TestSupportStatusAuthorityRestoreWithNewHeadPreservesIdentity",
+              "TestSupportStatusAuthorityOwnerSchemaRetainsRuntimeDenials"
+            ][];
+              . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
+                and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
+          ' exit-country-postgres-tests.jsonl
+          jq -es '
             . as $stream
             | def passed($package; $roots):
                 [$stream[] | select(.Package == ("github.com/nd4y/syn443-control-plane/internal/" + $package)
