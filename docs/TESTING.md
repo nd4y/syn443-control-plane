@@ -1,5 +1,12 @@
 # Testing and release gates
 
+The [paired-file DEVICE startup](support-route-diagnostic-device-startup.md)
+adds five ordinary and two actual-login PostgreSQL roots, plus five evidence
+checker cases. The first-in-job startup selection retains both original archive
+roots. Exact four DEVICE functions and the optional named activation reader are
+checked without any raw grants or mTLS/CONTROL dependency. Deployment remains
+separate from this source and hosted evidence.
+
 The [opt-in private activation service](support-route-diagnostic-activation-service.md)
 adds eight mandatory ordinary startup/TLS/lifecycle roots plus five evidence
 checker tests. They retain the separate six actual-role reader PostgreSQL roots;
