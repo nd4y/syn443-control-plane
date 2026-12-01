@@ -16,7 +16,7 @@ class RouteDiagnosticPolicyEvidenceTest(unittest.TestCase):
 
     def test_every_root_and_actual_package_completion_are_required(self):
         rows = self.rows()
-        self.assertEqual(8, self.check(rows))
+        self.assertEqual(9, self.check(rows))
         for index in range(len(rows)):
             with self.assertRaises(AssertionError):
                 self.check(rows[:index] + rows[index + 1:])
@@ -40,7 +40,7 @@ class RouteDiagnosticPolicyEvidenceTest(unittest.TestCase):
 
     def test_optional_unrelated_skip_does_not_replace_required_evidence(self):
         extra = dict(Action='skip', Package=PACKAGE, Test='TestOptionalUnrelatedCapability')
-        self.assertEqual(8, self.check([extra] + self.rows()))
+        self.assertEqual(9, self.check([extra] + self.rows()))
 
     def test_malformed_or_duplicate_members_are_rejected(self):
         for value in ('[]', '{"Action":"pass"}', '{"Action":"run","Action":"pass","Package":"foreign"}'):

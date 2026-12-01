@@ -91,9 +91,10 @@ func newRouteActivationPKI(t *testing.T) routeActivationPKI {
 }
 
 func startRouteActivationServer(t *testing.T, pki routeActivationPKI, verify RouteDiagnosticActivationVerifier,
-	clock func(context.Context) (time.Time, error)) (*http.Server, string) {
+	clock func(context.Context) (time.Time, error), additionalPins ...routeActivationPin) (*http.Server, string) {
 	t.Helper()
-	server, err := NewRouteDiagnosticActivationServer(verify, clock, pki.roots, pki.server, pki.clientPin)
+	pins := append([]routeActivationPin{pki.clientPin}, additionalPins...)
+	server, err := NewRouteDiagnosticActivationServer(verify, clock, pki.roots, pki.server, pins...)
 	if err != nil {
 		t.Fatal("valid closed server configuration rejected")
 	}

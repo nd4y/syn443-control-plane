@@ -155,5 +155,7 @@ independent of the public enrollment and browser API route tables.
 
 GitHub Actions requires four exact loopback mTLS results covering successful
 proof reconstruction, wrong and missing pins, strict request framing, and
-invalid or stale authority. Runtime configuration and deployment of the
-private listener remain pending.
+invalid or stale authority. The PostgreSQL matrix also requires the real
+restricted CONFIG and POLICY workers to verify the sealed publication through
+this channel with distinct client identities. Runtime configuration and
+deployment of the private listener remain pending.
