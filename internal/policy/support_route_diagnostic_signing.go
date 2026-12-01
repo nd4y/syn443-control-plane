@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract"
 )
 
@@ -112,4 +113,21 @@ func VerifySupportRouteDiagnosticPermit(firstPermit, firstApproval string, c con
 		return contract.PermitClaims{}, contract.ErrInvalid
 	}
 	return p, nil
+}
+
+// VerifySupportRouteDiagnosticResult verifies both retained signatures and a
+// confined result against the same exact current command. The receiver must
+// separately authenticate transport and session, write the first result
+// atomically with audit, and recheck the authorization window at commit.
+func VerifySupportRouteDiagnosticResult(raw []byte, firstPermit, firstApproval string, c contract.Command, live contract.LiveBinding,
+	operator contract.OperatorBinding, configRoots, policyRoots map[string]*ecdsa.PublicKey, now time.Time) (contract.Result, error) {
+	result, err := contract.DecodeResult(raw)
+	if err != nil {
+		return contract.Result{}, contract.ErrInvalid
+	}
+	p, err := VerifySupportRouteDiagnosticPermit(firstPermit, firstApproval, c, live, operator, configRoots, policyRoots, now)
+	if err != nil || result.MatchVerifiedPermit(p, identity.Hash([]byte(firstPermit)), live.CheckCount) != nil {
+		return contract.Result{}, contract.ErrInvalid
+	}
+	return result, nil
 }

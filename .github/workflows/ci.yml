@@ -165,7 +165,9 @@ jobs:
                 "TestAssignedRouteDiagnosticCommandBindsCanonicalReference",
                 "TestAssignedRouteDiagnosticCanonicalVectorsCoverWireBoundaries",
                 "TestAssignedRouteDiagnosticPermitFollowsCurrentPolicyAndAuthority",
-                "TestAssignedRouteDiagnosticPermitSeparatesPurposesAndConfiguredRoots"
+                "TestAssignedRouteDiagnosticPermitSeparatesPurposesAndConfiguredRoots",
+                "TestAssignedRouteDiagnosticResultRejectsLocalAndUnboundedFields",
+                "TestAssignedRouteDiagnosticResultRequiresFirstPermitAndActualProfileSize"
               ])
           ' exit-country-core-tests.jsonl
           jq -es '

@@ -52,7 +52,7 @@ func VerifyActiveRouteReference(envelope string, roots map[string]*ecdsa.PublicK
 	if request.Validate() != nil || active.DeviceID != request.TargetDevice {
 		return 0, ErrInvalid
 	}
-	p, err := verifyActiveRoute(envelope, roots, active, request.RouteRef, now)
+	p, _, err := verifyActiveRoute(envelope, roots, active, request.RouteRef, now)
 	return p.OfflineUntilMs, err
 }
 
@@ -67,7 +67,7 @@ func VerifyActiveRouteForPermit(envelope string, roots map[string]*ecdsa.PublicK
 		command.RevocationFloor != authority.RevocationFloor || authority.UntilMs > contract.MaxInteger {
 		return contract.LiveBinding{}, ErrInvalid
 	}
-	p, err := verifyActiveRoute(envelope, roots, active, command.RouteRef, now)
+	p, checkCount, err := verifyActiveRoute(envelope, roots, active, command.RouteRef, now)
 	if err != nil || p.SecurityEpoch != authority.SecurityEpoch || p.RevocationFloor != authority.RevocationFloor {
 		return contract.LiveBinding{}, ErrInvalid
 	}
@@ -76,22 +76,22 @@ func VerifyActiveRouteForPermit(envelope string, roots map[string]*ecdsa.PublicK
 	if current < command.RequestedAtMs || current >= command.ExpiresAtMs || current >= authority.UntilMs {
 		return contract.LiveBinding{}, ErrInvalid
 	}
-	return contract.LiveBinding{ReconnectBinding: authority, RouteRef: command.RouteRef}, nil
+	return contract.LiveBinding{ReconnectBinding: authority, RouteRef: command.RouteRef, CheckCount: checkCount}, nil
 }
 
 func verifyActiveRoute(envelope string, roots map[string]*ecdsa.PublicKey, active ActivePolicy,
-	ref RouteReference, now time.Time) (policy.Payload, error) {
+	ref RouteReference, now time.Time) (policy.Payload, int, error) {
 	if now.Before(time.UnixMilli(1)) || now.After(time.UnixMilli(contract.MaxInteger)) ||
 		active.Revision != ref.PolicyRevision || active.ContentHash != ref.ContentHash {
-		return policy.Payload{}, ErrInvalid
+		return policy.Payload{}, 0, ErrInvalid
 	}
 	p, err := policy.VerifyBound(envelope, roots, active.DeviceID, active.KeyThumbprint, now)
 	if err != nil || p.Operation != "configure" || p.Revision != active.Revision || p.ContentHash != active.ContentHash {
-		return policy.Payload{}, ErrInvalid
+		return policy.Payload{}, 0, ErrInvalid
 	}
 	engine, err := base64.RawURLEncoding.Strict().DecodeString(p.EngineConfigB64)
 	if err != nil {
-		return policy.Payload{}, ErrInvalid
+		return policy.Payload{}, 0, ErrInvalid
 	}
 	var shape struct {
 		Checks   json.RawMessage `json:"route_checks"`
@@ -100,19 +100,19 @@ func verifyActiveRoute(envelope string, roots map[string]*ecdsa.PublicKey, activ
 	}
 	if json.Unmarshal(engine, &shape) != nil || len(shape.Adaptive) != 0 || len(shape.Failover) != 0 ||
 		configuration.ValidateIssuedCheckPlans(engine) != nil {
-		return policy.Payload{}, ErrInvalid
+		return policy.Payload{}, 0, ErrInvalid
 	}
 	plans, err := routecheck.DecodePlans(shape.Checks)
 	if err != nil {
-		return policy.Payload{}, ErrInvalid
+		return policy.Payload{}, 0, ErrInvalid
 	}
 	// ValidateIssuedCheckPlans requires unique outbounds and checks the whole
 	// concrete v2 path against actual engine nodes, with no implicit direct.
 	for _, plan := range plans {
 		if plan.Outbound == ref.OutboundTag && plan.Profile != nil &&
 			plan.Profile.ID == ref.ProfileID && plan.Profile.Revision == ref.ProfileRevision {
-			return p, nil
+			return p, len(plan.Profile.Leaves), nil
 		}
 	}
-	return policy.Payload{}, ErrInvalid
+	return policy.Payload{}, 0, ErrInvalid
 }

@@ -20,7 +20,8 @@ type OperatorBinding supportstatus.ReconnectOperatorBinding
 // device authority deadline. A request's fields are not authority evidence.
 type LiveBinding struct {
 	supportstatus.ReconnectBinding
-	RouteRef RouteReference
+	RouteRef   RouteReference
+	CheckCount int
 }
 
 func (ApprovalClaims) String() string    { return "AssignedRouteApproval([unverified,redacted])" }

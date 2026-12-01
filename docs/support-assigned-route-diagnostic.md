@@ -86,7 +86,18 @@ and activation gates. Owner loss, Stop, a change of scope or expiry must
 close the operation. Off, busy and unavailable states can return a closed
 diagnostic outcome without launching a VPN or trying a fallback route.
 
+## Result
+
+The result source accepts a closed plan outcome and one to four finite
+check outcomes and codes in the signed profile's declared order. The
+server gets the count from that exact active profile. It verifies the
+original approval and permit, command digest and hash of the first compact
+permit. The result carries no route or leaf names, target, timing, network
+metadata, request-local engine identifier or arbitrary error details. A
+verified result is a device observation and must stay separate from route
+health, the selector, policy activation and general telemetry.
+
 Control Plane admission and first-assertion persistence, grant installation,
 delivery, Android foreground ownership and separate consent to submit a coarse
 result, retention and audit require runtime integration and hosted evidence.
-The source here implements the reference and signature checks.
+The source here implements the reference, signature and result checks.
