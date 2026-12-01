@@ -99,6 +99,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_config_worker.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_policy_worker.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_enrollment_startup.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_download.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -132,6 +133,7 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
+          python3 tools/check_support_archive_download.py exit-country-core-tests.jsonl --stage ordinary
           jq -es '
             . as $stream
             | def passed($package; $names):
@@ -992,6 +994,7 @@ jobs:
           python3 tools/check_support_archive_control.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_config_worker.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_policy_worker.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_download.py exit-country-postgres-tests.jsonl --stage postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestArchiveOwnerUpgradePreservesBindingsAndRollsBackLateDDL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
