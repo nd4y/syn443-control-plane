@@ -49,6 +49,10 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	archiveHead, e := loadControlSupportStatusEpoch(ctx, configurationPath, os.Getenv(deviceprovisioning.SupportArchiveEpochEnvironment))
+	if e != nil {
+		return e
+	}
 	store, e := catalog.OpenStore(c)
 	if e != nil {
 		return e
@@ -98,6 +102,9 @@ func run() error {
 			return err
 		}
 		if err := installControlSupportReconnect(ctx, service, reconnectHead); err != nil {
+			return err
+		}
+		if err := installControlSupportArchive(ctx, service, archiveHead); err != nil {
 			return err
 		}
 		api.Configurations = service.ControlAction

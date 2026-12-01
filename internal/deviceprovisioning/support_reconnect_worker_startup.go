@@ -14,6 +14,10 @@ const SupportReconnectEpochEnvironment = "SYN443_SUPPORT_RECONNECT_EPOCH_FILE"
 // LoadSupportReconnectWorkerEpoch checks the same private file format used
 // by the support authority. An empty path requires no feature dependencies.
 func LoadSupportReconnectWorkerEpoch(ctx context.Context, path string) (supportstatusauthority.EpochHead, error) {
+	return loadSupportWorkerEpoch(ctx, path)
+}
+
+func loadSupportWorkerEpoch(ctx context.Context, path string) (supportstatusauthority.EpochHead, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -35,6 +39,17 @@ func LoadSupportReconnectWorkerEpoch(ctx context.Context, path string) (supports
 const reconnectPrivateAuthority = "public.managed_support_reconnect_admission_authority(text,text,bigint,bigint)"
 
 func preflightReconnectWorker(ctx context.Context, db *sql.DB, head supportstatusauthority.EpochHead, functions, privateFunctions []string) error {
+	return preflightSupportWorker(ctx, db, head, functions, privateFunctions, []string{
+		"public.managed_support_reconnect_commands",
+		"public.managed_support_reconnect_admissions",
+		"public.managed_support_reconnect_admission_proofs",
+		"public.managed_support_reconnect_approvals",
+		"public.managed_support_reconnect_permits",
+		"public.managed_support_reconnect_results",
+	})
+}
+
+func preflightSupportWorker(ctx context.Context, db *sql.DB, head supportstatusauthority.EpochHead, functions, privateFunctions, tables []string) error {
 	if ctx == nil || ctx.Err() != nil || db == nil {
 		return enrollment.ErrDenied
 	}
@@ -54,13 +69,11 @@ func preflightReconnectWorker(ctx context.Context, db *sql.DB, head supportstatu
 	  WHERE NOT COALESCE(pg_catalog.has_function_privilege(pg_catalog.to_regprocedure(need.signature),'EXECUTE'),false))
 	 AND NOT EXISTS(SELECT 1 FROM pg_catalog.unnest($2::text[]) AS private_fn(signature)
 	  WHERE COALESCE(pg_catalog.has_function_privilege(pg_catalog.to_regprocedure(private_fn.signature),'EXECUTE'),true))
-	 AND NOT EXISTS(SELECT 1 FROM (VALUES ('public.managed_support_reconnect_commands'), ('public.managed_support_reconnect_admissions'),
-	  ('public.managed_support_reconnect_admission_proofs'), ('public.managed_support_reconnect_approvals'),
-	  ('public.managed_support_reconnect_permits'), ('public.managed_support_reconnect_results')) AS protected(tbl)
+	 AND NOT EXISTS(SELECT 1 FROM pg_catalog.unnest($3::text[]) AS protected(tbl)
 	  WHERE to_regclass(protected.tbl) IS NULL
 	   OR has_table_privilege(current_user,to_regclass(protected.tbl),'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
 	   OR has_any_column_privilege(current_user,to_regclass(protected.tbl),'SELECT,INSERT,UPDATE,REFERENCES'))`,
-		functions, privateFunctions).Scan(&allowed)
+		functions, privateFunctions, tables).Scan(&allowed)
 	if err != nil || !allowed || check.Err() != nil {
 		return enrollment.ErrDenied
 	}

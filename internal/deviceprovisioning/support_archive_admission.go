@@ -61,7 +61,18 @@ func (verifiedArchiveAdmission) GoString() string { return "VerifiedArchiveAdmis
 func (v *verifiedArchiveAdmission) clear()        { clear(v.input); clear(v.sealed) }
 
 func (s *ArchiveOwnerAdmission) verify(ctx context.Context, id string, protected []byte, now time.Time) (*verifiedArchiveAdmission, error) {
-	if s == nil || ctx == nil || ctx.Err() != nil || len(id) != 43 || len(protected) < 29 || len(protected) > maxSealedStatusAdmission {
+	if s == nil {
+		return nil, enrollment.ErrDenied
+	}
+	return verifyArchiveAdmission(ctx, s.store, s.verifier, s.origin, s.acr, id, protected, now)
+}
+
+// Original verification has no owner SQL dependency. Both owner tools and the
+// restricted CONFIG reader reopen the same first purpose-bound bytes here.
+func verifyArchiveAdmission(ctx context.Context, store *enrollment.Store, verifier invitation.Verifier,
+	origin, acr, id string, protected []byte, now time.Time) (*verifiedArchiveAdmission, error) {
+	if store == nil || verifier == nil || ctx == nil || ctx.Err() != nil || len(id) != 43 || len(protected) < 29 || len(protected) > maxSealedStatusAdmission ||
+		now.Before(time.UnixMilli(1)) || now.After(time.UnixMilli(supportstatus.MaxInteger-900000)) {
 		return nil, enrollment.ErrDenied
 	}
 	sealed := bytes.Clone(protected)
@@ -71,7 +82,7 @@ func (s *ArchiveOwnerAdmission) verify(ctx context.Context, id string, protected
 			clear(sealed)
 		}
 	}()
-	raw, err := s.store.Open(sealed, archiveAdmissionAAD(id))
+	raw, err := store.Open(sealed, archiveAdmissionAAD(id))
 	if err != nil {
 		return nil, enrollment.ErrDenied
 	}
@@ -82,7 +93,7 @@ func (s *ArchiveOwnerAdmission) verify(ctx context.Context, id string, protected
 	}
 	defer clear(original.Body)
 	var envelope invitation.Envelope
-	if len(original.Body) == 0 || len(original.Body) > maxSupportStatusOperatorBody || original.URI != s.origin+"/v1/control/action" ||
+	if len(original.Body) == 0 || len(original.Body) > maxSupportStatusOperatorBody || original.URI != origin+"/v1/control/action" ||
 		original.AcceptedAt < 1 || original.AcceptedAt > now.Unix() || original.AcceptedAt <= now.Unix()-180 ||
 		len(original.Token) < 24 || len(original.Token) > 16384 || identity.DecodeConfiguration(original.Body, &envelope) != nil ||
 		envelope.Version != 1 || envelope.Action != supportarchive.RequestGrant || !configurationRequestID.MatchString(envelope.RequestID) {
@@ -96,7 +107,7 @@ func (s *ArchiveOwnerAdmission) verify(ctx context.Context, id string, protected
 	if err != nil {
 		return nil, enrollment.ErrDenied
 	}
-	actor, _, until, err := verifyConfigurationReceiptPrincipal(ctx, s.verifier, original, envelope, s.acr, now, true)
+	actor, _, until, err := verifyConfigurationReceiptPrincipal(ctx, verifier, original, envelope, acr, now, true)
 	if err != nil || archiveCommandID(actor, envelope.RequestID) != id || until < 1 || until > supportstatus.MaxInteger/1000 ||
 		original.AcceptedAt > supportstatus.MaxInteger/1000 {
 		return nil, enrollment.ErrDenied

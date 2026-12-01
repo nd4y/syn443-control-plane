@@ -2,6 +2,9 @@
 # Own short-lived PostgreSQL only. No existing database or operator credentials.
 set +x
 set -euo pipefail
+if [[ "${1:-}" == keycloak-native-publication ]]; then
+  [[ "$#" == 1 && "${GITHUB_ACTIONS:-}" == true && -n "${SYN443_TEST_ISSUER:-}" ]]
+fi
 port=${SYN443_POSTGRES_TEST_PORT:-17846}
 [[ "$port" =~ ^[0-9]+$ ]] && (( port >= 1024 && port <= 65535 ))
 export POSTGRES_PASSWORD
@@ -38,6 +41,12 @@ fi
 if [[ "${1:-}" == keycloak ]]; then
   [[ "$#" == 1 && -n "${SYN443_TEST_ISSUER:-}" ]]
   go test -tags keycloak -race -count=1 -timeout=4m -v ./integration/keycloak
+  exit 0
+fi
+
+if [[ "${1:-}" == keycloak-native-publication ]]; then
+  go test -tags keycloak,nativepublication -race -count=1 -timeout=4m -v \
+    -run '^TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce$' ./integration/keycloak
   exit 0
 fi
 

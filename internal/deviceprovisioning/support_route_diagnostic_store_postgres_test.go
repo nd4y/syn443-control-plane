@@ -73,9 +73,15 @@ func newRouteStorageFixture(t *testing.T) *routeStorageFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := policy.Payload{SchemaVersion: 2, Operation: "configure", Revision: 13, SecurityEpoch: base.command.SecurityEpoch, RevocationFloor: base.command.RevocationFloor,
+	// The actual authority floor comes from an independent monotonic sequence;
+	// TRUNCATE ... RESTART IDENTITY does not reset it between disposable cases.
+	// Keep that floor intact and issue a fixture revision at or above it.
+	payload := policy.Payload{SchemaVersion: 2, Operation: "configure", Revision: max(int64(13), base.command.RevocationFloor), SecurityEpoch: base.command.SecurityEpoch, RevocationFloor: base.command.RevocationFloor,
 		TargetDevice: base.command.TargetDevice, KeyThumbprint: base.command.KeyThumbprint, Audience: "syn443-device", IssuedAtMs: base.now.UnixMilli(), NotBeforeMs: base.now.UnixMilli(), RefreshAfterMs: base.now.Add(time.Minute).UnixMilli(), OfflineUntilMs: base.now.Add(time.Hour).UnixMilli(),
 		RequiredCapabilities: []string{"engine-config.v1", "tun.lease.v1", "policy.keybound.v2", "route.health.v1", policy.RouteCheckPlanV2}, AlgorithmRevision: policy.BaselineAlgorithm, ContentHash: engine.ContentHash, EngineConfigB64: base64.RawURLEncoding.EncodeToString(engine.EngineConfig), Activation: engine.Activation}
+	if err := payload.Validate(base.now); err != nil {
+		t.Fatal("synthetic route publication preflight", err)
+	}
 	raw, _ := json.Marshal(payload)
 	signed, err := policy.Sign(raw, base.issuer.PolicyKeyID, base.issuer.PolicyKey, payload.TargetDevice, payload.Revision, base.now)
 	if err != nil {
