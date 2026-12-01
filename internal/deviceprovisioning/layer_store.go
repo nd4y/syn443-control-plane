@@ -12,6 +12,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/supportreconnectstore"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusstore"
 )
@@ -30,7 +31,9 @@ var supportStatusDeviceSchema string
 
 var ConfigurationSchema = configurationSchema + "\n" + supportstatusstore.Schema + "\n" + supportstatusauthority.Schema + "\n" +
 	supportStatusAdmissionSchema + "\n" + supportStatusConfigSchema + "\n" +
-	SupportStatusPolicyIssueSchema + "\n" + supportStatusRuntimeSchema + "\n" + supportStatusDeviceSchema
+	SupportStatusPolicyIssueSchema + "\n" + supportStatusRuntimeSchema + "\n" + supportStatusDeviceSchema + "\n" +
+	supportreconnectstore.Schema + "\n" + reconnectAdmissionSchema + "\n" + reconnectConfigSchema + "\n" +
+	reconnectPolicySchema + "\n" + SupportReconnectDeviceSchema
 
 //go:embed layer_roles.sql
 var configurationRoles string
@@ -46,7 +49,9 @@ var supportStatusDeviceRoles string
 
 var ConfigurationRoles = configurationRoles + "\n" + supportstatusauthority.Roles + "\n" +
 	supportStatusAdmissionRoles + "\n" + supportStatusConfigRoles + "\n" +
-	SupportStatusPolicyIssueRoles + "\n" + supportStatusRuntimeRoles + "\n" + supportStatusDeviceRoles
+	SupportStatusPolicyIssueRoles + "\n" + supportStatusRuntimeRoles + "\n" + supportStatusDeviceRoles + "\n" +
+	supportreconnectstore.Roles + "\n" + reconnectAdmissionRoles + "\n" + reconnectConfigRoles + "\n" +
+	reconnectPolicyRoles + "\n" + SupportReconnectDeviceRoles
 
 type LayerBundle = configuration.LayerBundle
 

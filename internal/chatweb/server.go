@@ -96,7 +96,8 @@ type Config struct {
 	ControlConsole      bool   `json:"controlConsole,omitempty"`
 	ReauthenticationACR string `json:"reauthenticationAcr,omitempty"`
 
-	ControlSupportStatus bool `json:"controlSupportStatus,omitempty"`
+	ControlSupportStatus    bool `json:"controlSupportStatus,omitempty"`
+	ControlSupportReconnect bool `json:"controlSupportReconnect,omitempty"`
 }
 type verifier interface {
 	Verify(context.Context, string, time.Time) (identity.Principal, error)
@@ -135,7 +136,7 @@ func validURL(raw string, origin, fixture bool) bool {
 		(u.Scheme == "https" || fixture && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "")
 }
 func New(ctx context.Context, c Config, transport http.RoundTripper) (*Server, error) {
-	if c.ControlSupportStatus && !c.ControlConsole {
+	if (c.ControlSupportStatus || c.ControlSupportReconnect) && !c.ControlConsole {
 		return nil, invalid
 	}
 	if c.ReauthenticationACR != "" && (!c.ControlConsole || !reauthenticationACR.MatchString(c.ReauthenticationACR)) {
@@ -342,7 +343,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if explain || groupImpact {
 		defer clear(raw)
 	}
-	if control && !bounds && !profileCheck && !replay && !explain && !cohorts && !groupImpact && !validConsoleAction(raw, sourceImport, s.config.ControlSupportStatus) {
+	if control && !bounds && !profileCheck && !replay && !explain && !cohorts && !groupImpact &&
+		!validConsoleAction(raw, sourceImport, consoleActionCapabilities{status: s.config.ControlSupportStatus, reconnect: s.config.ControlSupportReconnect}) {
 		fail(w, 400)
 		return
 	}

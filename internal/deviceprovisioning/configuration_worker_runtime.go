@@ -81,10 +81,11 @@ func ReadConfigurationWorkerRuntime(path string) (ConfigurationWorkerRuntimeConf
 // ConfigurationWorker owns only its DB handle and the existing independent
 // administrative receipt consumer. It never creates enrollment.Publisher.
 type ConfigurationWorker struct {
-	publisher          *ConfigurationPublisher
-	clockMu            sync.Mutex
-	clock              configurationWorkerClock
-	supportStatusEpoch supportstatusauthority.EpochHead
+	publisher             *ConfigurationPublisher
+	clockMu               sync.Mutex
+	clock                 configurationWorkerClock
+	supportStatusEpoch    supportstatusauthority.EpochHead
+	supportReconnectEpoch supportstatusauthority.EpochHead
 }
 
 // SQL persists seconds, while signed previews bind exact milliseconds. Keep a

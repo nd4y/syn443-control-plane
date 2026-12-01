@@ -83,6 +83,8 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_maintenance_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_status_policy_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_device_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_sql_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_producer_e2e.py'
       - run: python3 tools/check_support_archive_authorization.py
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
@@ -164,7 +166,8 @@ jobs:
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
               ]) and passed("deviceprovisioning"; [
-                "TestConfigurationWorkerRuntimeStatusEpochIsOptionalAndAbsolute"
+                "TestConfigurationWorkerRuntimeStatusEpochIsOptionalAndAbsolute",
+                "TestSupportReconnectWorkerStartupUsesExplicitOwnedLiveEpoch"
               ])
           ' exit-country-core-tests.jsonl
           jq -es '
@@ -172,7 +175,8 @@ jobs:
               "TestSupportStatusApprovalRunsAfterBothExistingStepsWithFreshBoundedClock",
               "TestSupportStatusApprovalDisabledDoesNotReadClock",
               "TestSupportStatusApprovalClockFailureNeverRunsOrLeaks",
-              "TestSupportStatusApprovalCancellationJoinsActiveStep"
+              "TestSupportStatusApprovalCancellationJoinsActiveStep",
+              "TestSupportReconnectApprovalUsesOnlyOptInTrustedSerialStep"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/configuration-worker"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
@@ -181,13 +185,17 @@ jobs:
             . as $stream | all([
               ["control-api", "TestControlSupportStatusStartupRemainsDisabledWithoutEpochPath"],
               ["control-api", "TestControlSupportStatusStartupRequiresConfigurationAndValidEpoch"],
+              ["control-api", "TestControlReconnectStartupRequiresExplicitValidEpochAndConfiguredService"],
               ["enrollment-api", "TestEnrollmentSupportStatusStartupRemainsDisabledWithoutEpochPath"],
               ["enrollment-api", "TestEnrollmentSupportStatusStartupRejectsExplicitInvalidOrCancelledEpoch"],
+              ["enrollment-api", "TestEnrollmentSupportReconnectStartupRequiresExplicitValidEpochAndStore"],
               ["enrollment-worker", "TestSupportStatusPolicyEpochOptInIsAbsentByDefaultAndRequiresRuntime"],
               ["enrollment-worker", "TestSupportStatusPolicyEpochUsesTheSharedOwnedBoundedReader"],
               ["enrollment-worker", "TestSupportStatusPolicyInstallUsesExistingDistinctTrustAndInstalledAuthority"],
               ["enrollment-worker", "TestSupportStatusPolicyStepUsesTrustedClockAndKeepsOwnBoundedContext"],
               ["enrollment-worker", "TestSupportStatusPolicyStepFailureAndCancellationDoNotRetryOrLeakErrors"],
+              ["enrollment-worker", "TestSupportReconnectPolicyStartupRequiresExplicitExternalConfig"],
+              ["enrollment-worker", "TestSupportReconnectPolicyStepUsesTrustedClockAndBoundedCancellation"],
               ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportReconnectMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportArchiveOwnerCLIRequiresExplicitBatch"],
@@ -203,6 +211,15 @@ jobs:
           ' exit-country-core-tests.jsonl
           python3 tools/check_exit_country_evidence.py exit-country-core-tests.jsonl --stage core
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleResourceEditsKeepCredentialsAndRequireReviewedExistingRevision" and .Action == "pass")' exit-country-core-tests.jsonl
+          jq -es '
+            . as $stream | all([
+              "TestConsoleAdmitsOnlyExplicitClosedReconnectSuggestion",
+              "TestConsoleReconnectCapabilityIsIndependentAndAuthenticated",
+              "TestConsoleReconnectForwardsExactDPoPAndFreshAssuranceChallenge"
+            ][];
+              . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb"
+                and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
+          ' exit-country-core-tests.jsonl
           python3 tools/check_adaptive_runtime_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_route_fixture_evidence.py exit-country-core-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleProfileValidationUsesCanonicalGatesWithoutProbing" and .Action == "pass")) | length == 1' exit-country-core-tests.jsonl
@@ -936,6 +953,8 @@ jobs:
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
+          python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
+          python3 tools/check_support_reconnect_producer_e2e.py exit-country-postgres-tests.jsonl
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
             . as $stream | all([
@@ -1026,11 +1045,14 @@ jobs:
               "TestSupportReconnectPolicyWorkerSerializesConcurrentFirstIssue",
               "TestSupportReconnectPolicyWorkerAuditAndEpochFences",
               "TestSupportReconnectPolicyWorkerRolesHaveClosedProjections",
+              "TestSupportReconnectWorkerStartupRequiresExactRoleAndFunctions",
               "TestSupportReconnectPendingCapPreservesExactRetryAndDeviceScope",
               "TestSupportReconnectPendingCapReleasesOnlyIneligibleCommands",
               "TestSupportReconnectPendingCapSerializesDistinctConcurrentRequests",
               "TestSupportReconnectPendingCapWaitsAndAuditRollbackPreserveAuthority",
-              "TestSupportReconnectPendingCapRetainsOwnerAndStatusIsolation"
+              "TestSupportReconnectPendingCapRetainsOwnerAndStatusIsolation",
+              "TestReconnectOwnerConfigurationMigrationPreservesIssuedPermitAndRuntimeDenials",
+              "TestReconnectOperatorWithholdsCommittedMetadataAfterExternalEpochChanges"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])

@@ -22,6 +22,9 @@ import (
 //go:embed schema.sql
 var Schema string
 
+//go:embed roles.sql
+var Roles string
+
 var (
 	ErrDenied      = errors.New("support_reconnect_storage_denied")
 	ErrUnavailable = errors.New("support_reconnect_storage_unavailable")

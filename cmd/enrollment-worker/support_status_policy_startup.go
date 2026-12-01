@@ -83,13 +83,13 @@ func (s *supportStatusPolicyStartup) install(ctx context.Context, publisher *enr
 	return issuer, nil
 }
 
-type supportStatusPolicyRunner interface {
+type supportPolicyRunner interface {
 	RunOnce(context.Context, time.Time) (bool, error)
 }
 
 // One sequential bounded step. A nil runner has no clock/SQL activity. The main
 // loop passes a nonnil concrete issuer only after explicit startup opt-in.
-func runSupportStatusPolicyStep(ctx context.Context, issuer supportStatusPolicyRunner,
+func runSupportPolicyStep(ctx context.Context, issuer supportPolicyRunner,
 	clock func(context.Context, time.Time) (time.Time, error)) error {
 	if issuer == nil {
 		return nil
@@ -103,7 +103,7 @@ func runSupportStatusPolicyStep(ctx context.Context, issuer supportStatusPolicyR
 	step, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
 	now, err := clock(step, time.Now())
-	if err != nil || step.Err() != nil {
+	if err != nil || now.IsZero() || step.Err() != nil {
 		return enrollment.ErrUnavailable
 	}
 	if _, err = issuer.RunOnce(step, now); err != nil || step.Err() != nil {
