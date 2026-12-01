@@ -48,7 +48,7 @@ DECLARE account_id text; actual_account text; enabled boolean; active boolean; a
  account_until bigint; acl_until bigint; grant_hash text; account_floor bigint; device_floor bigint;
  started timestamptz:=clock_timestamp();
 BEGIN
- IF SESSION_USER<>'syn443_control_api'
+ IF SESSION_USER NOT IN ('syn443_control_api','syn443_identity_publisher')
     OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=SESSION_USER
        AND NOT(r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole)
        AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid))
@@ -105,7 +105,7 @@ DECLARE a record; c public.managed_support_reconnect_commands%ROWTYPE; r public.
  exact_id text; body jsonb; command_text text; command_hash text; effective_until bigint; now_ms bigint;
  started timestamptz:=clock_timestamp();
 BEGIN
- IF request_id IS NULL OR request_id !~ '^[A-Za-z0-9_-]{24,128}$'
+ IF SESSION_USER<>'syn443_control_api' OR request_id IS NULL OR request_id !~ '^[A-Za-z0-9_-]{24,128}$'
     OR exact_input_hash IS NULL OR exact_input_hash !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
     OR ttl_seconds IS NULL OR ttl_seconds NOT BETWEEN 60 AND 900
     OR accepted_ms IS NULL OR accepted_ms NOT BETWEEN 1 AND 9007199254560991 OR accepted_ms%1000<>0
@@ -190,7 +190,7 @@ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_
 DECLARE a record; c public.managed_support_reconnect_commands%ROWTYPE; r public.managed_support_reconnect_admissions%ROWTYPE;
  exact_id text; now_ms bigint; started timestamptz:=clock_timestamp();
 BEGIN
- IF request_id IS NULL OR request_id !~ '^[A-Za-z0-9_-]{24,128}$'
+ IF SESSION_USER<>'syn443_control_api' OR request_id IS NULL OR request_id !~ '^[A-Za-z0-9_-]{24,128}$'
     OR exact_input_hash IS NULL OR exact_input_hash !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
     OR ttl_seconds IS NULL OR ttl_seconds NOT BETWEEN 60 AND 900 THEN
   RAISE EXCEPTION 'support reconnect admission denied' USING ERRCODE='42501';
