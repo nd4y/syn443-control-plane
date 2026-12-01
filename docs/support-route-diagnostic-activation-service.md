@@ -79,10 +79,10 @@ tests inject the already separately tested verifier capability instead of a
 database; the six actual-role PostgreSQL reader roots remain independently
 required. This is not a deployed-process or complete production acceptance.
 
-GitHub Actions publishes the separate `route-activation-verifier-linux-amd64`
-artifact after the core tests and binary privacy scans. The artifact contains
-the executable, the exact source commit and a verified SHA-256 inventory.
-Its runtime configuration is supplied separately by the deployment owner.
+GitHub Actions compiles the verifier in its temporary workspace and runs a
+default-off smoke test. Public distribution of a standalone verifier package
+requires a separate release candidate with passing binary privacy scans.
+The deployment owner supplies runtime configuration separately.
 
 The optional CONTROL pin also cannot reuse a POLICY verification root. Outer
 mTLS accepts the configured union, but each inner method checks only its own
