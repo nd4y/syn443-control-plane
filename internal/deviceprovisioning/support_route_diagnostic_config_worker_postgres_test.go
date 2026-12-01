@@ -290,7 +290,7 @@ func TestRouteDiagnosticConfigRejectsExpiredAndRegrantedAuthority(t *testing.T) 
 			case "regrant":
 				_, err = fixtureOwner.Exec(`UPDATE catalog_acl SET expires=expires+1 WHERE action='support.route-diagnostic.request'`)
 			case "device":
-				_, err = fixtureOwner.Exec(`UPDATE identity_devices SET approved=false WHERE id=$1`, c.command.TargetDevice)
+				_, err = fixtureOwner.Exec(`UPDATE identity_devices SET active=false WHERE id=$1`, c.command.TargetDevice)
 			case "epoch":
 				f.owner.base.head.Add(1)
 			case "activation":
