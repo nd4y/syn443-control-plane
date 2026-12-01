@@ -75,3 +75,8 @@ denial, in-flight cancellation and fixed output/default-off behavior. Startup
 tests inject the already separately tested verifier capability instead of a
 database; the six actual-role PostgreSQL reader roots remain independently
 required. This is not a deployed-process or complete production acceptance.
+
+GitHub Actions publishes the separate `route-activation-verifier-linux-amd64`
+artifact after the core tests and binary privacy scans. The artifact contains
+the executable, the exact source commit and a verified SHA-256 inventory.
+Its runtime configuration is supplied separately by the deployment owner.
