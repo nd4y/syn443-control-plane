@@ -104,6 +104,8 @@ opening the protected transaction. The handler verifies both original
 signatures, the current authority, exact confirmed bytes and the projection.
 It submits only authenticated ciphertext and bounded metadata to the backend.
 An identical retry within the original window returns the first receipt.
+New upload retention cannot end before the original command expires, so
+purging an older archive cannot admit a second first receipt for that command.
 Expiry and the external security head are checked around transaction commit.
 The backend must hold the authority and command locks and persist the receipt,
 ciphertext and audit together. Runtime backend and startup wiring are pending.

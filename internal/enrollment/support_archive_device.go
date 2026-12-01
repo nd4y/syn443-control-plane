@@ -242,6 +242,9 @@ func (s *supportArchiveDevice) accept(ctx context.Context, tx *sql.Tx, device De
 	if err != nil || input.CommandID != a.command.CommandID || input.RequestHash != verified.Claims.RequestHash || input.PermitHash != verified.PermitHash {
 		return zero, ErrDenied
 	}
+	if a.retentionEnd < a.command.ExpiresAtMs {
+		return zero, ErrUnavailable
+	}
 	until := min(device.AccountUntilMs, device.Binding.AccessUntil*1000, device.Binding.RefreshUntil*1000, verified.Claims.ExpiresAtMs, a.retentionEnd)
 	if current().UnixMilli() >= until {
 		return zero, ErrDenied
