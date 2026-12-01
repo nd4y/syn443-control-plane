@@ -21,6 +21,10 @@ current-authorization deadline, capture lower bound,120second age and30second
 future bound. It has no caller-provided historical bypass flag.
 Account/session expiry and callback deadline are checked again before commit.
 
+The future backend can use the separate [read-only policy-scope validator](support-status-policy-scope.md)
+for exact current signed publication and activation evidence. A declared inactive
+snapshot needs no policy query. This helper does not wire or enable the backend.
+
 Requests are bounded to1024bytes and reject Origin, duplicate content types,
 non-JSON content, unknown/omitted/null/duplicate payload members and mismatched
 method/URI/token/key/body proofs. Malformed payloads use400; oversize uses413.
