@@ -402,6 +402,13 @@ func TestSupportArchiveConfigWorkerFencesEpochAndDeadlineAcrossCommit(t *testing
 
 func TestSupportArchiveConfigWorkerRestrictsRolesAndSkipsExpiredCandidates(t *testing.T) {
 	f := newArchiveConfigWorkerFixture(t)
+	worker := &ConfigurationWorker{publisher: f.publisher}
+	if worker.SupportArchiveApprovalEnabled() || worker.InstallSupportArchiveApproval(t.Context(), f.head) != nil || !worker.SupportArchiveApprovalEnabled() {
+		t.Fatal("restricted archive CONFIG preflight failed")
+	}
+	if !errors.Is(worker.InstallSupportArchiveApproval(t.Context(), f.head), enrollment.ErrDenied) {
+		t.Fatal("archive CONFIG worker installed twice")
+	}
 	candidate := f.candidate(t)
 	defer candidate.clear()
 	for _, db := range []*sql.DB{fixtureControl, fixtureDevice, fixtureSourceWorker, fixtureOwner} {

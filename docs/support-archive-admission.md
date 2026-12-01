@@ -102,3 +102,25 @@ uncertain reply can only repeat the original canonical envelope by a further
 explicit choice. Changing device or leaving the card drops its local state.
 No archive contents come through the browser action. Exact hosted and physical
 acceptance remain separate.
+
+## Control API startup
+
+Default startup leaves archive requests disabled. Setting
+`SYN443_SUPPORT_ARCHIVE_EPOCH_FILE` explicitly selects the archive path and
+requires the existing Control configuration service and an independently
+owned epoch file. Before attaching the handler, the process checks the two
+fixed SQL functions and verifies that its restricted session role has no
+direct table or column access to archive custody. These startup checks are
+read-only. This listener needs the separately installed worker and device
+pipeline before a complete archive round trip can be offered.
+
+## Worker startup
+
+`SYN443_SUPPORT_ARCHIVE_EPOCH_FILE` enables a bounded archive step in the
+configuration worker and in the separate policy worker. The CONFIG step
+runs after existing approval steps and verifies the original receipt.
+POLICY uses external configuration mode and its own signing key. It
+publishes at most one permit per step through the restricted SQL functions.
+Startup verifies the required SQL functions and table permissions. The
+epoch file must independently identify the same current authority for
+Control, CONFIG, policy issuance and device delivery.

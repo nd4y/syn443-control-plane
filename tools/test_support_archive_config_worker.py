@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_support_archive_config_worker import PACKAGE, REQUIRED, SOURCE, WORKER, verify, verify_source
+from check_support_archive_config_worker import PACKAGE, REQUIRED, SOURCE, STARTUP, WORKER, verify, verify_source
 
 
 class ArchiveConfigWorkerEvidenceTest(unittest.TestCase):
@@ -41,7 +41,7 @@ class ArchiveConfigWorkerEvidenceTest(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             verify(['{'])
 
-    def test_source_inventory_and_disabled_startup_cannot_drift(self):
+    def test_source_inventory_and_explicit_startup_cannot_drift(self):
         root = Path(__file__).resolve().parent.parent
         verify_source(root)
         source = (root / SOURCE).read_text(encoding='utf-8')
@@ -57,6 +57,10 @@ class ArchiveConfigWorkerEvidenceTest(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     verify_source(tree)
             path.write_text(source, encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                verify_source(tree)
+            (tree / STARTUP).write_text('func start() { p.runSupportArchiveApproval(ctx, now, head) }', encoding='utf-8')
+            verify_source(tree)
             (path.parent / 'unexpected_startup.go').write_text('func start() { p.runSupportArchiveApproval(ctx, now, head) }', encoding='utf-8')
             with self.assertRaises(AssertionError):
                 verify_source(tree)
