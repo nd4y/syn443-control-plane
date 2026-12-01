@@ -147,7 +147,10 @@ jobs:
                 "TestSupportReconnectSigningRejectsStatusAndPurposeSubstitution",
                 "TestSupportReconnectSigningRejectsWrongSignaturesAndOpenPayloads",
                 "TestSupportReconnectSigningEnforcesExpiryAndImmutableRequest",
-                "TestSupportReconnectSigningRejectsMalformedKeysWithoutPanic"
+                "TestSupportReconnectSigningRejectsMalformedKeysWithoutPanic",
+                "TestSupportRouteDiagnosticSigningCoversFirstScopedWitnesses",
+                "TestSupportRouteDiagnosticSigningRejectsInvalidAuthorityAndKeys",
+                "TestSupportRouteDiagnosticResultVerificationKeepsFirstWitness"
               ]) and passed("supportarchive"; [
                 "TestArchiveFrameMatchesApprovedContentAndTypedManifest",
                 "TestArchiveFrameRejectsWrongMembersCRCAndOpenZipFraming",
@@ -158,6 +161,16 @@ jobs:
               ]) and passed("deviceprovisioning"; [
                 "TestConfigurationWorkerRuntimeStatusEpochIsOptionalAndAbsolute",
                 "TestSupportReconnectWorkerStartupUsesExplicitOwnedLiveEpoch"
+              ]) and passed("supportdiagnostic"; [
+                "TestAssignedRouteDiagnosticRequestIsClosedAndBounded",
+                "TestAssignedRouteDiagnosticRequiresAuthenticActiveRecipientAndExactReference",
+                "TestAssignedRouteDiagnosticRejectsSignedVariablePathsAndUnnamedChecks",
+                "TestAssignedRouteDiagnosticCommandBindsCanonicalReference",
+                "TestAssignedRouteDiagnosticCanonicalVectorsCoverWireBoundaries",
+                "TestAssignedRouteDiagnosticPermitFollowsCurrentPolicyAndAuthority",
+                "TestAssignedRouteDiagnosticPermitSeparatesPurposesAndConfiguredRoots",
+                "TestAssignedRouteDiagnosticResultRejectsLocalAndUnboundedFields",
+                "TestAssignedRouteDiagnosticResultRequiresFirstPermitAndActualProfileSize"
               ])
           ' exit-country-core-tests.jsonl
           jq -es '
@@ -1206,12 +1219,14 @@ jobs:
             def count_value: type == "number" and floor == . and . >= 0;
             def counts: type == "object" and all(.[]; count_value and . > 0 and . <= 100);
             def summary:
-              keys == ["httpStatuses","outcomes","p95Ms","scheduled","verified"] and .scheduled == 100 and
+              keys == ["http503Phases","httpStatuses","outcomes","p95Ms","scheduled","verified"] and .scheduled == 100 and
               (.verified | count_value and . <= 100) and
               (.outcomes | counts and all(keys[]; IN("verified","not_observed","invalid_elapsed","invalid_payload","http_error","timeout","transport","body_read","body_oversize"))) and
               ([.outcomes[]] | add) == .scheduled and (.outcomes.verified // 0) == .verified and
               (.httpStatuses | counts and all(keys[]; test("^[1-5][0-9]{2}$"))) and
               (([.httpStatuses[]] | add) // 0) <= .scheduled and
+              (.http503Phases | counts and all(keys[]; IN("admission_busy","backend_unavailable","other_503"))) and
+              (([.http503Phases[]] | add) // 0) == (.httpStatuses["503"] // 0) and
               (if .verified == .scheduled then (.p95Ms | count_value) else .p95Ms == null end);
             keys == ["activeClients","clientStartSpacingMs","policyRead","profilesPerDevice","registeredDevices","storedEvents","telemetryBatch","users"] and
             .users == 100 and .registeredDevices == 300 and .activeClients == 100 and
