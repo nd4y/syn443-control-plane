@@ -199,7 +199,7 @@ func matchedManifest(raw []byte, directoryAt int, file *zip.File, manifestSHA256
 	}
 	const localHeaderBytes = 30 + len(manifestName)
 	offset, err := file.DataOffset()
-	if err != nil || offset < localHeaderBytes || offset > int64(directoryAt) {
+	if err != nil || offset < int64(localHeaderBytes) || offset > int64(directoryAt) {
 		return nil, ErrInvalid
 	}
 	body, end, err := storedBody(raw, int(offset)-localHeaderBytes, directoryAt, MaxManifestBytes, file)
