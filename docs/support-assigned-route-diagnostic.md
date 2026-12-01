@@ -157,5 +157,18 @@ GitHub Actions requires four exact loopback mTLS results covering successful
 proof reconstruction, wrong and missing pins, strict request framing, and
 invalid or stale authority. The PostgreSQL matrix also requires the real
 restricted CONFIG and POLICY workers to verify the sealed publication through
-this channel with distinct client identities. Runtime configuration and
-deployment of the private listener remain pending.
+this channel with distinct client identities.
+
+CONFIG and POLICY workers register the restricted step only when both
+`SYN443_SUPPORT_ROUTE_DIAGNOSTIC_EPOCH_FILE` and
+`SYN443_SUPPORT_ROUTE_DIAGNOSTIC_ACTIVATION_CLIENT_FILE` are present. Each
+worker receives its own owner-only JSON with `origin`, `caFile`,
+`certificateFile`, `keyFile` and the canonical base64url SHA-256 SPKI
+`serverPin`. All file paths are absolute. The TLS client is prepared without
+connecting. The existing SQL privilege checks run before scheduling, and
+POLICY requires the independent external CONFIG signer. A missing pair
+fails startup. The ordinary queues keep their original behavior when both
+settings are absent.
+
+Running the private listener and enabling the feature in the pilot still
+require the Enrollment adapter, listener lifecycle and release checks.

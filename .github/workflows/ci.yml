@@ -241,6 +241,8 @@ jobs:
               ["enrollment-worker", "TestSupportStatusPolicyStepUsesTrustedClockAndKeepsOwnBoundedContext"],
               ["enrollment-worker", "TestSupportStatusPolicyStepFailureAndCancellationDoNotRetryOrLeakErrors"],
               ["enrollment-worker", "TestSupportReconnectPolicyStartupRequiresExplicitExternalConfig"],
+              ["configuration-worker", "TestRouteDiagnosticApprovalUsesOnlyExplicitTrustedSerialStep"],
+              ["enrollment-worker", "TestRouteDiagnosticPolicyStartupRequiresExternalConfigAndPinnedRole"],
               ["enrollment-worker", "TestSupportReconnectPolicyStepUsesTrustedClockAndBoundedCancellation"],
               ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportReconnectMaintenanceCLIRequiresExplicitBoundedArguments"],
@@ -262,7 +264,8 @@ jobs:
                 "TestRouteActivationTransportReturnsOnlyExactPinnedProof",
                 "TestRouteActivationTransportRefusesWrongOrMissingPins",
                 "TestRouteActivationTransportRejectsAlteredWireBeforeVerification",
-                "TestRouteActivationTransportRejectsExpiredOrInconsistentProof"
+                "TestRouteActivationTransportRejectsExpiredOrInconsistentProof",
+                "TestRouteDiagnosticWorkerRuntimeReadsOnlyExplicitPrivateClient"
               ][];
               . as $name | [$events[] | select(.Test == $name) | .Action] == ["run", "pass"])
           ' exit-country-core-tests.jsonl
