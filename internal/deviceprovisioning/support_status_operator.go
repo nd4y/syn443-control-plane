@@ -44,6 +44,27 @@ type SupportStatusOperatorBackend interface {
 	RevalidateOriginal(context.Context, *sql.Tx, SupportStatusOperatorScope, time.Time) error
 }
 
+// Existing-command backends may have an earlier original-request or result
+// publication deadline than the current operator's own action/session window.
+// The adapter retains that fixed cutoff across audit, commit and projection.
+type supportStatusOperatorScopeLimiter interface {
+	ConstrainScope(context.Context, *sql.Tx, SupportStatusOperatorScope, time.Time) (int64, error)
+}
+
+func (c *ConfigurationControl) constrainSupportStatusScope(ctx context.Context, tx *sql.Tx, scope SupportStatusOperatorScope, now time.Time) (SupportStatusOperatorScope, error) {
+	if limiter, ok := c.SupportStatus.(supportStatusOperatorScopeLimiter); ok && scope.Grant != supportstatus.RequestGrant {
+		until, err := limiter.ConstrainScope(ctx, tx, scope, now)
+		if err != nil {
+			return scope, err
+		}
+		if until <= now.UnixMilli() || until > supportstatus.MaxInteger {
+			return scope, enrollment.ErrDenied
+		}
+		scope.UntilMs = min(scope.UntilMs, until)
+	}
+	return scope, nil
+}
+
 func supportStatusAdmissionAAD(commandID string) string {
 	return "support-status/admission/v1/" + commandID
 }
@@ -134,7 +155,16 @@ func (c *ConfigurationControl) supportStatusOperator(ctx context.Context, actor 
 		return nil, enrollment.ErrUnavailable
 	}
 	scope.ObservedAtMs = current().UnixMilli()
-	value, err := c.applySupportStatusOperator(ctx, tx, scope, receipt)
+	scope, err = c.constrainSupportStatusScope(ctx, tx, scope, current())
+	var value any
+	if err == nil {
+		if scope.Grant != supportstatus.RequestGrant {
+			// Include time spent waiting for the scope's authority/command locks
+			// in the action's own deadline check, not only its final fence.
+			scope.ObservedAtMs = current().UnixMilli()
+		}
+		value, err = c.applySupportStatusOperator(ctx, tx, scope, receipt)
+	}
 	if err == nil {
 		if err = c.finishSupportStatusOperator(ctx, tx, scope, current, scope.UntilMs, "allowed", nil); err != nil {
 			return nil, err
@@ -172,6 +202,15 @@ func (c *ConfigurationControl) finishSupportStatusOperator(ctx context.Context, 
 		return enrollment.ErrDenied
 	}
 	if outcome == "allowed" {
+		var err error
+		scope, err = c.constrainSupportStatusScope(ctx, tx, scope, current())
+		if err != nil {
+			if errors.Is(err, enrollment.ErrDenied) {
+				return enrollment.ErrDenied
+			}
+			return enrollment.ErrUnavailable
+		}
+		untilMs = min(untilMs, scope.UntilMs)
 		if err := c.SupportStatus.RevalidateOriginal(ctx, tx, scope, current()); err != nil {
 			if errors.Is(err, enrollment.ErrDenied) {
 				return enrollment.ErrDenied
