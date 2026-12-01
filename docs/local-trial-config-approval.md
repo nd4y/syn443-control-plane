@@ -1,5 +1,9 @@
 # Local-trial CONFIG admission and retained approval
 
+The separate [signed approval extension](local-trial-signing.md) reuses this
+actual path through an explicit private transaction hook. The original unsigned
+API below remains unchanged and is never accepted as POLICY authority.
+
 This source-pending component recompiles one exact retained device preview and
 retains a CONFIG-encrypted candidate under an independently supplied current
 trial admission. It returns unsigned private metadata. It does not issue a

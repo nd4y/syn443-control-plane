@@ -1,5 +1,11 @@
 # Testing and release gates
 
+The source-pending [local-trial signing owners](local-trial-signing.md) add
+14 exact ordinary roots and four actual CONFIG PostgreSQL roots. Five checker
+tests require the exact outcomes and additive gates; both new pure crypto files
+require at least90% statement coverage. Production authority/storage providers
+and runtime installation remain absent; existing trial and ordinary gates remain.
+
 The source-pending [local-trial CONFIG owner](local-trial-config-approval.md)
 adds four ordinary and eight actual PostgreSQL roots to the existing jobs,
 with exact source-bound outcome gates and seven checker tests. It retains no
