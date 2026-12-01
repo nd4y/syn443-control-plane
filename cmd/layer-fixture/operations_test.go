@@ -65,22 +65,13 @@ func operationsRoot(t *testing.T, doc operationsDocument) map[string]*ecdsa.Publ
 }
 func operationSchema(t *testing.T, name string) *jsonschema.Schema {
 	t.Helper()
-	raw, e := contracts.Files.ReadFile("v1/control-openapi.json")
+	c, e := contracts.NewControlCompiler()
 	if e != nil {
-		t.Fatal("actual server schema missing")
+		t.Fatal("cannot load server contract", e)
 	}
-	var source any
-	if json.Unmarshal(raw, &source) != nil {
-		t.Fatal("invalid server contract")
-	}
-	c := jsonschema.NewCompiler()
-	const base = "https://contracts.example.invalid/control-openapi.json"
-	if c.AddResource(base, source) != nil {
-		t.Fatal("cannot load server contract")
-	}
-	schema, e := c.Compile(base + "#/components/schemas/" + name)
+	schema, e := c.Compile(contracts.ControlSchemaURL + "#/components/schemas/" + name)
 	if e != nil {
-		t.Fatal("cannot compile actual server schema")
+		t.Fatal("cannot compile actual server schema", e)
 	}
 	return schema
 }
