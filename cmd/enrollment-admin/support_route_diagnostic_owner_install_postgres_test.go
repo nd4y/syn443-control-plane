@@ -138,7 +138,7 @@ func checkRouteOwnerUpgradeRoles(t *testing.T, owner *sql.DB, database string) {
  AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace,
   (VALUES('syn443_control_api'),('syn443_identity_api'),('syn443_identity_publisher'),('syn443_source_worker')) roles(name)
   WHERE n.nspname='public' AND p.proname LIKE 'managed_support_route_%' AND has_function_privilege(roles.name,p.oid,'EXECUTE')
-   AND NOT(roles.name='syn443_control_api' AND p.proname IN('managed_support_route_control_candidate','managed_support_route_control_admit','managed_support_route_control_fence'))
+   AND NOT(roles.name='syn443_control_api' AND p.proname IN('managed_support_route_control_candidate_projection','managed_support_route_control_admit','managed_support_route_control_fence_projection'))
    AND NOT(roles.name='syn443_identity_publisher' AND p.proname IN('managed_support_route_config_candidates','managed_support_route_config_fence','managed_support_route_config_record',
     'managed_support_route_policy_candidate','managed_support_route_policy_fence','managed_support_route_policy_record'))
    AND NOT(roles.name='syn443_identity_api' AND p.proname IN('managed_support_route_device_candidate','managed_support_route_device_lock','managed_support_route_device_deliver','managed_support_route_device_complete','managed_support_route_activation_read'))),
@@ -163,10 +163,18 @@ func checkRouteOwnerUpgradeRoles(t *testing.T, owner *sql.DB, database string) {
 	}
 	t.Cleanup(func() { runtime.Close() })
 	for _, role := range []string{"syn443_control_api", "syn443_identity_api", "syn443_identity_publisher", "syn443_source_worker"} {
-		for _, query := range []string{deviceprovisioning.SupportRouteDiagnosticOwnerDefinitions()[0],
+		queries := []string{deviceprovisioning.SupportRouteDiagnosticOwnerDefinitions()[0],
 			`SELECT receipt FROM managed_support_route_diagnostic_proofs`,
 			`SELECT nextval('public.managed_support_route_diagnostic_incarnation_sequence')`,
-			`SELECT * FROM public.managed_support_route_control_authority(NULL,NULL,1,1,1)`} {
+			`SELECT * FROM public.managed_support_route_control_authority(NULL,NULL,1,1,1)`,
+			`SELECT * FROM public.managed_support_route_control_candidate(NULL,NULL,NULL,NULL,NULL,1,2,1,1)`,
+			`SELECT * FROM public.managed_support_route_control_fence(NULL,NULL,NULL,NULL,NULL,1,2,1,1)`}
+		if role != "syn443_control_api" {
+			queries = append(queries,
+				`SELECT * FROM public.managed_support_route_control_candidate_projection(NULL,NULL,NULL,NULL,NULL,1,2,1,1)`,
+				`SELECT * FROM public.managed_support_route_control_fence_projection(NULL,NULL,NULL,NULL,NULL,1,2,1,1)`)
+		}
+		for _, query := range queries {
 			tx, err := runtime.BeginTx(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
