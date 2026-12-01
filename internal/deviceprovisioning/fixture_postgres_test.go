@@ -103,7 +103,14 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	if _, e := fixtureOwner.Exec(`TRUNCATE managed_configuration_operations,managed_configuration_operation_counters,managed_configuration_drafts,managed_configuration_draft_ops,managed_configuration_requests,managed_configuration_heads,managed_configuration_versions,managed_configuration_previews,managed_invitation_replays,managed_invitations,identity_requests,identity_refresh_history,identity_replays,identity_revocations,identity_owner_revocations,identity_challenges,identity_sessions,identity_devices,identity_accounts,catalog_network_drafts,catalog_proofs,catalog_outbox,catalog_audit,catalog_operations,catalog_jobs,catalog_dependencies,catalog_snapshots,catalog_share_heads,catalog_source_grants,catalog_sources,catalog_resources,catalog_acl RESTART IDENTITY CASCADE;UPDATE identity_clock SET second=0 WHERE id=true;UPDATE catalog_clock SET second=0 WHERE id=true`); e != nil {
+	// Bound shared setup as well as the operation under test. A stuck setup must
+	// identify its finite stage rather than consume the entire package deadline.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, e := fixtureOwner.ExecContext(ctx, `TRUNCATE managed_configuration_operations,managed_configuration_operation_counters,managed_configuration_drafts,managed_configuration_draft_ops,managed_configuration_requests,managed_configuration_heads,managed_configuration_versions,managed_configuration_previews,managed_invitation_replays,managed_invitations,identity_requests,identity_refresh_history,identity_replays,identity_revocations,identity_owner_revocations,identity_challenges,identity_sessions,identity_devices,identity_accounts,catalog_network_drafts,catalog_proofs,catalog_outbox,catalog_audit,catalog_operations,catalog_jobs,catalog_dependencies,catalog_snapshots,catalog_share_heads,catalog_source_grants,catalog_sources,catalog_resources,catalog_acl RESTART IDENTITY CASCADE;UPDATE identity_clock SET second=0 WHERE id=true;UPDATE catalog_clock SET second=0 WHERE id=true`); e != nil {
+		if ctx.Err() != nil {
+			t.Fatal("fixture_setup_reset_canceled")
+		}
 		t.Fatal(e)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
@@ -120,10 +127,16 @@ func newFixture(t *testing.T) *fixture {
 	owner := identity.Hash([]byte(v.p.Issuer + "\x00synthetic-user"))
 	grant := identity.Hash([]byte("synthetic-grant"))
 	actor := identity.Hash([]byte(v.p.Issuer + "\x00" + v.p.Subject))
-	if _, e = fixtureOwner.Exec(`INSERT INTO identity_accounts(owner,issuer,subject,enabled,device_limit,valid_until,grant_hash) VALUES($1,'https://identity.example.invalid/realms/test','synthetic-user',true,2,$2,$3)`, owner, now.Unix()+86400, grant); e != nil {
+	if _, e = fixtureOwner.ExecContext(ctx, `INSERT INTO identity_accounts(owner,issuer,subject,enabled,device_limit,valid_until,grant_hash) VALUES($1,'https://identity.example.invalid/realms/test','synthetic-user',true,2,$2,$3)`, owner, now.Unix()+86400, grant); e != nil {
+		if ctx.Err() != nil {
+			t.Fatal("fixture_setup_account_insert_canceled")
+		}
 		t.Fatal(e)
 	}
-	if _, e = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES($1,'*','*','*',$2)`, actor, now.Unix()+86400); e != nil {
+	if _, e = fixtureOwner.ExecContext(ctx, `INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES($1,'*','*','*',$2)`, actor, now.Unix()+86400); e != nil {
+		if ctx.Err() != nil {
+			t.Fatal("fixture_setup_acl_insert_canceled")
+		}
 		t.Fatal(e)
 	}
 	boxKey := bytes.Repeat([]byte{37}, 32)
