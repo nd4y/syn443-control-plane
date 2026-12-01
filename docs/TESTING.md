@@ -279,3 +279,9 @@ response bytes, before client-side signature verification. A missing or
 incorrect response leaves p95 unavailable. The separate capacity artifact
 contains counts and durations. Production traffic patterns and simultaneous
 reconnect bursts are outside this reference load.
+
+The report's closed `http503Phases` counts distinguish the existing admission
+and backend response branches. This diagnostic extension keeps every scheduled
+outcome and all success/latency targets unchanged; it does not retry a failed
+request or establish its root cause. See the [capacity evidence contract](capacity-reference-evidence.md)
+for exact response recognition, privacy bounds and older-artifact limits.

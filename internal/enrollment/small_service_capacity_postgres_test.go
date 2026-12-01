@@ -31,6 +31,12 @@ const capacityUsers = 100
 const capacityDevicesPerUser = 3
 const capacityPacing = 200 * time.Millisecond
 
+const (
+	capacity503Admission = "admission_busy"
+	capacity503Backend   = "backend_unavailable"
+	capacity503Other     = "other_503"
+)
+
 type capacityDevice struct {
 	key     *ecdsa.PrivateKey
 	session Session
@@ -38,21 +44,23 @@ type capacityDevice struct {
 }
 
 type capacityResult struct {
-	Elapsed    time.Duration
-	Outcome    string
-	HTTPStatus int
+	Elapsed          time.Duration
+	Outcome          string
+	HTTPStatus       int
+	UnavailablePhase string
 }
 
 type capacitySummary struct {
-	Scheduled    int            `json:"scheduled"`
-	Verified     int            `json:"verified"`
-	P95Ms        *int64         `json:"p95Ms"`
-	Outcomes     map[string]int `json:"outcomes"`
-	HTTPStatuses map[int]int    `json:"httpStatuses"`
+	Scheduled     int            `json:"scheduled"`
+	Verified      int            `json:"verified"`
+	P95Ms         *int64         `json:"p95Ms"`
+	Outcomes      map[string]int `json:"outcomes"`
+	HTTPStatuses  map[int]int    `json:"httpStatuses"`
+	HTTP503Phases map[string]int `json:"http503Phases"`
 }
 
 func summarizeCapacity(samples []capacityResult) capacitySummary {
-	s := capacitySummary{Scheduled: len(samples), Outcomes: map[string]int{}, HTTPStatuses: map[int]int{}}
+	s := capacitySummary{Scheduled: len(samples), Outcomes: map[string]int{}, HTTPStatuses: map[int]int{}, HTTP503Phases: map[string]int{}}
 	values := make([]time.Duration, 0, len(samples))
 	for _, r := range samples {
 		outcome := r.Outcome
@@ -65,6 +73,15 @@ func summarizeCapacity(samples []capacityResult) capacitySummary {
 		s.Outcomes[outcome]++
 		if r.HTTPStatus > 0 {
 			s.HTTPStatuses[r.HTTPStatus]++
+		}
+		if r.HTTPStatus == http.StatusServiceUnavailable {
+			phase := r.UnavailablePhase
+			switch phase {
+			case capacity503Admission, capacity503Backend:
+			default:
+				phase = capacity503Other
+			}
+			s.HTTP503Phases[phase]++
 		}
 		if outcome == "verified" {
 			s.Verified++
@@ -115,11 +132,119 @@ func TestCapacityOutcomeSeparatesHTTPTransportAndInvalidReceipts(t *testing.T) {
 }
 
 type capacityResponse struct {
-	code    int
-	raw     []byte
-	nonce   string
-	elapsed time.Duration
-	failure string
+	code             int
+	raw              []byte
+	nonce            string
+	elapsed          time.Duration
+	failure          string
+	unavailablePhase string
+}
+
+// These exact responses identify the existing server branch, not its root cause.
+// Unknown headers or bytes never become report fields, including partial bodies.
+func capacity503Phase(status int, header http.Header, body []byte, telemetryUpload bool) string {
+	if status != http.StatusServiceUnavailable {
+		return ""
+	}
+	if len(body) > 64 {
+		return capacity503Other
+	}
+	contentType, retry := header.Values("Content-Type"), header.Values("Retry-After")
+	if len(contentType) != 1 {
+		return capacity503Other
+	}
+	admissionRetry := len(retry) == 0
+	if telemetryUpload {
+		admissionRetry = len(retry) == 1 && retry[0] == "5"
+	}
+	if contentType[0] == "text/plain; charset=utf-8" && admissionRetry && bytes.Equal(body, []byte("capacity_unavailable\n")) {
+		return capacity503Admission
+	}
+	if contentType[0] == "application/json" && len(retry) == 0 && bytes.Equal(body, []byte("{\"code\":\"temporarily_unavailable\"}\n")) {
+		return capacity503Backend
+	}
+	return capacity503Other
+}
+
+func TestCapacity503PhaseRequiresExactClosedResponse(t *testing.T) {
+	admission := httptest.NewRecorder()
+	admission.Header().Set("Retry-After", "5")
+	http.Error(admission, "capacity_unavailable", http.StatusServiceUnavailable)
+	backend := httptest.NewRecorder()
+	failure(backend, ErrUnavailable)
+	plain := http.Header{"Content-Type": {"text/plain; charset=utf-8"}, "Retry-After": {"5"}}
+	jsonHeader := http.Header{"Content-Type": {"application/json"}}
+	cases := []struct {
+		name   string
+		status int
+		header http.Header
+		body   []byte
+		want   string
+	}{
+		{"actual_admission_writer", admission.Code, admission.Header(), admission.Body.Bytes(), capacity503Admission},
+		{"actual_backend_writer", backend.Code, backend.Header(), backend.Body.Bytes(), capacity503Backend},
+		{"wrong_status", http.StatusOK, plain, []byte("capacity_unavailable\n"), ""},
+		{"absent_headers", http.StatusServiceUnavailable, nil, []byte("capacity_unavailable\n"), capacity503Other},
+		{"missing_retry_hint", http.StatusServiceUnavailable, http.Header{"Content-Type": {"text/plain; charset=utf-8"}}, []byte("capacity_unavailable\n"), capacity503Other},
+		{"wrong_retry_hint", http.StatusServiceUnavailable, http.Header{"Content-Type": {"text/plain; charset=utf-8"}, "Retry-After": {"60"}}, []byte("capacity_unavailable\n"), capacity503Other},
+		{"duplicate_retry_hint", http.StatusServiceUnavailable, http.Header{"Content-Type": {"text/plain; charset=utf-8"}, "Retry-After": {"5", "5"}}, []byte("capacity_unavailable\n"), capacity503Other},
+		{"combined_retry_hint", http.StatusServiceUnavailable, http.Header{"Content-Type": {"text/plain; charset=utf-8"}, "Retry-After": {"5, 5"}}, []byte("capacity_unavailable\n"), capacity503Other},
+		{"duplicate_content_type", http.StatusServiceUnavailable, http.Header{"Content-Type": {"application/json", "application/json"}}, backend.Body.Bytes(), capacity503Other},
+		{"backend_with_retry_hint", http.StatusServiceUnavailable, http.Header{"Content-Type": {"application/json"}, "Retry-After": {"5"}}, backend.Body.Bytes(), capacity503Other},
+		{"backend_wrong_content_type", http.StatusServiceUnavailable, plain, backend.Body.Bytes(), capacity503Other},
+		{"backend_extra_field", http.StatusServiceUnavailable, jsonHeader, []byte("{\"code\":\"temporarily_unavailable\",\"detail\":\"fixture-detail\"}\n"), capacity503Other},
+		{"backend_duplicate_field", http.StatusServiceUnavailable, jsonHeader, []byte("{\"code\":\"temporarily_unavailable\",\"code\":\"x\"}\n"), capacity503Other},
+		{"backend_inexact_encoding", http.StatusServiceUnavailable, jsonHeader, []byte("{ \"code\":\"temporarily_unavailable\"}\n"), capacity503Other},
+		{"partial_admission_body", http.StatusServiceUnavailable, plain, []byte("capacity_unavailable"), capacity503Other},
+		{"unknown_body", http.StatusServiceUnavailable, plain, []byte("fixture-untrusted-detail"), capacity503Other},
+		{"body_at_bound", http.StatusServiceUnavailable, jsonHeader, bytes.Repeat([]byte{'x'}, 64), capacity503Other},
+		{"body_over_bound", http.StatusServiceUnavailable, jsonHeader, bytes.Repeat([]byte{'x'}, 65), capacity503Other},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if capacity503Phase(tc.status, tc.header, tc.body, true) != tc.want {
+				t.Fatal("unexpected closed response phase")
+			}
+		})
+	}
+	policyAdmission := httptest.NewRecorder()
+	http.Error(policyAdmission, "capacity_unavailable", http.StatusServiceUnavailable)
+	t.Run("policy_admission_without_retry_hint", func(t *testing.T) {
+		if capacity503Phase(policyAdmission.Code, policyAdmission.Header(), policyAdmission.Body.Bytes(), false) != capacity503Admission {
+			t.Fatal("policy admission phase not recognized")
+		}
+	})
+	t.Run("policy_rejects_upload_retry_hint", func(t *testing.T) {
+		if capacity503Phase(admission.Code, admission.Header(), admission.Body.Bytes(), false) != capacity503Other {
+			t.Fatal("upload hint attributed to policy admission")
+		}
+	})
+	t.Run("policy_backend_writer", func(t *testing.T) {
+		if capacity503Phase(backend.Code, backend.Header(), backend.Body.Bytes(), false) != capacity503Backend {
+			t.Fatal("policy backend phase not recognized")
+		}
+	})
+}
+
+func TestCapacity503SummaryCannotPublishResponseDetails(t *testing.T) {
+	const untrusted = "fixture-untrusted-detail"
+	samples := []capacityResult{
+		capacityResponse{code: 503, unavailablePhase: capacity503Admission}.sample(false),
+		capacityResponse{code: 503, unavailablePhase: capacity503Backend}.sample(false),
+		capacityResponse{code: 503, failure: "body_read"}.sample(false),
+		capacityResponse{code: 503, raw: []byte(untrusted), unavailablePhase: untrusted}.sample(false),
+		capacityResponse{code: 200, raw: []byte(untrusted), unavailablePhase: untrusted, elapsed: time.Millisecond}.sample(true),
+	}
+	got := summarizeCapacity(samples)
+	if got.Scheduled != 5 || got.Verified != 1 || got.P95Ms != nil ||
+		!maps.Equal(got.HTTP503Phases, map[string]int{capacity503Admission: 1, capacity503Backend: 1, capacity503Other: 2}) ||
+		!maps.Equal(got.HTTPStatuses, map[int]int{200: 1, 503: 4}) {
+		t.Fatal("closed phase counts changed scheduled outcomes")
+	}
+	encoded, err := json.Marshal(got)
+	if err != nil || bytes.Contains(encoded, []byte(untrusted)) || bytes.Contains(encoded, []byte("capacity_unavailable")) || bytes.Contains(encoded, []byte("temporarily_unavailable")) {
+		t.Fatal("response detail entered the summary")
+	}
 }
 
 // Publish only closed categories and response codes from the synthetic server.
@@ -135,7 +260,7 @@ func (r capacityResponse) sample(verified bool) capacityResult {
 			outcome = "verified"
 		}
 	}
-	return capacityResult{Elapsed: r.elapsed, Outcome: outcome, HTTPStatus: r.code}
+	return capacityResult{Elapsed: r.elapsed, Outcome: outcome, HTTPStatus: r.code, UnavailablePhase: r.unavailablePhase}
 }
 
 // The caller measures complete HTTP response bytes. Client-side signature and
@@ -170,7 +295,8 @@ func (d capacityDevice) request(t *testing.T, origin, method, path, token, nonce
 	if len(raw) > limit {
 		return capacityResponse{code: res.StatusCode, elapsed: time.Since(start), failure: "body_oversize"}
 	}
-	return capacityResponse{code: res.StatusCode, raw: raw, nonce: res.Header.Get("DPoP-Nonce"), elapsed: time.Since(start)}
+	return capacityResponse{code: res.StatusCode, raw: raw, nonce: res.Header.Get("DPoP-Nonce"), elapsed: time.Since(start),
+		unavailablePhase: capacity503Phase(res.StatusCode, res.Header, raw, path == telemetryPath)}
 }
 
 func TestSmallServiceCapacityWithIssuedPoliciesAndDurableTelemetry(t *testing.T) {

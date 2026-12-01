@@ -1893,10 +1893,11 @@
       "status": "partial",
       "evidence": [
         "docs/implementation-status.md#observability-source-and-integration---2026-11-18",
-        "docs/implementation-status.md#physical-wi-fi-recovery-and-support---2026-11-20"
+        "docs/implementation-status.md#physical-wi-fi-recovery-and-support---2026-11-20",
+        "docs/support-upload-framing.md"
       ],
-      "implementationScope": "Android local archive with a hashed manifest, closed evidence components and explicit omissions, verified in Actions on three emulator APIs.",
-      "remainingScope": "Redacted effective configuration and complete revision/native-stack sources, broader logging and physical acceptance."
+      "implementationScope": "Android local archive with a hashed manifest, closed evidence components and explicit omissions, verified on three emulator APIs. Control Plane verifies stored ZIP framing and exact approved manifest and bytes.",
+      "remainingScope": "Broader component projection, Android byte-for-byte interop, authorized encrypted intake, full revision/native-stack sources and physical acceptance."
     },
     {
       "id": "LOG-06",
@@ -1926,10 +1927,14 @@
         "internal/deviceprovisioning/support_status_device_runtime_postgres_test.go",
         "docs/support-reconnect-command.md",
         "internal/policy/support_reconnect_signing_test.go",
-        "internal/enrollment/support_reconnect_device_postgres_test.go"
+        "internal/enrollment/support_reconnect_device_postgres_test.go",
+        "docs/support-reconnect-restricted-admission.md",
+        "docs/support-reconnect-console.md",
+        "internal/deviceprovisioning/support_reconnect_producer_e2e_postgres_test.go",
+        "docs/implementation-status.md#managed-support-source-and-physical-wi-fi-evidence"
       ],
-      "implementationScope": "Protected CI covers the exact status command admission, signed CONFIG/POLICY lifecycle, device result, operator readback and owner epoch and retention controls. The reconnect suggestion has its own closed purpose and signed acknowledgement or dismissal. Operator and enrolled-device HTTP source require explicit backend installation.",
-      "remainingScope": "Enabled rollout, Android enrolled and physical consent and capture, operation of retention, production reconnect persistence and worker integration, assigned active diagnostics and remote sanitized archive transfer remain open."
+      "implementationScope": "Hosted checks cover exact status command authorization and consent. The merged reconnect suggestion includes the operator console, restricted storage and worker authorization, signed permit, both enrolled dispositions and first-receipt retry. Owner pruning is explicit.",
+      "remainingScope": "Enabled service and console activation, physical consent and capture, real retention operation, assigned active diagnostics and remote archive transfer."
     },
     {
       "id": "UI-01",
@@ -4005,7 +4010,7 @@
   "evidenceSnapshot": {
     "date": "2026-12-01",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "f24541e5ace46f8a65464475b693e3d7e8fa893f",
+    "androidSource": "fd6c61f3d7575831b0cf7b8e0328356bc8d7146b",
     "controlPlaneSource": "12b7367f539770ae572f1a70adfe003b89c88a7b",
     "scope": "Protected Android run https://github.com/nd4y/syn443-android/actions/runs/46536285975 completed on 2026-12-01 UTC with all eight jobs successful, 587 JVM tests and 752 outcomes on each of API 29, 35 and 37.0, including actualAlwaysOnLockdownRespectsNewerStop. The Control Plane source names the pre-checkpoint baseline; its requirement and acceptance statuses are unchanged. Physical and live acceptance remain separate."
   }
