@@ -209,7 +209,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	now, e := a.Store.Now(ctx, a.Clock())
+	wall := a.Clock()
+	wallStarted := time.Now()
+	now, e := a.Store.Now(ctx, wall)
 	if e != nil {
 		apiFailure(w, e)
 		return
@@ -274,7 +276,18 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if headers := r.Header.Values(contracts.ConfigurationReviewHeader); action.Action == "configuration.request.get" && len(headers) == 1 && headers[0] == "1" {
 			ctx = context.WithValue(ctx, configurationReviewContextKey{}, true)
 		}
-		value, e = a.Configurations(ctx, token, r.Header.Get("DPoP"), raw, now)
+		configurationNow := now
+		if action.Action == supportarchive.RequestGrant {
+			// Archive admission persists millisecond request times. Preserve the
+			// original subsecond and elapsed verification/body-read time without
+			// bypassing the durable clock floor or changing other action paths.
+			if wall.Unix() != now.Unix() {
+				apiFailure(w, ErrDenied)
+				return
+			}
+			configurationNow = wall.Add(time.Since(wallStarted))
+		}
+		value, e = a.Configurations(ctx, token, r.Header.Get("DPoP"), raw, configurationNow)
 	} else {
 		value, e = a.dispatch(ctx, actor, action, now)
 	}
