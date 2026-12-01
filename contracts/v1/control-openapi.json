@@ -924,6 +924,17 @@
           "approve"
         ]
       },
+      "SupportReconnectRequestPayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schemaVersion", "action", "targetDevice", "ttlSeconds"],
+        "properties": {
+          "schemaVersion": {"const": 1},
+          "action": {"const": "runtime.reconnect.suggest.v1"},
+          "targetDevice": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$"},
+          "ttlSeconds": {"type": "integer", "minimum": 60, "maximum": 900}
+        }
+      },
       "Action": {
         "oneOf": [
           {
@@ -1120,6 +1131,18 @@
               }
             },
             "description": "At most 4096 UTF-8 bytes for the envelope and 1024 for its payload. Requires current exact-body admin DPoP, fresh MFA and the support.status.request grant for this exact approved device. Same actor/request ID retries preserve the original command. A request produces metadata and cannot authorize a result read."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "action", "requestId", "payload"],
+            "properties": {
+              "version": {"const": 1},
+              "action": {"const": "support.reconnect.suggest"},
+              "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+              "payload": {"$ref": "#/components/schemas/SupportReconnectRequestPayload"}
+            },
+            "description": "Requests a fixed informational reconnect suggestion for one approved device. Requires current exact-body DPoP, fresh MFA and the named exact-device grant. Envelope limit 4096 bytes; payload limit 1024 bytes. Exact retries preserve the first command and TTL. The response contains command metadata."
           },
           {
             "type": "object",

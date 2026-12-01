@@ -1912,7 +1912,7 @@
     {
       "id": "LOG-07",
       "text": "Support-команды: получить статус, запустить назначенную диагностику, запросить очищенный бандл, предложить переподключение. Каждая команда имеет ID, адресата, TTL, разрешения и аудит. Произвольные shell-команды и удалённое исполнение кода в канал поддержки не входят.",
-      "status": "planned",
+      "status": "partial",
       "evidence": [
         "docs/support-status-command.md",
         "internal/policy/support_status_signing_test.go",
@@ -1923,9 +1923,13 @@
         "internal/enrollment/support_status_policy_postgres_test.go",
         "docs/support-status-api-startup.md",
         "docs/support-status-policy-worker.md",
-        "internal/deviceprovisioning/support_status_device_runtime_postgres_test.go"
+        "internal/deviceprovisioning/support_status_device_runtime_postgres_test.go",
+        "docs/support-reconnect-command.md",
+        "internal/policy/support_reconnect_signing_test.go",
+        "internal/enrollment/support_reconnect_device_postgres_test.go"
       ],
-      "remainingScope": "runtime.status.v1 has a closed contract, scoped admission and device/administrator projections, separate CONFIG/POLICY worker source, explicit API startup and a bounded audited owner maintenance command. Exact protected CI, enabled rollout, Android consent/capture acceptance, operation of retention, the other support commands and end-to-end physical acceptance remain open."
+      "implementationScope": "Protected CI covers the exact status command admission, signed CONFIG/POLICY lifecycle, device result, operator readback and owner epoch and retention controls. The reconnect suggestion has its own closed purpose and signed acknowledgement or dismissal. Operator and enrolled-device HTTP source require explicit backend installation.",
+      "remainingScope": "Enabled rollout, Android enrolled and physical consent and capture, operation of retention, production reconnect persistence and worker integration, assigned active diagnostics and remote sanitized archive transfer remain open."
     },
     {
       "id": "UI-01",

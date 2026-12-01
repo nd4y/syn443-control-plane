@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://syn443.example.invalid/contracts/v1/support-reconnect.schema.json",
+  "title": "SYN443 runtime.reconnect.suggest.v1 closed data contract",
+  "description": "Objects only. Time, signature, authority and transition rules are specified in docs/support-reconnect-command.md.",
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/command" },
+    { "$ref": "#/$defs/approval" },
+    { "$ref": "#/$defs/permit" },
+    { "$ref": "#/$defs/result" },
+    { "$ref": "#/$defs/receipt" }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "device": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "positiveSafeInteger": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "action": { "const": "runtime.reconnect.suggest.v1" },
+    "disposition": { "enum": ["acknowledged", "dismissed"] },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "action", "targetDevice", "ttlSeconds"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "action": { "$ref": "#/$defs/action" },
+        "targetDevice": { "$ref": "#/$defs/device" },
+        "ttlSeconds": { "type": "integer", "minimum": 60, "maximum": 900 }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "action", "commandId", "targetDevice", "keyThumbprint", "authorizationBinding", "securityEpoch", "revocationFloor", "requestedAtMs", "expiresAtMs"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "action": { "$ref": "#/$defs/action" },
+        "commandId": { "$ref": "#/$defs/digest" },
+        "targetDevice": { "$ref": "#/$defs/device" },
+        "keyThumbprint": { "$ref": "#/$defs/digest" },
+        "authorizationBinding": { "$ref": "#/$defs/digest" },
+        "securityEpoch": { "$ref": "#/$defs/positiveSafeInteger" },
+        "revocationFloor": { "$ref": "#/$defs/positiveSafeInteger" },
+        "requestedAtMs": { "$ref": "#/$defs/positiveSafeInteger" },
+        "expiresAtMs": { "$ref": "#/$defs/positiveSafeInteger" }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "audience", "commandId", "requestHash", "requestedBy", "requestGrantIncarnation", "approvedAtMs", "expiresAtMs"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "audience": { "const": "syn443-support-reconnect-publisher" },
+        "commandId": { "$ref": "#/$defs/digest" },
+        "requestHash": { "$ref": "#/$defs/digest" },
+        "requestedBy": { "$ref": "#/$defs/digest" },
+        "requestGrantIncarnation": { "$ref": "#/$defs/positiveSafeInteger" },
+        "approvedAtMs": { "$ref": "#/$defs/positiveSafeInteger" },
+        "expiresAtMs": { "$ref": "#/$defs/positiveSafeInteger" }
+      }
+    },
+    "permit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "audience", "scope", "commandId", "requestHash", "targetDevice", "keyThumbprint", "authorizationBinding", "securityEpoch", "revocationFloor", "requestedAtMs", "issuedAtMs", "expiresAtMs"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "audience": { "const": "syn443-support-reconnect" },
+        "scope": { "$ref": "#/$defs/action" },
+        "commandId": { "$ref": "#/$defs/digest" },
+        "requestHash": { "$ref": "#/$defs/digest" },
+        "targetDevice": { "$ref": "#/$defs/device" },
+        "keyThumbprint": { "$ref": "#/$defs/digest" },
+        "authorizationBinding": { "$ref": "#/$defs/digest" },
+        "securityEpoch": { "$ref": "#/$defs/positiveSafeInteger" },
+        "revocationFloor": { "$ref": "#/$defs/positiveSafeInteger" },
+        "requestedAtMs": { "$ref": "#/$defs/positiveSafeInteger" },
+        "issuedAtMs": { "$ref": "#/$defs/positiveSafeInteger" },
+        "expiresAtMs": { "$ref": "#/$defs/positiveSafeInteger" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "action", "commandId", "requestHash", "permitHash", "disposition"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "action": { "$ref": "#/$defs/action" },
+        "commandId": { "$ref": "#/$defs/digest" },
+        "requestHash": { "$ref": "#/$defs/digest" },
+        "permitHash": { "$ref": "#/$defs/digest" },
+        "disposition": { "$ref": "#/$defs/disposition" }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "action", "commandId", "requestHash", "state", "resultHash", "acceptedAtMs"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "action": { "$ref": "#/$defs/action" },
+        "commandId": { "$ref": "#/$defs/digest" },
+        "requestHash": { "$ref": "#/$defs/digest" },
+        "state": { "type": "string" },
+        "resultHash": { "type": "string" },
+        "acceptedAtMs": { "type": "integer" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "state": { "const": "requested" },
+            "resultHash": { "const": "" },
+            "acceptedAtMs": { "const": 0 }
+          }
+        },
+        {
+          "properties": {
+            "state": { "$ref": "#/$defs/disposition" },
+            "resultHash": { "$ref": "#/$defs/digest" },
+            "acceptedAtMs": { "$ref": "#/$defs/positiveSafeInteger" }
+          }
+        }
+      ]
+    }
+  }
+}

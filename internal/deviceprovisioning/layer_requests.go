@@ -71,6 +71,10 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 	case "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.draft.discard", "configuration.history.get":
 	case diagnosticWindowCreate, diagnosticWindowGet, diagnosticWindowCancel, diagnosticWindowResultRead:
 	case supportstatus.RequestGrant, supportstatus.GetGrant, supportstatus.CancelGrant, supportstatus.ReadResultGrant:
+	case supportstatus.ReconnectRequestGrant:
+		if len(receipt.Body) > maxSupportStatusOperatorBody {
+			return "", envelope, 0, enrollment.ErrDenied
+		}
 	default:
 		return "", envelope, 0, enrollment.ErrDenied
 	}
@@ -112,6 +116,7 @@ type ConfigurationControl struct {
 	Origin, AssuranceACR        string
 	ConfigurationRequestVersion int
 	SupportStatus               SupportStatusOperatorBackend
+	SupportReconnect            ReconnectOperatorBackend
 }
 
 func (*ConfigurationControl) String() string   { return "ConfigurationControl([redacted])" }
@@ -183,6 +188,9 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	actor, envelope, authorityUntil, e := verifyConfigurationReceipt(ctx, c.Verifier, receipt, c.Origin, c.AssuranceACR, now)
 	if supportstatus.IsAdminGrant(envelope.Action) && (e == nil || errors.Is(e, catalog.ErrReauthentication)) {
 		return c.supportStatusOperator(ctx, actor, envelope, authorityUntil, current, receipt, e == nil)
+	}
+	if envelope.Action == supportstatus.ReconnectRequestGrant && (e == nil || errors.Is(e, catalog.ErrReauthentication)) {
+		return c.supportReconnectOperator(ctx, actor, envelope, authorityUntil, current, receipt, e == nil)
 	}
 	if e != nil {
 		if errors.Is(e, catalog.ErrReauthentication) {

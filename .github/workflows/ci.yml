@@ -80,7 +80,9 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_grant_fingerprint_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_check_plan_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_status_maintenance_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_maintenance_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_status_policy_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_device_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -125,14 +127,29 @@ jobs:
                 "TestSupportStatusTemporalBoundaries",
                 "TestSupportStatusAdminActionsStayClosedAndTargetExactDevice",
                 "TestSupportStatusAdminMetadataExposesOnlyScopedCommandState",
-                "TestSupportStatusAdminResultRequiresExactCompletedReceipt"
+                "TestSupportStatusAdminResultRequiresExactCompletedReceipt",
+                "TestReconnectContractSchemaAndCanonicalVectors",
+                "TestReconnectContractPreservesClosedPurposeDecoders",
+                "TestReconnectContractBindsOriginalTTLAndLiveAuthority",
+                "TestReconnectContractSettlesOneClosedResponseWithinOriginalWindow"
               ]) and passed("policy"; [
                 "TestSupportStatusSigningSeparatesApprovalAndPermitRoles",
                 "TestSupportStatusGoInteropSpecimen",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/diagnostic-domain",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/changed-command",
-                "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/expiry"
+                "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/expiry",
+                "TestSupportReconnectSigningSeparatesRolesAndClampsAuthority",
+                "TestSupportReconnectSigningRevalidatesOriginalOperator",
+                "TestSupportReconnectSigningRequiresCurrentHolderBinding",
+                "TestSupportReconnectSigningRejectsStatusAndPurposeSubstitution",
+                "TestSupportReconnectSigningRejectsWrongSignaturesAndOpenPayloads",
+                "TestSupportReconnectSigningEnforcesExpiryAndImmutableRequest",
+                "TestSupportReconnectSigningRejectsMalformedKeysWithoutPanic"
+              ]) and passed("supportarchive"; [
+                "TestArchiveFrameMatchesApprovedContentAndTypedManifest",
+                "TestArchiveFrameRejectsWrongMembersCRCAndOpenZipFraming",
+                "TestArchiveFrameManifestHashAndLimitsAreClosed"
               ]) and passed("supportstatusauthority"; [
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
@@ -166,6 +183,7 @@ jobs:
               ["enrollment-worker", "TestSupportStatusPolicyStepUsesTrustedClockAndKeepsOwnBoundedContext"],
               ["enrollment-worker", "TestSupportStatusPolicyStepFailureAndCancellationDoNotRetryOrLeakErrors"],
               ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"],
+              ["enrollment-admin", "TestSupportReconnectMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportStatusEpochCLIRequiresExactExpectation"]
             ][];
               . as [$package, $name] | [$stream[] | select(.Package == ("github.com/nd4y/syn443-control-plane/cmd/" + $package)
@@ -909,6 +927,7 @@ jobs:
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
+          python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
             . as $stream | all([
@@ -963,7 +982,43 @@ jobs:
               "TestSupportStatusRuntimeOperatorCancelRetryAndAuditDeadlineRollback",
               "TestSupportStatusRuntimeOperatorRolesAndFinalEpochFence",
               "TestSupportStatusRuntimeOperatorCancelSerializesWithCompletion",
-              "TestSupportStatusRuntimeOperatorOriginalAndPolicyCutoffSurviveCommit"
+              "TestSupportStatusRuntimeOperatorOriginalAndPolicyCutoffSurviveCommit",
+              "TestSupportReconnectOperatorRequiresExactDeviceFreshMFAAndClosedAction",
+              "TestSupportReconnectOperatorSealsOriginalAndBindsDPoPExactRetry",
+              "TestSupportReconnectOperatorRevalidatesAfterAuditAndRollsBackScopeMismatch",
+              "TestSupportReconnectStorageImmutableCreateAndDomain",
+              "TestSupportReconnectStorageFirstPermitAndExactRetry",
+              "TestSupportReconnectStorageFirstReceiptExactBytesAndExpiry",
+              "TestSupportReconnectStorageOriginalAuthorityIsNeverReadopted",
+              "TestSupportReconnectStorageAuditFailureRollsBackEveryMutation",
+              "TestSupportReconnectStorageCancelAndExpirySerializeWithResponse",
+              "TestSupportReconnectStorageDeadlineIncludesCommandLockWait",
+              "TestSupportReconnectStorageFinalAuthorityFenceRollsBackAudit",
+              "TestSupportReconnectStorageGuardBindsExactResponseBytes",
+              "TestSupportReconnectStorageCommitEpochChangeReturnsOpaqueUnavailable",
+              "TestSupportReconnectStorageOwnerMigrationKeepsRolesDenied",
+              "TestSupportReconnectRestrictedAdmissionKeepsFirstSealedProofAndPendingSlot",
+              "TestSupportReconnectRestrictedAdmissionDeniesForeignRolePurposeAndRegrant",
+              "TestSupportReconnectRestrictedAdmissionRollsBackOnFinalExternalEpoch",
+              "TestSupportReconnectRestrictedAdmissionProofRemovalPreservesExactRetry",
+              "TestSupportReconnectRestrictedOperatorRoundTrip",
+              "TestReconnectConfigProofReopensOriginalAndClampsSignedApproval",
+              "TestReconnectConfigProofRejectsReboundExpiredAndCrossPurposeProof",
+              "TestReconnectConfigProofWithholdsSignatureAfterOriginalAuthorityChanges",
+              "TestSupportReconnectConfigWorkerApprovesOnceAndConsumesOriginal",
+              "TestSupportReconnectConfigWorkerRejectsRegrantAndPrunesExpiredProof",
+              "TestSupportReconnectConfigWorkerAuditAndFinalEpochRollBack",
+              "TestSupportReconnectConfigWorkerRolesCannotBypassOrReadRaw",
+              "TestSupportReconnectPolicyWorkerIssuesOnceAndKeepsExactRetry",
+              "TestSupportReconnectPolicyWorkerRejectsWrongAuthorities",
+              "TestSupportReconnectPolicyWorkerSerializesConcurrentFirstIssue",
+              "TestSupportReconnectPolicyWorkerAuditAndEpochFences",
+              "TestSupportReconnectPolicyWorkerRolesHaveClosedProjections",
+              "TestSupportReconnectPendingCapPreservesExactRetryAndDeviceScope",
+              "TestSupportReconnectPendingCapReleasesOnlyIneligibleCommands",
+              "TestSupportReconnectPendingCapSerializesDistinctConcurrentRequests",
+              "TestSupportReconnectPendingCapWaitsAndAuditRollbackPreserveAuthority",
+              "TestSupportReconnectPendingCapRetainsOwnerAndStatusIsolation"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
@@ -1081,6 +1136,7 @@ jobs:
           set -euo pipefail
           SYN443_MEASUREMENT_INTEROP_OUTPUT="$RUNNER_TEMP/measurement-scope-interop.json" GOFLAGS=-json bash tools/test_enrollment.sh | tee session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_device_evidence.py session-boundary-postgres-tests.jsonl
+          python3 tools/check_support_reconnect_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
           test -s "$RUNNER_TEMP/measurement-scope-interop.json"
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSQLMeasurementScopePolicyOptInAndBinding" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
