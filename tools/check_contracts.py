@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib,json,re
+import base64,hashlib,json,re
 root=Path(__file__).resolve().parent.parent
 lock=json.loads((root/"contracts/lock.json").read_text())
 assert lock["version"]=="0.1.0"
@@ -16,6 +16,24 @@ for case in data["cases"]:
     assert result["selectedPathId"]==(order[0] if order else None)
     assert {r["pathId"] for r in result["rejected"]}==ids-set(order)
 print(f'Contract {lock["version"]}: hashes, {len(data["cases"])} valid and {len(data["invalidCases"])} invalid fixtures verified')
+
+# LOG-07 is a data/model contract, not an enabled endpoint or trusted permit.
+assert {"support-status.schema.json", "support-status-vectors.json"} <= lock["files"].keys()
+status = json.loads((root/"contracts/v1/support-status-vectors.json").read_text())
+assert set(status) == {"schemaVersion", "nowMs", "documents", "hashes", "cases", "transitions"}
+assert status["schemaVersion"] == 1
+assert set(status["documents"]) == {"request", "command", "approval", "permit", "result", "receipt"}
+assert len(status["cases"]) == 58 and len(status["transitions"]) == 16
+for group in (status["cases"], status["transitions"]):
+    assert len({case["name"] for case in group}) == len(group)
+assert {"off-without-policy", "unknown-engine-is-not-off", "active-requires-positive-revision",
+        "permit-mismatched-keyThumbprint", "permit-mismatched-securityEpoch",
+        "diagnostic-permit-substitution", "cached-before-permit", "capture-crosses-expiry"} <= {case["name"] for case in status["cases"]}
+assert {"exact-retry-after-expiry", "changed-completion-retry", "cancel-wins", "expiry-wins"} <= {case["name"] for case in status["transitions"]}
+for name in ("command", "result"):
+    canonical = json.dumps(status["documents"][name], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    assert base64.urlsafe_b64encode(hashlib.sha256(canonical).digest()).decode().rstrip("=") == status["hashes"][name]
+print("Support status v1: closed fixture inventory and cross-language hashes verified; runtime wiring remains open")
 
 
 route_graph=json.loads((root/"contracts/v1/route-graph-vectors.json").read_text())

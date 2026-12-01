@@ -1913,7 +1913,11 @@
       "id": "LOG-07",
       "text": "Support-команды: получить статус, запустить назначенную диагностику, запросить очищенный бандл, предложить переподключение. Каждая команда имеет ID, адресата, TTL, разрешения и аудит. Произвольные shell-команды и удалённое исполнение кода в канал поддержки не входят.",
       "status": "planned",
-      "evidence": []
+      "evidence": [
+        "docs/support-status-command.md",
+        "internal/policy/support_status_signing_test.go"
+      ],
+      "remainingScope": "runtime.status.v1 has a closed contract, synthetic conformance fixtures, reusable data/transition validation and separate CONFIG/POLICY signing helpers. Live key and grant checks, durable storage/roles, authorized API delivery/upload/readback/audit, Android consent/capture, other support commands and end-to-end acceptance remain open."
     },
     {
       "id": "UI-01",

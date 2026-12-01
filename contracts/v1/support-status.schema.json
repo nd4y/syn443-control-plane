@@ -1,0 +1,367 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://syn443.example.invalid/contracts/v1/support-status.schema.json",
+  "title": "SYN443 runtime.status.v1 closed data contract",
+  "description": "Shape only. Cross-field, temporal, trust and state rules are normative in docs/support-status-command.md. No implemented endpoint or signature verification is implied.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/command"
+    },
+    {
+      "$ref": "#/$defs/approval"
+    },
+    {
+      "$ref": "#/$defs/permit"
+    },
+    {
+      "$ref": "#/$defs/result"
+    },
+    {
+      "$ref": "#/$defs/receipt"
+    }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "device": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "action",
+        "targetDevice",
+        "ttlSeconds"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "runtime.status.v1"
+        },
+        "targetDevice": {
+          "$ref": "#/$defs/device"
+        },
+        "ttlSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 900
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "action",
+        "commandId",
+        "targetDevice",
+        "keyThumbprint",
+        "authorizationBinding",
+        "securityEpoch",
+        "revocationFloor",
+        "requestedAtMs",
+        "expiresAtMs"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "runtime.status.v1"
+        },
+        "commandId": {
+          "$ref": "#/$defs/digest"
+        },
+        "targetDevice": {
+          "$ref": "#/$defs/device"
+        },
+        "keyThumbprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "authorizationBinding": {
+          "$ref": "#/$defs/digest"
+        },
+        "securityEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "revocationFloor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestedAtMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "audience",
+        "commandId",
+        "requestHash",
+        "requestedBy",
+        "approvedAtMs",
+        "expiresAtMs"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "audience": {
+          "const": "syn443-support-status-publisher"
+        },
+        "commandId": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestedBy": {
+          "$ref": "#/$defs/digest"
+        },
+        "approvedAtMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "permit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "audience",
+        "scope",
+        "commandId",
+        "requestHash",
+        "targetDevice",
+        "keyThumbprint",
+        "authorizationBinding",
+        "securityEpoch",
+        "revocationFloor",
+        "requestedAtMs",
+        "issuedAtMs",
+        "expiresAtMs"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "audience": {
+          "const": "syn443-support-status"
+        },
+        "scope": {
+          "const": "runtime.status.v1"
+        },
+        "commandId": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "targetDevice": {
+          "$ref": "#/$defs/device"
+        },
+        "keyThumbprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "authorizationBinding": {
+          "$ref": "#/$defs/digest"
+        },
+        "securityEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "revocationFloor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestedAtMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "issuedAtMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "build",
+        "phase",
+        "policyRevision",
+        "engineKnown",
+        "engineActive",
+        "network"
+      ],
+      "properties": {
+        "build": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2100000000
+        },
+        "phase": {
+          "enum": [
+            "online",
+            "off",
+            "starting",
+            "recovering",
+            "no_network",
+            "blocked",
+            "unknown"
+          ]
+        },
+        "policyRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "engineKnown": {
+          "type": "boolean"
+        },
+        "engineActive": {
+          "type": "boolean"
+        },
+        "network": {
+          "enum": [
+            "none",
+            "wifi",
+            "cellular",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "action",
+        "commandId",
+        "requestHash",
+        "permitHash",
+        "capturedAfterMs",
+        "capturedBeforeMs",
+        "snapshot"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "runtime.status.v1"
+        },
+        "commandId": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "permitHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "capturedAfterMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "capturedBeforeMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "snapshot": {
+          "$ref": "#/$defs/snapshot"
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "commandId",
+        "requestHash",
+        "state",
+        "resultHash",
+        "acceptedAtMs"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "commandId": {
+          "$ref": "#/$defs/digest"
+        },
+        "requestHash": {
+          "$ref": "#/$defs/digest"
+        },
+        "state": {
+          "enum": [
+            "requested",
+            "completed",
+            "canceled",
+            "expired"
+          ]
+        },
+        "resultHash": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/digest"
+            }
+          ]
+        },
+        "acceptedAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    }
+  }
+}

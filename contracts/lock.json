@@ -25,6 +25,8 @@
     "route-check-profile-v2.schema.json": "c2d41d941a5d054d2a0357b6bf86a2b32e47dc425474800753fe0315be8302f3",
     "route-check-profile-v2-vectors.json": "d5fc690b3570afc9a83703cbef49d9721ab9ac48bf2921e1bc70d5f46462d319",
     "https-status-check-vectors.json": "f1235f7c218fbb486644bd9942f980045ebd12531f1aafc96ec2f646c0dc2db2",
-    "decision-program.schema.json": "6e59ce4de3eac6d71f76876ba868cc7c84ef2a113f6274d1e0a0baf3136bdbb9"
+    "decision-program.schema.json": "6e59ce4de3eac6d71f76876ba868cc7c84ef2a113f6274d1e0a0baf3136bdbb9",
+    "support-status.schema.json": "60d2f3cd90f910631498a9f4f268d0d560941a023222f8c73464190bb73c8297",
+    "support-status-vectors.json": "80fd78cf93dbd08ea25f8bb88fd1c152c8d72441fc6bdf95e21a177bd7cf445b"
   }
 }

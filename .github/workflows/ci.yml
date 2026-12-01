@@ -111,6 +111,24 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           jq -es '
+            . as $stream
+            | def passed($package; $names):
+                all($names[];
+                  . as $name | [$stream[] | select(.Package == ("github.com/nd4y/syn443-control-plane/internal/" + $package)
+                    and .Test == $name and .Action != "output") | .Action] == ["run", "pass"]);
+              passed("supportstatus"; [
+                "TestSupportStatusConformance", "TestSupportStatusClosedDecoding",
+                "TestSupportStatusTransitions", "TestSupportStatusHashesAndRedaction",
+                "TestSupportStatusTemporalBoundaries"
+              ]) and passed("policy"; [
+                "TestSupportStatusSigningSeparatesApprovalAndPermitRoles",
+                "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand",
+                "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/diagnostic-domain",
+                "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/changed-command",
+                "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/expiry"
+              ])
+          ' exit-country-core-tests.jsonl
+          jq -es '
             map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/policy" and .Action != "output")) as $events
             | all(["TestMeasurementScopeBindsExactPolicyAndSameTrustedSigner","TestMeasurementScopeRejectsChangedFieldsPurposeShapeAndLease","TestMeasurementScopeRejectsIneligiblePolicyAndUnboundedInputs"][];
                 . as $name | [$events[] | select(.Test == $name) | .Action] == ["run","pass"])
