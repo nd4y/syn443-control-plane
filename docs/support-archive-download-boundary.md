@@ -88,3 +88,24 @@ regrant/device/epoch/floor, broken first audit/key, audit rollback, deadline und
 lock, commit-visible revoke/regrant/expiry, DPoP replay and owner purge exclusion.
 Local preparation only formats/parses source and checks the evidence verifier;
 Go/PostgreSQL execution and HTTP/operator acceptance are separate gates.
+
+## Enrollment API
+
+Owner upgrade `enrollment-admin upgrade-support-archive` installs the
+download functions in the same transaction as the archive roles and upload
+schema. The HTTP path stays disabled unless enrollment also receives an
+owner-private `SYN443_SUPPORT_ARCHIVE_DOWNLOAD_OIDC_CONFIG` path along with
+the archive configuration and epoch file. This closed file contains only
+`issuer`, `audience`, `clientId`, and `mfaAcr`. The issuer must use HTTPS.
+The Control client and audience differ from device enrollment. Runtime
+cryptographic custody continues to use the installed archive codec and trust
+roots.
+
+`POST /v1/admin/support-archive/download` accepts a canonical JSON request of
+at most 1,024 bytes with a known length. Range requests, encoded bodies,
+browser Origin headers, alternate methods and query parameters are rejected.
+A successful response uses `application/zip`, `no-store`, and the fixed
+attachment filename `syn443-support.zip`. The server flushes the bounded
+original archive through the authorized callback under its deadline. Retrying
+with the same DPoP proof is denied. The separate Control web action still
+needs its browser-facing authorization and binary proxy.

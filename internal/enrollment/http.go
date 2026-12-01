@@ -50,6 +50,7 @@ type API struct {
 	supportStatus    supportStatusDeviceBackend
 	supportReconnect supportReconnectDeviceBackend
 	supportArchive   *supportArchiveDevice
+	archiveDownload  archiveDownloadEndpoint
 }
 type bucket struct {
 	minute int64
@@ -180,6 +181,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
+	if path == SupportArchiveDownloadPath {
+		if a.archiveDownload == nil || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		a.serveSupportArchiveDownload(w, r)
+		return
+	}
 	if a.supportArchive != nil && r.Method == http.MethodPost && (path == supportArchiveUploadPath || path == supportArchiveOfferPath) {
 		a.serveSupportArchiveDevice(w, r)
 		return

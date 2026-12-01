@@ -47,6 +47,10 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	if e != nil {
 		return e
 	}
+	archiveDownload, e := loadSupportArchiveDownloadOIDC(os.Getenv(supportArchiveDownloadOIDCEnvironment), archive, c, enrollment.PrivateFile)
+	if e != nil {
+		return e
+	}
 	statusHead, e := loadEnrollmentSupportStatusEpoch(ctx, os.Getenv("SYN443_SUPPORT_STATUS_EPOCH_FILE"))
 	if e != nil {
 		return e
@@ -86,6 +90,9 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 		return e
 	}
 	if e = installEnrollmentSupportArchive(ctx, api, archive); e != nil {
+		return e
+	}
+	if e = installSupportArchiveDownload(ctx, api, archiveDownload); e != nil {
 		return e
 	}
 	api.EnableSessionRefreshTrace(ctx, os.Stderr)
