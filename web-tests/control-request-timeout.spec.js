@@ -110,3 +110,107 @@ test('a committed save with a stalled response keeps its exact pending request f
   expect(bodies).toHaveLength(2);expect(bodies[1]).toBe(bodies[0]);const result=await state(request);expect(result.operations).toBe(1);expect(result.drafts[0].revision).toBe(1);
  }finally{release();}
 });
+
+async function saveSessionFixtureDraft(page,request){
+ expect((await request.post(origin+'/fixture/reset',{data:{}})).status()).toBe(200);
+ await page.setViewportSize({width:1280,height:900});
+ await page.clock.install();await page.goto(origin+'/#draft-title');
+ await expect(page.locator('#save-draft')).toBeEnabled();
+ await page.locator('#draft-id').fill('draft-session-fixture');
+ await page.locator('#target-id').fill('device-a');
+ await page.locator('#plan').fill(JSON.stringify(plan));
+ await page.locator('#save-draft').click();
+ await expect(page.locator('#draft-version')).toHaveText('Версия черновика: 1');
+ expect((await state(request)).operations).toBe(1);
+ await page.clock.pauseAt(new Date(Date.now()+1000));
+}
+
+async function endSessionThroughInvitation(page,request,endpoint,status){
+ // Navigation and the invitation read remain available while the draft read waits.
+ await page.getByRole('navigation',{name:'Разделы управления'}).getByRole('link',{name:'Приглашения',exact:true}).click();
+ await expect(page.locator('#invites-title')).toBeVisible();
+ expect((await request.post(origin+'/fixture/'+endpoint,{data:{}})).status()).toBe(200);
+ await page.locator('#invite-id').fill(Buffer.alloc(32,3).toString('base64url'));
+ const denied=page.waitForResponse(response=>response.url()===origin+'/control/action'&&response.request().postDataJSON().action==='invite.get');
+ await page.locator('#invite-inspect').click();
+ expect((await denied).status()).toBe(status);
+ await expect(page.locator('#workspace')).toBeHidden();
+ await expect(page.locator('#plan')).toHaveValue('');
+}
+
+async function expectSessionDraftCleared(page,request){
+ await expect(page.locator('#login')).toBeEnabled();
+ await expect(page.locator('#workspace')).toBeHidden();
+ await expect(page.locator('#signin')).toBeVisible();
+ for(const id of ['draft-id','target-id','base-hash','plan'])await expect(page.locator('#'+id)).toHaveValue('');
+ await expect(page.locator('#base-revision')).toHaveValue('0');
+ await expect(page.locator('#draft-version')).toHaveText('Новый черновик');
+ await expect(page.locator('#save-draft')).toBeDisabled();
+ await expect(page.locator('#status')).not.toContainText('Личный черновик загружен');
+ await expect(page.locator('#status')).not.toContainText('Сервер недоступен');
+ await page.clock.runFor(60000);
+ const observed=await state(request);
+ expect(observed.operations).toBe(1);expect(observed.drafts).toHaveLength(1);
+ expect(observed.drafts[0].id).toBe('draft-session-fixture');
+ expect(observed.calls.filter(action=>action==='configuration.draft.get')).toHaveLength(1);
+ expect(observed.calls).not.toContain('configuration.publish');
+}
+
+for(const [title,endpoint,status] of [
+ ['a delayed draft read cannot restore private fields after invitation access is revoked','revoke',403],
+ ['a delayed draft read cannot restore private fields after invitation session expiry','expire',401],
+]){
+ test(title,async({page,request})=>{
+  let captured=0,release,released=false;
+  const gate=new Promise(resolve=>{release=resolve;});
+  await page.route('**/control/action',async route=>{
+   if(route.request().postDataJSON().action!=='configuration.draft.get'){await route.continue();return;}
+   // Capture the real saved draft before the fixture withdraws its session.
+   const response=await route.fetch();expect(response.status()).toBe(200);
+   const reply=await response.json();expect(reply.id).toBe('draft-session-fixture');expect(reply.plan).toEqual(plan);
+   captured++;await gate;
+   try{await route.fulfill({response});}catch{/* A session fence may cancel the old read. */}finally{released=true;}
+  });
+  try{
+   await saveSessionFixtureDraft(page,request);
+   await page.locator('#open-draft').click();await expect.poll(()=>captured).toBe(1);
+   await endSessionThroughInvitation(page,request,endpoint,status);
+   release();await expect.poll(()=>released).toBe(true);
+   await expectSessionDraftCleared(page,request);expect(captured).toBe(1);
+  }finally{release();}
+ });
+}
+
+test('a streamed draft reply cannot restore private fields after a parallel session denial',async({page,request})=>{
+ await page.addInitScript(()=>{
+  const normalFetch=window.fetch.bind(window);
+  window.fetch=async(url,options)=>{
+   if(url!=='/control/action'||JSON.parse(options.body).action!=='configuration.draft.get')return normalFetch(url,options);
+   const original=await normalFetch(url,options);
+   if(!original.ok)return original;
+   // The stream delays delivery of unmodified bytes from the actual fixture reply.
+   const bytes=new Uint8Array(await original.arrayBuffer());
+   let released=false;
+   const stream=new ReadableStream({start(controller){
+    window.releaseSessionFixtureDraftBody=()=>{
+     if(released)return;released=true;controller.enqueue(bytes);controller.close();
+    };
+    options.signal.addEventListener('abort',()=>{
+     if(released)return;released=true;controller.error(new DOMException('Aborted','AbortError'));
+    },{once:true});
+   }});
+   const response=new Response(stream,{status:original.status,headers:original.headers});
+   const readBody=response.json.bind(response);
+   response.json=()=>{document.documentElement.dataset.fixtureDraftBody='reading';return readBody();};
+   return response;
+  };
+ });
+ try{
+  await saveSessionFixtureDraft(page,request);
+  await page.locator('#open-draft').click();
+  await expect(page.locator('html')).toHaveAttribute('data-fixture-draft-body','reading');
+  await endSessionThroughInvitation(page,request,'revoke',403);
+  await page.evaluate(()=>window.releaseSessionFixtureDraftBody());
+  await expectSessionDraftCleared(page,request);
+ }finally{await page.evaluate(()=>window.releaseSessionFixtureDraftBody?.()).catch(()=>{});}
+});
