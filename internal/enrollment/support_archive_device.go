@@ -48,6 +48,7 @@ type archiveStoredUpload struct {
 	manifestSHA256 string
 	confirmation   []byte
 	ciphertext     []byte
+	observedAt     time.Time // Fresh trusted service clock, not receipt/client time.
 }
 
 func (archiveUploadAuthority) String() string   { return "ArchiveUploadAuthority([redacted])" }
@@ -59,6 +60,7 @@ type supportArchiveDevice struct {
 	backend     supportArchiveUploadBackend
 	codec       *supportarchive.CiphertextCodec
 	configRoots map[string]*ecdsa.PublicKey
+	policyRoots map[string]*ecdsa.PublicKey
 	admission   requestAdmission
 }
 
@@ -168,9 +170,9 @@ func (a *API) serveSupportArchiveDevice(w http.ResponseWriter, r *http.Request) 
 		var reply archiveUploadReply
 		var err error
 		if isUpload {
-			reply, err = svc.accept(ctx, tx, device, raw, parts, a.Roots, current)
+			reply, err = svc.accept(ctx, tx, device, raw, parts, svc.policyRoots, current)
 		} else {
-			reply, err = svc.offer(ctx, tx, device, a.Roots, current)
+			reply, err = svc.offer(ctx, tx, device, svc.policyRoots, current)
 		}
 		return DeviceResult{Value: reply, UntilMs: reply.untilMs}, err
 	})
@@ -278,7 +280,7 @@ func (s *supportArchiveDevice) accept(ctx context.Context, tx *sql.Tx, device De
 		receipt = supportarchive.UploadReceipt{SchemaVersion: 1, Action: supportarchive.UploadAction, State: supportarchive.UploadStored,
 			CommandID: input.CommandID, RequestHash: input.RequestHash, UploadHash: digest, AcceptedAtMs: acceptedAt}
 		if err := s.backend.store(ctx, tx, device, archiveStoredUpload{receipt: receipt, binding: binding,
-			manifestSHA256: input.ManifestSHA256, confirmation: parts.ConfirmationBytes, ciphertext: ciphertext}); err != nil {
+			manifestSHA256: input.ManifestSHA256, confirmation: parts.ConfirmationBytes, ciphertext: ciphertext, observedAt: current()}); err != nil {
 			return zero, err
 		}
 	}

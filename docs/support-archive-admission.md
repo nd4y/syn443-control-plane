@@ -2,9 +2,9 @@
 
 This source step persists a real verified original Control receipt for the
 closed `support.archive.request` / `diagnostic.archive.upload.v1` purpose.
-It does not activate a Control action, device route, CONFIG/POLICY worker,
-capture, upload, runtime grant or owner database connection. LOG-07 remains
-partial; existing requirements-register statuses are unchanged.
+The owner prerequisite keeps the device route, CONFIG/POLICY workers, capture,
+upload, runtime grants and owner database connection disabled by default.
+LOG-07 remains partial and the requirements-register statuses are unchanged.
 
 `ArchiveAdmissionSchema` is an explicit additive owner prerequisite. Neither
 constructing `ArchiveOwnerAdmission` nor importing its package installs it.
@@ -26,7 +26,8 @@ precedes SQL locks.
 
 One five-second owner transaction locks current account, exact device, exact
 archive requester ACL and shared epoch, then explicit shared floor/incarnation
-locks, before the archive command advisory/row lock. A bounded independent
+locks, before the per-device admission advisory lock and the archive command
+advisory/row lock. A bounded independent
 `EpochHead` must agree with PostgreSQL; no fallback
 to a wire or restored database value is permitted. After waits and audit the
 same authority is checked again. A new command needs at least the model's
@@ -34,6 +35,13 @@ same authority is checked again. A new command needs at least the model's
 seconds, while later authority can be shorter. Metadata is withheld with an
 opaque unavailable result if the epoch or original lifetime changes at commit,
 including a newly admitted row's original proof deadline.
+
+Each device can have one usable archive command window. Admission serializes
+different commands for that device. The deadline index and current requester
+grant, incarnation, key binding, epoch and floor restrict the check to useful
+commands. Expired or invalidated authority frees capacity, and exact retries
+return the first command without competing for another slot. The future
+restricted CONTROL adapter must use the same lock order and capacity rule.
 
 Command bytes, exact canonical payload hash, original requester incarnation,
 original envelope-body hash and first ciphertext hash are immutable. A valid
@@ -53,18 +61,29 @@ and keeps immutable lineage. A retry cannot recreate a consumed/expired proof.
 The insert guard requires both the original admission transaction ID and its
 immutable ciphertext hash; later owner-level delete/reinsert also fails.
 There is no scheduler or runtime maintenance grant. Configuration approval
-consumption, complete command retention/pending quota, and eventual archive
-ciphertext lineage joins remain future steps before runtime activation.
+consumption has its own [owner transaction](support-archive-owner-configuration.md).
+Restricted runtime admission, complete command retention and eventual
+ciphertext lineage joins remain separate stages before activation.
 
-Seven named tagged PostgreSQL roots cover verified-purpose admission, first
-bytes/TTL and concurrent retry, current authority changes, real audit and
-deferred-constraint rollback, shortest proof expiry, restricted-role denial,
+Nine named tagged PostgreSQL roots cover the original Control OIDC/DPoP/MFA
+proof, verified-purpose admission, first bytes/TTL and concurrent retry, current authority changes, real audit and
+deferred-constraint rollback, per-device capacity and expiry, restricted-role denial,
 postcommit epoch uncertainty and unchanged disabled defaults. The existing
 complete provisioning race stream must contain each root and package success;
 `check_support_archive_admission.py` rejects missing, renamed, failed, skipped,
 duplicate, foreign or late evidence. No additional test process, artifact or
 privacy exception is introduced. Source review and static checks are not
 PostgreSQL or actual remote archive acceptance.
+
+The catalog contract defines a closed `support.archive.request` action and a
+bounded pending response. Its optional Control adapter independently verifies
+exact canonical body bytes, OIDC, DPoP and fresh MFA, seals the retained receipt
+under the archive admission domain, and checks the epoch and authority at the
+commit boundary. The restricted SQL backend must atomically preserve the first
+receipt and exact audit under the archive locks. Default startup installs no
+backend. The tagged original-proof test covers altered bytes, destination,
+expiry and stale MFA, and the ordinary catalog test checks the closed schema.
+Neither test is evidence of production runtime admission.
 
 The existing archive CONFIG/POLICY full verifier and Android POLICY-only rule
 are unchanged. This owner prerequisite creates no signed permit and proves no

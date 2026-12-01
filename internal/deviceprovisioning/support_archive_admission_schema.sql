@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS public.managed_support_archive_commands(
  CHECK(expires_at_ms-requested_at_ms BETWEEN 60000 AND 900000),
  CHECK((expires_at_ms-requested_at_ms)%1000=0), UNIQUE(requested_by,request_id)
 );
+CREATE INDEX IF NOT EXISTS managed_support_archive_device_deadline ON public.managed_support_archive_commands(device,expires_at_ms,id);
 CREATE TABLE IF NOT EXISTS public.managed_support_archive_admissions(
  command_id text PRIMARY KEY REFERENCES public.managed_support_archive_commands(id) ON DELETE CASCADE,
  body_hash text NOT NULL CHECK(body_hash ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'),
