@@ -26,6 +26,13 @@ assert support_status_total > 0, 'Empty support status coverage'
 support_status_value = 100 * sum(count for count, hits in support_status if hits) / support_status_total
 print(f'Support status device transport coverage: {support_status_value:.1f}% (minimum 80%)')
 assert support_status_value >= 80
+support_reconnect = [(count, hits) for location, (count, hits) in blocks.items() if '/internal/enrollment/support_reconnect_device.go:' in location]
+assert support_reconnect, 'Reconnect device transport coverage missing'
+support_reconnect_total = sum(count for count, _ in support_reconnect)
+assert support_reconnect_total > 0, 'Empty reconnect coverage'
+support_reconnect_value = 100 * sum(count for count, hits in support_reconnect if hits) / support_reconnect_total
+print(f'Reconnect device transport coverage: {support_reconnect_value:.1f}% (minimum 80%)')
+assert support_reconnect_value >= 80
 for label, marker in (('Capability state and canonical reader', '/internal/enrollment/capability_state.go'), ('Capability authenticated queue API', '/internal/enrollment/capability_api.go'), ('Independent capability publisher', '/internal/enrollment/capability_publisher.go'), ('Encrypted overlay resource history', '/internal/enrollment/broker_resources.go'), ('Independent identity admission', '/internal/enrollment/admission.go'), ('Compiled configuration authority', '/internal/enrollment/configuration_authority.go'), ('Overlay delivery/SQL', '/internal/enrollment/overlay.go'), ('Overlay durable broker', '/internal/enrollment/broker.go'), ('Overlay worker bootstrap', '/internal/enrollment/broker_runtime.go'), ('Overlay policy materializer', '/internal/enrollment/broker_policy.go'), ('Device session transaction', '/internal/enrollment/device_transaction.go'), ('Chat SQL/store', '/internal/supportchat/'), ('Chat authenticated HTTP', '/internal/enrollment/chat.go')):
     selected = [(count, hits) for location, (count, hits) in blocks.items() if marker in location]
     assert selected, label

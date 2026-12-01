@@ -1,9 +1,10 @@
 # Support command to suggest reconnecting
 
-This ARC-01 slice defines the data contract and pure validation rules for
-`runtime.reconnect.suggest.v1` under LOG-07. It adds no endpoint, database
-roles, client scheduling or runtime effect. The status command continues
-to use its existing [separate contract](support-status-command.md).
+This ARC-01 slice defines the data contract, signing and Control API admission
+for `runtime.reconnect.suggest.v1` under LOG-07. The optional admission backend
+requires explicit server integration. The enrolled device offer and result
+are described in the [device OpenAPI](../contracts/v1/support-reconnect-openapi.json).
+The status command uses its [separate contract](support-status-command.md).
 
 ## User action
 
@@ -25,6 +26,12 @@ permit, the original recipient key and trusted time. The client must discard
 the interaction if it cannot bound its remaining lifetime.
 
 ## Data and grants
+
+The v1 control action `support.reconnect.suggest` uses exact-body DPoP, fresh MFA
+and the exact-device action grant. The handler seals the original receipt for
+independent verification and writes its audit in the same transaction. The
+response contains the command identity, state and original deadline. Delivery
+and the user's acknowledgement or dismissal use their own typed boundaries.
 
 The [JSON Schema](../contracts/v1/support-reconnect.schema.json) defines six
 closed objects. The [synthetic vectors](../contracts/v1/support-reconnect-vectors.json)
