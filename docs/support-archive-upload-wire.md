@@ -91,10 +91,14 @@ it neither authenticates the server nor supplies current session authority.
 
 ## Enrollment boundary
 
-The source handles `POST /v1/device/support-archive/upload` only when an
-archive backend, CONFIG roots and ciphertext codec are present. The default
-API returns 404. The bounded input needs its exact media type and content
-length, with no Origin, compression, transfer encoding or trailing bytes.
+The source handles `POST /v1/device/support-archive/offer` with exactly `{}` and
+`application/json`. Its response is `{command, permit}` (the POLICY permit),
+or HTTP 204 if the current device has no offer. The CONFIG assertion and
+requester authority stay on the server. `POST /v1/device/support-archive/upload`
+accepts the exact binary frame. Both routes require an archive backend, CONFIG
+roots and ciphertext codec. The default API returns 404. Each input needs its
+exact media type and content length, with no Origin, compression, transfer
+encoding or trailing bytes.
 Enrollment binds the full frame to DPoP and an active device session before
 opening the protected transaction. The handler verifies both original
 signatures, the current authority, exact confirmed bytes and the projection.

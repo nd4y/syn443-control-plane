@@ -172,7 +172,8 @@ jobs:
               ]) and passed("enrollment"; [
                 "TestSupportArchiveUploadRequiresExactClosedHTTPBodyAndStaysDisabledByDefault",
                 "TestSupportArchiveUploadSealsOnceAndReturnsImmutableReceipt",
-                "TestSupportArchiveUploadRejectsForeignOrExpiredAuthorityBeforeStorage"
+                "TestSupportArchiveUploadRejectsForeignOrExpiredAuthorityBeforeStorage",
+                "TestSupportArchiveOfferReturnsOnlyTheCurrentPortablePermit"
               ]) and passed("supportstatusauthority"; [
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"

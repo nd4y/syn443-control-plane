@@ -34,7 +34,7 @@ func TestSupportArchiveUploadRequiresExactClosedHTTPBodyAndStaysDisabledByDefaul
 	if rr.Code != http.StatusNotFound || rr.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("default API exposed archive upload")
 	}
-	if got, ok := readArchiveUpload(httptest.NewRecorder(), request()); !ok || !bytes.Equal(data, got) {
+	if got, ok := readArchiveDeviceBody(httptest.NewRecorder(), request()); !ok || !bytes.Equal(data, got) {
 		t.Fatal("bounded request lost exact body")
 	}
 	for name, edit := range map[string]struct {
@@ -54,7 +54,7 @@ func TestSupportArchiveUploadRequiresExactClosedHTTPBodyAndStaysDisabledByDefaul
 		t.Run(name, func(t *testing.T) {
 			r, w := request(), httptest.NewRecorder()
 			edit.change(r)
-			if got, ok := readArchiveUpload(w, r); ok || got != nil || w.Code != edit.status || w.Body.String() != `{"code":"invalid_support_archive"}` {
+			if got, ok := readArchiveDeviceBody(w, r); ok || got != nil || w.Code != edit.status || w.Body.String() != `{"code":"invalid_support_archive"}` {
 				t.Fatal("closed body error did not fail opaquely")
 			}
 		})
@@ -62,7 +62,7 @@ func TestSupportArchiveUploadRequiresExactClosedHTTPBodyAndStaysDisabledByDefaul
 	long := httptest.NewRequest(http.MethodPost, supportArchiveUploadPath, bytes.NewReader(append(bytes.Clone(data), 2)))
 	long.Header.Set("Content-Type", archiveMediaType)
 	long.ContentLength--
-	if got, ok := readArchiveUpload(httptest.NewRecorder(), long); ok || got != nil {
+	if got, ok := readArchiveDeviceBody(httptest.NewRecorder(), long); ok || got != nil {
 		t.Fatal("allowed a byte following the declared body")
 	}
 }
@@ -72,6 +72,15 @@ type archiveUploadBackendFixture struct {
 	authority archiveUploadAuthority
 	checks    int
 	denyEpoch bool
+	noOffer   bool
+}
+
+func (b *archiveUploadBackendFixture) offer(_ context.Context, _ *sql.Tx, _ DeviceAuthority, _ time.Time) (*archiveUploadAuthority, error) {
+	if b.noOffer {
+		return nil, nil
+	}
+	a := b.authority
+	return &a, nil
 }
 
 func (b *archiveUploadBackendFixture) load(_ context.Context, _ *sql.Tx, _ DeviceAuthority, _ string, _ time.Time) (archiveUploadAuthority, error) {
@@ -260,5 +269,43 @@ func TestSupportArchiveUploadRejectsForeignOrExpiredAuthorityBeforeStorage(t *te
 	f.backend.authority.operator.GrantIncarnation++
 	if _, err := f.service.accept(ctx, nil, f.device, body, parts, f.policyRoots, current); err != ErrDenied || f.backend.stored != nil {
 		t.Fatal("recreated grant accepted", err)
+	}
+}
+
+func TestSupportArchiveOfferReturnsOnlyTheCurrentPortablePermit(t *testing.T) {
+	for content, allow := range map[string]bool{"{}": true, "": false, "{ }": false, "[]": false, `{"force":true}`: false} {
+		r := httptest.NewRequest(http.MethodPost, supportArchiveOfferPath, bytes.NewBufferString(content))
+		r.Header.Set("Content-Type", "application/json")
+		body, ok := readArchiveDeviceBody(httptest.NewRecorder(), r)
+		if ok != allow || ok && string(body) != "{}" || !ok && body != nil {
+			t.Fatal("offer query body was not closed to the empty canonical object")
+		}
+		clear(body)
+	}
+	f := newArchiveUploadFixture(t)
+	current := func() time.Time { return f.now }
+	ctx := context.Background()
+	reply, err := f.service.offer(ctx, nil, f.device, f.policyRoots, current)
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(reply.body, &fields) != nil || len(fields) != 2 || fields["command"] == nil || fields["permit"] == nil {
+		t.Fatal("offer is not the closed two-field document", err)
+	}
+	var permit string
+	if json.Unmarshal(fields["permit"], &permit) != nil || permit != f.backend.authority.permit ||
+		bytes.Contains(reply.body, []byte(f.backend.authority.approval)) || bytes.Contains(reply.body, []byte(f.backend.authority.operator.RequesterHash)) {
+		t.Fatal("per-device projection leaked protected authority or replaced the first permit")
+	}
+	foreign := f.device
+	foreign.Binding.Device = "synthetic-other-device"
+	if got, err := f.service.offer(ctx, nil, foreign, f.policyRoots, current); err != ErrDenied || got.body != nil {
+		t.Fatal("another device received an offer", err)
+	}
+	f.backend.denyEpoch = true
+	if got, err := f.service.offer(ctx, nil, f.device, f.policyRoots, current); err != ErrDenied || got.body != nil {
+		t.Fatal("a replaced epoch still returned an offer", err)
+	}
+	f.backend.denyEpoch, f.backend.noOffer = false, true
+	if got, err := f.service.offer(ctx, nil, f.device, f.policyRoots, current); err != nil || got.body != nil || got.untilMs <= f.now.UnixMilli() {
+		t.Fatal("no-offer response was not empty and bounded", err)
 	}
 }

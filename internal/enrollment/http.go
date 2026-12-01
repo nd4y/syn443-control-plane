@@ -180,8 +180,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
-	if a.supportArchive != nil && path == supportArchiveUploadPath && r.Method == http.MethodPost {
-		a.serveSupportArchiveUpload(w, r)
+	if a.supportArchive != nil && r.Method == http.MethodPost && (path == supportArchiveUploadPath || path == supportArchiveOfferPath) {
+		a.serveSupportArchiveDevice(w, r)
 		return
 	}
 	if strings.HasPrefix(path, "/v1/chat/") || strings.HasPrefix(path, "/v1/admin/chat/") {
