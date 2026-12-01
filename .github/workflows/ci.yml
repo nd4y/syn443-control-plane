@@ -86,6 +86,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_device_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_sql_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_producer_e2e.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_store.py'
       - run: python3 tools/check_support_archive_authorization.py
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_signing.py'
@@ -1022,6 +1023,7 @@ jobs:
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
+          python3 tools/check_route_diagnostic_store.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_reconnect_producer_e2e.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_admission.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_config.py exit-country-postgres-tests.jsonl
@@ -1252,6 +1254,9 @@ jobs:
           python3 tools/check_support_status_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_reconnect_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
+          for scenario in TestAssignedRouteDeviceHTTPDefaultsClosedAndUsesExactDeviceProof TestAssignedRouteDeviceHTTPRequiresActualActivationAndReceiptsFirstExactResult; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
+          done
           test -s "$RUNNER_TEMP/measurement-scope-interop.json"
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSQLMeasurementScopePolicyOptInAndBinding" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestTelemetryLateBatchesPreserveFirstReceiptAndObservation" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
