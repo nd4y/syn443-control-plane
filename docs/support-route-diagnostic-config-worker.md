@@ -80,7 +80,9 @@ pre-SQL delay and durable-commit epoch loss, and raw/foreign-role denial. Existi
 Control, owner upgrade, storage and HTTP evidence remains mandatory. Local static
 checks do not establish Go compilation or PostgreSQL execution; Actions must do so.
 
-POLICY issuance, restricted device persistence, production verifier capability,
+[The restricted POLICY component](support-route-diagnostic-policy-worker.md)
+adds first permit custody as the fifth explicit owner definition. Restricted
+device persistence, production verifier capability,
 startup/scheduling and owner retention/pruning remain separate work. This component
 does not delete expired proofs, change existing active-status behavior, add raw
 runtime grants or initiate any device/network action.
