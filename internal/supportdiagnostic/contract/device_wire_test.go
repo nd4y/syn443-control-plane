@@ -114,13 +114,13 @@ func fixtureRouteDeviceResult() (Result, PermitClaims) {
 	commandID := identity.Hash([]byte("fixture command"))
 	requestHash := identity.Hash([]byte("fixture raw request"))
 	return Result{
-			SchemaVersion: 1, Action: Action, CommandID: commandID, RequestHash: requestHash,
-			PermitHash: identity.Hash([]byte("fixture permit")), Outcome: "TRUE",
-			Checks: []CheckResult{{Outcome: "TRUE", Code: "ok"}},
-		}, PermitClaims{
-			SchemaVersion: 1, Audience: PermitAudience, Scope: Action, CommandID: commandID, RequestHash: requestHash,
-			TargetDevice: "test-device", KeyThumbprint: identity.Hash([]byte("fixture key")),
-			AuthorizationBinding: identity.Hash([]byte("fixture binding")), SecurityEpoch: 11, RevocationFloor: 2,
-			RequestedAtMs: 1000, IssuedAtMs: 1001, ExpiresAtMs: 2000,
-		}
+		SchemaVersion: 1, Action: Action, CommandID: commandID, RequestHash: requestHash,
+		PermitHash: identity.Hash([]byte("fixture permit")), Outcome: "TRUE",
+		Checks: []CheckResult{{Outcome: "TRUE", Code: "ok"}},
+	}, PermitClaims{
+		SchemaVersion: 1, Audience: PermitAudience, Scope: Action, CommandID: commandID, RequestHash: requestHash,
+		TargetDevice: "test-device", KeyThumbprint: identity.Hash([]byte("fixture key")),
+		AuthorizationBinding: identity.Hash([]byte("fixture binding")), SecurityEpoch: 11, RevocationFloor: 2,
+		RequestedAtMs: 1000, IssuedAtMs: 1001, ExpiresAtMs: 2000,
+	}
 }
