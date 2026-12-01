@@ -15,6 +15,15 @@ type adminCommandAddress struct {
 	CommandID     string `json:"commandId"`
 }
 
+func IsAdminGrant(grant string) bool {
+	switch grant {
+	case RequestGrant, GetGrant, CancelGrant, ReadResultGrant:
+		return true
+	default:
+		return false
+	}
+}
+
 func DecodeAdminAction(grant string, raw []byte) (AdminAction, error) {
 	switch grant {
 	case RequestGrant:

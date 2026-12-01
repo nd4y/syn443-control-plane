@@ -121,7 +121,7 @@
         },
         "responses": {
           "200": {
-            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization."
+            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization. Support status request, get and cancel return closed metadata. Only support.status.result.read can return the accepted coarse snapshot."
           },
           "400": {
             "description": "Closed or bounded request rejected"
@@ -1098,6 +1098,49 @@
               }
             },
             "description": "Reads one retained aggregate. Requires fresh Keycloak MFA, the distinct exact-device ACL and the current key/account-grant binding. Returns DiagnosticWindowCounterResult for the specified uncanceled window before 24 hours from receipt. Wrong target or binding and missing authority return 403. When no result exists, the window is canceled or retention has elapsed, an authorized exact window returns the same generic 404. No body hash, raw logs, destinations, credentials or signing material."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "action", "requestId", "payload"],
+            "properties": {
+              "version": {"const": 1},
+              "action": {"const": "support.status.request"},
+              "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["schemaVersion", "action", "targetDevice", "ttlSeconds"],
+                "properties": {
+                  "schemaVersion": {"const": 1},
+                  "action": {"const": "runtime.status.v1"},
+                  "targetDevice": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$"},
+                  "ttlSeconds": {"type": "integer", "minimum": 60, "maximum": 900}
+                }
+              }
+            },
+            "description": "At most 4096 UTF-8 bytes for the envelope and 1024 for its payload. Requires current exact-body admin DPoP, fresh MFA and the support.status.request grant for this exact approved device. Same actor/request ID retries preserve the original command. A request produces metadata and cannot authorize a result read."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "action", "requestId", "payload"],
+            "properties": {
+              "version": {"const": 1},
+              "action": {"enum": ["support.status.get", "support.status.cancel", "support.status.result.read"]},
+              "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["schemaVersion", "targetDevice", "commandId"],
+                "properties": {
+                  "schemaVersion": {"const": 1},
+                  "targetDevice": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$"},
+                  "commandId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}
+                }
+              }
+            },
+            "description": "At most 4096 UTF-8 bytes for the envelope and 1024 for its payload. Requires exact-body admin DPoP, fresh MFA and the named, exact-device ACL. Metadata and cancellation never read the result. Only support.status.result.read returns the accepted coarse snapshot. Before fresh MFA the backend is not consulted, and the response does not distinguish command existence."
           },
           {
             "type": "object",
