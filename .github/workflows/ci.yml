@@ -161,7 +161,8 @@ jobs:
               ["enrollment-worker", "TestSupportStatusPolicyInstallUsesExistingDistinctTrustAndInstalledAuthority"],
               ["enrollment-worker", "TestSupportStatusPolicyStepUsesTrustedClockAndKeepsOwnBoundedContext"],
               ["enrollment-worker", "TestSupportStatusPolicyStepFailureAndCancellationDoNotRetryOrLeakErrors"],
-              ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"]
+              ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"],
+              ["enrollment-admin", "TestSupportStatusEpochCLIRequiresExactExpectation"]
             ][];
               . as [$package, $name] | [$stream[] | select(.Package == ("github.com/nd4y/syn443-control-plane/cmd/" + $package)
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
@@ -949,6 +950,10 @@ jobs:
               "TestSupportStatusAdmissionPendingCapReleasesOnlyIneligibleCommands",
               "TestSupportStatusAdmissionPendingCapSerializesConcurrentRequestIDs",
               "TestSupportStatusAdmissionPendingCapRetainsRoleAndIsolationBoundary",
+              "TestSupportStatusEpochAlignmentInitializesAndRetriesWithoutChangingIdentity",
+              "TestSupportStatusEpochAlignmentDeniesWrongExpectationRollbackAndRuntimeRole",
+              "TestSupportStatusEpochAlignmentRechecksHeadAndRollsBackAuditFailure",
+              "TestSupportStatusEpochAlignmentCanRecoverAfterPostCommitRotation",
               "TestSupportStatusRuntimeOperatorSeparatesMetadataResultAndCaller",
               "TestSupportStatusRuntimeOperatorOriginalAuthorityAndTypedResultFailClosed",
               "TestSupportStatusRuntimeOperatorCancelRetryAndAuditDeadlineRollback",
