@@ -13,6 +13,7 @@ REQUIRED = frozenset((
     'TestSupportReconnectMaintenanceSkipsLockedCommandsAndConcurrentBatchesDoNotOverlap',
     'TestSupportReconnectMaintenanceAuditFailureRollsBackTheWholeBatchAndChildren',
     'TestSupportReconnectMaintenanceRejectsRuntimeRolesAndUnboundedOrInexactArguments',
+    'TestSupportReconnectMaintenanceCascadesRestrictedAdmissionProofsWithAuditRollback',
 ))
 
 

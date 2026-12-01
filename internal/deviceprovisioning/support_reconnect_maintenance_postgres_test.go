@@ -379,3 +379,126 @@ func TestSupportReconnectMaintenanceRejectsRuntimeRolesAndUnboundedOrInexactArgu
 	}
 	reconnectMaintenanceRun(t, f, time.UnixMilli(supportstatus.MaxInteger), 1, supportreconnectstore.MaintenanceSummary{Expired: 1})
 }
+
+// This uses the actual restricted Control admission and installed sidecars.
+// CONFIG has not consumed the sealed proof; retention must erase it only by
+// the declared parent cascade, with the same required owner audit transaction.
+func TestSupportReconnectMaintenanceCascadesRestrictedAdmissionProofsWithAuditRollback(t *testing.T) {
+	for _, auditFailure := range []bool{false, true} {
+		name := "purge"
+		if auditFailure {
+			name = "audit-rollback"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newReconnectAdmissionFixture(t)
+			scope, sealed, _ := f.input(t, identity.Hash([]byte("synthetic reconnect maintenance admission "+name)), 120)
+			view := f.admit(t, scope, sealed)
+			expires := time.UnixMilli(view.ExpiresAtMs)
+			purgeAt := expires.Add(supportreconnectstore.MinRetention)
+			type snapshot struct {
+				command, admission, proof []byte
+				state                     string
+			}
+			read := func() snapshot {
+				t.Helper()
+				var result snapshot
+				if err := fixtureOwner.QueryRow(`SELECT (to_jsonb(c)-'state')::text,to_jsonb(a)::text,p.receipt,c.state
+     FROM managed_support_reconnect_commands c JOIN managed_support_reconnect_admissions a ON a.command_id=c.id
+     JOIN managed_support_reconnect_admission_proofs p ON p.command_id=a.command_id WHERE c.id=$1`, scope.CommandID).
+					Scan(&result.command, &result.admission, &result.proof, &result.state); err != nil {
+					t.Fatal("read joined retained admission", err)
+				}
+				return result
+			}
+			same := func(a, b snapshot) bool {
+				return bytes.Equal(a.command, b.command) && bytes.Equal(a.admission, b.admission) && bytes.Equal(a.proof, b.proof)
+			}
+			initial := read()
+			if initial.state != "requested" || !bytes.Equal(initial.proof, sealed) {
+				t.Fatal("restricted admission did not persist the exact original sealed proof")
+			}
+			var grantUntil, incarnation int64
+			if err := fixtureOwner.QueryRow(`SELECT g.expires,i.incarnation FROM catalog_acl g
+    JOIN managed_support_reconnect_incarnations i USING(actor,action,target_kind,target_id)
+    WHERE g.actor=$1 AND g.action='support.reconnect.suggest' AND g.target_kind='device' AND g.target_id=$2`, scope.Actor, scope.TargetDevice).
+				Scan(&grantUntil, &incarnation); err != nil {
+				t.Fatal(err)
+			}
+			maintain := func(at time.Time, want supportreconnectstore.MaintenanceSummary) {
+				t.Helper()
+				got, err := supportreconnectstore.Maintain(t.Context(), fixtureOwner, at, supportreconnectstore.MinRetention, 1)
+				if err != nil || got != want {
+					t.Fatal("joined admission maintenance count", err)
+				}
+			}
+			for _, db := range []*sql.DB{fixtureControl, fixtureDevice, fixtureSigner, fixtureSourceWorker} {
+				got, err := supportreconnectstore.Maintain(t.Context(), db, purgeAt, supportreconnectstore.MinRetention, 1)
+				if !errors.Is(err, supportreconnectstore.ErrDenied) || got != (supportreconnectstore.MaintenanceSummary{}) {
+					t.Fatal("runtime role purged joined admission")
+				}
+				if _, err = db.Exec(`SELECT receipt FROM managed_support_reconnect_admission_proofs`); err == nil {
+					t.Fatal("runtime role read sealed admission proof directly")
+				}
+			}
+			maintain(expires.Add(-time.Millisecond), supportreconnectstore.MaintenanceSummary{})
+			if current := read(); current.state != "requested" || !same(current, initial) {
+				t.Fatal("role denial or early maintenance changed immutable admission")
+			}
+			maintain(expires, supportreconnectstore.MaintenanceSummary{Expired: 1})
+			maintain(purgeAt.Add(-time.Millisecond), supportreconnectstore.MaintenanceSummary{})
+			retained := read()
+			if retained.state != "expired" || !same(retained, initial) {
+				t.Fatal("expiry shortened retained original admission or proof")
+			}
+			if auditFailure {
+				if _, err := fixtureOwner.Exec(`CREATE FUNCTION reconnect_admission_purge_audit_fail() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN
+     IF NEW.action='support.reconnect.purge' THEN RAISE EXCEPTION 'synthetic joined purge audit failure';END IF;RETURN NEW;END$$;
+     CREATE TRIGGER reconnect_admission_purge_audit_fail BEFORE INSERT ON catalog_audit FOR EACH ROW EXECUTE FUNCTION reconnect_admission_purge_audit_fail()`); err != nil {
+					t.Fatal(err)
+				}
+				cleanup := func() {
+					t.Helper()
+					if _, err := fixtureOwner.Exec(`DROP TRIGGER IF EXISTS reconnect_admission_purge_audit_fail ON catalog_audit;
+      DROP FUNCTION IF EXISTS reconnect_admission_purge_audit_fail()`); err != nil {
+						t.Error("remove synthetic audit failure", err)
+					}
+				}
+				t.Cleanup(cleanup)
+				got, err := supportreconnectstore.Maintain(t.Context(), fixtureOwner, purgeAt, supportreconnectstore.MinRetention, 1)
+				if !errors.Is(err, supportreconnectstore.ErrUnavailable) || got != (supportreconnectstore.MaintenanceSummary{}) {
+					t.Fatal("audit failure returned a partial joined purge")
+				}
+				if current := read(); current.state != retained.state || !same(current, retained) {
+					t.Fatal("audit failure left a partial admission/proof cascade")
+				}
+				var expired, purged int
+				if err = fixtureOwner.QueryRow(`SELECT count(*) FILTER(WHERE action='support.reconnect.expire'),count(*) FILTER(WHERE action='support.reconnect.purge')
+     FROM catalog_audit WHERE before_hash=$1`, scope.CommandID).Scan(&expired, &purged); err != nil || expired != 1 || purged != 0 {
+					t.Fatal("failed purge lost prior expiry audit or retained new audit")
+				}
+				cleanup()
+			}
+			maintain(purgeAt, supportreconnectstore.MaintenanceSummary{Purged: 1})
+			var remaining int
+			if err := fixtureOwner.QueryRow(`SELECT (SELECT count(*) FROM managed_support_reconnect_commands WHERE id=$1)
+    +(SELECT count(*) FROM managed_support_reconnect_admissions WHERE command_id=$1)
+    +(SELECT count(*) FROM managed_support_reconnect_admission_proofs WHERE command_id=$1)`, scope.CommandID).Scan(&remaining); err != nil || remaining != 0 {
+				t.Fatal("declared command/admission/proof cascade incomplete")
+			}
+			var savedUntil, savedIncarnation int64
+			if err := fixtureOwner.QueryRow(`SELECT g.expires,i.incarnation FROM catalog_acl g
+    JOIN managed_support_reconnect_incarnations i USING(actor,action,target_kind,target_id)
+    WHERE g.actor=$1 AND g.action='support.reconnect.suggest' AND g.target_kind='device' AND g.target_id=$2`, scope.Actor, scope.TargetDevice).
+				Scan(&savedUntil, &savedIncarnation); err != nil || savedUntil != grantUntil || savedIncarnation != incarnation {
+				t.Fatal("retention changed original grant lineage")
+			}
+			var audited int
+			if err := fixtureOwner.QueryRow(`SELECT count(*) FROM catalog_audit WHERE actor='' AND service_actor=current_user AND action='support.reconnect.purge'
+    AND target=$1 AND request_id=$2 AND before_hash=$2 AND after_hash='' AND outcome='allowed' AND observed_at=$3`,
+				scope.TargetDevice, scope.CommandID, purgeAt.Unix()).Scan(&audited); err != nil || audited != 1 {
+				t.Fatal("successful cascade did not preserve exact owner purge audit")
+			}
+			maintain(purgeAt, supportreconnectstore.MaintenanceSummary{})
+		})
+	}
+}
