@@ -94,6 +94,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_device.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_sql.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_service.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_startup.py'
       - run: python3 tools/check_support_archive_authorization.py
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_signing.py'
@@ -142,6 +143,7 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
+          python3 tools/check_route_diagnostic_startup.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_support_archive_download.py exit-country-core-tests.jsonl --stage ordinary
           for scenario in TestConsoleArchiveDownloadRequiresFreshMFAAndExactScopedProof TestConsoleArchiveDownloadRejectsMalformedBinaryAndClosedSession; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
@@ -1064,6 +1066,7 @@ jobs:
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-postgres-tests.jsonl --stage postgres
+          python3 tools/check_route_diagnostic_startup.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out

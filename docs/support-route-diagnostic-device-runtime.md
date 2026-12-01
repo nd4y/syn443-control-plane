@@ -5,7 +5,8 @@ It does not activate a deployment. `API.InstallSupportRouteDiagnostic` is an
 explicit pre-serve opt-in with pinned CONFIG/POLICY public roots and a bounded
 external epoch reader. It accepts only the existing `syn443_identity_api` login,
 checks the exact four executable entries and denies raw route table, column,
-sequence or private-helper access. There is no startup caller or owner DSN.
+sequence or private-helper access. The [separate paired-file startup](support-route-diagnostic-device-startup.md)
+is explicitly opt-in and uses no owner DSN.
 The sixth definition in the explicit owner upgrade installs these functions
 atomically with the existing schema; ordinary startup migrations stay unchanged.
 
@@ -56,7 +57,7 @@ owner-install replay and raw/foreign-role denial. Existing HTTP and owner gates
 are retained. Static checks do not establish Go compilation or PostgreSQL
 execution; the hosted roots provide that evidence.
 
-Production startup, deployment, actual foreground execution/consent and owner
+Production deployment, actual foreground execution/consent and owner
 retention/pruning remain separate acceptance gates. Expiry and retained authority
 already restrict every read; this slice does not run cleanup or claim an
 unbounded post-purge retry identity.

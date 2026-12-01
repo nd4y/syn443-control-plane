@@ -27,7 +27,7 @@ func (*assignedRouteSQLDevice) String() string   { return "AssignedRouteSQLDevic
 func (*assignedRouteSQLDevice) GoString() string { return "AssignedRouteSQLDevice([redacted])" }
 
 // InstallSupportRouteDiagnostic is an explicit, immutable pre-serve opt-in.
-// It installs no schema and has no startup caller. The existing enrollment key
+// It installs no schema; the dedicated paired-file startup is default off. The existing enrollment key
 // opens its own active publication; neither CONFIG nor POLICY keys are taken.
 func (a *API) InstallSupportRouteDiagnostic(ctx context.Context, head supportstatusauthority.EpochHead, configRoots map[string]*ecdsa.PublicKey) error {
 	if ctx == nil || a == nil || a.Store == nil || a.Store.DB == nil || a.Store.telemetryOnly || a.Clock == nil || head == nil || a.assignedRouteDiagnostic != nil {
