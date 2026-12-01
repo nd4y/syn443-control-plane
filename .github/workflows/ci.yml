@@ -144,6 +144,10 @@ jobs:
                 "TestSupportReconnectSigningRejectsWrongSignaturesAndOpenPayloads",
                 "TestSupportReconnectSigningEnforcesExpiryAndImmutableRequest",
                 "TestSupportReconnectSigningRejectsMalformedKeysWithoutPanic"
+              ]) and passed("supportarchive"; [
+                "TestArchiveFrameMatchesApprovedContentAndTypedManifest",
+                "TestArchiveFrameRejectsWrongMembersCRCAndOpenZipFraming",
+                "TestArchiveFrameManifestHashAndLimitsAreClosed"
               ]) and passed("supportstatusauthority"; [
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
