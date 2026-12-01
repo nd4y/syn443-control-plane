@@ -134,7 +134,7 @@ async function refresh(action='poll'){
  if(tail&&items.size>200)olderEnd=false;
  messages=[...items.values()].sort((a,b)=>a.sequence-b.sequence).slice(-200);
  if(page?.before&&response.messages.length<20)olderEnd=true;
- if(page?.after&&response.messages.length<20)newerEnd=true;
+ if(page?.after)newerEnd=response.messages.length<20;
  renderMessages(response.peerRead);
  if(!page&&!document.hidden&&messages.length)await api('read',{conversation:thread,sequence:messages.at(-1).sequence});
 }

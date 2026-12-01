@@ -87,7 +87,7 @@ for (const surface of ['standalone', 'console']) {
   expect(fixture.messages).toBe(1);
   expect(fixture.uploads).toBe(2);
  });
- test(`long inbox and message history remain navigable on ${surface}`, async ({page}) => {
+ test(`long inbox and message history remain navigable after new messages on ${surface}`, async ({page}) => {
   const prefix=surface==='console'?'support-':'';
   const el=name=>page.locator('#'+prefix+name);
   const conversations=Array.from({length:212},(_,i)=>({
@@ -144,6 +144,32 @@ for (const surface of ['standalone', 'console']) {
   await el('newer').click();await expect(items.last()).toContainText('Message #21.');
   await el('latest').click();await expect(items.last()).toContainText('Message #242.');
   await expect.poll(()=>reads.at(-1)).toBe(242);
+  const readBeforeGrowth=[...reads];
+  await el('older').click();await expect(items.last()).toContainText('Message #222.');
+  total=247;
+  await el('newer').click();await expect(items.last()).toContainText('Message #242.');
+  await el('newer').click();await expect(items.first()).toContainText('Message #243.');
+  await expect(items.last()).toContainText('Message #247.');await expect(items).toHaveCount(5);
+  await expect(el('newer')).toBeDisabled();
+  expect(reads).toEqual(readBeforeGrowth);
+  total=277;
+  const grown=page.waitForResponse(r=>r.url().endsWith('/chat/messages')&&r.request().postDataJSON().after===242);
+  await page.clock.fastForward(22000);await grown;
+  // Polling fills this same page without jumping past messages the reader has not opened.
+  await expect(items.first()).toContainText('Message #243.');
+  await expect(items.last()).toContainText('Message #262.');await expect(items).toHaveCount(20);
+  await expect(el('newer')).toBeEnabled();expect(reads).toEqual(readBeforeGrowth);
+  await el('newer').click();await expect(items.first()).toContainText('Message #263.');
+  await expect(items.last()).toContainText('Message #277.');await expect(items).toHaveCount(15);
+  await expect(el('newer')).toBeDisabled();expect(reads).toEqual(readBeforeGrowth);
+  await el('latest').click();await expect(items.last()).toContainText('Message #277.');
+  await expect(el('latest')).toBeHidden();await expect(el('newer')).toBeHidden();
+  await expect.poll(()=>reads.at(-1)).toBe(277);
+  total=278;
+  const live=page.waitForResponse(r=>r.url().endsWith('/chat/messages')&&r.request().postDataJSON().after===277);
+  await page.clock.fastForward(22000);await live;
+  await expect(items.last()).toContainText('Message #278.');
+  await expect.poll(()=>reads.at(-1)).toBe(278);
   await el('inbox-first').click();
   await expect(el('inbox').locator('li').first()).toContainText(conversations[0].owner);
   await expect(el('inbox-first')).toBeHidden();
