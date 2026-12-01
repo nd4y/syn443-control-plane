@@ -505,3 +505,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"support-assigned-route-diagnostic-device-openapi[.]json": "dc84926a9cf020d08721d38e6b0d2f489a96b18fbb4e4b0a4aa3c3f2c6f47692",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public assigned-route diagnostic Control admission contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "76ea9ae648a1c8d9f4447832ff1d484992409bbb41b2cf438816a1a9a4a7df5d",?\s*$''']
