@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS managed_support_status_commands(
 ALTER TABLE managed_support_status_commands ADD COLUMN IF NOT EXISTS
  request_grant_incarnation bigint CHECK(request_grant_incarnation BETWEEN 1 AND 9007199254740991);
 CREATE INDEX IF NOT EXISTS managed_support_status_expiry ON managed_support_status_commands(expires_at_ms,id) WHERE state='requested';
+-- Owner maintenance scans expiry order across requested and terminal commands.
+CREATE INDEX IF NOT EXISTS managed_support_status_retention ON managed_support_status_commands(expires_at_ms,id);
 CREATE TABLE IF NOT EXISTS managed_support_status_permits(
  command_id text PRIMARY KEY REFERENCES managed_support_status_commands(id) ON DELETE CASCADE,
  approval bytea NOT NULL CHECK(octet_length(approval) BETWEEN 1 AND 2048), approval_hash text NOT NULL,
