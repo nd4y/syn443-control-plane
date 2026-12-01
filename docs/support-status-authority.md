@@ -39,8 +39,11 @@ A restored older database with a different epoch cannot pass the reader.
 This mechanism relies on advancing external state before any replacement.
 It cannot discover an uncoordinated in-place rewind to a backup made in the
 same epoch. The existing database recovery procedure prohibits that path.
-No production epoch writer, external state file loader or readiness
-configuration is supplied by this change.
+The local file reader accepts a canonical positive decimal epoch and one
+optional final newline. The deployment supplies an absolute regular file
+outside the database backup and uses atomic replacement. The reader rejects
+group or world writable files, symlinks, invalid content and a replacement
+during a read. Production epoch writing and service readiness remain separate.
 
 The disposable PostgreSQL suite covers a real custom-format dump and isolated
 restore, fail-closed epoch mismatch, preserved policy-less binding, changed
