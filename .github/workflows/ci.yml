@@ -97,6 +97,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_device_store.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_control.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_config_worker.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_enrollment_startup.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -129,6 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
+          python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
           jq -es '
             . as $stream
             | def passed($package; $names):
@@ -975,6 +977,7 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_enrollment_startup.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
