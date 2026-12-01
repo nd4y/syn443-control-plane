@@ -121,6 +121,7 @@ func pendingAvailable(ctx context.Context, tx *sql.Tx, c contract.Command, at ti
  LEFT JOIN public.managed_support_route_diagnostic_approvals a ON a.command_id=c.id
  LEFT JOIN public.managed_support_route_diagnostic_permits p ON p.command_id=c.id
  WHERE c.device=$1 AND c.state='requested' AND c.expires_at_ms>$2 AND g.expires>$2/1000
+ AND(c.admission_until_ms IS NULL OR c.admission_until_ms>$2)
  AND (a.command_id IS NULL OR a.expires_at_ms>$2) AND(p.command_id IS NULL OR p.expires_at_ms>$2)
  AND convert_from(c.command,'UTF8')::jsonb->>'keyThumbprint'=$3
  AND convert_from(c.command,'UTF8')::jsonb->>'authorizationBinding'=$4

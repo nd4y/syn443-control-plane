@@ -1,0 +1,104 @@
+# Assigned-route diagnostic Control admission
+
+This source slice adds only `support.route-diagnostic.request` to the existing
+authenticated `/v1/control/action` contract. `ConfigurationControl` remains off
+for this action unless its optional `SupportRouteDiagnostic` backend is supplied.
+There is no startup installer, deployment, CONFIG worker, POLICY issuer, device
+delivery or diagnostic execution enabled here.
+
+The payload is the existing closed assigned-route request. It names one device
+and one complete v2 check profile from that device's current signed policy. It
+cannot supply a URL, individual probes, a policy body, an execution instruction
+or an arbitrary target kind. HTTP returns exactly seven metadata fields; current
+authority cutoffs, original operator identity, receipt and policy bytes stay
+private. The device transport contract is unchanged.
+
+## Authentication and current assignment
+
+The existing catalog endpoint authenticates OIDC, exact method/URI/body DPoP,
+proof replay and fresh MFA. The ConfigurationControl adapter independently
+verifies the original receipt with the existing principal verifier. Its typed
+scope binds the exact canonical envelope and payload hashes, actor, request ID,
+device, route reference, accepted timestamp and shortest caller lifetime.
+
+The SQL backend requires an actual `syn443_control_api` session, without role
+membership or elevated attributes. It checks current enabled account, approved
+device and immutable key, exact `support.route-diagnostic.request/device/ID` ACL,
+its original incarnation, durable epoch and account/device floors. Wildcard ACLs
+do not replace this exact grant. A separately provided trusted epoch head must
+match the SQL epoch. No owner connection or signing key is a backend argument.
+
+The encrypted current policy publication and activation witness are read under
+the same locks. Go reopens the publication with the existing codec, verifies its
+POLICY signature and holder/epoch/floor, matches the recorded activation envelope
+hash and policy revision, and resolves the exact outbound/profile reference.
+Only the check count and bounded policy deadline are passed back to admission.
+The SQL runtime role is a trusted staging capability, not an OIDC or signature
+verifier. A later restricted CONFIG worker must independently reopen and verify
+the original encrypted receipt and current assigned profile before signing.
+
+## Atomic first admission and retry
+
+Explicit owner schema installation grants only three fixed SECURITY DEFINER
+entries: candidate, admit and fence. Their fixed `search_path` is
+`pg_catalog,pg_temp`; all data references are schema-qualified. Private helpers
+and all route custody tables remain inaccessible to runtime roles.
+
+The shared lock order is account, device, exact request ACL, epoch/floors and
+incarnation, publication/activation, per-device advisory lock, command advisory
+lock, command row. The advisory namespaces match the existing owner store.
+The READ COMMITTED count after the device lock admits at most one usable pending
+request per device. Exact established retries bypass that count. Completed,
+canceled or expired commands, obsolete binding/incarnation/policy, and expired
+first approval/permit/admission windows do not occupy the usable slot.
+
+Admission persists the canonical first command and payload, exact body hash,
+original encrypted receipt hash, whole-second receipt accepted timestamp and
+immutable admission cutoff. Ciphertext is a separate erasable proof row. The
+cutoff is the earliest original principal/MFA/180-second proof window, account,
+exact ACL, verified policy and command deadline. New writes require at least
+60 seconds of original principal/account/grant/policy authority remaining both
+before and after the required audit. The requested command window itself can
+consume milliseconds during that transaction without renewal. Command TTL stays
+the requested 60-900 seconds; retry never extends either deadline or replaces
+the first proof. Runtime-created rows carry a non-null owner-store cutoff;
+existing explicit owner fixtures keep their null legacy scope. Historical rows
+without restricted admission lineage cannot be adopted through this path.
+
+The first audit matches owner storage exactly: action, actor, device, original
+request ID, creation second, input hash and command hash. Retry appends only its
+retry audit and checks the original first audit. Deferred constraints require
+command, admission, first proof and audit to commit in the same transaction.
+Dropped, rewritten or failed audit and caller rollback leave no staged custody.
+
+Before commit, the adapter rechecks current epoch, original authority, assignment
+and cutoff. After durable commit it rechecks the external head and opens a fresh
+restricted read transaction for the same checks. Late denial returns opaque
+unavailable and releases no metadata; the committed original remains available
+for a valid exact retry. The final check is an internal response fence, not a
+claim that revocation can recall bytes already delivered to a client.
+
+## Evidence and remaining integration
+
+`TestControlRouteDiagnosticSchemaReusesClosedAssignedProfile` exercises the actual
+catalog schema loader. Eight named roots in
+`support_route_diagnostic_control_postgres_test.go` cover actual catalog HTTP and
+restricted SQL, exact signed activation, immutable retry/conflict, withdrawn
+authority, owner/Control concurrency, audit/caller rollback, role denial and
+postcommit loss. They use synthetic OIDC principals with real DPoP signatures,
+real encrypted/signed policies and disposable PostgreSQL roles; no live issuer,
+device or external network is involved. The hosted gate checks every root's
+run/pass and package completion; its negative tests reject missing, skipped,
+foreign, failed, duplicated or reordered evidence.
+
+Go/PostgreSQL execution is required in hosted Actions. Local source checks do not
+establish compilation or runtime acceptance. Existing owner-store tests remain
+required independently.
+
+Retention is an explicit backend constructor bound of 15 minutes to 30 days
+after the immutable command deadline. The admission proof is unusable after its
+shorter cutoff; later CONFIG consumption and owner retention/pruning still need
+their own restricted implementation and tests. No background cleanup or runtime
+activation is added. Required next work is independent protected CONFIG proof
+reopening, POLICY issuance, restricted device integration, explicit deployment
+configuration and full joined hosted acceptance.

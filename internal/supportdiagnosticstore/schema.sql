@@ -61,6 +61,10 @@ CREATE TABLE IF NOT EXISTS public.managed_support_route_diagnostic_commands(
  CHECK(created_at_ms>=requested_at_ms AND created_at_ms<expires_at_ms),
  CHECK(retention_until_ms-expires_at_ms BETWEEN 900000 AND 2592000000)
 );
+-- NULL preserves explicit owner fixtures. Restricted admission must set the
+-- immutable shortest original authorization window and its matching sidecar.
+ALTER TABLE public.managed_support_route_diagnostic_commands
+ ADD COLUMN IF NOT EXISTS admission_until_ms bigint CHECK(admission_until_ms BETWEEN 1 AND 9007199254740991);
 CREATE INDEX IF NOT EXISTS managed_support_route_diagnostic_expiry ON public.managed_support_route_diagnostic_commands(expires_at_ms,id);
 CREATE INDEX IF NOT EXISTS managed_support_route_diagnostic_pending_device ON public.managed_support_route_diagnostic_commands(device,expires_at_ms,id) WHERE state='requested';
 CREATE TABLE IF NOT EXISTS public.managed_support_route_diagnostic_approvals(
