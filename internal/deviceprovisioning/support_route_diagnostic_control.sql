@@ -42,7 +42,7 @@ LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE account_id text; actual_account text; enabled boolean; active boolean; approved boolean; account_until bigint;
  acl_until bigint; grant_hash text; af bigint; df bigint; offline bigint; started timestamptz:=transaction_timestamp();
 BEGIN
- IF session_user NOT IN ('syn443_control_api','syn443_identity_publisher') OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=session_user
+ IF session_user NOT IN ('syn443_control_api','syn443_identity_publisher','syn443_identity_api') OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=session_user
   AND NOT(r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole)
   AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid))
   OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname=current_database() AND pg_get_userbyid(d.datdba)=current_user)

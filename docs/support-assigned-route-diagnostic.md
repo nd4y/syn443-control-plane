@@ -131,9 +131,12 @@ current bound activation record before returning a permit or accepting a
 result. Signed issuance and transaction-scoped authority are checked again for
 the route referenced by that permit. No pending offer exposes an approval or
 publisher state. Success also requires a final backend fence after commit.
-The adapter remains disabled until restricted command and result storage is
-installed. The PostgreSQL adapter fixture exercises actual device DPoP and
-activation rows with a bounded synthetic command store.
+The adapter remains disabled until its explicit restricted installation.
+The original HTTP fixture exercises actual device DPoP and activation rows with
+a bounded synthetic command store. The separate [restricted DEVICE backend](support-route-diagnostic-device-runtime.md)
+joins the actual admission/CONFIG/POLICY producers to immutable delivery/result
+storage and fresh postcommit authority checks. Its named hosted PostgreSQL gates
+are separate from production startup and foreground-device acceptance.
 
 ### Private activation verification channel
 
