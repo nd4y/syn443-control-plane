@@ -58,6 +58,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_nekobox_migration_preview.py'
       - run: python3 -m unittest discover -s tools -p 'test_overlay_image.py'
       - run: python3 -m unittest discover -s tools -p 'test_web_image_acceptance.py'
+      - run: python3 -m unittest discover -s tools -p 'test_native_publication_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_enrollment_release.py'
       - run: python3 -m unittest discover -s tools -p 'test_release_licenses.py'
       - run: python3 tools/product_requirements.py .android-register/docs/requirements-register.json --csv "${RUNNER_TEMP}/product-requirements.csv"
@@ -909,6 +910,19 @@ jobs:
           (cd "$RUNNER_TEMP/web-runtime-image" && sha256sum -c SHA256SUMS)
           python3 tools/check_public_data.py "$RUNNER_TEMP/web-runtime-image"
           bash tools/scan_secrets.sh "$RUNNER_TEMP/web-runtime-image"
+      - name: Exercise native MFA and lost publication reply in a fresh fixture
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/native-publication-outcome"
+          GOFLAGS=-json bash tools/test_keycloak.sh --native-publication | python3 tools/check_native_publication_evidence.py "$RUNNER_TEMP/native-publication-outcome/acceptance.json"
+          python3 tools/check_public_data.py "$RUNNER_TEMP/native-publication-outcome"
+          bash tools/scan_secrets.sh "$RUNNER_TEMP/native-publication-outcome"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-publication-keycloak-outcome
+          path: ${{ runner.temp }}/native-publication-outcome/
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: web-runtime-image-linux-amd64

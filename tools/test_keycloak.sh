@@ -2,6 +2,11 @@
 # Only ephemeral synthetic fixtures; never use credentials from an existing realm.
 set +x
 set -euo pipefail
+mode=keycloak
+if (( $# )); then
+  [[ "$#" == 1 && "$1" == --native-publication && "${GITHUB_ACTIONS:-}" == true ]]
+  mode=keycloak-native-publication
+fi
 port=${SYN443_KEYCLOAK_TEST_PORT:-17845}
 [[ "$port" =~ ^[0-9]+$ ]] && (( port >= 1024 && port <= 65535 ))
 export SYN443_TEST_ISSUER="http://127.0.0.1:$port/realms/syn443-test"
@@ -35,4 +40,4 @@ if [ "$ready" != true ]; then
   docker logs "$container_id" 2>&1 | python3 -c 'import os,sys; s=sys.stdin.read(); p=os.environ["KC_BOOTSTRAP_ADMIN_PASSWORD"]; print(s.replace(p,"[redacted]")[-8000:])'
   exit 1
 fi
-bash tools/test_enrollment.sh keycloak
+bash tools/test_enrollment.sh "$mode"

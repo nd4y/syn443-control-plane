@@ -2219,10 +2219,13 @@
         "docs/service-discovery.md",
         "docs/operation-outcome-reconciliation.md",
         "internal/deviceprovisioning/operation_version_test.go",
-        "internal/catalog/http_operation_version_test.go"
+        "internal/catalog/http_operation_version_test.go",
+        "docs/native-publication-conformance.md",
+        "integration/keycloak/native_publication_test.go",
+        "tools/check_native_publication_evidence.py"
       ],
-      "implementationScope": " Scoped fresh-MFA denial and owner-bound web reauthentication preserve the original tab and exact pending operation; retry is explicit and all server grants remain mandatory. Actions43655979806 passed all8 jobs including59 browser cases and actual isolated Keycloak OTP. The dated2026-11-15 checkpoint records exact accepted source, CI and physical/live scope; statuses remain partial. Source-pending service protocol eligibility requires current control token/DPoP/runtime role and grants no object ACL or fresh MFA. Its14 new actual-outcome roots still require Actions; signed administrative metadata, bootstrap/device-key/session bindings and retained pending versions are unchanged.",
-      "remainingScope": " Real configured Keycloak MFA acceptance and the complete native administration flow remain open. Optional anonymous signed-service discovery is source-pending Actions and deployment, not an administrative session or grant. Full normative clauses and excluded physical/operational gates remain required."
+      "implementationScope": " Scoped fresh-MFA denial and owner-bound web reauthentication preserve the original tab and exact pending operation; retry is explicit and all server grants remain mandatory. Actions43655979806 passed all8 jobs including59 browser cases and actual isolated Keycloak OTP. The dated2026-11-15 checkpoint records exact accepted source, CI and physical/live scope; statuses remain partial. Source-pending service protocol eligibility requires current control token/DPoP/runtime role and grants no object ACL or fresh MFA. Its14 new actual-outcome roots still require Actions; signed administrative metadata, bootstrap/device-key/session bindings and retained pending versions are unchanged. Source-pending hosted native-contract Keycloak OTP/PKCE/DPoP trace joins scoped public HTTPS draft/preview/publication, restricted SQL publisher and exact-byte LOOKUP after a deliberately lost reply. One desired head and unchanged enrolled identity are asserted; no production constructor or default role changes.",
+      "remainingScope": " Real configured Keycloak MFA acceptance and the complete native administration flow remain open. Optional anonymous signed-service discovery is source-pending Actions and deployment, not an administrative session or grant. Full normative clauses and excluded physical/operational gates remain required. The joined fixture still requires Actions execution. It does not execute the Android coordinator or packaged Control API/publisher processes, and does not prove physical/live acceptance."
     },
     {
       "id": "MOB-05",
@@ -3063,10 +3066,13 @@
         "internal/chatweb/reauthentication_test.go",
         "internal/deviceprovisioning/reauthentication_authority_postgres_test.go",
         "web-tests/control-reauthentication.spec.js",
-        "docs/non-lte-acceptance-20261115.md"
+        "docs/non-lte-acceptance-20261115.md",
+        "docs/native-publication-conformance.md",
+        "integration/keycloak/native_publication_test.go",
+        "tools/check_native_publication_evidence.py"
       ],
-      "implementationScope": " Scoped fresh-MFA denial and owner-bound web reauthentication preserve the original tab and exact pending operation; retry is explicit and all server grants remain mandatory. Actions43655979806 passed all8 jobs including59 browser cases and actual isolated Keycloak OTP. The dated2026-11-15 checkpoint records exact accepted source, CI and physical/live scope; statuses remain partial.",
-      "remainingScope": " Real configured Keycloak MFA acceptance and the complete native administration flow remain open. Full normative clauses and excluded physical/operational gates remain required."
+      "implementationScope": " Scoped fresh-MFA denial and owner-bound web reauthentication preserve the original tab and exact pending operation; retry is explicit and all server grants remain mandatory. Actions43655979806 passed all8 jobs including59 browser cases and actual isolated Keycloak OTP. The dated2026-11-15 checkpoint records exact accepted source, CI and physical/live scope; statuses remain partial. Source-pending hosted native-contract Keycloak OTP/PKCE/DPoP trace joins scoped public HTTPS draft/preview/publication, restricted SQL publisher and exact-byte LOOKUP after a deliberately lost reply. One desired head and unchanged enrolled identity are asserted; no production constructor or default role changes.",
+      "remainingScope": " Real configured Keycloak MFA acceptance and the complete native administration flow remain open. Full normative clauses and excluded physical/operational gates remain required. The joined fixture still requires Actions execution. It does not execute the Android coordinator or packaged Control API/publisher processes, and does not prove physical/live acceptance."
     },
     {
       "id": "SEC-11",

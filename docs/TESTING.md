@@ -1,5 +1,15 @@
 # Testing and release gates
 
+The [native MFA/publication trace](native-publication-conformance.md) is a new
+source-pending hosted gate in the existing Keycloak job. A separate temporary
+realm and database execute real native-contract PKCE/DPoP and OTP, scoped draft
+and preview HTTP requests, an independent SQL publication, an actual lost TLS
+reply and explicit original-byte LOOKUP with one desired revision. The named
+root and four cases must each run/pass exactly once; eight checker unit tests
+cover missing, duplicate, reordered, foreign, failed and skipped evidence.
+Only the checked public names are retained. This does not prove the Android
+coordinator or a deployed/packaged Control API and does not close M3.
+
 The enrollment Actions job runs the five process executables directly from its
 same-run `control-plane-linux-amd64` artifact. It verifies the exact checkout
 revision, closed nine-binary checksum manifest and payload hashes before the
