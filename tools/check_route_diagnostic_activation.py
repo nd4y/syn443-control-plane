@@ -9,6 +9,8 @@ from check_support_archive_authorization import pairs
 PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/enrollment'
 SOURCE = 'internal/enrollment/support_route_diagnostic_activation_test.go'
 REQUIRED = frozenset((
+    'TestRouteActivationInspectorLearnsCountWithoutRelaxingConfigPolicy',
+    'TestRouteActivationInspectorKeepsAuthorityActivationClockAndBufferFences',
     'TestRouteActivationVerifierUsesOwnedPublicationAndExactAssignedProfile',
     'TestRouteActivationVerifierRejectsIndependentCurrentAuthorityChanges',
     'TestRouteActivationVerifierRejectsHolderActivationAndRouteSubstitution',

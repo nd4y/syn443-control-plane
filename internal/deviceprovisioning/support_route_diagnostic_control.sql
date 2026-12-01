@@ -162,6 +162,33 @@ END$$;
 -- Retire the earlier per-call-clock overload when an owner reapplies this
 -- additive schema. Only the fixed fifteen-argument entry is executable.
 DROP FUNCTION IF EXISTS public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint);
+-- CONTROL receives metadata only. The owner-private scope may inspect the
+-- enrollment row, but no callable CONTROL wrapper returns its ciphertext.
+CREATE OR REPLACE FUNCTION public.managed_support_route_control_candidate_projection(
+ p_actor text,p_request text,p_device text,p_input bytea,p_body_hash text,p_accepted bigint,p_principal_until bigint,p_epoch bigint,p_at bigint)
+RETURNS TABLE(command bytea,state text,key_thumbprint text,binding_hash text,security_epoch bigint,revocation_floor bigint,grant_incarnation bigint,authority_until_ms bigint,
+ offline_until_ms bigint,activation_hash text,activation_generation bigint,activation_at_ms bigint,check_count integer,request_hash text,created_at_ms bigint,admission_until_ms bigint)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF session_user<>'syn443_control_api' THEN RAISE EXCEPTION 'route diagnostic CONTROL required' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT a.command,a.state,a.key_thumbprint,a.binding_hash,a.security_epoch,a.revocation_floor,a.grant_incarnation,a.authority_until_ms,
+  a.offline_until_ms,a.activation_hash,a.activation_generation,a.activation_at_ms,a.check_count,a.request_hash,a.created_at_ms,a.admission_until_ms
+ FROM public.managed_support_route_control_scope(p_actor,p_request,p_device,p_input,p_body_hash,p_accepted,p_principal_until,p_epoch,p_at) a;
+END$$;
+CREATE OR REPLACE FUNCTION public.managed_support_route_control_fence_projection(
+ p_actor text,p_request text,p_device text,p_input bytea,p_body_hash text,p_accepted bigint,p_principal_until bigint,p_epoch bigint,p_at bigint)
+RETURNS TABLE(command bytea,state text,key_thumbprint text,binding_hash text,security_epoch bigint,revocation_floor bigint,grant_incarnation bigint,authority_until_ms bigint,
+ offline_until_ms bigint,activation_hash text,activation_generation bigint,activation_at_ms bigint,check_count integer,request_hash text,created_at_ms bigint,admission_until_ms bigint)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE a record;
+BEGIN
+ IF session_user<>'syn443_control_api' THEN RAISE EXCEPTION 'route diagnostic CONTROL required' USING ERRCODE='42501'; END IF;
+ SELECT * INTO a FROM public.managed_support_route_control_scope(p_actor,p_request,p_device,p_input,p_body_hash,p_accepted,p_principal_until,p_epoch,p_at);
+ IF a.command IS NULL THEN RAISE EXCEPTION 'route diagnostic original required' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT a.command,a.state,a.key_thumbprint,a.binding_hash,a.security_epoch,a.revocation_floor,a.grant_incarnation,a.authority_until_ms,
+  a.offline_until_ms,a.activation_hash,a.activation_generation,a.activation_at_ms,a.check_count,a.request_hash,a.created_at_ms,a.admission_until_ms;
+END$$;
+
 CREATE OR REPLACE FUNCTION public.managed_support_route_control_admit(
  p_actor text,p_request text,p_device text,p_input bytea,p_body_hash text,p_accepted bigint,p_principal_until bigint,p_epoch bigint,p_at bigint,
  p_sealed bytea,p_activation_hash text,p_check_count integer,p_policy_until bigint,p_retention bigint,p_requested_at bigint)
@@ -242,4 +269,12 @@ DO $$ DECLARE role_name text; BEGIN
   EXECUTE format('REVOKE ALL ON FUNCTION public.managed_support_route_control_input(bytea,text),public.managed_support_route_control_command(text,text,text,text,bigint,bigint,bigint,bigint,bytea),public.managed_support_route_control_authority(text,text,bigint,bigint,bigint),public.managed_support_route_control_scope(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint,bigint) FROM %I',role_name);
  END LOOP;
 END$$;
-GRANT EXECUTE ON FUNCTION public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint,bigint) TO syn443_control_api;
+REVOKE ALL ON FUNCTION public.managed_support_route_control_candidate_projection(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence_projection(text,text,text,bytea,text,bigint,bigint,bigint,bigint) FROM PUBLIC;
+DO $$ DECLARE role_name text; BEGIN
+ FOR role_name IN SELECT rolname FROM pg_catalog.pg_roles WHERE rolname IN
+ ('syn443_control_api','syn443_identity_api','syn443_identity_publisher','syn443_overlay_worker','syn443_source_worker',
+  'syn443_telemetry_analysis','syn443_telemetry_ingest','syn443_telemetry_reader','syn443_telemetry_retention') LOOP
+  EXECUTE format('REVOKE ALL ON FUNCTION public.managed_support_route_control_candidate_projection(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence_projection(text,text,text,bytea,text,bigint,bigint,bigint,bigint) FROM %I',role_name);
+ END LOOP;
+END$$;
+GRANT EXECUTE ON FUNCTION public.managed_support_route_control_candidate_projection(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_fence_projection(text,text,text,bytea,text,bigint,bigint,bigint,bigint),public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint,bigint) TO syn443_control_api;

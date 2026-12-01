@@ -14,7 +14,10 @@ role/upgrade failure paths remain required. This source adds no startup and
 does not claim hosted execution or deployment.
 
 The [enrollment activation verifier](support-route-diagnostic-activation-verifier.md)
-adds eight mandatory ordinary crypto/ownership roots to the existing core stream.
+adds ten mandatory ordinary crypto/ownership roots to the existing core stream,
+including purpose-separated CONTROL count discovery. The nine actual restricted
+CONTROL roots also require split-key receipt/publication ownership, metadata-only
+SQL projection and removal of raw-wrapper EXECUTE after owner reinstall.
 The seven CONFIG and eight POLICY PostgreSQL roots now reuse that component with
 the existing split-key fixture. No deployment or runtime installation is implied;
 hosted Go/PostgreSQL acceptance for this new component remains pending.
