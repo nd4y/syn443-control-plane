@@ -1,7 +1,8 @@
 # Assigned diagnostic profile options - backend source
 
-This optional read supplies exact references for a future Control device-page
-picker. It adds no UI, command, probe, key, grant, deployment or device action.
+This optional read supplies exact references for the separate
+[Control device-page picker](assigned-route-profile-picker.md). The backend itself
+adds no UI, command, probe, key, grant, deployment or device action.
 The existing `IssuedSettings`, default device response, signed policy wire and
 CONFIG/POLICY admission remain unchanged. Hosted Go and PostgreSQL execution
 is still required; this source does not close LOG-07 or full support acceptance.
@@ -55,7 +56,7 @@ The optional `routeDiagnosticOptions` response has closed `schemaVersion`,
 device-card response bound. A bounded prefix has `state:"bounded"`,
 `complete:false` and the full eligible count; it never silently claims every
 profile was returned. `state:"unavailable"` carries an empty array and
-`complete:false`. A future UI must show that limitation. An available list
+`complete:false`. The companion picker must show that limitation. An available list
 contains all eligible profiles, rather than every network node or legacy check.
 
 The original bound is the minimum of account, principal, exact request grant
@@ -76,5 +77,6 @@ unsupported sources, closed stored recipient/reference shapes, explicit bounded
 prefix completeness, redaction/lease, real publication and authenticated device
 activation, opt-in/default-wire preservation, exact independent ACLs, stale or
 rolled-back activation and foreign roles. The read fixture's operator fails if
-called, so a metadata lookup cannot become a command or probe. Browser picker,
-MFA retry UX, live enablement and physical route tests remain separate work.
+called, so a metadata lookup cannot become a command or probe. The separate
+picker has mandatory source-pending browser/MFA gates; live enablement and
+physical route tests remain separate work.

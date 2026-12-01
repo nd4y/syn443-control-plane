@@ -19,6 +19,12 @@ evidence-checker tests. It preserves the ordinary settings/wire and all prior
 route admission gates. No UI or hosted runtime acceptance is inferred from
 source/static checks.
 
+The [assigned diagnostic profile picker](assigned-route-profile-picker.md)
+adds eight exact browser outcomes and five negative evidence-checker tests.
+`tools/check_assigned_route_picker.py` requires every actual outcome alongside
+the existing full web gate. Source checks do not claim browser or live acceptance;
+result readback and physical consent remain separate.
+
 The optional [CONTROL inspection](support-route-diagnostic-control-inspection.md)
 adds seven named ordinary and three actual-role PostgreSQL outcomes, enforced
 separately by `tools/check_route_control_inspection.py`. Its five negative

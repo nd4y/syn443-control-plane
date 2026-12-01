@@ -97,6 +97,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_startup.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_control_inspection.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_options_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_assigned_route_picker.py'
       - run: python3 tools/check_support_archive_authorization.py
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_signing.py'
@@ -1013,6 +1014,7 @@ jobs:
       - run: npm test
         working-directory: web-tests
       - run: python3 tools/check_web_evidence.py
+      - run: python3 tools/check_assigned_route_picker.py
       - name: Scan synthetic browser evidence
         id: web-scan
         if: always()
