@@ -1,0 +1,529 @@
+{
+  "schemaVersion": 1,
+  "documents": {
+    "trial": {
+      "schemaVersion": 1,
+      "action": "configuration.local-trial.v1",
+      "trialId": "eKzQnDUIQH6p8OCunhbnpmrwzhXoOZ2uoOC1UITW5Ls",
+      "targetDevice": "syntheticTrial01",
+      "keyThumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "serviceAuthority": "lDY3FaDTbEO6VrKHcrqrClLJ8NrWRoLPh_fza1f1HeQ",
+      "authorizationBinding": "sVLLeyZgI6RZo0cMwCopJUkJpDmDiCRCLw7Cinqh9AY",
+      "securityEpoch": 3,
+      "revocationFloor": 10,
+      "baselinePolicyRevision": 15,
+      "baselineEnvelopeHash": "1D_9fgtBPm63ueOsic0_fFT-1_80xCVlkQJrn9YWIMk",
+      "baselineContentHash": "964fdcc43970e845efcfdc96b7715e271373fcdbe4f551991beb464360c3e7b5",
+      "candidateContentHash": "a1788673a8447bf6eccc639b7742d92eaac63ed023cfae38bebf4fe596e084b6",
+      "proposalHash": "Nx8TVm7ixW5rDZP3FZ9ROsZxweaW-mwu4X8P2XwmJXc",
+      "createdAtMs": 1800000000000,
+      "trialUntilMs": 1800000060000,
+      "restoreUntilMs": 1800000090000,
+      "completion": "restore_baseline"
+    },
+    "permit": {
+      "schemaVersion": 1,
+      "audience": "syn443-local-trial",
+      "scope": "configuration.local-trial.v1",
+      "trialHash": "LVP8hE7ghHU3ucDzHp21lAKmjur3ZvAyT2eHULWc7Oo",
+      "issuedAtMs": 1800000000500,
+      "trial": {
+        "schemaVersion": 1,
+        "action": "configuration.local-trial.v1",
+        "trialId": "eKzQnDUIQH6p8OCunhbnpmrwzhXoOZ2uoOC1UITW5Ls",
+        "targetDevice": "syntheticTrial01",
+        "keyThumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "serviceAuthority": "lDY3FaDTbEO6VrKHcrqrClLJ8NrWRoLPh_fza1f1HeQ",
+        "authorizationBinding": "sVLLeyZgI6RZo0cMwCopJUkJpDmDiCRCLw7Cinqh9AY",
+        "securityEpoch": 3,
+        "revocationFloor": 10,
+        "baselinePolicyRevision": 15,
+        "baselineEnvelopeHash": "1D_9fgtBPm63ueOsic0_fFT-1_80xCVlkQJrn9YWIMk",
+        "baselineContentHash": "964fdcc43970e845efcfdc96b7715e271373fcdbe4f551991beb464360c3e7b5",
+        "candidateContentHash": "a1788673a8447bf6eccc639b7742d92eaac63ed023cfae38bebf4fe596e084b6",
+        "proposalHash": "Nx8TVm7ixW5rDZP3FZ9ROsZxweaW-mwu4X8P2XwmJXc",
+        "createdAtMs": 1800000000000,
+        "trialUntilMs": 1800000060000,
+        "restoreUntilMs": 1800000090000,
+        "completion": "restore_baseline"
+      }
+    }
+  },
+  "compiledCandidate": "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"}],\"route\":{\"final\":\"direct\"}}",
+  "hashes": {
+    "trial": "LVP8hE7ghHU3ucDzHp21lAKmjur3ZvAyT2eHULWc7Oo",
+    "compiledCandidate": "a1788673a8447bf6eccc639b7742d92eaac63ed023cfae38bebf4fe596e084b6"
+  },
+  "window": {
+    "lowerMs": 1800000001000,
+    "upperMs": 1800000001500
+  },
+  "cases": [
+    {
+      "name": "trial-original",
+      "document": "trial",
+      "patch": [],
+      "schemaValid": true,
+      "modelValid": true
+    },
+    {
+      "name": "permit-original",
+      "document": "permit",
+      "patch": [],
+      "schemaValid": true,
+      "modelValid": true
+    },
+    {
+      "name": "trial-minimum-cutoffs",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/trialUntilMs",
+          "value": 1800000030000
+        },
+        {
+          "op": "replace",
+          "path": "/restoreUntilMs",
+          "value": 1800000040000
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": true
+    },
+    {
+      "name": "trial-maximum-cutoffs",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/trialUntilMs",
+          "value": 1800000120000
+        },
+        {
+          "op": "replace",
+          "path": "/restoreUntilMs",
+          "value": 1800000240000
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": true
+    },
+    {
+      "name": "trial-identical-content-still-explicit",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/candidateContentHash",
+          "value": "964fdcc43970e845efcfdc96b7715e271373fcdbe4f551991beb464360c3e7b5"
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": true
+    },
+    {
+      "name": "trial-configure-substitution",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/action",
+          "value": "configure"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-status-substitution",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/action",
+          "value": "runtime.status.v1"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-keep-is-not-completion",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/completion",
+          "value": "keep"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-missing-own-key",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/keyThumbprint"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-null-baseline",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/baselineEnvelopeHash",
+          "value": null
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-noncanonical-digest",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/keyThumbprint",
+          "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-string-revision",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/baselinePolicyRevision",
+          "value": "15"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-fractional-revision",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/baselinePolicyRevision",
+          "value": 15.5
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-negative-epoch",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/securityEpoch",
+          "value": -1
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-unsafe-revision",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/baselinePolicyRevision",
+          "value": 9007199254740992
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-floor-excludes-baseline",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/revocationFloor",
+          "value": 16
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "trial-too-short",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/trialUntilMs",
+          "value": 1800000029999
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "trial-too-long",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/trialUntilMs",
+          "value": 1800000121000
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "trial-nonintegral-second",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/trialUntilMs",
+          "value": 1800000060001
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "trial-reserve-too-short",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/restoreUntilMs",
+          "value": 1800000069999
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "trial-reserve-too-long",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/restoreUntilMs",
+          "value": 1800000181000
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "trial-reserve-nonintegral-second",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/restoreUntilMs",
+          "value": 1800000090001
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "trial-zero-created",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/createdAtMs",
+          "value": 0
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "trial-reversed-cutoff",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/trialUntilMs",
+          "value": 1799999999999
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "trial-reversed-restore",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/restoreUntilMs",
+          "value": 1800000059000
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "permit-ordinary-audience",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/audience",
+          "value": "syn443-device"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "permit-ordinary-scope",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/scope",
+          "value": "configure"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "permit-wrong-trial-hash",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/trialHash",
+          "value": "FRWAXWJSXJojgbcE_B_amt6eL41Q1YEHQTqYlPjaXac"
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "permit-issued-before-created",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/issuedAtMs",
+          "value": 1799999999999
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "permit-issued-at-expiry",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/issuedAtMs",
+          "value": 1800000060000
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "permit-unknown-field",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/operation",
+          "value": "configure"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "permit-missing-issued",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/issuedAtMs"
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "permit-null-trial",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/trial",
+          "value": null
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "permit-nested-unknown-field",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/trial/refresh",
+          "value": true
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    },
+    {
+      "name": "permit-nested-candidate-substitution",
+      "document": "permit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/trial/candidateContentHash",
+          "value": "03665beb77a1427fd4f04ddd943cb6dbd00c59a1eec834df9ca9957fde056b80"
+        }
+      ],
+      "schemaValid": true,
+      "modelValid": false
+    },
+    {
+      "name": "trial-arbitrary-commands-rejected",
+      "document": "trial",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/commands",
+          "value": [
+            "synthetic-not-executable"
+          ]
+        }
+      ],
+      "schemaValid": false,
+      "modelValid": false
+    }
+  ]
+}
