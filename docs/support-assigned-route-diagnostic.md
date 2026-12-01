@@ -104,6 +104,8 @@ The source here implements the reference, signature and result checks.
 
 ## Device transport contract
 
+[OpenAPI](../contracts/v1/support-assigned-route-diagnostic-device-openapi.json) defines the scoped routes and their closed documents.
+
 The foreground device offer is a body-bound DPoP POST to
 `/v1/device/support-route-diagnostic/offer`. The request contains an empty
 JSON object, capped at 1,024 bytes. The server resolves the device from the

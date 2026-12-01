@@ -21,7 +21,7 @@ let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnostic
 let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
 let supportStatusActions=false,supportStatusRequest=null,supportStatusRetry=null,supportStatusTerminal='';
 let supportReconnectActions=false,supportReconnectRequest=null,supportReconnectRetry=null;
-let supportArchiveActions=false,supportArchiveRequest=null,supportArchiveRetry=null;
+let supportArchiveActions=false,supportArchiveDownloads=false,supportArchiveRequest=null,supportArchiveRetry=null,supportArchiveDownload=null;
 let sourceShares=null;
 let providerContext=null,providerEpoch=0;
 let providerEdit=null;
@@ -676,7 +676,7 @@ function erase(){
  reauthenticationAvailable=false;reauthenticationNeeded=false;reauthenticationIssuer='';reauthenticationFocus=false;
  supportStatusActions=false;
  supportReconnectActions=false;
- supportArchiveActions=false;
+ supportArchiveActions=false;supportArchiveDownloads=false;
  clearCohortPreview();$('cohort-device').value='';
  resetReplay();clearDevices(true);clearInventory();clearLayers();clearTelemetry();referenceRecipient=null;pending=null;revision=0;opened=null;next='';listedOwner='';clearSource();
  for(const id of ['owner','inventory-device','draft-id','target-id','base-hash','plan','route-check-target','route-check-ip','route-check-country-class'])$(id).value='';
@@ -803,7 +803,8 @@ function sessionCapabilities(value){
  supportReconnectActions=value.supportReconnectActions===true;
  if(!supportReconnectActions)clearSupportReconnect();
  supportArchiveActions=value.supportArchiveActions===true;
- if(!supportArchiveActions)clearSupportArchive();
+ supportArchiveDownloads=value.supportArchiveDownloads===true;
+ if(!supportArchiveActions&&!supportArchiveDownloads)clearSupportArchive();
  return available&&value.reauthenticationFresh===true;
 }
 async function beginReauthentication(){
@@ -1634,21 +1635,29 @@ async function supportReconnectRun(retry){
 const archiveField=field=>$('device-support-archive-'+field);
 const archivePurpose='diagnostic.archive.upload.v1';
 const archiveDurations=new Set([60,300,900]);
+const archiveDownloadID=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 function supportArchiveControls(){
- const selected=foregroundSupportDevice(supportArchiveActions);
- const blocked=!selected||busy||!!pending||!!supportArchiveRequest||reauthenticationNeeded;
+ const selected=foregroundSupportDevice(supportArchiveActions||supportArchiveDownloads);
+ const blocked=!selected||busy||!!pending||!!supportArchiveRequest||!!supportArchiveDownload||reauthenticationNeeded;
+ const command=archiveField('download-command');
+ archiveField('request-fields').hidden=!supportArchiveActions;
+ archiveField('download-fields').hidden=!supportArchiveDownloads;
+ command.disabled=blocked||!supportArchiveDownloads;
+ archiveField('download').disabled=command.disabled||!archiveDownloadID.test(command.value);
  const retry=!!supportArchiveRetry;
  $('device-support-archive').hidden=!selected;
  archiveField('device').textContent=selected?.device??'';
- archiveField('duration').disabled=blocked||retry;
- archiveField('confirm').disabled=blocked||retry;
- archiveField('request').disabled=blocked||retry||!archiveField('confirm').checked||
+ archiveField('duration').disabled=blocked||retry||!supportArchiveActions;
+ archiveField('confirm').disabled=blocked||retry||!supportArchiveActions;
+ archiveField('request').disabled=blocked||retry||!supportArchiveActions||!archiveField('confirm').checked||
   !archiveDurations.has(Number(archiveField('duration').value));
  archiveField('retry').hidden=!retry;
  archiveField('retry').disabled=blocked||!retry;
 }
 function resetSupportArchiveRead(){
  const prior=supportArchiveRequest;
+ supportArchiveDownload?.controller.abort();
+ supportArchiveDownload=null;
  supportArchiveRequest=null;
  prior?.controller.abort();
  archiveField('metadata').hidden=true;
@@ -1663,6 +1672,7 @@ function clearSupportArchive(){
  $('device-support-archive').open=false;
  archiveField('notice').textContent='';
  archiveField('duration').value='300';
+ archiveField('download-command').value='';
  archiveField('confirm').checked=false;
  supportArchiveControls();
 }
@@ -1677,6 +1687,7 @@ function showSupportArchiveReply(value,operation){
  time.dateTime=inventoryDate(value.expiresAtMs);
  time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'short',timeStyle:'medium'}).format(value.expiresAtMs);
  archiveField('metadata').hidden=false;
+ if(supportArchiveDownloads)archiveField('download-command').value=value.commandId;
 }
 async function supportArchiveRun(retry){
  if(archiveField(retry?'retry':'request').disabled||!$('device-support-archive').open||document.hidden)return;
@@ -1719,6 +1730,58 @@ async function supportArchiveRun(retry){
   if(current()){
    supportArchiveRequest=null;
    controls();
+   if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}
+  }
+ }
+}
+async function downloadSupportArchive(){
+ const panel=$('device-support-archive');
+ if(!supportArchiveDownloads||archiveField('download').disabled||!panel.open||document.hidden)return;
+ const selected=foregroundSupportDevice(supportArchiveDownloads),command=archiveField('download-command').value;
+ if(!selected||!archiveDownloadID.test(command))return;
+ const owner={selected,command,epoch:inventoryEpoch,session:sessionEpoch,controller:new AbortController()};
+ supportArchiveDownload=owner;supportArchiveControls();
+ const notice=archiveField('notice');
+ const current=()=>supportArchiveDownload===owner&&foregroundSupportDevice(supportArchiveDownloads)===selected&&
+  inventoryEpoch===owner.epoch&&sessionEpoch===owner.session&&panel.open&&!document.hidden;
+ const timer=setTimeout(()=>owner.controller.abort(),10000);
+ notice.textContent='Проверяем доступ к архиву…';
+ try{
+  const raw=JSON.stringify({action:'support.archive.download',payload:{commandId:command,targetDevice:selected.device},
+   requestId:crypto.randomUUID(),version:1});
+  const response=await fetch('/control/archive/download',{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',
+   headers:{'Content-Type':'application/json','X-Syn443-CSRF':'1'},body:raw,signal:owner.controller.signal});
+  if(!current()||owner.controller.signal.aborted)return;
+  if(response.status===403){
+   let challenge;
+   try{const body=await response.text();if(body.length<=128)challenge=JSON.parse(body);}catch{}
+   if(!current()||owner.controller.signal.aborted)return;
+   if(challenge?.code==='catalog_reauthentication_required'&&Object.keys(challenge).length===1){
+    reauthenticationNeeded=true;reauthenticationFocus=true;
+    notice.textContent='Подтвердите вход и нажмите «Скачать архив» ещё раз.';
+    return;
+   }
+  }
+  if(!response.ok){notice.textContent='Архив недоступен.';return;}
+  const size=Number(response.headers.get('Content-Length'));
+  if(response.headers.get('Content-Type')!=='application/zip'||
+   response.headers.get('Content-Disposition')!=='attachment; filename="syn443-support.zip"'||
+   !Number.isSafeInteger(size)||size<22||size>524288)throw Error('invalid_reply');
+  const blob=await response.blob();
+  if(!current()||owner.controller.signal.aborted)return;
+  if(blob.size!==size)throw Error('invalid_reply');
+  const url=URL.createObjectURL(blob),link=document.createElement('a');
+  try{
+   link.href=url;link.download='syn443-support.zip';link.hidden=true;
+   document.body.append(link);link.click();
+   notice.textContent='Архив передан браузеру для сохранения.';
+  }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);}
+ }catch{
+  if(current())notice.textContent='Не удалось скачать архив. Повторите попытку.';
+ }finally{
+  clearTimeout(timer);
+  if(supportArchiveDownload===owner){
+   supportArchiveDownload=null;controls();
    if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}
   }
  }
@@ -1914,6 +1977,8 @@ reconnectField('retry').onclick=()=>void supportReconnectRun(true);
 archiveField('duration').onchange=()=>{archiveField('confirm').checked=false;supportArchiveControls();};
 archiveField('confirm').onchange=supportArchiveControls;
 archiveField('request').onclick=()=>void supportArchiveRun(false);
+archiveField('download-command').oninput=supportArchiveControls;
+archiveField('download').onclick=()=>void downloadSupportArchive();
 archiveField('retry').onclick=()=>void supportArchiveRun(true);
 $('device-support-archive').ontoggle=event=>{if(!event.currentTarget.open)clearSupportArchive();};
 window.addEventListener('pagehide',clearSupportReconnect);

@@ -178,3 +178,25 @@ assert settlement == [
     }},
 ]
 print("Reconnect device paths share the closed signed command, response and terminal receipt")
+
+assigned_route_transport = "support-assigned-route-diagnostic-device-openapi.json"
+assigned_route_request = "support-assigned-route-diagnostic.schema.json"
+assert {assigned_route_transport, assigned_route_request} <= lock["files"].keys()
+assigned_route_doc = json.loads((root / "contracts/v1" / assigned_route_transport).read_bytes())
+assigned_route_paths = assigned_route_doc["paths"]
+route_offer = "/v1/device/support-route-diagnostic/offer"
+route_result = "/v1/device/support-route-diagnostic/result"
+assert assigned_route_doc["openapi"] == "3.1.0" and set(assigned_route_paths) == {route_offer, route_result}
+assert assigned_route_doc["components"]["securitySchemes"] == status_transport["components"]["securitySchemes"]
+for path, reply_bound in ((route_offer, 4096), (route_result, 1024)):
+    assert set(assigned_route_paths[path]) == {"post"}
+    transport = assigned_route_paths[path]["post"]
+    assert transport["security"] == [{"deviceDPoP": []}]
+    assert transport["parameters"] == status_transport["paths"][offer_path]["post"]["parameters"]
+    assert transport["x-syn443-max-request-bytes"] == 1024
+    assert transport["x-syn443-max-success-response-bytes"] == reply_bound
+    assert {"200", "400", "401", "403", "404", "413", "429", "503"} <= set(transport["responses"])
+assert "content" not in assigned_route_paths[route_offer]["post"]["responses"]["204"]
+assert "204" not in assigned_route_paths[route_result]["post"]["responses"]
+assert "409" in assigned_route_paths[route_result]["post"]["responses"]
+print("Assigned route diagnostic transport and referenced signed check shape locked")

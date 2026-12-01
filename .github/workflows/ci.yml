@@ -100,6 +100,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_config_worker.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_policy_worker.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_enrollment_startup.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_download.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -133,6 +134,11 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
+          python3 tools/check_support_archive_download.py exit-country-core-tests.jsonl --stage ordinary
+          for scenario in TestConsoleArchiveDownloadRequiresFreshMFAAndExactScopedProof TestConsoleArchiveDownloadRejectsMalformedBinaryAndClosedSession; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-api" and .Test == "TestArchiveDownloadStartupRequiresSeparateClosedControlOIDC" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '
             . as $stream
             | def passed($package; $names):
@@ -267,6 +273,7 @@ jobs:
           python3 tools/check_operation_version_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_check_plan_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_support_archive_authorization.py exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract" and .Test == "TestAssignedRouteDeviceOpenAPIMatchesClosedGoWire" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_upload.py exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-worker" and .Test == "TestArchivePolicyStartupRequiresAnExternalConfigurationSigner" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
@@ -951,6 +958,11 @@ jobs:
           npm run build
         working-directory: console-ui
       - run: python3 tools/check_web_sources.py
+      - name: Parse the browser-served JavaScript modules
+        run: |
+          for asset in app.js control/app.js control/layer-merge.js; do
+            node --input-type=module --check < "internal/chatweb/assets/${asset}" || exit 1
+          done
       - run: npm ci --ignore-scripts
         working-directory: web-tests
       - run: npx playwright install --with-deps chromium
@@ -1020,6 +1032,8 @@ jobs:
           python3 tools/check_support_archive_config_worker.py exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestSupportArchiveConfigClockCoversDelayBeforeSQLInvocation" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_policy_worker.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_download.py exit-country-postgres-tests.jsonl --stage postgres
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestSupportArchiveDownloadHTTPReturnsTheAuditedZIPOnly" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestArchiveOwnerUpgradePreservesBindingsAndRollsBackLateDDL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
