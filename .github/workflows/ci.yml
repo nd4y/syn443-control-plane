@@ -119,7 +119,10 @@ jobs:
               passed("supportstatus"; [
                 "TestSupportStatusConformance", "TestSupportStatusClosedDecoding",
                 "TestSupportStatusTransitions", "TestSupportStatusHashesAndRedaction",
-                "TestSupportStatusTemporalBoundaries"
+                "TestSupportStatusTemporalBoundaries",
+                "TestSupportStatusAdminActionsStayClosedAndTargetExactDevice",
+                "TestSupportStatusAdminMetadataExposesOnlyScopedCommandState",
+                "TestSupportStatusAdminResultRequiresExactCompletedReceipt"
               ]) and passed("policy"; [
                 "TestSupportStatusSigningSeparatesApprovalAndPermitRoles",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand",

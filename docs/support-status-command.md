@@ -101,6 +101,16 @@ perform any of these cryptographic or authorization steps.
 | Cancel pending request | Exact `support.status.cancel` for this device; audit `support.status.cancel`. |
 | Read accepted result | Separate exact `support.status.result.read` for this device; audit `support.status.result.read`. No inherited drafts/read wildcard. |
 
+The Go administrative decoder accepts the closed `request` document for a new
+request. Inspect, cancel and result read take an exact object with
+`schemaVersion` 1, `targetDevice` and `commandId`. The selected control action
+determines the required grant and does not take a grant from the device input.
+The metadata projection returns the device, command, state and request window.
+The separate result projection requires a completed receipt bound to the exact
+command, result digest and capture window. It returns only the coarse snapshot
+and its original capture and acceptance times. The control action handlers
+and live authorization are separate implementation stages.
+
 At issuance, delivery, first upload, retry and operator readback, the future
 backend must revalidate active approved device, enabled/unexpired account,
 original request authority, exact device/key/grant binding and current
