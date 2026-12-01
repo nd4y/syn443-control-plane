@@ -217,10 +217,20 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	reconnectStarted := time.Now()
-	now, e := a.Store.Now(ctx, a.Clock())
+	wall := a.Clock()
+	now, e := a.Store.Now(ctx, wall)
 	if e != nil {
 		failure(w, ErrUnavailable)
 		return
+	}
+	if isSupportReconnect {
+		// The durable clock stores whole seconds. A permit is bounded in
+		// milliseconds, so retain the sampled fraction once that second is trusted.
+		if now.Unix() != wall.Unix() {
+			failure(w, ErrUnavailable)
+			return
+		}
+		now = wall.UTC()
 	}
 	w.Header().Set("Date", now.Format(http.TimeFormat))
 	if isInvite {

@@ -176,6 +176,7 @@ func TestSupportReconnectDeviceSQLSettlesBothDispositionsAndExactLiveRetry(t *te
 			if first.Code != http.StatusOK || err != nil || receipt.State != string(disposition) {
 				t.Fatal("live disposition did not produce closed receipt", first.Code, err)
 			}
+			f.n.f.now = time.UnixMilli(receipt.AcceptedAtMs).Add(10 * time.Millisecond)
 			again := f.post(t, runtimeReconnectResultPath, raw, f.n.f.phone)
 			if again.Code != http.StatusOK || !bytes.Equal(first.Body.Bytes(), again.Body.Bytes()) {
 				t.Fatal("exact live retry changed first receipt", again.Code)
@@ -214,8 +215,10 @@ func TestSupportReconnectDeviceSQLRejectsRotatedAuthorityAndForeignRoles(t *test
 			case "epoch":
 				f.head.Store(8)
 			case "device":
-				if _, err := fixtureOwner.Exec(`UPDATE identity_devices SET approved=false WHERE id=$1`, f.command.TargetDevice); err != nil {
+				if result, err := fixtureOwner.Exec(`UPDATE identity_devices SET active=false WHERE id=$1 AND active AND approved`, f.command.TargetDevice); err != nil {
 					t.Fatal(err)
+				} else if rows, err := result.RowsAffected(); err != nil || rows != 1 {
+					t.Fatal("synthetic device revocation did not apply", err)
 				}
 			case "session":
 				if _, err := fixtureOwner.Exec(`UPDATE identity_sessions SET active=false WHERE device=$1`, f.command.TargetDevice); err != nil {
@@ -312,7 +315,13 @@ func TestSupportReconnectDeviceSQLAuditFailureAndExpiryRollBack(t *testing.T) {
 			}{{runtimeReconnectOfferPath, []byte("{}")}, {runtimeReconnectResultPath, f.result(t, supportstatus.ReconnectAcknowledged)}} {
 				headCalls.Store(0)
 				if reply := f.post(t, request.path, request.body, f.n.f.phone); reply.Code != expected {
-					t.Fatal("required audit/expiry did not roll back", reply.Code)
+					t.Fatal("required audit/expiry did not roll back", request.path, reply.Code)
+				}
+			}
+			if mode == "expire" {
+				f.n.f.now = f.n.f.now.Add(-time.Second)
+				if reply := f.post(t, runtimeReconnectResultPath, f.result(t, supportstatus.ReconnectAcknowledged), f.n.f.phone); reply.Code != http.StatusServiceUnavailable {
+					t.Fatal("server used a rolled-back wall second for a reconnect write", reply.Code)
 				}
 			}
 			f.counts(t, "requested", 0, 0, 0, 0)
