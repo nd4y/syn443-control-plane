@@ -80,6 +80,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_grant_fingerprint_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_check_plan_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_status_maintenance_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_maintenance_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_status_policy_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_device_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
@@ -917,6 +918,7 @@ jobs:
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
+          python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
             . as $stream | all([
@@ -974,7 +976,31 @@ jobs:
               "TestSupportStatusRuntimeOperatorOriginalAndPolicyCutoffSurviveCommit",
               "TestSupportReconnectOperatorRequiresExactDeviceFreshMFAAndClosedAction",
               "TestSupportReconnectOperatorSealsOriginalAndBindsDPoPExactRetry",
-              "TestSupportReconnectOperatorRevalidatesAfterAuditAndRollsBackScopeMismatch"
+              "TestSupportReconnectOperatorRevalidatesAfterAuditAndRollsBackScopeMismatch",
+              "TestSupportReconnectStorageImmutableCreateAndDomain",
+              "TestSupportReconnectStorageFirstPermitAndExactRetry",
+              "TestSupportReconnectStorageFirstReceiptExactBytesAndExpiry",
+              "TestSupportReconnectStorageOriginalAuthorityIsNeverReadopted",
+              "TestSupportReconnectStorageAuditFailureRollsBackEveryMutation",
+              "TestSupportReconnectStorageCancelAndExpirySerializeWithResponse",
+              "TestSupportReconnectStorageDeadlineIncludesCommandLockWait",
+              "TestSupportReconnectStorageFinalAuthorityFenceRollsBackAudit",
+              "TestSupportReconnectStorageGuardBindsExactResponseBytes",
+              "TestSupportReconnectStorageCommitEpochChangeReturnsOpaqueUnavailable",
+              "TestSupportReconnectStorageOwnerMigrationKeepsRolesDenied",
+              "TestSupportReconnectRestrictedAdmissionKeepsFirstSealedProofAndPendingSlot",
+              "TestSupportReconnectRestrictedAdmissionDeniesForeignRolePurposeAndRegrant",
+              "TestSupportReconnectRestrictedAdmissionRollsBackOnFinalExternalEpoch",
+              "TestSupportReconnectRestrictedAdmissionProofRemovalPreservesExactRetry",
+              "TestSupportReconnectRestrictedOperatorRoundTrip",
+              "TestReconnectConfigProofReopensOriginalAndClampsSignedApproval",
+              "TestReconnectConfigProofRejectsReboundExpiredAndCrossPurposeProof",
+              "TestReconnectConfigProofWithholdsSignatureAfterOriginalAuthorityChanges",
+              "TestSupportReconnectPendingCapPreservesExactRetryAndDeviceScope",
+              "TestSupportReconnectPendingCapReleasesOnlyIneligibleCommands",
+              "TestSupportReconnectPendingCapSerializesDistinctConcurrentRequests",
+              "TestSupportReconnectPendingCapWaitsAndAuditRollbackPreserveAuthority",
+              "TestSupportReconnectPendingCapRetainsOwnerAndStatusIsolation"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
