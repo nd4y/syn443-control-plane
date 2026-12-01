@@ -33,10 +33,10 @@ func (f routeActivationVerifyFunc) VerifyRouteDiagnosticActivation(ctx context.C
 }
 
 type routeActivationPKI struct {
-	roots                     *x509.CertPool
-	server, client, unrelated tls.Certificate
-	serverPin, clientPin      routeActivationPin
-	rootDER                   []byte
+	roots                              *x509.CertPool
+	server, client, unrelated, control tls.Certificate
+	serverPin, clientPin               routeActivationPin
+	rootDER                            []byte
 }
 
 func newRouteActivationPKI(t *testing.T) routeActivationPKI {
@@ -88,7 +88,8 @@ func newRouteActivationPKI(t *testing.T) routeActivationPKI {
 	server, serverPin := leaf(2, x509.ExtKeyUsageServerAuth)
 	client, clientPin := leaf(3, x509.ExtKeyUsageClientAuth)
 	unrelated, _ := leaf(4, x509.ExtKeyUsageClientAuth)
-	return routeActivationPKI{roots: roots, server: server, client: client, unrelated: unrelated, serverPin: serverPin, clientPin: clientPin, rootDER: caDER}
+	control, _ := leaf(5, x509.ExtKeyUsageClientAuth)
+	return routeActivationPKI{roots: roots, server: server, client: client, unrelated: unrelated, control: control, serverPin: serverPin, clientPin: clientPin, rootDER: caDER}
 }
 
 func startRouteActivationServer(t *testing.T, pki routeActivationPKI, verify RouteDiagnosticActivationVerifier,

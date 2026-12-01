@@ -7,6 +7,12 @@ roots. Exact four DEVICE functions and the optional named activation reader are
 checked without any raw grants or mTLS/CONTROL dependency. Deployment remains
 separate from this source and hosted evidence.
 
+The optional [CONTROL inspection](support-route-diagnostic-control-inspection.md)
+adds seven named ordinary and three actual-role PostgreSQL outcomes, enforced
+separately by `tools/check_route_control_inspection.py`. Its five negative
+checker tests are mandatory. Existing CONFIG/POLICY, reader and service roots
+are unchanged; source/static checks do not replace hosted TLS/SQL execution.
+
 The [opt-in private activation service](support-route-diagnostic-activation-service.md)
 adds eight mandatory ordinary startup/TLS/lifecycle roots plus five evidence
 checker tests. They retain the separate six actual-role reader PostgreSQL roots;

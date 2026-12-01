@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"net/netip"
 	"net/url"
@@ -36,6 +37,7 @@ type configuration struct {
 	TLSKeyFile         string            `json:"tlsKeyFile"`
 	ConfigClientSPKI   string            `json:"configClientSpkiSha256"`
 	PolicyClientSPKI   string            `json:"policyClientSpkiSha256"`
+	ControlClientSPKI  string            `json:"controlClientSpkiSha256,omitempty"`
 }
 
 func (configuration) String() string     { return "RouteActivationConfiguration([redacted])" }
@@ -48,6 +50,7 @@ type prepared struct {
 	clientRoots *x509.CertPool
 	certificate tls.Certificate
 	pins        [2][sha256.Size]byte
+	controlPin  [sha256.Size]byte
 	head        supportstatusauthority.EpochHead
 }
 
@@ -93,6 +96,13 @@ func load(ctx context.Context, path string, read func(string, int64) ([]byte, er
 	if identity.Decode(raw, &c, true) != nil || c.SchemaVersion != 1 || !privateListen(c.Listen) {
 		return nil, errUnavailable
 	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, errUnavailable
+	}
+	if value, exists := fields["controlClientSpkiSha256"]; exists && (bytes.Equal(value, []byte("null")) || c.ControlClientSPKI == "") {
+		return nil, errUnavailable
+	}
 	paths := []string{path, c.DatabaseFile, c.EnrollmentKeyFile, c.EpochFile, c.TLSCAFile, c.TLSCertificateFile, c.TLSKeyFile}
 	seen := map[string]bool{}
 	for _, name := range paths {
@@ -115,6 +125,12 @@ func load(ctx context.Context, path string, read func(string, int64) ([]byte, er
 	p.pins[1], ok = pin(c.PolicyClientSPKI)
 	if !ok || p.pins[0] == p.pins[1] {
 		return nil, errUnavailable
+	}
+	if c.ControlClientSPKI != "" {
+		p.controlPin, ok = pin(c.ControlClientSPKI)
+		if !ok || p.controlPin == p.pins[0] || p.controlPin == p.pins[1] {
+			return nil, errUnavailable
+		}
 	}
 	p.roots, e = enrollment.PublicRoots(enrollment.Config{Roots: c.PolicyRoots})
 	if e != nil {
@@ -259,12 +275,12 @@ func load(ctx context.Context, path string, read func(string, int64) ([]byte, er
 	}
 	p.certificate.Leaf = leaf
 	serverPin := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
-	if serverPin == p.pins[0] || serverPin == p.pins[1] {
+	if serverPin == p.pins[0] || serverPin == p.pins[1] || serverPin == p.controlPin {
 		return nil, errUnavailable
 	}
 	for _, root := range p.roots {
 		public, e := x509.MarshalPKIXPublicKey(root)
-		if e != nil || sha256.Sum256(public) == serverPin {
+		if e != nil || sha256.Sum256(public) == serverPin || p.controlPin != ([sha256.Size]byte{}) && sha256.Sum256(public) == p.controlPin {
 			return nil, errUnavailable
 		}
 	}
