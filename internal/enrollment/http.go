@@ -47,9 +47,10 @@ type API struct {
 	ChatVerifier     Verifier
 	ChatWebOrigin    string
 	// Nil by default: no owner/env wiring or production capability is added here.
-	supportStatus    supportStatusDeviceBackend
-	supportReconnect supportReconnectDeviceBackend
-	supportArchive   *supportArchiveDevice
+	supportStatus           supportStatusDeviceBackend
+	supportReconnect        supportReconnectDeviceBackend
+	supportArchive          *supportArchiveDevice
+	assignedRouteDiagnostic *assignedRouteDevice
 }
 type bucket struct {
 	minute int64
@@ -195,6 +196,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isDiagnosticResult := path == diagnosticResultPath && r.Method == http.MethodPost
 	isSupportStatus := a.supportStatus != nil && supportStatusDevicePath(path) && r.Method == http.MethodPost
 	isSupportReconnect := a.supportReconnect != nil && supportReconnectDevicePath(path) && r.Method == http.MethodPost
+	isAssignedRoute := a.assignedRouteDiagnostic != nil && assignedRouteDevicePath(path) && r.Method == http.MethodPost
 	isControlPanel := a.ControlPanelDiscovery && path == controlPanelPath && r.Method == "GET"
 	if a.TelemetryStore != nil && path == telemetryPath && r.Method == http.MethodPost {
 		serveTelemetry(w, r, a.TelemetryStore, a.Origin, a.Clock, &a.uploads)
@@ -206,7 +208,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isInvite := path == "/v1/invitations/time" || path == "/v1/invitations/claim" || path == "/v1/invitations/status" || path == "/v1/invitations/complete" || path == "/v1/invitations/abandon"
 	isRefresh := path == sessionRefreshPath && r.Method == http.MethodPost
 	allowed := isCapabilities && (r.Method == "GET" || r.Method == "POST") || isOverlay && r.Method == "POST" || isInvite && a.Invitations != nil && (r.Method == "POST" && path != "/v1/invitations/time" || r.Method == "GET" && path == "/v1/invitations/time") || isRefresh || r.Method == "POST" && (path == "/v1/devices/enroll" || path == "/v1/identity/devices/revoke" || path == "/v1/device/revoke") || r.Method == "GET" && path == "/v1/device/policy"
-	if !allowed && !isActivation && !isRuntime && !isDiagnosticResult && !isSupportStatus && !isSupportReconnect && !isControlPanel && !isFetchClaim && !isFetchResult {
+	if !allowed && !isActivation && !isRuntime && !isDiagnosticResult && !isSupportStatus && !isSupportReconnect && !isAssignedRoute && !isControlPanel && !isFetchClaim && !isFetchResult {
 		http.NotFound(w, r)
 		return
 	}
@@ -221,14 +223,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-a.requests.slots }()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	reconnectStarted := time.Now()
+	millisecondStarted := time.Now()
 	wall := a.Clock()
 	now, e := a.Store.Now(ctx, wall)
 	if e != nil {
 		failure(w, ErrUnavailable)
 		return
 	}
-	if isSupportReconnect {
+	if isSupportReconnect || isAssignedRoute {
 		// The durable clock stores whole seconds. A permit is bounded in
 		// milliseconds, so retain the sampled fraction once that second is trusted.
 		if now.Unix() != wall.Unix() {
@@ -283,6 +285,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	maxBody := int64(8192)
+	if isAssignedRoute {
+		maxBody = assignedRouteDeviceBodyLimit
+		if len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" {
+			assignedRouteDeviceBadRequest(w, http.StatusBadRequest)
+			return
+		}
+	}
 	if isSupportReconnect {
 		maxBody = supportReconnectDeviceBodyLimit
 		if len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" {
@@ -321,6 +330,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	raw, e := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if isAssignedRoute && int64(len(raw)) > maxBody {
+		assignedRouteDeviceBadRequest(w, http.StatusRequestEntityTooLarge)
+		return
+	}
+	if isAssignedRoute && e != nil {
+		assignedRouteDeviceBadRequest(w, http.StatusBadRequest)
+		return
+	}
 	if isSupportReconnect && int64(len(raw)) > maxBody {
 		supportReconnectBadRequest(w, http.StatusRequestEntityTooLarge)
 		return
@@ -408,10 +425,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.serveSupportStatusDevice(ctx, w, r, binding, token, proof, raw, now)
 		return
 	}
+	if isAssignedRoute {
+		a.serveAssignedRouteDevice(ctx, w, path, binding, token, proof, raw, now.Add(time.Since(millisecondStarted)))
+		return
+	}
 	if isSupportReconnect {
 		// Include trusted-clock I/O, request-body/proof work and all later waits
 		// in the original permit window; entering the handler never restarts it.
-		a.serveSupportReconnectDevice(ctx, w, r, binding, token, proof, raw, now.Add(time.Since(reconnectStarted)))
+		a.serveSupportReconnectDevice(ctx, w, r, binding, token, proof, raw, now.Add(time.Since(millisecondStarted)))
 		return
 	}
 	if isDiagnosticResult {

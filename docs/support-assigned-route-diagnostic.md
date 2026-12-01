@@ -124,6 +124,11 @@ current authority can return the first receipt for the same bytes. A changed
 body conflicts, and a failed response never proves the observation was
 accepted.
 
-These types and receipt checks define the wire format. The endpoints also
-require restricted storage and authorization integration before they can be
-enabled in Enrollment API.
+Enrollment API uses the existing device session transaction and verifies the
+current bound activation record before returning a permit or accepting a
+result. Signed issuance and transaction-scoped authority are checked again for
+the route referenced by that permit. No pending offer exposes an approval or
+publisher state. Success also requires a final backend fence after commit.
+The adapter remains disabled until restricted command and result storage is
+installed. The PostgreSQL adapter fixture exercises actual device DPoP and
+activation rows with a bounded synthetic command store.

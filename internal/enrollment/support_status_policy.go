@@ -37,8 +37,20 @@ func (s *Store) VerifySupportStatusPolicy(ctx context.Context, tx *sql.Tx, autho
 	if !snapshot.EngineActive {
 		return authority.AccountUntilMs, nil
 	}
+	current, err := s.loadActiveSupportPolicy(ctx, tx, authority, snapshot.PolicyRevision, roots, now)
+	return current.until, err
+}
+
+type verifiedActiveSupportPolicy struct {
+	envelope string
+	payload  policy.Payload
+	until    int64
+}
+
+func (s *Store) loadActiveSupportPolicy(ctx context.Context, tx *sql.Tx, authority DeviceAuthority,
+	revision int64, roots map[string]*ecdsa.PublicKey, now time.Time) (verifiedActiveSupportPolicy, error) {
 	if s.box == nil {
-		return 0, ErrDenied
+		return verifiedActiveSupportPolicy{}, ErrDenied
 	}
 	started := time.Now()
 	current := func() time.Time { return now.Add(time.Since(started)) }
@@ -54,36 +66,37 @@ func (s *Store) VerifySupportStatusPolicy(ctx context.Context, tx *sql.Tx, autho
 	 WHERE d.id=$1 AND d.owner=$2 AND d.jkt=$3 AND d.active AND d.approved
 	 AND d.publication_grant_hash=$4 AND d.revision=$5 FOR SHARE OF d,r`,
 		authority.Binding.Device, authority.Binding.Owner, authority.Binding.Jkt, authority.GrantHash,
-		snapshot.PolicyRevision, maxCiphertext).Scan(&encrypted, &offline, &reported, &envelopeHash, &generation, &outcome, &active, &received)
+		revision, maxCiphertext).Scan(&encrypted, &offline, &reported, &envelopeHash, &generation, &outcome, &active, &received)
 	defer clear(encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrDenied
+		return verifiedActiveSupportPolicy{}, ErrDenied
 	}
 	if err != nil {
-		return 0, ErrUnavailable
+		return verifiedActiveSupportPolicy{}, ErrUnavailable
 	}
 	if len(encrypted) == 0 || offline < 1 || offline > supportstatus.MaxInteger/1000 ||
-		reported != snapshot.PolicyRevision || active != snapshot.PolicyRevision ||
+		reported != revision || active != revision ||
 		(outcome != "committed" && outcome != "degraded") || generation < 1 || generation > supportstatus.MaxInteger ||
 		received < 1 || received > current().UnixMilli() {
-		return 0, ErrDenied
+		return verifiedActiveSupportPolicy{}, ErrDenied
 	}
-	envelope, err := s.Open(encrypted, "publication/v1/"+authority.Binding.Device+"/"+formatInt(snapshot.PolicyRevision))
+	envelope, err := s.Open(encrypted, "publication/v1/"+authority.Binding.Device+"/"+formatInt(revision))
 	if err != nil {
-		return 0, ErrUnavailable
+		return verifiedActiveSupportPolicy{}, ErrUnavailable
 	}
 	defer clear(envelope)
 	if identity.Hash(envelope) != envelopeHash {
-		return 0, ErrDenied
+		return verifiedActiveSupportPolicy{}, ErrDenied
 	}
-	published, err := policy.VerifyBound(string(envelope), roots, authority.Binding.Device, authority.Binding.Jkt, current())
-	if err != nil || published.Operation != "configure" || published.Revision != snapshot.PolicyRevision ||
+	signedEnvelope := string(envelope)
+	published, err := policy.VerifyBound(signedEnvelope, roots, authority.Binding.Device, authority.Binding.Jkt, current())
+	if err != nil || published.Operation != "configure" || published.Revision != revision ||
 		offline != published.OfflineUntilMs/1000 || received < published.NotBeforeMs {
-		return 0, ErrDenied
+		return verifiedActiveSupportPolicy{}, ErrDenied
 	}
 	until := min(authority.AccountUntilMs, published.OfflineUntilMs, offline*1000)
 	if ctx.Err() != nil || until <= current().UnixMilli() {
-		return 0, ErrDenied
+		return verifiedActiveSupportPolicy{}, ErrDenied
 	}
-	return until, nil
+	return verifiedActiveSupportPolicy{envelope: signedEnvelope, payload: published, until: until}, nil
 }
