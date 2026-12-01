@@ -88,3 +88,14 @@ Neither test is evidence of production runtime admission.
 The existing archive CONFIG/POLICY full verifier and Android POLICY-only rule
 are unchanged. This owner prerequisite creates no signed permit and proves no
 foreground possession, human consent, preview, archive contents or upload.
+
+## Browser forwarding
+
+The existing Control console has an independent, default-off
+`controlSupportArchive` setting. Only an authenticated Control session
+receives the corresponding capability. The BFF accepts the single closed
+archive action and forwards the exact canonical bytes with a fresh
+body-bound DPoP proof. The original Control backend still decides grants
+and MFA. This setting gives the browser neither archive content nor a
+different endpoint. The PatternFly request and physical acceptance remain
+separate.
