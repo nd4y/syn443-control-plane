@@ -136,7 +136,7 @@ test('late authorized inventory response stays cleared after a concurrent sessio
  await page.getByRole('button',{name:'Открыть устройство device-a',exact:true}).click();
  await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
  await page.clock.pauseAt(new Date(Date.now()+1000));
- let startRuntime,startList,releaseRuntime,releaseList;
+ let startRuntime,startList,releaseRuntime,releaseList,listReleased=false;
  const runtimeStarted=new Promise(resolve=>{startRuntime=resolve;});
  const listStarted=new Promise(resolve=>{startList=resolve;});
  const runtimeGate=new Promise(resolve=>{releaseRuntime=resolve;});
@@ -144,15 +144,21 @@ test('late authorized inventory response stays cleared after a concurrent sessio
  await page.route('**/control/action',async route=>{
   const action=route.request().postDataJSON().action;
   if(action==='configuration.runtime.get'){startRuntime();await runtimeGate;return route.fulfill({status:401,json:{}});}
-  if(action==='configuration.devices.list'){const response=await route.fetch();startList();await listGate;return route.fulfill({response});}
+  if(action==='configuration.devices.list'){
+   const response=await route.fetch();expect(response.status()).toBe(200);
+   expect((await response.json()).devices.map(row=>row.device)).toEqual(['device-a']);
+   startList();await listGate;
+   await route.fulfill({response});listReleased=true;return;
+  }
   return route.continue();
  });
  try{
   await page.clock.runFor(60000);await runtimeStarted;
   await page.locator('#devices-disclosure > summary').click();await page.locator('#refresh-devices').click();
   await listStarted;releaseRuntime();await expect(page.locator('#workspace')).toBeHidden();
-  const received=page.waitForResponse(r=>r.url().endsWith('/control/action')&&r.request().postDataJSON().action==='configuration.devices.list');
-  releaseList();await (await received).finished();await expect(page.locator('#login')).toBeEnabled();
+  // The session fence may discard the reply before reading its body.
+  releaseList();await expect.poll(()=>listReleased).toBe(true);
+  await expect(page.locator('#login')).toBeEnabled();
   await expect(page.locator('#device-rows')).toBeEmpty();await expect(page.locator('#device-filters')).toBeHidden();
   await expect(page.locator('#devices-status')).toHaveText('');
  }finally{releaseRuntime();releaseList();}
