@@ -295,25 +295,34 @@ function Devices() {
         <details id="device-support-archive" hidden>
           <summary>Запросить диагностический архив</summary>
           <p>Устройство <strong id="device-support-archive-device"></strong></p>
-          <p>Пользователь сможет просмотреть архив и сам решит, отправлять ли его.</p>
-          <div className="diagnostic-window-actions">
-            <div>
-              <label htmlFor="device-support-archive-duration">Срок запроса архива</label>
-              <Select id="device-support-archive-duration" defaultValue="300" disabled>
-                <option value="60">1 минута</option>
-                <option value="300">5 минут</option>
-                <option value="900">15 минут</option>
-              </Select>
+          <div id="device-support-archive-request-fields">
+            <p>Пользователь сможет просмотреть архив и сам решит, отправлять ли его.</p>
+            <div className="diagnostic-window-actions">
+              <div>
+                <label htmlFor="device-support-archive-duration">Срок запроса архива</label>
+                <Select id="device-support-archive-duration" defaultValue="300" disabled>
+                  <option value="60">1 минута</option>
+                  <option value="300">5 минут</option>
+                  <option value="900">15 минут</option>
+                </Select>
+              </div>
+              <label><input id="device-support-archive-confirm" type="checkbox" disabled /> Подтверждаю запрос архива</label>
+              <Button id="device-support-archive-request" variant="secondary" isDisabled>Отправить запрос архива</Button>
+              <Button id="device-support-archive-retry" variant="secondary" isDisabled hidden>Повторить запрос архива</Button>
             </div>
-            <label><input id="device-support-archive-confirm" type="checkbox" disabled /> Подтверждаю запрос архива</label>
-            <Button id="device-support-archive-request" variant="secondary" isDisabled>Отправить запрос архива</Button>
-            <Button id="device-support-archive-retry" variant="secondary" isDisabled hidden>Повторить запрос архива</Button>
           </div>
           <p id="device-support-archive-notice" role="status" aria-atomic="true"></p>
           <section id="device-support-archive-metadata" aria-label="Состояние запроса архива" hidden>
             <p>Запрос создан. Для отправки архива нужно подтверждение на устройстве.</p>
             <p>Срок до <time id="device-support-archive-expires-at"></time></p>
           </section>
+          <div id="device-support-archive-download-fields" className="diagnostic-window-actions" hidden>
+            <div>
+              <label htmlFor="device-support-archive-download-command">ID запроса архива</label>
+              <TextInput id="device-support-archive-download-command" spellCheck={false} autoComplete="off" maxLength={43} isDisabled />
+            </div>
+            <Button id="device-support-archive-download" variant="secondary" isDisabled>Скачать архив</Button>
+          </div>
         </details>
         <details id="device-support-reconnect" hidden>
           <summary>Предложить переподключение</summary>
