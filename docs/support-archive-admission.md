@@ -1,0 +1,71 @@
+# Owner-only archive admission prerequisite
+
+This source step persists a real verified original Control receipt for the
+closed `support.archive.request` / `diagnostic.archive.upload.v1` purpose.
+It does not activate a Control action, device route, CONFIG/POLICY worker,
+capture, upload, runtime grant or owner database connection. LOG-07 remains
+partial; existing requirements-register statuses are unchanged.
+
+`ArchiveAdmissionSchema` is an explicit additive owner prerequisite. Neither
+constructing `ArchiveOwnerAdmission` nor importing its package installs it.
+The existing bootstrap supplies identity, catalogue and shared status epoch /
+account / device floors. Archive uses a separate exact-ACL incarnation sidecar;
+installing that sidecar tracks current grants, without adopting historical
+commands. Every constructor used by the new fixture is confined to test code.
+
+The owner entry accepts the expected domain-derived command ID and an original
+AEAD-protected `invitation.Receipt`, using
+`support-archive/admission/v1/<commandID>` as associated data. It opens that
+receipt and requires the existing version-1 Control envelope, exact archive
+purpose, bounded canonical body, original URI/body-bound DPoP, verified OIDC
+principal and current fresh MFA. Only this check constructs the private typed
+admission value; callers cannot supply an actor, grant, approval boolean or
+authority callback. The shared principal/proof verifier preserves the ordinary
+Control receipt allowlist, which still rejects archive. OIDC verification
+precedes SQL locks.
+
+One five-second owner transaction locks current account, exact device, exact
+archive requester ACL and shared epoch, then explicit shared floor/incarnation
+locks, before the archive command advisory/row lock. A bounded independent
+`EpochHead` must agree with PostgreSQL; no fallback
+to a wire or restored database value is permitted. After waits and audit the
+same authority is checked again. A new command needs at least the model's
+60-second remaining authority; the requested TTL stays the original 60..900
+seconds, while later authority can be shorter. Metadata is withheld with an
+opaque unavailable result if the epoch or original lifetime changes at commit,
+including a newly admitted row's original proof deadline.
+
+Command bytes, exact canonical payload hash, original requester incarnation,
+original envelope-body hash and first ciphertext hash are immutable. A valid
+fresh principal/proof over the exact same original body may retry. It returns
+the first command and deadline without replacing ciphertext or renewing any
+window. A changed body conflicts; revoked/regranted ACL, epoch, key, binding or
+floor cannot adopt an existing command. Audit is required in the same
+transaction, including a retry, and a silently dropped or rewritten audit fails
+closed. No token or original encrypted proof is returned in the owner view.
+
+The encrypted proof is a separate erasable row. Its first deadline is the
+minimum of verified principal/MFA, exact account/ACL, the original receipt's
+180-second window and command expiry. `PruneArchiveAdmissionProofs` requires an
+explicit trusted millisecond cutoff, batch 1..64 and the actual owner. It locks
+only bounded proof rows with `SKIP LOCKED`, atomically audits each removal,
+and keeps immutable lineage. A retry cannot recreate a consumed/expired proof.
+The insert guard requires both the original admission transaction ID and its
+immutable ciphertext hash; later owner-level delete/reinsert also fails.
+There is no scheduler or runtime maintenance grant. Configuration approval
+consumption, complete command retention/pending quota, and eventual archive
+ciphertext lineage joins remain future steps before runtime activation.
+
+Seven named tagged PostgreSQL roots cover verified-purpose admission, first
+bytes/TTL and concurrent retry, current authority changes, real audit and
+deferred-constraint rollback, shortest proof expiry, restricted-role denial,
+postcommit epoch uncertainty and unchanged disabled defaults. The existing
+complete provisioning race stream must contain each root and package success;
+`check_support_archive_admission.py` rejects missing, renamed, failed, skipped,
+duplicate, foreign or late evidence. No additional test process, artifact or
+privacy exception is introduced. Source review and static checks are not
+PostgreSQL or actual remote archive acceptance.
+
+The existing archive CONFIG/POLICY full verifier and Android POLICY-only rule
+are unchanged. This owner prerequisite creates no signed permit and proves no
+foreground possession, human consent, preview, archive contents or upload.
