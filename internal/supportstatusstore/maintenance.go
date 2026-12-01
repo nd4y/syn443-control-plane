@@ -2,6 +2,7 @@ package supportstatusstore
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
@@ -28,18 +29,28 @@ type MaintenanceSummary struct {
 // Retention starts at the original command expiry, so completion/cancellation
 // cannot shorten the command TTL or the historical receipt's retention window.
 func (s *Store) Maintain(ctx context.Context, now time.Time, retention time.Duration, batch int) (MaintenanceSummary, error) {
+	var db *sql.DB
+	if s != nil {
+		db = s.db
+	}
+	return Maintain(ctx, db, now, retention, batch)
+}
+
+// Maintain runs a bounded owner operation without configuring live status
+// request authority. It applies the same database owner check as Store.Maintain.
+func Maintain(ctx context.Context, db *sql.DB, now time.Time, retention time.Duration, batch int) (MaintenanceSummary, error) {
 	var empty MaintenanceSummary
 	if now.Before(time.UnixMilli(1)) || now.After(time.UnixMilli(supportstatus.MaxInteger)) ||
 		!now.Equal(time.UnixMilli(now.UnixMilli())) || retention < MinRetention || retention > MaxRetention ||
 		retention%time.Millisecond != 0 || batch < 1 || batch > MaxMaintenanceBatch {
 		return empty, supportstatus.ErrInvalid
 	}
-	if s == nil || s.db == nil || ctx == nil {
+	if db == nil || ctx == nil {
 		return empty, ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return empty, ErrUnavailable
 	}

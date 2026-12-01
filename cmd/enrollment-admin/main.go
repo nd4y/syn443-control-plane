@@ -30,6 +30,8 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	}
 	command := args[0]
 	switch command {
+	case "support-status-maintain":
+		return runSupportStatusMaintenance(args[1:])
 	case "retire-restored-device-sessions":
 		if len(args) != 3 {
 			return identity.ErrInvalid
