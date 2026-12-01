@@ -17,7 +17,6 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
-	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic"
 	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract"
 )
 
@@ -29,8 +28,9 @@ func (f routeActivationFunc) VerifyRouteDiagnosticActivation(ctx context.Context
 
 type routeConfigFixture struct {
 	*routeControlFixture
-	approver *RouteDiagnosticConfigApprover
-	at       time.Time
+	approver   *RouteDiagnosticConfigApprover
+	activation *enrollment.RouteDiagnosticActivationVerifier
+	at         time.Time
 }
 
 func newRouteConfigFixture(t *testing.T) *routeConfigFixture {
@@ -90,6 +90,15 @@ func newRouteConfigFixture(t *testing.T) *routeConfigFixture {
 	}
 	p := &ConfigurationPublisher{Store: layer, Verifier: f.v, Origin: f.control.Origin, AssuranceACR: f.control.AssuranceACR, KeyID: "config-test", Key: f.owner.base.configKey, Roots: f.owner.base.issuer.ConfigRoots}
 	out := &routeConfigFixture{routeControlFixture: f, at: f.now.Add(time.Second)}
+	out.activation, err = enrollment.NewRouteDiagnosticActivationVerifier(out.readActivation, func(ctx context.Context, ref enrollment.RouteDiagnosticPublicationRef, cipher []byte) ([]byte, error) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return f.owner.opener.Open(cipher, "publication/v1/"+ref.TargetDevice+"/"+strconv.FormatInt(ref.Revision, 10))
+	}, f.owner.base.issuer.PolicyRoots)
+	if err != nil {
+		t.Fatal("enrollment activation verifier", err)
+	}
 	out.approver, err = NewRouteDiagnosticConfigApprover(t.Context(), p, f.owner.base.epoch, routeActivationFunc(out.verifyActivation))
 	if err != nil {
 		t.Fatal(err)
@@ -98,32 +107,35 @@ func newRouteConfigFixture(t *testing.T) *routeConfigFixture {
 }
 
 func (f *routeConfigFixture) verifyActivation(ctx context.Context, e RouteDiagnosticActivationEvidence, at time.Time) (contract.LiveBinding, error) {
-	var cipher []byte
-	var hash string
-	var generation, activated, offline int64
-	err := fixtureOwner.QueryRowContext(ctx, `SELECT d.publication,a.envelope_hash,a.activation_generation,a.received_at_ms,d.offline_until*1000
- FROM identity_devices d JOIN identity_policy_activation a ON a.device=d.id
- WHERE d.id=$1 AND d.jkt=$2 AND d.revision=$3 AND a.policy_revision=d.revision AND a.active_policy_revision=d.revision
- AND d.active AND d.approved AND a.outcome IN('committed','degraded')`, e.Command.TargetDevice, e.Command.KeyThumbprint, e.Command.RouteRef.PolicyRevision).
-		Scan(&cipher, &hash, &generation, &activated, &offline)
-	defer clear(cipher)
-	if err != nil || hash != e.EnvelopeHash || generation != e.Generation || activated != e.ActivatedAtMs || offline != e.OfflineUntilMs {
-		return contract.LiveBinding{}, enrollment.ErrDenied
+	return f.activation.VerifyRouteDiagnosticActivation(ctx, e, at)
+}
+
+// The independently authorized enrollment fixture reader uses its existing
+// owner connection and key83. CONFIG keeps key91; POLICY gets neither. Plain
+// SELECT avoids waiting on the caller's authority/activation row locks. The
+// actual CONFIG/POLICY final fences still reject concurrent committed changes.
+func (f *routeConfigFixture) readActivation(ctx context.Context, ref enrollment.RouteDiagnosticPublicationRef) (enrollment.RouteDiagnosticPublication, error) {
+	var p enrollment.RouteDiagnosticPublication
+	err := fixtureOwner.QueryRowContext(ctx, `SELECT d.id,d.jkt,d.revision,
+ CASE WHEN octet_length(d.publication) BETWEEN 29 AND $4 THEN d.publication ELSE NULL END,
+ a.grant_hash,d.publication_grant_hash,a.enabled,d.active,d.approved,a.valid_until*1000,
+ e.security_epoch,GREATEST(af.floor,df.floor),r.envelope_hash,r.outcome,r.policy_revision,r.active_policy_revision,
+ r.activation_generation,r.received_at_ms,d.offline_until*1000
+ FROM identity_devices d JOIN identity_accounts a ON a.owner=d.owner
+ JOIN identity_policy_activation r ON r.device=d.id
+ JOIN managed_support_status_account_floors af ON af.owner=d.owner
+ JOIN managed_support_status_device_floors df ON df.device=d.id
+ JOIN managed_support_status_epoch e ON e.singleton
+ WHERE d.id=$1 AND d.jkt=$2 AND d.revision=$3 AND af.floor>0 AND df.floor>0`,
+		ref.TargetDevice, ref.KeyThumbprint, ref.Revision, enrollment.MaxRouteDiagnosticPublicationCiphertext).
+		Scan(&p.Reference.TargetDevice, &p.Reference.KeyThumbprint, &p.Reference.Revision, &p.Ciphertext,
+			&p.GrantHash, &p.PublicationGrantHash, &p.AccountEnabled, &p.DeviceActive, &p.DeviceApproved, &p.AccountUntilMs,
+			&p.SecurityEpoch, &p.RevocationFloor, &p.EnvelopeHash, &p.Outcome, &p.ActivationRevision, &p.ActiveRevision,
+			&p.Generation, &p.ActivatedAtMs, &p.OfflineUntilMs)
+	if err == nil && p.SecurityEpoch != f.owner.base.head.Load() {
+		err = enrollment.ErrDenied
 	}
-	plain, err := f.owner.opener.Open(cipher, "publication/v1/"+e.Command.TargetDevice+"/"+strconv.FormatInt(e.Command.RouteRef.PolicyRevision, 10))
-	defer clear(plain)
-	if err != nil || identity.Hash(plain) != hash {
-		return contract.LiveBinding{}, enrollment.ErrDenied
-	}
-	p, err := policy.VerifyBound(string(plain), f.owner.base.issuer.PolicyRoots, e.Command.TargetDevice, e.Command.KeyThumbprint, at)
-	if err != nil || p.Operation != "configure" || p.OfflineUntilMs/1000 != offline/1000 || activated < p.NotBeforeMs || activated > at.UnixMilli() {
-		return contract.LiveBinding{}, enrollment.ErrDenied
-	}
-	live, err := supportdiagnostic.VerifyActiveRouteForPermit(string(plain), f.owner.base.issuer.PolicyRoots, supportdiagnostic.ActivePolicy{DeviceID: e.Command.TargetDevice, KeyThumbprint: e.Command.KeyThumbprint, Revision: p.Revision, ContentHash: p.ContentHash}, e.Command, e.Authority, at)
-	if err != nil || live.CheckCount != e.CheckCount {
-		return contract.LiveBinding{}, enrollment.ErrDenied
-	}
-	return live, nil
+	return p, err
 }
 func (f *routeConfigFixture) candidate(t *testing.T) routeConfigCandidate {
 	t.Helper()
