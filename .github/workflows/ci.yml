@@ -871,7 +871,11 @@ jobs:
               "TestSupportStatusStorageCancelAndExpirySerializeWithAcceptance",
               "TestSupportStatusStorageAuditFailureRollsBackEveryMutation",
               "TestSupportStatusStorageRevalidatesLiveAuthorityInsideTransaction",
-              "TestSupportStatusStorageOwnerUpgradeKeepsRuntimeRolesDenied"
+              "TestSupportStatusStorageOwnerUpgradeKeepsRuntimeRolesDenied",
+              "TestSupportStatusAuthorityOffRequiresExactLiveExternalEpoch",
+              "TestSupportStatusAuthorityFloorAndIncarnationPreventRevival",
+              "TestSupportStatusAuthorityRestoreWithNewHeadPreservesIdentity",
+              "TestSupportStatusAuthorityOwnerSchemaRetainsRuntimeDenials"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
