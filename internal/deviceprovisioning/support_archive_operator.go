@@ -36,6 +36,7 @@ type ArchiveOperatorView struct {
 	State         string `json:"state"`
 	RequestedAtMs int64  `json:"requestedAtMs"`
 	ExpiresAtMs   int64  `json:"expiresAtMs"`
+	untilMs       int64  // Private current authority cutoff, never a wire field.
 }
 
 func (ArchiveOperatorView) String() string   { return "ArchiveOperatorView([redacted])" }
@@ -88,7 +89,8 @@ func verifyArchiveOperator(ctx context.Context, verifier invitation.Verifier, re
 func (v ArchiveOperatorView) valid(scope ArchiveOperatorScope, now int64) bool {
 	return v.SchemaVersion == 1 && v.Action == supportarchive.UploadAction && v.TargetDevice == scope.Device &&
 		v.CommandID == scope.CommandID && v.State == "pending" && v.RequestedAtMs > 0 && v.RequestedAtMs <= now &&
-		v.ExpiresAtMs > now && v.ExpiresAtMs <= supportstatus.MaxInteger && v.ExpiresAtMs-v.RequestedAtMs == int64(scope.TTLSeconds)*1000
+		v.ExpiresAtMs > now && v.ExpiresAtMs <= supportstatus.MaxInteger && v.ExpiresAtMs-v.RequestedAtMs == int64(scope.TTLSeconds)*1000 &&
+		v.untilMs > now && v.untilMs <= min(scope.PrincipalUntilMs, v.ExpiresAtMs)
 }
 
 func (c *ConfigurationControl) requestArchive(ctx context.Context, receipt invitation.Receipt,
@@ -127,12 +129,18 @@ func (c *ConfigurationControl) requestArchive(ctx context.Context, receipt invit
 		}
 		return nil, enrollment.ErrUnavailable
 	}
-	until := min(scope.PrincipalUntilMs, view.ExpiresAtMs)
+	until := min(scope.PrincipalUntilMs, view.ExpiresAtMs, view.untilMs)
 	at := current()
 	if !view.valid(scope, at.UnixMilli()) || at.UnixMilli() >= until {
 		return nil, enrollment.ErrDenied
 	}
-	if err := c.SupportArchive.Revalidate(ctx, tx, scope, at); err != nil || current().UnixMilli() >= until || ctx.Err() != nil {
+	if err := c.SupportArchive.Revalidate(ctx, tx, scope, at); err != nil {
+		if errors.Is(err, enrollment.ErrDenied) || errors.Is(err, enrollment.ErrConflict) {
+			return nil, err
+		}
+		return nil, enrollment.ErrUnavailable
+	}
+	if current().UnixMilli() >= until || ctx.Err() != nil {
 		return nil, enrollment.ErrDenied
 	}
 	if tx.Commit() != nil {
