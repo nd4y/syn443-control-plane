@@ -76,6 +76,25 @@ and boundary checks before the corresponding milestone can be accepted. All buil
 and compiled tests execute in GitHub Actions. Private device/operator artifacts
 never become public test fixtures or upload payloads.
 
+### Installed APK trust transition
+
+The hosted API 35 fixture installs the old and new APKs in order. It retains
+the enrolled device key and binding, accepts a new-root invitation, and rejects
+the retired root. An independent ordinary Android matrix completes 793 scenarios
+on each of API 29, 35 and 37. The accepted checks describe synthetic APKs and
+their hosted emulator. Physical pairing, the camera path, and production trust
+rotation remain pending. [Android PR 280 and hosted reports](https://github.com/nd4y/syn443-android/pull/280)
+
+### Native Keycloak publication reconciliation
+
+The hosted Control Plane fixture uses a real Keycloak realm with PKCE, DPoP,
+and OTP. A test-only transport closes the TLS reply after the authorized
+publication reaches PostgreSQL. A fresh scoped lookup recovers exactly the
+first operation. Weak assurance, a changed request and a revoked grant stay
+denied. The accepted server contract is available in protected Control Plane
+source. Physical Android editor publication and policy activation remain
+separate acceptance steps. [Control Plane PR 261](https://github.com/nd4y/syn443-control-plane/pull/261)
+
 ## Approved network composition
 
 `deviceprovisioning.NetworkAuthority` composes an independent approved-layer

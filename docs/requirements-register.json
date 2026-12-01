@@ -1905,7 +1905,8 @@
       "status": "partial",
       "evidence": [
         "docs/implementation-status.md#observability-source-and-integration---2026-11-18",
-        "docs/implementation-status.md#physical-wi-fi-recovery-and-support---2026-11-20"
+        "docs/implementation-status.md#physical-wi-fi-recovery-and-support---2026-11-20",
+        "docs/implementation-status.md#hosted-assigned-route-and-support-archive-evidence"
       ],
       "implementationScope": "Android Actions cover separate collection, preview, explicit document export and cancellation. Temporary storage is private and encrypted. Collection has no network probes or automatic upload.",
       "remainingScope": "Physical Android preservation and export, remote consent and transfer, complete retention and download auditing."
@@ -1931,7 +1932,8 @@
         "docs/support-reconnect-restricted-admission.md",
         "docs/support-reconnect-console.md",
         "internal/deviceprovisioning/support_reconnect_producer_e2e_postgres_test.go",
-        "docs/implementation-status.md#managed-support-source-and-physical-wi-fi-evidence"
+        "docs/implementation-status.md#managed-support-source-and-physical-wi-fi-evidence",
+        "docs/implementation-status.md#hosted-assigned-route-and-support-archive-evidence"
       ],
       "implementationScope": "Hosted checks cover exact status command authorization and consent. The merged reconnect suggestion includes the operator console, restricted storage and worker authorization, signed permit, both enrolled dispositions and first-receipt retry. Owner pruning is explicit.",
       "remainingScope": "Enabled service and console activation, physical consent and capture, real retention operation, assigned active diagnostics and remote archive transfer."
@@ -2073,7 +2075,8 @@
         "internal/deviceprovisioning/layer_publisher_postgres_test.go",
         "internal/deviceprovisioning/layer_inventory_postgres_test.go",
         "internal/enrollment/activation_status_postgres_test.go",
-        "docs/implementation-status.md#publication-history-and-provider-operations"
+        "docs/implementation-status.md#publication-history-and-provider-operations",
+        "docs/m2-m3-completion.md#native-keycloak-publication-reconciliation"
       ]
     },
     {
@@ -2856,7 +2859,8 @@
         "docs/service-discovery.md",
         "internal/bootstrap/service_discovery_test.go",
         "cmd/enrollment-api/service_discovery_startup_test.go",
-        "tools/check_service_discovery_evidence.py"
+        "tools/check_service_discovery_evidence.py",
+        "docs/m2-m3-completion.md#installed-apk-trust-transition"
       ],
       "remainingScope": "Optional public signed-service discovery source and seven mandatory ordinary/race outcomes await Actions. Live deployment, Android metadata-only integration and production root custody remain separate acceptance gates; no requirement is promoted by this source contribution."
     },
@@ -2884,7 +2888,8 @@
         "docs/invitations.md",
         "internal/invitation/publication_postgres_test.go",
         "internal/enrollment/invited_postgres_test.go",
-        "internal/deviceprovisioning/invitations_postgres_test.go"
+        "internal/deviceprovisioning/invitations_postgres_test.go",
+        "docs/m2-m3-completion.md#installed-apk-trust-transition"
       ],
       "implementationScope": "The ordinary key-bound session requires a committed authorized device policy and shares the OIDC revocation and generation fences. An already published invitation completes and obtains a device-bound policy during an IdP outage.",
       "remainingScope": "Verify subsequent phone policy refresh and administrator separation for a newly invited pilot device."
@@ -3032,7 +3037,8 @@
         "docs/enrollment-pilot.md",
         "docs/enrollment-pilot.md#grant-expiry-and-cold-start",
         "docs/identity-lifecycle.md",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/m2-m3-completion.md#installed-apk-trust-transition"
       ]
     },
     {

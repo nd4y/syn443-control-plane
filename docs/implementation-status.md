@@ -406,6 +406,25 @@ managed Cloud enrollment and private-peer checks are documented in the
 Multiple Remnawave resources, x-ui/3x-ui and Tailscale/ZeroTier remain extension
 contracts by design, not implemented version1.0 requirements.
 
+## Hosted assigned-route and support archive evidence
+
+The private assigned-route HTTP adapter verifies a real enrolled PostgreSQL
+session and the exact signed active publication. The test delivers only the
+portable permit and records one closed result. An exact retry returns the
+same receipt. Different bytes, wrong check counts and a stale final fence
+are rejected. An operator-to-device workflow still needs restricted command
+storage and foreground device admission.
+[Hosted Control Plane adapter evidence](https://github.com/nd4y/syn443-control-plane/actions/runs/46711439923)
+
+The isolated archive migration and service startup exercised repeated
+installation, a late DDL rollback, and separate least-privilege roles.
+In the joined PostgreSQL and HTTP case, a fresh operator downloaded the
+actual first retained ZIP after the server wrote the audit. The test proves
+the audited attachment boundary. The browser path, deployment and physical
+submission remain separate checks.
+[Archive role and installation CI](https://github.com/nd4y/syn443-control-plane/actions/runs/46687107206)
+[Joined HTTP result](https://github.com/nd4y/syn443-control-plane/actions/runs/46716886247)
+
 ## Evidence index and register semantics
 
 The registers track product requirements, including cross-component contributions.
