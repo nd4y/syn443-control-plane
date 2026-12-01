@@ -16,6 +16,7 @@ import (
 
 const supportStatusOfferPath = "/v1/device/support-status/offer"
 const supportStatusResultPath = "/v1/device/support-status/result"
+const supportStatusDeviceBodyLimit = supportstatus.MaxDocumentBytes
 
 // This private, nil-by-default seam cannot be enabled by HTTP input or runtime
 // configuration. A future backend must lock the original request and revalidate
@@ -128,8 +129,7 @@ func (a *API) serveSupportStatusDevice(ctx context.Context, w http.ResponseWrite
 			receipt := result.Receipt
 			if err != nil || receipt.Validate() != nil || receipt.State != "completed" || receipt.CommandID != input.CommandID ||
 				receipt.RequestHash != input.RequestHash || receipt.ResultHash != hash || receipt.AcceptedAtMs > current().UnixMilli() ||
-				receipt.AcceptedAtMs < input.CapturedAfterMs || receipt.AcceptedAtMs-input.CapturedAfterMs > supportstatus.MaxCaptureAgeMs ||
-				input.CapturedBeforeMs > receipt.AcceptedAtMs+30_000 {
+				supportstatus.ValidateResultCaptureAt(input, receipt.AcceptedAtMs) != nil {
 				return DeviceResult{}, ErrUnavailable
 			}
 			body, err := supportStatusCanonical(receipt, supportstatus.MaxDocumentBytes)

@@ -266,7 +266,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	maxBody := int64(8192)
 	if isSupportStatus {
-		maxBody = 1024
+		maxBody = supportStatusDeviceBodyLimit
 		if len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" {
 			supportStatusBadRequest(w, http.StatusBadRequest)
 			return
