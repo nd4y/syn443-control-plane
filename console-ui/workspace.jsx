@@ -311,7 +311,7 @@ function Devices() {
           </div>
           <p id="device-support-archive-notice" role="status" aria-atomic="true"></p>
           <section id="device-support-archive-metadata" aria-label="Состояние запроса архива" hidden>
-            <p>Запрос создан. Пользователь ещё не отправил архив.</p>
+            <p>Запрос создан. Для отправки архива нужно подтверждение на устройстве.</p>
             <p>Срок до <time id="device-support-archive-expires-at"></time></p>
           </section>
         </details>

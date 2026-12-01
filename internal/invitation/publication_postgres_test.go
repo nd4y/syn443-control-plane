@@ -281,7 +281,9 @@ func TestSQLFinalPublisherFenceCannotOutliveApprovalAuthentication(t *testing.T)
 	ctx := context.Background()
 	state, _ := f.claim(t, f.issue(t))
 	thumb, _ := identity.PublicJWK(&f.phone.PublicKey).Thumbprint()
-	f.v.p.Expires = f.now.Unix() + 1
+	const approvalLifetime = 30 * time.Second
+	deadline := f.now.Add(approvalLifetime)
+	f.v.p.Expires = deadline.Unix()
 	if _, e := f.adminCall(t, "invite.approve", Approval{state.ID, state.Version, thumb, state.PairCode}); e != nil {
 		t.Fatal(e)
 	}
@@ -294,7 +296,7 @@ func TestSQLFinalPublisherFenceCannotOutliveApprovalAuthentication(t *testing.T)
 		t.Fatal(e)
 	}
 	defer tx.Rollback()
-	if e = f.signer.LockPublication(ctx, tx, p, f.now.Add(time.Second)); !errors.Is(e, ErrDenied) {
+	if e = f.signer.LockPublication(ctx, tx, p, deadline); !errors.Is(e, ErrDenied) {
 		t.Fatal("expired approval token authorized final commit", e)
 	}
 }
