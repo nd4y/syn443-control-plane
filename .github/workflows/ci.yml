@@ -147,7 +147,10 @@ jobs:
                 "TestSupportReconnectSigningRejectsStatusAndPurposeSubstitution",
                 "TestSupportReconnectSigningRejectsWrongSignaturesAndOpenPayloads",
                 "TestSupportReconnectSigningEnforcesExpiryAndImmutableRequest",
-                "TestSupportReconnectSigningRejectsMalformedKeysWithoutPanic"
+                "TestSupportReconnectSigningRejectsMalformedKeysWithoutPanic",
+                "TestSupportRouteDiagnosticSigningCoversFirstScopedWitnesses",
+                "TestSupportRouteDiagnosticSigningRejectsInvalidAuthorityAndKeys",
+                "TestSupportRouteDiagnosticResultVerificationKeepsFirstWitness"
               ]) and passed("supportarchive"; [
                 "TestArchiveFrameMatchesApprovedContentAndTypedManifest",
                 "TestArchiveFrameRejectsWrongMembersCRCAndOpenZipFraming",
