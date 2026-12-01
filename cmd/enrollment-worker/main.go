@@ -75,6 +75,10 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	reconnectHead, e := readSupportReconnectPolicyStartup(ctx, os.Getenv(deviceprovisioning.SupportReconnectEpochEnvironment), configuration)
+	if e != nil {
+		return e
+	}
 	check, cancelRole := context.WithTimeout(ctx, 5*time.Second)
 	e = store.RuntimeRole(check, true)
 	cancelRole()
@@ -133,6 +137,10 @@ func run() error {
 		return e
 	}
 	supportStatusIssuer, e := supportStatus.install(ctx, &p, configuration, c)
+	if e != nil {
+		return e
+	}
+	supportReconnectIssuer, e := installSupportReconnectPolicy(ctx, reconnectHead, &p, configuration, c)
 	if e != nil {
 		return e
 	}
@@ -204,8 +212,13 @@ func run() error {
 			stopRetention()
 		}
 		if supportStatusIssuer != nil && ctx.Err() == nil {
-			if err := runSupportStatusPolicyStep(ctx, supportStatusIssuer, store.Now); err != nil && ctx.Err() == nil {
+			if err := runSupportPolicyStep(ctx, supportStatusIssuer, store.Now); err != nil && ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "support_status_policy_step_unavailable")
+			}
+		}
+		if supportReconnectIssuer != nil && ctx.Err() == nil {
+			if err := runSupportPolicyStep(ctx, supportReconnectIssuer, store.Now); err != nil && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "support_reconnect_policy_step_unavailable")
 			}
 		}
 		if ctx.Err() != nil {

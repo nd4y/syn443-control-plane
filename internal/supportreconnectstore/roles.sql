@@ -1,0 +1,18 @@
+REVOKE ALL ON public.managed_support_reconnect_commands,public.managed_support_reconnect_permits,
+ public.managed_support_reconnect_results,public.managed_support_reconnect_incarnations
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL ON SEQUENCE public.managed_support_reconnect_incarnation_sequence
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(id,requested_by,request_id,device,request_grant_incarnation,request_hash,input_hash,input,
+ command,requested_at_ms,expires_at_ms,state)
+ ON public.managed_support_reconnect_commands
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(command_id,approval,approval_hash,permit,permit_hash,issued_at_ms,expires_at_ms)
+ ON public.managed_support_reconnect_permits
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(command_id,result_hash,permit_hash,result,receipt,accepted_at_ms)
+ ON public.managed_support_reconnect_results
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL(actor,action,target_kind,target_id,incarnation)
+ ON public.managed_support_reconnect_incarnations
+ FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;

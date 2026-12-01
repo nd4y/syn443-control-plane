@@ -13,10 +13,12 @@ import (
 const consoleActionLimit = 278528
 const consoleImportLimit = 14*1024*1024 + 65536
 
+type consoleActionCapabilities struct{ status, reconnect bool }
+
 // This BFF exposes only explicitly allowed control actions. It cannot
 // turn a browser draft into publication authority, accept arbitrary upstream
 // paths, or use a support-chat session to access the control audience.
-func validConsoleAction(raw []byte, sourceImport, supportStatusEnabled bool) bool {
+func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActionCapabilities) bool {
 	var request struct {
 		Version   int             `json:"version"`
 		Action    string          `json:"action"`
@@ -35,10 +37,16 @@ func validConsoleAction(raw []byte, sourceImport, supportStatusEnabled bool) boo
 	}
 	switch request.Action {
 	case supportstatus.RequestGrant, supportstatus.GetGrant, supportstatus.CancelGrant, supportstatus.ReadResultGrant:
-		if !supportStatusEnabled || len(raw) > 4096 || !supportStatusConsoleRequestID.MatchString(request.RequestID) {
+		if !capabilities.status || len(raw) > 4096 || !supportConsoleRequestID.MatchString(request.RequestID) {
 			return false
 		}
 		_, err := supportstatus.DecodeAdminAction(request.Action, request.Payload)
+		return err == nil
+	case supportstatus.ReconnectRequestGrant:
+		if !capabilities.reconnect || len(raw) > 4096 || !supportConsoleRequestID.MatchString(request.RequestID) {
+			return false
+		}
+		_, err := supportstatus.DecodeReconnectRequest(request.Payload)
 		return err == nil
 	case "source.review":
 		return len(raw) <= 2048 && validSourceReview(request.Payload)
@@ -58,7 +66,7 @@ func validConsoleAction(raw []byte, sourceImport, supportStatusEnabled bool) boo
 
 var resourceEditID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,48}$`)
 var snapshotReviewID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-var supportStatusConsoleRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{24,128}$`)
+var supportConsoleRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{24,128}$`)
 
 func validSourceReview(raw json.RawMessage) bool {
 	var body struct {
