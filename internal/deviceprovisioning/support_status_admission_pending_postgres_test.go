@@ -32,6 +32,10 @@ func pendingStatusCommand(t *testing.T, f *statusRuntimeAdmissionFixture, reques
 	if err != nil {
 		t.Fatal(err)
 	}
+	if view.State != "requested" || view.CommandID != decoded.CommandID || view.TargetDevice != decoded.TargetDevice ||
+		view.RequestedAtMs != decoded.RequestedAtMs || view.ExpiresAtMs != decoded.ExpiresAtMs {
+		t.Fatal("returned metadata differs from stored command identity or lifetime")
+	}
 	return decoded, raw
 }
 
@@ -96,18 +100,31 @@ func TestSupportStatusAdmissionPendingCapReleasesOnlyIneligibleCommands(t *testi
 			}
 			command, first := pendingStatusCommand(t, f, f.createID, ttl)
 			pendingStatusAdvance(f, time.UnixMilli(command.RequestedAtMs+3000))
+			var advancedDeviceFloor int64
 			switch change {
-			case "command-deadline":
-				pendingStatusAdvance(f, time.UnixMilli(command.ExpiresAtMs))
-			case "admission-deadline":
+			case "command-deadline", "admission-deadline":
 				var until int64
 				if err := fixtureOwner.QueryRow(`SELECT admission_until_ms FROM managed_support_status_admissions WHERE command_id=$1`, command.CommandID).Scan(&until); err != nil {
 					t.Fatal(err)
 				}
-				if until >= command.ExpiresAtMs {
+				if change == "command-deadline" {
+					// The catalog clock persists whole Unix seconds while the
+					// original command's returned expiry has millisecond precision.
+					// Inject the first representable time at or after that expiry.
+					expiry := time.UnixMilli(command.ExpiresAtMs)
+					at := expiry.Truncate(time.Second)
+					if at.Before(expiry) {
+						at = at.Add(time.Second)
+					}
+					if at.UnixMilli() >= until {
+						t.Fatal("fixture reached admission deadline instead of command deadline")
+					}
+					pendingStatusAdvance(f, at)
+				} else if until < command.ExpiresAtMs {
+					pendingStatusAdvance(f, time.UnixMilli(until))
+				} else {
 					t.Fatal("fixture failed to separate command and admission deadlines")
 				}
-				pendingStatusAdvance(f, time.UnixMilli(until))
 			case "canceled", "completed":
 				operator, err := NewSupportStatusOperator(f.control.Store, func(context.Context) (int64, error) { return f.head.Load(), nil })
 				if err != nil {
@@ -130,16 +147,29 @@ func TestSupportStatusAdmissionPendingCapReleasesOnlyIneligibleCommands(t *testi
 				f.head.Store(8)
 				supportStatusAuthorityEpoch(t, fixtureOwner, 8)
 			case "device-floor":
-				for _, active := range []bool{false, true} {
-					if _, err := fixtureOwner.Exec(`UPDATE identity_devices SET active=$2 WHERE id=$1`, command.TargetDevice, active); err != nil {
-						t.Fatal(err)
-					}
+				// A real device revoke permanently deactivates the identity.
+				// Advance the same private sequence used by its schema trigger
+				// through the fixture owner to isolate floor staleness on a live
+				// device. Restricted request roles cannot make this update.
+				if err := fixtureOwner.QueryRow(`UPDATE public.managed_support_status_device_floors
+				 SET floor=nextval('public.managed_support_status_authority_sequence'::regclass)
+				 WHERE device=$1 RETURNING floor`, command.TargetDevice).Scan(&advancedDeviceFloor); err != nil ||
+					advancedDeviceFloor <= command.RevocationFloor {
+					t.Fatal("fixture did not advance the effective revocation floor", err)
 				}
 			}
 			newID := identity.Hash([]byte("synthetic slot after " + change))
-			pendingStatusCommand(t, f, newID, 300)
+			replacement, _ := pendingStatusCommand(t, f, newID, 300)
 			if commands, admissions, _ := statusAdmissionCounts(t); commands != 2 || admissions != 2 {
 				t.Fatal("ineligible old command still occupied pending slot")
+			}
+			if change == "device-floor" {
+				if replacement.TargetDevice != command.TargetDevice || replacement.KeyThumbprint != command.KeyThumbprint ||
+					replacement.AuthorizationBinding != command.AuthorizationBinding || replacement.SecurityEpoch != command.SecurityEpoch ||
+					replacement.RevocationFloor != advancedDeviceFloor {
+					t.Fatal("floor transition changed device binding or failed to stamp the new floor")
+				}
+				f.call(t, supportstatus.RequestGrant, f.createID, f.request(ttl), http.StatusForbidden)
 			}
 			if change == "command-deadline" || change == "admission-deadline" {
 				// An exact old request remains a lookup, even while a newer command
