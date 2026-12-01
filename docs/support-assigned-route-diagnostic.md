@@ -134,3 +134,14 @@ publisher state. Success also requires a final backend fence after commit.
 The adapter remains disabled until restricted command and result storage is
 installed. The PostgreSQL adapter fixture exercises actual device DPoP and
 activation rows with a bounded synthetic command store.
+
+### Control console boundary
+
+The BFF accepts one canonical, validated assigned-route request through the
+existing Control action path when the deployment sets
+`controlSupportRouteDiagnostic` and configures Control step-up assurance.
+The browser request carries the exact assigned profile reference. The BFF
+preserves the original body in its Control DPoP proof and preserves the
+standard assurance challenge from Control. The action is unavailable by
+default. The Control role still checks exact per-device authorization and
+the active signed profile.
