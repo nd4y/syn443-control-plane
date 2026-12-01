@@ -185,7 +185,7 @@ func TestSupportStatusRuntimeAdmissionRevokedEpochAndHistoricalDeny(t *testing.T
 					t.Fatal(err)
 				}
 				if _, err := fixtureOwner.Exec(`INSERT INTO managed_support_status_commands(id,device,requested_by,request_id,input_hash,request_hash,command,requested_at_ms,expires_at_ms,state,request_grant_incarnation)
-				 VALUES($1,$2,$3,$4,$5,$5,'{}',$6,$6+300000,'requested',$7)`, scope.CommandID, scope.TargetDevice, scope.Actor, scope.RequestID, scope.PayloadHash, scope.ObservedAtMs, incarnation); err != nil {
+				 VALUES($1,$2,$3,$4,$5,$5,'{}',$6::bigint,$6::bigint+300000,'requested',$7)`, scope.CommandID, scope.TargetDevice, scope.Actor, scope.RequestID, scope.PayloadHash, scope.ObservedAtMs, incarnation); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := fixtureOwner.Exec(`INSERT INTO managed_support_status_admissions(command_id,payload_hash,admitted_at_ms,admission_until_ms,receipt_hash) VALUES($1,$2,$3,$4,$5)`, scope.CommandID, scope.PayloadHash, scope.AcceptedAtMs, scope.UntilMs, identity.Hash(sealed)); err != nil {
