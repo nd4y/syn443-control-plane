@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS public.managed_support_status_admissions(
 );
 REVOKE ALL ON public.managed_support_status_admissions FROM PUBLIC;
 CREATE INDEX IF NOT EXISTS managed_support_status_admission_deadline ON public.managed_support_status_admissions(admission_until_ms,command_id);
+CREATE INDEX IF NOT EXISTS managed_support_status_pending_device
+ ON public.managed_support_status_commands(device,expires_at_ms,id) WHERE state='requested';
 CREATE TABLE IF NOT EXISTS public.managed_support_status_admission_proofs(
  command_id text PRIMARY KEY REFERENCES public.managed_support_status_admissions(command_id) ON DELETE CASCADE,
  receipt bytea NOT NULL CHECK(octet_length(receipt) BETWEEN 29 AND 65564)
@@ -91,7 +93,7 @@ CREATE OR REPLACE FUNCTION public.managed_support_status_admit(
  actor_id text, request_id text, device_id text, exact_payload_hash text, ttl_seconds integer,
  accepted_ms bigint, caller_until_ms bigint, encrypted_receipt bytea, external_epoch bigint, at_ms bigint)
 RETURNS TABLE(schema_version integer,target_device text,command_id text,state text,requested_at_ms bigint,expires_at_ms bigint)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a record; c public.managed_support_status_commands%ROWTYPE; r public.managed_support_status_admissions%ROWTYPE;
  exact_id text; command_text text; command_hash text; effective_until bigint; now_ms bigint;
  started timestamptz:=clock_timestamp();
@@ -110,6 +112,9 @@ BEGIN
   RAISE EXCEPTION 'support status admission denied' USING ERRCODE='42501';
  END IF;
  SELECT * INTO a FROM public.managed_support_status_admission_authority(actor_id,device_id,external_epoch,at_ms);
+ -- Serialize new command IDs for this already verified device. Do not upgrade
+ -- the caller's shared device row lock, which competing requests also hold.
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('support-status/device/'||device_id,0));
  exact_id:=translate(encode(sha256(convert_to('support.status.request','UTF8')||decode('00','hex')||convert_to(actor_id,'UTF8')||decode('00','hex')||convert_to(request_id,'UTF8')),'base64'),'+/=','-_');
  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('support-status/'||exact_id,0));
  SELECT q.* INTO c FROM public.managed_support_status_commands q WHERE q.id=exact_id FOR UPDATE;
@@ -131,9 +136,30 @@ BEGIN
    RAISE EXCEPTION 'support status admission conflict' USING ERRCODE='23505';
   END IF;
  ELSE
+  -- Capacity one matches the single foreground/manual runtime.status.v1 offer.
+  -- Established exact retries above do not reserve another slot. The volatile
+  -- function must see a prior holder's commit after the per-device lock wait.
+  IF current_setting('transaction_isolation')<>'read committed' THEN
+   RAISE EXCEPTION 'support status admission denied' USING ERRCODE='42501';
+  END IF;
   effective_until:=LEAST(a.authority_until_ms,caller_until_ms,accepted_ms+180000);
   IF effective_until-now_ms<60000 OR now_ms>9007199253840991 THEN
    RAISE EXCEPTION 'support status admission denied' USING ERRCODE='42501';
+  END IF;
+  IF EXISTS(SELECT 1 FROM public.managed_support_status_commands pending
+    JOIN public.managed_support_status_admissions admission ON admission.command_id=pending.id AND admission.payload_hash=pending.input_hash
+    JOIN public.catalog_acl acl ON acl.actor=pending.requested_by AND acl.action='support.status.request'
+     AND acl.target_kind='device' AND acl.target_id=pending.device
+    JOIN public.managed_support_status_grant_incarnations incarnation ON incarnation.actor=acl.actor
+     AND incarnation.action=acl.action AND incarnation.target_kind=acl.target_kind AND incarnation.target_id=acl.target_id
+     AND incarnation.incarnation=pending.request_grant_incarnation
+    WHERE pending.device=device_id AND pending.state='requested' AND pending.expires_at_ms>now_ms
+     AND admission.admission_until_ms>now_ms AND acl.expires>now_ms/1000
+     AND convert_from(pending.command,'UTF8')::jsonb->>'keyThumbprint'=a.key_thumbprint
+     AND convert_from(pending.command,'UTF8')::jsonb->>'authorizationBinding'=a.binding_hash
+     AND convert_from(pending.command,'UTF8')::jsonb->>'securityEpoch'=a.security_epoch::text
+     AND convert_from(pending.command,'UTF8')::jsonb->>'revocationFloor'=a.revocation_floor::text) THEN
+   RAISE EXCEPTION 'support status admission conflict' USING ERRCODE='23505';
   END IF;
   -- Explicit ASCII member order is the normative Go command hash encoding.
   command_text:=format('{"action":"runtime.status.v1","authorizationBinding":"%s","commandId":"%s","expiresAtMs":%s,"keyThumbprint":"%s","requestedAtMs":%s,"revocationFloor":%s,"schemaVersion":1,"securityEpoch":%s,"targetDevice":"%s"}',
