@@ -141,6 +141,7 @@ test('device status discards late results after device and session changes',asyn
  await expect(panel(page,'result')).toBeVisible();
  await panel(page,'result-read').click();
  await expect(page.locator('#workspace')).toBeHidden();
+ await expect(page.locator('#status')).toHaveText('Вход завершён или нет доступа к статусу VPN.');
  await expect(panel(page)).toBeHidden();
  await expect(panel(page,'result-facts')).toBeEmpty();
  await expect(panel(page,'accepted-at')).not.toHaveAttribute('datetime',/.+/);

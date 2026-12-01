@@ -1492,7 +1492,12 @@ async function supportStatusRun(kind){
   showSupportStatusReply(value,operation);
   notice.textContent='';
  }catch(error){
-  if(!current())return;
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){
+    status('Вход завершён или нет доступа к статусу VPN.','danger');controls();
+   }
+   return;
+  }
   const uncertain=['timeout','network','reauth'].includes(error.message)||error instanceof TypeError;
   if(uncertain&&supportStatusMutation(operation.kind))supportStatusRetry=operation;
   notice.textContent=({
