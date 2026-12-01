@@ -1,0 +1,203 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SYN443 device reconnect suggestion transport",
+    "version": "1.0.0",
+    "description": "Transport for the informational runtime.reconnect.suggest.v1 command."
+  },
+  "paths": {
+    "/v1/device/support-reconnect/offer": {
+      "post": {
+        "security": [
+          {
+            "deviceDPoP": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Fresh device proof bound to the exact request bytes and active opaque device session."
+          }
+        ],
+        "x-syn443-max-request-bytes": 1024,
+        "operationId": "getSupportReconnectOffer",
+        "description": "An explicitly opened foreground support screen requests one current reconnect suggestion.",
+        "x-syn443-max-success-response-bytes": 4096,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "maxProperties": 0
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One current signed suggestion for the authenticated device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "command",
+                    "permit"
+                  ],
+                  "properties": {
+                    "command": {
+                      "$ref": "support-reconnect.schema.json#/$defs/command"
+                    },
+                    "permit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048,
+                      "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$",
+                      "description": "Compact ES256 POLICY permit for the exact command."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No deliverable offer. The response body is empty.",
+            "headers": {
+              "Date": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request body is invalid."
+          },
+          "401": {
+            "description": "Device session or proof could not be authenticated."
+          },
+          "403": {
+            "description": "The currently enrolled device is unauthorized for this operation."
+          },
+          "404": {
+            "description": "Reconnect delivery is disabled."
+          },
+          "413": {
+            "description": "The request exceeds the 1024-byte limit."
+          },
+          "503": {
+            "description": "Availability or final authority could not be confirmed."
+          }
+        }
+      }
+    },
+    "/v1/device/support-reconnect/result": {
+      "post": {
+        "security": [
+          {
+            "deviceDPoP": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Fresh device proof bound to the exact request bytes and active opaque device session."
+          }
+        ],
+        "x-syn443-max-request-bytes": 1024,
+        "operationId": "submitSupportReconnectResult",
+        "description": "Record one user disposition during the original permit lifetime. A live retry binds the exact original bytes and fresh proof.",
+        "x-syn443-max-success-response-bytes": 1024,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "support-reconnect.schema.json#/$defs/result"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The correlated acknowledgement or dismissal with its original acceptance time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "support-reconnect.schema.json#/$defs/receipt"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "enum": [
+                            "acknowledged",
+                            "dismissed"
+                          ]
+                        },
+                        "resultHash": {
+                          "$ref": "support-reconnect.schema.json#/$defs/digest"
+                        },
+                        "acceptedAtMs": {
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request body is invalid."
+          },
+          "401": {
+            "description": "Device session or proof could not be authenticated."
+          },
+          "403": {
+            "description": "The currently enrolled device is unauthorized for this operation."
+          },
+          "404": {
+            "description": "Reconnect delivery is disabled."
+          },
+          "409": {
+            "description": "The authorized command cannot accept this result or the previously accepted body differs."
+          },
+          "413": {
+            "description": "The request exceeds the 1024-byte limit."
+          },
+          "503": {
+            "description": "Availability or final authority could not be confirmed."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "deviceDPoP": {
+        "type": "http",
+        "scheme": "DPoP",
+        "description": "Active opaque device access token, bound to the enrolled key."
+      }
+    }
+  }
+}

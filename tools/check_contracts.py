@@ -138,3 +138,43 @@ assert reconnect_action["properties"] == {
     "payload": {"$ref": "#/components/schemas/SupportReconnectRequestPayload"},
 }
 print("HTTP reconnect admission matches the closed informational request")
+
+reconnect_transport = json.loads((root / "contracts/v1/support-reconnect-openapi.json").read_text())
+assert "support-reconnect-openapi.json" in lock["files"]
+assert reconnect_transport["components"] == status_transport["components"]
+reconnect_paths = reconnect_transport["paths"]
+reconnect_offer = "/v1/device/support-reconnect/offer"
+reconnect_result = "/v1/device/support-reconnect/result"
+assert set(reconnect_paths) == {reconnect_offer, reconnect_result}
+for path, max_response in ((reconnect_offer, 4096), (reconnect_result, 1024)):
+    assert set(reconnect_paths[path]) == {"post"}
+    operation = reconnect_paths[path]["post"]
+    assert operation["security"] == [{"deviceDPoP": []}]
+    assert operation["parameters"] == status_transport["paths"][offer_path]["post"]["parameters"]
+    assert operation["x-syn443-max-request-bytes"] == 1024
+    assert operation["x-syn443-max-success-response-bytes"] == max_response
+    assert operation["requestBody"]["required"] is True
+    assert set(operation["requestBody"]["content"]) == {"application/json"}
+    assert {"200", "400", "401", "403", "404", "413", "503"} <= set(operation["responses"])
+offer, result = (reconnect_paths[p]["post"] for p in (reconnect_offer, reconnect_result))
+assert offer["requestBody"]["content"]["application/json"]["schema"] == {
+    "type": "object", "additionalProperties": False, "maxProperties": 0,
+}
+offer_reply = offer["responses"]["200"]["content"]["application/json"]["schema"]
+assert offer_reply["additionalProperties"] is False and offer_reply["required"] == ["command", "permit"]
+assert set(offer_reply["properties"]) == {"command", "permit"}
+assert offer_reply["properties"]["command"] == {"$ref": "support-reconnect.schema.json#/$defs/command"}
+assert offer_reply["properties"]["permit"]["maxLength"] == 2048
+assert "content" not in offer["responses"]["204"] and offer["responses"]["204"]["headers"]["Date"]["required"] is True
+assert "204" not in result["responses"] and "409" in result["responses"]
+assert result["requestBody"]["content"]["application/json"]["schema"] == {"$ref": "support-reconnect.schema.json#/$defs/result"}
+settlement = result["responses"]["200"]["content"]["application/json"]["schema"]["allOf"]
+assert settlement == [
+    {"$ref": "support-reconnect.schema.json#/$defs/receipt"},
+    {"type": "object", "properties": {
+        "state": {"enum": ["acknowledged", "dismissed"]},
+        "resultHash": {"$ref": "support-reconnect.schema.json#/$defs/digest"},
+        "acceptedAtMs": {"minimum": 1},
+    }},
+]
+print("Reconnect device paths share the closed signed command, response and terminal receipt")

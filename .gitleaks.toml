@@ -484,3 +484,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"control-openapi[.]json": "151bba1bb936088ed10734975d362df4ec59ba157f03e2e375082d0e92235831",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public reconnect suggestion device transport contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"support-reconnect-openapi[.]json": "3013c992da5ddc4b3a4936a73cdf5bd790aedbe6a0faff41e80dfccd991f26c3",?\s*$''']

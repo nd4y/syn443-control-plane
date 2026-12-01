@@ -81,6 +81,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_check_plan_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_status_maintenance_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_status_policy_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_device_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -1091,6 +1092,7 @@ jobs:
           set -euo pipefail
           SYN443_MEASUREMENT_INTEROP_OUTPUT="$RUNNER_TEMP/measurement-scope-interop.json" GOFLAGS=-json bash tools/test_enrollment.sh | tee session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_device_evidence.py session-boundary-postgres-tests.jsonl
+          python3 tools/check_support_reconnect_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
           test -s "$RUNNER_TEMP/measurement-scope-interop.json"
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSQLMeasurementScopePolicyOptInAndBinding" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl

@@ -2,8 +2,9 @@
 
 This ARC-01 slice defines the data contract, signing and Control API admission
 for `runtime.reconnect.suggest.v1` under LOG-07. The optional admission backend
-requires explicit server integration. The status command continues to use its
-existing [separate contract](support-status-command.md).
+requires explicit server integration. The enrolled device offer and result
+are described in the [device OpenAPI](../contracts/v1/support-reconnect-openapi.json).
+The status command uses its [separate contract](support-status-command.md).
 
 ## User action
 
