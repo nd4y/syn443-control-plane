@@ -60,3 +60,25 @@ The exact-source evidence gate requires every root and package completion plus
 at least 80% coverage of the new Go SQL adapter. Its negative validator tests run
 in the documents job. Local formatting/privacy checks are not Go/PostgreSQL
 execution, target migration, startup activation or physical acceptance.
+
+A separate `TestSupportReconnectDeviceSQLRunsRestrictedProducerToDisposition`
+PostgreSQL root adds the joined producer path for both `acknowledged` and
+`dismissed`. It uses actual restricted Control admission, consumes the original
+proof through CONFIG, and calls `SupportReconnectPolicyIssuer.RunOnce` through
+`syn443_identity_publisher`. The normal owner migration supplies the SQL functions;
+the new test does not insert permit, approval, result or audit rows. Owner reads
+only inspect synthetic evidence. Distinct CONFIG and POLICY keys remain required.
+The original six roots, including intentional negative owner-seeded lineage,
+remain unchanged apart from removing an unused test import.
+
+The joined root checks empty device offers before CONFIG and before POLICY,
+exact persisted first permit bytes/hash/deadlines and issuance audit, and a
+second producer step that cannot issue again. Actual DPoP/session HTTP requests
+then deliver that permit, settle both dispositions, preserve exact raw retries
+and the first receipt, reject reencoding, and deny historical retry at expiry.
+The new source-bound gate requires the root, both named subtests and successful
+package completion in the existing PostgreSQL JSON stream. Four negative
+validator tests run in the documents job. Existing coverage, role, privacy and
+artifact gates remain mandatory. This is a prepared synthetic producer E2E
+campaign; hosted execution, deployed worker scheduling, client effects and
+physical acceptance remain separate evidence.

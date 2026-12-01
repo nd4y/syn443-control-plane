@@ -84,6 +84,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_status_policy_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_device_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_sql_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_producer_e2e.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -941,6 +942,7 @@ jobs:
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
+          python3 tools/check_support_reconnect_producer_e2e.py exit-country-postgres-tests.jsonl
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
             . as $stream | all([
