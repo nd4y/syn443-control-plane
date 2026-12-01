@@ -309,6 +309,7 @@
         "internal/chatweb/control_test.go",
         "docs/control-catalog.md",
         "internal/catalog/device_sync_postgres_test.go",
+        "docs/implementation-status.md#hosted-device-subscription-transport",
         "internal/catalog/worker.go",
         "internal/catalog/store_postgres_test.go",
         "internal/catalog/resource_postgres_test.go",
@@ -363,6 +364,7 @@
       "status": "partial",
       "evidence": [
         "docs/control-catalog.md",
+        "docs/implementation-status.md#hosted-device-subscription-transport",
         "internal/catalog/worker.go",
         "internal/catalog/store_postgres_test.go",
         "internal/catalog/resource_postgres_test.go",

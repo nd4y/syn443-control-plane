@@ -68,9 +68,12 @@ The bounded normalization and pure quarantine components are described in
 resource definitions, impact-bound sensitive changes, resource-version job fences,
 manual/HTTPS/Remnawave worker orchestration, scoped recipient CAS and explicit
 quarantine review. The control API serves this catalog and source workers retire
-expired inputs in bounded batches. Device fetch, broader history retention and
-full administration remain open. The catalog Actions gate runs role-restricted PostgreSQL,
-TLS provider fixtures, cancellation and atomic rollback checks with an80% floor.
+expired inputs in bounded batches. The enrolled Android client also uses a scoped
+device fetch lease. Hosted runs verify device-bound delivery, conditional
+validators, bounded history and compatibility with older servers. Provider and
+physical device acceptance, broader history retention and full administration
+remain open. The catalog Actions gate runs role-restricted PostgreSQL, TLS
+provider fixtures, cancellation and atomic rollback checks with an 80% floor.
 Remaining paths must each add positive, negative, concurrency
 and boundary checks before the corresponding milestone can be accepted. All builds
 and compiled tests execute in GitHub Actions. Private device/operator artifacts

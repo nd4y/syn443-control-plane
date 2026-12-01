@@ -88,6 +88,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_producer_e2e.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_store.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_control.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_config.py'
       - run: python3 tools/check_support_archive_authorization.py
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_signing.py'
@@ -242,6 +243,7 @@ jobs:
               ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportReconnectMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportArchiveOwnerCLIRequiresExplicitBatch"],
+              ["enrollment-admin", "TestRouteDiagnosticOwnerCLIRejectsImplicitOrExtraArguments"],
               ["enrollment-admin", "TestSupportStatusEpochCLIRequiresExactExpectation"]
             ][];
               . as [$package, $name] | [$stream[] | select(.Package == ("github.com/nd4y/syn443-control-plane/cmd/" + $package)
@@ -1028,6 +1030,9 @@ jobs:
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_route_diagnostic_store.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_control.py exit-country-postgres-tests.jsonl
+          python3 tools/check_route_diagnostic_config.py exit-country-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestRouteDiagnosticOwnerReinstallPreservesExactRestrictedReplay" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestRouteDiagnosticOwnerUpgradePreservesRowsAndRollsBackLateDDL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/check_support_reconnect_producer_e2e.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_admission.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_config.py exit-country-postgres-tests.jsonl
