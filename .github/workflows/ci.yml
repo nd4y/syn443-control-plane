@@ -119,7 +119,10 @@ jobs:
               passed("supportstatus"; [
                 "TestSupportStatusConformance", "TestSupportStatusClosedDecoding",
                 "TestSupportStatusTransitions", "TestSupportStatusHashesAndRedaction",
-                "TestSupportStatusTemporalBoundaries"
+                "TestSupportStatusTemporalBoundaries",
+                "TestSupportStatusAdminActionsStayClosedAndTargetExactDevice",
+                "TestSupportStatusAdminMetadataExposesOnlyScopedCommandState",
+                "TestSupportStatusAdminResultRequiresExactCompletedReceipt"
               ]) and passed("policy"; [
                 "TestSupportStatusSigningSeparatesApprovalAndPermitRoles",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand",
@@ -871,7 +874,11 @@ jobs:
               "TestSupportStatusStorageCancelAndExpirySerializeWithAcceptance",
               "TestSupportStatusStorageAuditFailureRollsBackEveryMutation",
               "TestSupportStatusStorageRevalidatesLiveAuthorityInsideTransaction",
-              "TestSupportStatusStorageOwnerUpgradeKeepsRuntimeRolesDenied"
+              "TestSupportStatusStorageOwnerUpgradeKeepsRuntimeRolesDenied",
+              "TestSupportStatusAuthorityOffRequiresExactLiveExternalEpoch",
+              "TestSupportStatusAuthorityFloorAndIncarnationPreventRevival",
+              "TestSupportStatusAuthorityRestoreWithNewHeadPreservesIdentity",
+              "TestSupportStatusAuthorityOwnerSchemaRetainsRuntimeDenials"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
@@ -988,6 +995,7 @@ jobs:
         run: |
           set -euo pipefail
           SYN443_MEASUREMENT_INTEROP_OUTPUT="$RUNNER_TEMP/measurement-scope-interop.json" GOFLAGS=-json bash tools/test_enrollment.sh | tee session-boundary-postgres-tests.jsonl
+          python3 tools/check_support_status_device_evidence.py session-boundary-postgres-tests.jsonl
           test -s "$RUNNER_TEMP/measurement-scope-interop.json"
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSQLMeasurementScopePolicyOptInAndBinding" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestTelemetryLateBatchesPreserveFirstReceiptAndObservation" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl

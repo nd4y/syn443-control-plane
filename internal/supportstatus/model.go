@@ -275,16 +275,31 @@ func ValidatePermitForCommand(p PermitClaims, c Command, nowMs int64) error {
 	return nil
 }
 
+// ValidateResultCaptureAt checks that the complete capture window was fresh at
+// the receipt's acceptance time.
+func ValidateResultCaptureAt(r Result, acceptedAtMs int64) error {
+	if r.Validate() != nil || !timestamp(acceptedAtMs) || r.CapturedAfterMs > acceptedAtMs ||
+		r.CapturedBeforeMs > acceptedAtMs+30_000 || acceptedAtMs-r.CapturedAfterMs > MaxCaptureAgeMs {
+		return ErrInvalid
+	}
+	return nil
+}
+
 // ValidateResultForCommand checks a first submission, not a lost-ACK retry. The
 // supplied permitHash MUST come from the exact independently verified JWS bytes.
 // The caller still checks DPoP, live grant/key/epoch and active policy authority.
 func ValidateResultForCommand(r Result, p PermitClaims, c Command, permitHash string, nowMs int64) error {
-	if r.Validate() != nil || ValidatePermitForCommand(p, c, nowMs) != nil || !digest(permitHash) || r.PermitHash != permitHash ||
-		r.CommandID != c.CommandID || r.RequestHash != p.RequestHash || r.CapturedAfterMs < p.IssuedAtMs || r.CapturedBeforeMs >= p.ExpiresAtMs ||
-		r.CapturedAfterMs > nowMs || r.CapturedBeforeMs > nowMs+30000 || nowMs-r.CapturedAfterMs > MaxCaptureAgeMs {
+	if ValidateResultCaptureAt(r, nowMs) != nil || ValidatePermitForCommand(p, c, nowMs) != nil || !digest(permitHash) || r.PermitHash != permitHash ||
+		r.CommandID != c.CommandID || r.RequestHash != p.RequestHash || r.CapturedAfterMs < p.IssuedAtMs || r.CapturedBeforeMs >= p.ExpiresAtMs {
 		return ErrInvalid
 	}
 	return nil
+}
+
+func validReceiptForCommand(c Command, receipt Receipt) bool {
+	hash, err := RequestHash(c)
+	return err == nil && receipt.Validate() == nil && receipt.CommandID == c.CommandID && receipt.RequestHash == hash &&
+		(receipt.State != "completed" || receipt.AcceptedAtMs >= c.RequestedAtMs && receipt.AcceptedAtMs < c.ExpiresAtMs)
 }
 
 // Transition is a pure state rule, NOT authorization or an acceptance endpoint.
@@ -292,10 +307,8 @@ func ValidateResultForCommand(r Result, p PermitClaims, c Command, permitHash st
 // result before calling complete. Exact completed retries return the old receipt
 // even after expiry; they still require current authority and must not recollect.
 func Transition(c Command, prior Receipt, event string, nowMs int64, resultHash string) (Receipt, error) {
-	hash, err := RequestHash(c)
-	if err != nil || prior.Validate() != nil || prior.CommandID != c.CommandID || prior.RequestHash != hash ||
-		!timestamp(nowMs) || nowMs < c.RequestedAtMs || prior.State == "completed" &&
-		(prior.AcceptedAtMs < c.RequestedAtMs || prior.AcceptedAtMs >= c.ExpiresAtMs || nowMs < prior.AcceptedAtMs) {
+	if !validReceiptForCommand(c, prior) || !timestamp(nowMs) || nowMs < c.RequestedAtMs ||
+		prior.State == "completed" && nowMs < prior.AcceptedAtMs {
 		return Receipt{}, ErrInvalid
 	}
 	switch event {
