@@ -92,6 +92,15 @@ BEGIN
    OR r.accepted_at_ms<p.issued_at_ms OR r.accepted_at_ms>=p.expires_at_ms OR r.accepted_at_ms>now_ms
    OR r.expires_at_ms<c.expires_at_ms OR r.expires_at_ms<=now_ms THEN
    RAISE EXCEPTION 'support archive device denied' USING ERRCODE='42501'; END IF;
+  -- A first wire reply is valid only with its original acceptance audit.
+  -- Hold matching rows through the caller's transaction; never reconstruct
+  -- missing lineage or write a new receipt when replay evidence is absent.
+  IF (SELECT count(*) FROM (SELECT x.id FROM public.catalog_audit x
+   WHERE x.actor=p_device AND x.action='support.archive.upload.accept' AND x.target=r.archive_id
+    AND x.request_id=p_id AND x.observed_at=r.accepted_at_ms/1000
+    AND x.before_hash=w.permit_hash AND x.after_hash=w.upload_hash AND x.outcome='allowed'
+   FOR SHARE) accepted_audit)<>1 THEN
+   RAISE EXCEPTION 'support archive device denied' USING ERRCODE='42501'; END IF;
   wire_receipt:=w.wire_receipt;confirmation:=w.confirmation;retention_end_ms:=r.expires_at_ms;
  END IF;
  -- Receipt/sidecar row locks can wait too; never project using the earlier

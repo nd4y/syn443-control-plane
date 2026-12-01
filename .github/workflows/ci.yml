@@ -94,6 +94,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_config.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_policy.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_device_read.py'
+      - run: python3 -m unittest discover -s tools -p 'test_support_archive_device_store.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -976,6 +977,7 @@ jobs:
           python3 tools/check_support_archive_config.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_policy.py exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_device_read.py exit-country-postgres-tests.jsonl
+          python3 tools/check_support_archive_device_store.py exit-country-postgres-tests.jsonl
           python3 tools/support_status_policy_issue_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           jq -es '
             . as $stream | all([

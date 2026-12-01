@@ -223,9 +223,25 @@ func (f *archiveDeviceReadFixture) addSidecar(t *testing.T, r archiveOwnerFixtur
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = fixtureOwner.Exec(`INSERT INTO managed_support_archive_upload_receipts VALUES($1,$2,$3,$4,$5,$6)`, r.id, requestHash,
+	tx, err := fixtureOwner.BeginTx(t.Context(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO managed_support_archive_upload_receipts VALUES($1,$2,$3,$4,$5,$6)`, r.id, requestHash,
 		identity.Hash([]byte(f.first.Compact)), identity.Hash([]byte("synthetic whole upload frame digest")), confirmation, wire)
-	return err
+	if err != nil {
+		return err
+	}
+	// Synthetic owner custody needs matching immutable lineage too. This does
+	// not stand in for the separate real HTTP/AEAD acceptance fixture.
+	_, err = tx.Exec(`INSERT INTO catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+	 VALUES($1,'support.archive.upload.accept',$2,$3,$4,$5,$6,'allowed')`, r.device, r.id, r.command, r.accepted.Unix(),
+		identity.Hash([]byte(f.first.Compact)), identity.Hash([]byte("synthetic whole upload frame digest")))
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func TestSupportArchiveDeviceReadPreservesLegacyAndFirstWire(t *testing.T) {
