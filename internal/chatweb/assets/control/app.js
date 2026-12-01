@@ -6,6 +6,7 @@ const sourceImportBytes=10*1024*1024;
 const jobStates={queued:'В очереди',running:'Выполняется',succeeded:'Завершено',failed:'Ошибка',cancelled:'Отменено',dead_letter:'Истёк срок или лимит повторов'};
 const recipientKinds={user:'Пользователь',device:'Устройство',group:'Группа'};
 let authenticated=false,busy=false,pending=null,revision=0,opened=null,next='',listedOwner='';
+let sessionEpoch=0;
 let pendingKind='draft',sourceRevision=0,sourceIdentity=null,sourceJob='',sourceHistoryNext='';
 let reviewEpoch=0,reviewAvailable=false,sourceReview=null,reviewChanges=[],reviewOffset=0;
 let sourceSnapshotEpoch=0,sourceDetailLoading=false;
@@ -659,6 +660,7 @@ function clearInventory(){
  $('inventory-details').open=false;$('inventory-view').hidden=true;$('inventory-issued-settings').hidden=true;$('inventory-issued-settings').open=false;
 }
 function erase(){
+ sessionEpoch++;
  window.dispatchEvent(new Event('syn443-console-session-ended'));
  reauthenticationAvailable=false;reauthenticationNeeded=false;reauthenticationIssuer='';reauthenticationFocus=false;
  clearCohortPreview();$('cohort-device').value='';
@@ -669,35 +671,45 @@ function erase(){
  for(const id of ['sources','inventory-status'])$(id).replaceChildren();
 }
 async function request(path,body,signal,readHeaders){
+ const epoch=sessionEpoch,checkSession=()=>{if(epoch!==sessionEpoch)throw Error('stale_session');};
  const raw=typeof body==='string'?body:JSON.stringify(body);
  if(path===sourceImportPath?raw.length>14*1024*1024+65536:new TextEncoder().encode(raw).length>278528)throw Error('size');
  const controller=new AbortController(),abort=()=>controller.abort();
  if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
- let timedOut=false;
+ let timedOut=false,endedSession=false;
  const deadline=setTimeout(()=>{timedOut=true;abort();},15000);
  try{
  const response=await fetch(path,{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json','X-Syn443-CSRF':'1'},body:raw,signal:controller.signal});
+ checkSession();
  if(signal?.aborted)throw Error('cancelled');
  if(response.status===401&&path==='/session'&&!authenticated)throw Error('anonymous');
  if(response.status===403&&(path==='/control/action'||path===sourceImportPath)){
   let challenge;
   try{const text=await response.text();if(text.length<=128)challenge=JSON.parse(text);}catch{}
+  checkSession();
   if(signal?.aborted)throw Error('cancelled');
   if(challenge&&typeof challenge==='object'&&Object.keys(challenge).length===1&&challenge.code==='catalog_reauthentication_required'){
    reauthenticationNeeded=true;reauthenticationFocus=true;throw Error('reauth');
   }
  }
- if(response.status===401||response.status===403){authenticated=false;erase();throw Error(response.status===401?'login':'denied');}
+ if(response.status===401||response.status===403){authenticated=false;endedSession=true;erase();throw Error(response.status===401?'login':'denied');}
  if(response.status===413)throw Error(path===sourceImportPath?'importSize':'size');
  if(response.status===400&&path==='/control/route-explanation'){
   let data;
   try{const text=await response.text();if(text.length<=128)data=JSON.parse(text);}catch{}
+  checkSession();
+  if(signal?.aborted)throw Error('cancelled');
   if(data?.code==='dns_rule_conflict'&&Object.keys(data).length===1)throw Error('dns_rule_conflict');
  }
  if(!response.ok)throw Error(response.status===409?'conflict':response.status===400?'invalid':response.status===404?'not_found':'network');
+ const value=await response.json();
+ checkSession();
+ if(signal?.aborted)throw Error('cancelled');
  readHeaders?.(response.headers);
- return await response.json();
+ return value;
  }catch(error){
+  // The current denial remains visible even though it invalidates its own epoch.
+  if(!endedSession)checkSession();
   // A deadline while reading a denial body does not erase the status already received.
   if(timedOut&&!['anonymous','login','denied','reauth'].includes(error.message))throw Error('timeout');
   throw error;
@@ -761,7 +773,7 @@ $('telemetry-form').onsubmit=event=>{
   }
  });
 };
-async function work(fn){if(busy)return;busy=true;controls();try{await fn();}catch(error){status(({groupImpact:'Не удалось сверить итоговые настройки устройств. Повторите проверку задания перед публикацией.',timeout:'Сервер не ответил вовремя. Повторите действие.',anonymous:'Войдите с административной учётной записью.',login:'Сессия завершена. Войдите снова.',denied:'Доступ отозван или недостаточно прав.',reauth:'Для операции нужно подтвердить вход. Правки и подготовленный запрос остаются в этой вкладке.',popup:'Разрешите новую вкладку для Keycloak и повторите подтверждение входа.',conflict:'Версия изменилась. Откройте текущий черновик перед новой правкой.',controlShare:'Для одного идентификатора раскатки задайте одинаковую долю контрольной группы.',invalid:'Проверьте поля и структуру данных.',size:'Данные превышают допустимый размер.',importSize:'Файл подписки или запрос превышает допустимый размер.'})[error.message]||'Сервер недоступен. Правка остаётся только в памяти этой вкладки.',error.message==='anonymous'?'info':'danger');}finally{busy=false;controls();if(reauthenticationFocus&&authenticated){reauthenticationFocus=false;$('reauthentication-title').focus();}}}
+async function work(fn){if(busy)return;busy=true;controls();try{await fn();}catch(error){if(error.message==='stale_session')return;status(({groupImpact:'Не удалось сверить итоговые настройки устройств. Повторите проверку задания перед публикацией.',timeout:'Сервер не ответил вовремя. Повторите действие.',anonymous:'Войдите с административной учётной записью.',login:'Сессия завершена. Войдите снова.',denied:'Доступ отозван или недостаточно прав.',reauth:'Для операции нужно подтвердить вход. Правки и подготовленный запрос остаются в этой вкладке.',popup:'Разрешите новую вкладку для Keycloak и повторите подтверждение входа.',conflict:'Версия изменилась. Откройте текущий черновик перед новой правкой.',controlShare:'Для одного идентификатора раскатки задайте одинаковую долю контрольной группы.',invalid:'Проверьте поля и структуру данных.',size:'Данные превышают допустимый размер.',importSize:'Файл подписки или запрос превышает допустимый размер.'})[error.message]||'Сервер недоступен. Правка остаётся только в памяти этой вкладки.',error.message==='anonymous'?'info':'danger');}finally{busy=false;controls();if(reauthenticationFocus&&authenticated){reauthenticationFocus=false;$('reauthentication-title').focus();}}}
 
 function sessionCapabilities(value){
  if(!value||value.authenticated!==true)throw Error('invalid');
@@ -785,7 +797,7 @@ async function beginReauthentication(){
   if(url.origin!==expected.origin||url.pathname!==expected.pathname||url.username||url.password||url.hash||url.searchParams.get('prompt')!=='login'||url.searchParams.get('max_age')!=='0'||url.searchParams.get('redirect_uri')!==location.origin+'/callback')throw Error('invalid');
   popup.location.replace(url.href);
   $('reauthentication-status').textContent='Подтвердите вход в новой вкладке. Затем вернитесь сюда и нажмите «Проверить вход». Изменение не отправляется повторно автоматически.';
- }catch(error){popup.close();reauthenticationFocus=true;throw error;}
+ }catch(error){popup.close();if(error.message!=='stale_session')reauthenticationFocus=true;throw error;}
 }
 async function checkReauthentication(){
  const fresh=sessionCapabilities(await request('/session',{}));
@@ -1608,7 +1620,7 @@ async function loadInventory(){
   if(epoch!==inventoryEpoch)return;
   $('inventory-status').textContent='Конфигурация загружена.';
  }catch(error){
-  if(epoch!==inventoryEpoch&&authenticated)return;
+  if(error.message==='stale_session'||epoch!==inventoryEpoch&&authenticated)return;
   clearInventory();
   if(error.message==='timeout'&&authenticated){
    $('inventory-status').textContent='Сервер не ответил вовремя. Откройте карточку ещё раз.';
@@ -3046,7 +3058,7 @@ async function pollLayerJob(){
   let impacts;
   try{impacts=await groupNetworkImpact(result.preview,saved.proposal);}
   catch(error){
-   if(!authenticated||['login','denied'].includes(error.message))throw error;
+   if(!authenticated||['login','denied','stale_session'].includes(error.message))throw error;
    throw Error('groupImpact');
   }
   if(layerJob!==job||layerSaved!==saved||!layerUnchanged()||result.preview.expiresAtMs<=Date.now()){

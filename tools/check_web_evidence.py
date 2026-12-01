@@ -135,6 +135,9 @@ expected.update({
     'a device card timeout stays with the card and clears when the explicit retry succeeds',
     'a known device card denial stays visible when reading its response body times out',
     'a committed save with a stalled response keeps its exact pending request for manual retry',
+    'a delayed draft read cannot restore private fields after invitation access is revoked',
+    'a delayed draft read cannot restore private fields after invitation session expiry',
+    'a streamed draft reply cannot restore private fields after a parallel session denial',
 })
 expected.update({
     'PatternFly console chat sends hostile text safely without leaving device administration',
