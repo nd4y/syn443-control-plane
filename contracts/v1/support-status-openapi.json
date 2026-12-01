@@ -1,0 +1,186 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SYN443 device support status transport",
+    "version": "1.0.0",
+    "description": "Transport contract for the runtime.status.v1 support command."
+  },
+  "paths": {
+    "/v1/device/support-status/offer": {
+      "post": {
+        "security": [
+          {
+            "deviceDPoP": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Fresh device proof bound to the exact request bytes and active opaque device session."
+          }
+        ],
+        "x-syn443-max-request-bytes": 1024,
+        "operationId": "getSupportStatusOffer",
+        "description": "A foreground device requests a current offer using its registered device session. Offer retrieval has no effect on VPN state or background reporting.",
+        "x-syn443-max-success-response-bytes": 4096,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "maxProperties": 0
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One authenticated, unexpired status command and its signed permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "command",
+                    "permit"
+                  ],
+                  "properties": {
+                    "command": {
+                      "$ref": "support-status.schema.json#/$defs/command"
+                    },
+                    "permit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048,
+                      "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$",
+                      "description": "Compact ES256 POLICY permit for the exact command."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The authorized device currently has no deliverable offer."
+          },
+          "400": {
+            "description": "The request body is invalid."
+          },
+          "401": {
+            "description": "Device session or proof could not be authenticated."
+          },
+          "403": {
+            "description": "The current device is unable to use this status operation."
+          },
+          "413": {
+            "description": "The request exceeds the 1024-byte limit."
+          },
+          "429": {
+            "description": "The bounded status operation budget is exhausted."
+          }
+        }
+      }
+    },
+    "/v1/device/support-status/result": {
+      "post": {
+        "security": [
+          {
+            "deviceDPoP": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Fresh device proof bound to the exact request bytes and active opaque device session."
+          }
+        ],
+        "x-syn443-max-request-bytes": 1024,
+        "operationId": "submitSupportStatusResult",
+        "description": "Accept a fresh, locally confirmed status result. A retry uses the exact original Result bytes with a fresh proof and returns the original receipt while current authority remains valid.",
+        "x-syn443-max-success-response-bytes": 1024,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "support-status.schema.json#/$defs/result"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The correlated completed receipt with its original acceptance time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "support-status.schema.json#/$defs/receipt"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "const": "completed"
+                        },
+                        "resultHash": {
+                          "$ref": "support-status.schema.json#/$defs/digest"
+                        },
+                        "acceptedAtMs": {
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request body is invalid."
+          },
+          "401": {
+            "description": "Device session or proof could not be authenticated."
+          },
+          "403": {
+            "description": "The current device is unable to use this status operation."
+          },
+          "413": {
+            "description": "The request exceeds the 1024-byte limit."
+          },
+          "429": {
+            "description": "The bounded status operation budget is exhausted."
+          },
+          "409": {
+            "description": "The authorized command cannot accept this result or the previously accepted body differs."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "deviceDPoP": {
+        "type": "http",
+        "scheme": "DPoP",
+        "description": "Active opaque device access token, bound to the enrolled key."
+      }
+    }
+  }
+}

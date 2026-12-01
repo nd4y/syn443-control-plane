@@ -27,6 +27,7 @@
     "https-status-check-vectors.json": "f1235f7c218fbb486644bd9942f980045ebd12531f1aafc96ec2f646c0dc2db2",
     "decision-program.schema.json": "6e59ce4de3eac6d71f76876ba868cc7c84ef2a113f6274d1e0a0baf3136bdbb9",
     "support-status.schema.json": "60d2f3cd90f910631498a9f4f268d0d560941a023222f8c73464190bb73c8297",
-    "support-status-vectors.json": "80fd78cf93dbd08ea25f8bb88fd1c152c8d72441fc6bdf95e21a177bd7cf445b"
+    "support-status-vectors.json": "80fd78cf93dbd08ea25f8bb88fd1c152c8d72441fc6bdf95e21a177bd7cf445b",
+    "support-status-openapi.json": "ccd5e92c2161b4546d7df0732347325282b96c9db12e6a769cc1e856e0b6b4f8"
   }
 }

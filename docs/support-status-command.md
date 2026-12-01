@@ -9,6 +9,27 @@ immutable command. The production path still requires API routes, live authority
 checks, durable storage, signing workers, delivery and Android consent.
 LOG-07 remains planned through end-to-end acceptance.
 
+## Device transport
+
+The [OpenAPI description](../contracts/v1/support-status-openapi.json) defines
+two device-session DPoP POST operations. The offer operation receives an empty
+JSON object. It returns HTTP 204 with an empty body or one closed command/permit
+pair. The Android verifier uses the original command object for the canonical
+hash and checks the permit against the registered device and key.
+
+The result operation receives the closed Result document and returns its
+completed Receipt. Every attempt uses a fresh device proof over the exact
+request bytes. An explicit retry retains the original body and receipt time.
+Both request bodies are bounded at 1024 UTF-8 bytes. The offer and receipt
+responses have independent limits of 4096 and 1024 bytes.
+
+Both device operations check the foreground owner, current session and
+captured route before writing headers and body. Result dispatch additionally
+checks local consent, the signed offer deadline and snapshot freshness. The
+backend rechecks the device session, command scope and exact grant before
+delivering or accepting either operation. Client reconciliation after the
+local offer expires is a separate transport stage.
+
 ## Scope and wire documents
 
 Only a fresh coarse status snapshot may be returned. No shell, arbitrary
