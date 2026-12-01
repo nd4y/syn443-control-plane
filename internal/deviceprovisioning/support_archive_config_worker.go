@@ -130,6 +130,10 @@ func (p *ConfigurationPublisher) approveSupportArchiveCandidate(ctx context.Cont
 		return zero, enrollment.ErrUnavailable
 	}
 	defer tx.Rollback()
+	// PostgreSQL counts elapsed time from this transaction's start. Take one
+	// caller sample after BEGIN returns so a wait cannot make SQL's projected
+	// time lag a first approval committed by another worker.
+	sqlAnchor := current()
 	fence := func() (archiveConfigFence, error) {
 		epoch, err := readSupportStatusEpoch(ctx, head)
 		if err != nil || epoch != command.SecurityEpoch {
@@ -137,7 +141,7 @@ func (p *ConfigurationPublisher) approveSupportArchiveCandidate(ctx context.Cont
 		}
 		var f archiveConfigFence
 		err = tx.QueryRowContext(ctx, `SELECT authority_until_ms,approval,approval_hash,approved_at_ms,expires_at_ms
- FROM public.managed_support_archive_config_fence($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, candidate.configArgs(epoch, current())...).
+ FROM public.managed_support_archive_config_fence($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, candidate.configArgs(epoch, sqlAnchor)...).
 			Scan(&f.until, &f.compact, &f.hash, &f.approved, &f.expires)
 		if err != nil {
 			clear(f.compact)
@@ -173,7 +177,7 @@ func (p *ConfigurationPublisher) approveSupportArchiveCandidate(ctx context.Cont
 		if err != nil || epoch != command.SecurityEpoch {
 			return zero, enrollment.ErrDenied
 		}
-		args := append(candidate.configArgs(epoch, current()), view.ApprovedAtMs, view.ExpiresAtMs, []byte(compact))
+		args := append(candidate.configArgs(epoch, sqlAnchor), view.ApprovedAtMs, view.ExpiresAtMs, []byte(compact))
 		var saved bool
 		if err = tx.QueryRowContext(ctx, `SELECT public.managed_support_archive_config_record($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, args...).Scan(&saved); err != nil {
 			return zero, supportStatusConfigSQLError(err)
