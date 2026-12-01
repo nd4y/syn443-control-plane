@@ -45,12 +45,16 @@ func TestReconnectOwnerConfigurationMigrationPreservesIssuedPermitAndRuntimeDeni
 			}
 		}
 	}
-	var control, config, denied bool
+	var control, config, device, devicePrivate, foreignConfig, foreignDevice bool
 	if err := tx.QueryRow(`SELECT
 	 has_function_privilege('syn443_control_api','public.managed_support_reconnect_admit(text,text,text,text,integer,bigint,bigint,bytea,bytea,bigint,bigint)','EXECUTE'),
 	 has_function_privilege('syn443_identity_publisher','public.managed_support_reconnect_config_candidates(bigint,bigint)','EXECUTE'),
-	 has_function_privilege('syn443_source_worker','public.managed_support_reconnect_config_candidates(bigint,bigint)','EXECUTE')`).Scan(
-		&control, &config, &denied); err != nil || !control || !config || denied {
+	 has_function_privilege('syn443_identity_api','public.managed_support_reconnect_device_candidate(text,text,text,text,bigint,bigint)','EXECUTE'),
+	 has_function_privilege('syn443_identity_api','public.managed_support_reconnect_device_scope(text,text,text,text,bigint,bigint)','EXECUTE'),
+	 has_function_privilege('syn443_source_worker','public.managed_support_reconnect_config_candidates(bigint,bigint)','EXECUTE'),
+	 has_function_privilege('syn443_identity_publisher','public.managed_support_reconnect_device_candidate(text,text,text,text,bigint,bigint)','EXECUTE')`).Scan(
+		&control, &config, &device, &devicePrivate, &foreignConfig, &foreignDevice); err != nil ||
+		!control || !config || !device || devicePrivate || foreignConfig || foreignDevice {
 		t.Fatal("configuration role installation changed the restricted execution boundary", err)
 	}
 }

@@ -3,10 +3,11 @@
 This source adds a device-scoped SQL backend for the existing closed
 `runtime.reconnect.suggest.v1` HTTP offer and disposition contract. It does not
 start, stop or reconnect a VPN. No assigned policy or active engine is required.
-The ordinary API constructor remains disabled. `InstallSupportReconnect` is an
-explicit trusted pre-serve opt-in, and the exported device schema/role strings
-are explicit migration inputs. No normal startup, scheduler or migration hook
-is changed here.
+The ordinary API constructor keeps reconnect disabled. Owner configuration
+migration installs the restricted device functions. The enrollment command
+calls `InstallSupportReconnect` before serving only when
+`SYN443_SUPPORT_RECONNECT_EPOCH_FILE` is supplied and its database role passes
+the reconnect privilege check.
 
 The backend operates only on the `*sql.Tx` passed by `WithDeviceSession`, after
 ordinary method/URI/exact-body DPoP and current access-session validation. It

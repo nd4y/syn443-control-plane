@@ -58,9 +58,9 @@ and audit. Exact retry preserves the original signature, approval and
 expiry. A late external epoch change leaves the commit outcome unconfirmed.
 
 The existing owner commands `configuration-migrate` and
-`configuration-roles` install the reconnect storage, admission, CONFIG and
-POLICY objects in order. Reapplication preserves the first issued permit and
-revokes stale direct table and column grants.
+`configuration-roles` install the reconnect storage, admission, CONFIG,
+POLICY and restricted device functions in order. Reapplication preserves the
+first issued permit and revokes stale direct table and column grants.
 
 The Control API and both workers enable reconnect only when their deployment
 supplies `SYN443_SUPPORT_RECONNECT_EPOCH_FILE`. They use the same owner-managed
@@ -72,5 +72,8 @@ enrollment worker requires `SYN443_CONFIGURATION_QUEUE_MODE=external`,
 reads CONFIG public roots and uses its distinct POLICY key. Bounded serial
 steps run after existing work with their own database-backed time.
 
-Device delivery has separate enablement and independently rechecks its
-permit, current identity and epoch.
+Enrollment API opts in through the same epoch file. It checks the restricted
+identity role, required functions and absence of access to private helpers
+and raw reconnect tables. Device delivery then independently rechecks the
+permit, current identity and epoch. The browser action also requires its own
+explicit Control BFF setting.

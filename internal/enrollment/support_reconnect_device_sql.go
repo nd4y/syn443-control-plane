@@ -24,8 +24,8 @@ type supportReconnectSQLDevice struct {
 var _ supportReconnectDeviceBackend = (*supportReconnectSQLDevice)(nil)
 var _ supportReconnectReplyFence = (*supportReconnectSQLDevice)(nil)
 
-// InstallSupportReconnect is an explicit pre-serve opt-in. No ordinary API
-// constructor or startup path calls it. It supplies no owner connection.
+// InstallSupportReconnect is an explicit pre-serve opt-in using the existing
+// restricted session store and public roots.
 func (a *API) InstallSupportReconnect(head supportstatusauthority.EpochHead) error {
 	if a == nil || a.Store == nil || a.Store.DB == nil || a.Store.telemetryOnly || head == nil || len(a.Roots) == 0 || a.supportReconnect != nil {
 		return ErrDenied

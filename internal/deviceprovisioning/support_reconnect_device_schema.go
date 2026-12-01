@@ -2,8 +2,8 @@ package deviceprovisioning
 
 import _ "embed"
 
-// These schemas are explicit owner migration inputs, not ordinary boot hooks.
-// They require the installed status session helper and reconnect CONFIG lineage.
+// The owner configuration migration installs these after the status session
+// helper and the reconnect CONFIG and POLICY functions.
 //
 //go:embed support_reconnect_device_schema.sql
 var SupportReconnectDeviceSchema string
