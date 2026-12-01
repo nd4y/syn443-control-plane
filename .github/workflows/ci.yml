@@ -869,6 +869,9 @@ jobs:
                 "TestSQLInvitationPairCodeMFAExpiryWhileWaitingNeverCharges",
                 "TestSQLPendingPhoneCodeSurvivesOwnerUpgrade"
               ]) and passed("deviceprovisioning"; [
+                "TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice",
+                "TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice/accepted_counters_require_separate_read_authority_and_preserve_audit",
+                "TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice/canceled_window_hides_retained_counters",
                 "TestAdvisoryResetRequiresOnlineExactAuthorityAndSpendsNonceOnce",
                 "TestSQLInvitationToPublisherToNormalSessionAndCancellation",
                  "TestSQLExistingKeyCannotBeReassignedByInvitation",
