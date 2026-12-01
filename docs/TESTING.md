@@ -1,5 +1,11 @@
 # Testing and release gates
 
+The [opt-in private activation service](support-route-diagnostic-activation-service.md)
+adds eight mandatory ordinary startup/TLS/lifecycle roots plus five evidence
+checker tests. They retain the separate six actual-role reader PostgreSQL roots;
+the listener fixtures inject a verifier and do not claim a production database
+process. No package/deployment or public Enrollment route is added.
+
 The [restricted activation reader](support-route-diagnostic-activation-reader.md)
 adds six mandatory actual-role PostgreSQL roots and five evidence-checker tests.
 The joined fixture connects both pinned CONFIG/POLICY clients to Enrollment's
