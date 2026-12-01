@@ -45,3 +45,9 @@ records one scoped audit per receipt in the same transaction. Runtime roles
 receive no table access. Storage schema and retention are owner-only source
 prerequisites. A dedicated signed archive admission and local consent
 handoff are still required before upload.
+
+The owner CLI installs the optional archive objects with
+`support-archive-migrate`. The command `support-archive-maintain --batch N`
+uses the PostgreSQL clock, deletes up to 64 already expired rows and returns
+only the committed count. Startup neither installs these objects nor
+schedules maintenance.

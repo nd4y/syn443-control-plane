@@ -188,6 +188,7 @@ jobs:
               ["enrollment-worker", "TestSupportStatusPolicyStepFailureAndCancellationDoNotRetryOrLeakErrors"],
               ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportReconnectMaintenanceCLIRequiresExplicitBoundedArguments"],
+              ["enrollment-admin", "TestSupportArchiveOwnerCLIRequiresExplicitBatch"],
               ["enrollment-admin", "TestSupportStatusEpochCLIRequiresExactExpectation"]
             ][];
               . as [$package, $name] | [$stream[] | select(.Package == ("github.com/nd4y/syn443-control-plane/cmd/" + $package)
