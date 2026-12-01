@@ -62,6 +62,15 @@ The existing owner commands `configuration-migrate` and
 POLICY objects in order. Reapplication preserves the first issued permit and
 revokes stale direct table and column grants.
 
-Scheduling, startup opt-in and device delivery remain separate. A device
-delivery transaction must independently recheck the permit and current
-identity and epoch.
+The Control API and both workers enable reconnect only when their deployment
+supplies `SYN443_SUPPORT_RECONNECT_EPOCH_FILE`. They use the same owner-managed
+external epoch. Each process checks file format, permissions, its restricted
+role and the required installed functions. Control rechecks the external
+epoch after committing before returning the closed command metadata.
+CONFIG uses its existing private signing key and OIDC verifier. The
+enrollment worker requires `SYN443_CONFIGURATION_QUEUE_MODE=external`,
+reads CONFIG public roots and uses its distinct POLICY key. Bounded serial
+steps run after existing work with their own database-backed time.
+
+Device delivery has separate enablement and independently rechecks its
+permit, current identity and epoch.
