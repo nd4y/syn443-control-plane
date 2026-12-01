@@ -105,6 +105,22 @@ func (c *CiphertextCodec) Seal(raw, approvedManifest []byte, binding CiphertextB
 // Open authenticates the envelope and re-verifies its exact approved remote
 // archive before returning plaintext in memory.
 func (c *CiphertextCodec) Open(sealed, approvedManifest []byte, binding CiphertextBinding, now time.Time) ([]byte, error) {
+	return c.open(sealed, approvedManifest, "", binding, now)
+}
+
+// OpenStored re-verifies a retained archive against the exact ZIP and manifest
+// digests from its immutable server receipt. The manifest comes from the
+// authenticated plaintext as part of the same validation. Callers must first
+// establish current read authority, load the original receipt and clear the
+// returned buffer when done.
+func (c *CiphertextCodec) OpenStored(sealed []byte, approvedManifestSHA256 string, binding CiphertextBinding, now time.Time) ([]byte, error) {
+	if !digest.MatchString(approvedManifestSHA256) {
+		return nil, ErrInvalid
+	}
+	return c.open(sealed, nil, approvedManifestSHA256, binding, now)
+}
+
+func (c *CiphertextCodec) open(sealed, approvedManifest []byte, manifestSHA256 string, binding CiphertextBinding, now time.Time) ([]byte, error) {
 	if c == nil || c.box == nil || !binding.valid(now) {
 		return nil, ErrInvalid
 	}
@@ -119,7 +135,7 @@ func (c *CiphertextCodec) Open(sealed, approvedManifest []byte, binding Cipherte
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	if _, err := VerifyRemoteFrame(raw, binding.ApprovedSHA256, approvedManifest); err != nil {
+	if _, err := verifyFrame(raw, binding.ApprovedSHA256, approvedManifest, manifestSHA256, true); err != nil {
 		clear(raw)
 		return nil, ErrInvalid
 	}

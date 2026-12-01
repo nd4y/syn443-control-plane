@@ -180,21 +180,37 @@ func storedBody(raw []byte, cursor, directoryAt, limit int, file *zip.File) ([]b
 // digest and the same typed manifest the user previewed. It keeps no member
 // data and cannot attest that a member is a safe diagnostic projection.
 func VerifyFrame(raw []byte, previewHash string, previewManifest []byte) (Frame, error) {
-	return verifyFrame(raw, previewHash, previewManifest, false)
+	return verifyFrame(raw, previewHash, previewManifest, "", false)
 }
 
 // VerifyRemoteFrame additionally restricts each present member to a validated
-// Android diagnostic projection. It returns framing metadata only.
+// Android diagnostic projection and matches the original manifest bytes.
+// It returns framing metadata only.
 func VerifyRemoteFrame(raw []byte, previewHash string, previewManifest []byte) (Frame, error) {
-	return verifyFrame(raw, previewHash, previewManifest, true)
+	return verifyFrame(raw, previewHash, previewManifest, "", true)
 }
 
-func verifyFrame(raw []byte, previewHash string, previewManifest []byte, remote bool) (Frame, error) {
-	if len(raw) < 22 || len(raw) > MaxArchiveBytes || !digest.MatchString(previewHash) || hash(raw) != previewHash {
-		return Frame{}, ErrInvalid
+// matchedManifest retrieves the bounded final entry after the archive hash and
+// central directory were checked. The full frame scan still checks its actual
+// position and every member. This returns only an in-memory slice of raw.
+func matchedManifest(raw []byte, directoryAt int, file *zip.File, manifestSHA256 string) ([]byte, error) {
+	if file.Name != manifestName || !digest.MatchString(manifestSHA256) {
+		return nil, ErrInvalid
 	}
-	expected, err := decodeManifest(previewManifest, remote)
-	if err != nil {
+	const localHeaderBytes = 30 + len(manifestName)
+	offset, err := file.DataOffset()
+	if err != nil || offset < localHeaderBytes || offset > int64(directoryAt) {
+		return nil, ErrInvalid
+	}
+	body, end, err := storedBody(raw, int(offset)-localHeaderBytes, directoryAt, MaxManifestBytes, file)
+	if err != nil || end != directoryAt || hash(body) != manifestSHA256 {
+		return nil, ErrInvalid
+	}
+	return body, nil
+}
+
+func verifyFrame(raw []byte, previewHash string, previewManifest []byte, manifestSHA256 string, remote bool) (Frame, error) {
+	if len(raw) < 22 || len(raw) > MaxArchiveBytes || !digest.MatchString(previewHash) || hash(raw) != previewHash {
 		return Frame{}, ErrInvalid
 	}
 	directoryAt, count, err := directory(raw)
@@ -203,6 +219,16 @@ func verifyFrame(raw []byte, previewHash string, previewManifest []byte, remote 
 	}
 	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil || len(z.File) != count || z.Comment != "" {
+		return Frame{}, ErrInvalid
+	}
+	if manifestSHA256 != "" {
+		previewManifest, err = matchedManifest(raw, directoryAt, z.File[count-1], manifestSHA256)
+		if err != nil {
+			return Frame{}, ErrInvalid
+		}
+	}
+	expected, err := decodeManifest(previewManifest, remote)
+	if err != nil {
 		return Frame{}, ErrInvalid
 	}
 	present := 0
@@ -218,7 +244,8 @@ func verifyFrame(raw []byte, previewHash string, previewManifest []byte, remote 
 			}
 			body, end, err := storedBody(raw, cursor, directoryAt, MaxManifestBytes, file)
 			actual, decodeErr := decodeManifest(body, remote)
-			if err != nil || decodeErr != nil || end != directoryAt || actual != expected {
+			if err != nil || decodeErr != nil || end != directoryAt || actual != expected ||
+				remote && !bytes.Equal(body, previewManifest) {
 				return Frame{}, ErrInvalid
 			}
 			break

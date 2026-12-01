@@ -162,7 +162,10 @@ jobs:
                 "TestArchiveCiphertextRoundTripKeepsExactApprovedFrame",
                 "TestArchiveCiphertextRejectsWrongBindingKeyAndDeadline",
                 "TestArchiveCiphertextHeaderAndPurposeAreClosed",
-                "TestArchiveCiphertextRequiresRemoteValidationBeforeSealAndAfterOpen"
+                "TestArchiveCiphertextRequiresRemoteValidationBeforeSealAndAfterOpen",
+                "TestRemoteArchiveRequiresExactPreviewManifestBytes",
+                "TestArchiveCiphertextStoredOpenBindsTheReceiptManifestDigest",
+                "TestArchiveCiphertextStoredOpenRechecksAllAuthenticatedMembers"
               ]) and passed("supportstatusauthority"; [
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"

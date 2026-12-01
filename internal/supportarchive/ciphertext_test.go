@@ -201,3 +201,70 @@ func TestArchiveCiphertextRequiresRemoteValidationBeforeSealAndAfterOpen(t *test
 		t.Fatal("AEAD-valid but inadmissible archive escaped verified open")
 	}
 }
+
+func TestRemoteArchiveRequiresExactPreviewManifestBytes(t *testing.T) {
+	codec, _, raw, manifest, binding, now := ciphertextFixture(t)
+	changed := append(bytes.Clone(manifest), '\n')
+	if _, err := VerifyFrame(raw, binding.ApprovedSHA256, changed); err != nil {
+		t.Fatal("fixture no longer has the same typed manifest", err)
+	}
+	if _, err := VerifyRemoteFrame(raw, binding.ApprovedSHA256, changed); err != ErrInvalid {
+		t.Fatal("remote frame accepted differently encoded manifest bytes", err)
+	}
+	if sealed, err := codec.Seal(raw, changed, binding, now); sealed != nil || err != ErrInvalid {
+		t.Fatal("changed preview reached encryption", err)
+	}
+	sealed, err := codec.Seal(raw, manifest, binding, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := codec.Open(sealed, changed, binding, now); opened != nil || err != ErrInvalid {
+		t.Fatal("changed preview reached decryption readback", err)
+	}
+}
+
+func TestArchiveCiphertextStoredOpenBindsTheReceiptManifestDigest(t *testing.T) {
+	codec, _, raw, manifest, binding, now := ciphertextFixture(t)
+	sealed, err := codec.Seal(raw, manifest, binding, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestDigest := hash(manifest)
+	opened, err := codec.OpenStored(sealed, manifestDigest, binding, now.Add(time.Second))
+	if err != nil || !bytes.Equal(opened, raw) {
+		t.Fatal("stored archive did not recover its exact original bytes", err)
+	}
+	clear(opened)
+	for _, other := range []string{"", strings.ToUpper(manifestDigest), hash(append(bytes.Clone(manifest), '\n'))} {
+		if opened, err := codec.OpenStored(sealed, other, binding, now); opened != nil || err != ErrInvalid {
+			t.Fatal("a missing or substituted receipt digest exposed plaintext", err)
+		}
+	}
+	if opened, err := codec.OpenStored(sealed, manifestDigest, binding, time.UnixMilli(binding.ExpiresAtMs)); opened != nil || err != ErrInvalid {
+		t.Fatal("a retained archive opened at its deadline", err)
+	}
+	changed := bytes.Clone(sealed)
+	changed[len(changed)-1] ^= 1
+	if opened, err := codec.OpenStored(changed, manifestDigest, binding, now); opened != nil || err != ErrInvalid {
+		t.Fatal("altered ciphertext reached manifest readback", err)
+	}
+}
+
+func TestArchiveCiphertextStoredOpenRechecksAllAuthenticatedMembers(t *testing.T) {
+	codec, _, _, _, binding, now := ciphertextFixture(t)
+	content := map[string][]byte{"events.jsonl": []byte("{}")}
+	manifest := remoteManifestFixture(t, content)
+	raw := remoteArchiveFixture(t, content, manifest)
+	binding.ApprovedSHA256 = hash(raw)
+	if _, err := VerifyFrame(raw, binding.ApprovedSHA256, manifest); err != nil {
+		t.Fatal("fixture is structurally invalid", err)
+	}
+	// Simulate bytes authenticated by an earlier writer without a remote
+	// projection gate. Both receipt digests match this archived plaintext.
+	nonce := make([]byte, codec.box.NonceSize())
+	nonce[0] = 11
+	sealed := codec.box.Seal(append(bytes.Clone(codec.header), nonce...), nonce, raw, binding.associatedData(codec.header))
+	if opened, err := codec.OpenStored(sealed, hash(manifest), binding, now); opened != nil || err != ErrInvalid {
+		t.Fatal("matching stored digests bypassed the complete remote frame gate", err)
+	}
+}

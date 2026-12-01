@@ -62,7 +62,8 @@ Future transport must bind its exact raw bytes to the current device's proof.
 | Cancel, revoke or expiry | Local capture/upload work loses authority | Discard pending work; no fallback to status, reconnect, telemetry or cached consent |
 
 `ValidateConfirmedArchive` checks the supplied bytes with `VerifyRemoteFrame`,
-including exact embedded manifest equality. Its trusted time argument must be
+including byte-for-byte equality of the embedded and approved manifests. The
+local framing verifier still compares the parsed manifest. Trusted time must be
 sampled after input read. The eventual asynchronous caller must revalidate the
 same authority and strict deadline after verification and again at commit; the
 pure function performs no clock I/O, locking or transport authorization.
@@ -70,6 +71,10 @@ Local foreground possession and consent are separate necessary client barriers.
 
 The existing ciphertext codec uses a separate retention expiry in its AEAD
 binding. That expiry is not an upload permit and never extends this command.
+For stored readback it authenticates the ZIP, recovers the bounded embedded
+manifest and checks it against the original receipt's SHA-256. It verifies the
+entire remote projection before returning plaintext. The future readback
+handler must authorize access. It needs no client-supplied replacement manifest.
 No client field chooses retention. A future server admission must derive it from
 the approved bounded retention policy only after upload authorization succeeds.
 The current model supplies no storage mutation or perpetual idempotency claim.
