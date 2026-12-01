@@ -13,6 +13,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
+	"github.com/nd4y/syn443-control-plane/internal/supportarchive"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 )
 
@@ -78,6 +79,14 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 	default:
 		return "", envelope, 0, enrollment.ErrDenied
 	}
+	return verifyConfigurationReceiptPrincipal(ctx, verifier, receipt, envelope, acr, now, requiresFreshMFA)
+}
+
+// Callers first validate their own closed purpose, envelope and receipt bounds.
+// This shared primitive authenticates only the original principal and proof;
+// it neither grants an action nor changes the existing action allowlist.
+func verifyConfigurationReceiptPrincipal(ctx context.Context, verifier invitation.Verifier, receipt invitation.Receipt,
+	envelope invitation.Envelope, acr string, now time.Time, requiresFreshMFA bool) (string, invitation.Envelope, int64, error) {
 	p, e := verifier.Verify(ctx, receipt.Token, now)
 	if e != nil || !p.HasScope("syn443.control") || p.Expires <= now.Unix() {
 		return "", envelope, 0, enrollment.ErrDenied
@@ -117,6 +126,7 @@ type ConfigurationControl struct {
 	ConfigurationRequestVersion int
 	SupportStatus               SupportStatusOperatorBackend
 	SupportReconnect            ReconnectOperatorBackend
+	SupportArchive              ArchiveOperatorBackend
 }
 
 func (*ConfigurationControl) String() string   { return "ConfigurationControl([redacted])" }
@@ -186,6 +196,10 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	}
 	receipt := invitation.Receipt{Token: token, Proof: proof, URI: c.Origin + "/v1/control/action", Body: append([]byte(nil), raw...), AcceptedAt: now.Unix()}
 	actor, envelope, authorityUntil, e := verifyConfigurationReceipt(ctx, c.Verifier, receipt, c.Origin, c.AssuranceACR, now)
+	if c.SupportArchive != nil && envelope.Action == supportarchive.RequestGrant {
+		defer clear(receipt.Body)
+		return c.requestArchive(ctx, receipt, current)
+	}
 	if supportstatus.IsAdminGrant(envelope.Action) && (e == nil || errors.Is(e, catalog.ErrReauthentication)) {
 		return c.supportStatusOperator(ctx, actor, envelope, authorityUntil, current, receipt, e == nil)
 	}
