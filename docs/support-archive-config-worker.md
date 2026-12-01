@@ -68,3 +68,9 @@ Local evidence is syntax, static readback and privacy only. Hosted Go/PostgreSQL
 execution, migration installation, worker activation and foreground/device/live
 acceptance remain separate. Expired-proof removal remains the existing explicit
 owner maintenance operation; full lineage retention is still a separate gate.
+
+CONFIG uses one caller time sample taken after the database transaction
+starts. SQL fences and the record procedure include elapsed time from that
+same transaction start. Time spent between caller and SQL invocation counts
+toward the deadline. The worker separately verifies the first compact
+approval with a fresh local time after acquiring the command lock.
