@@ -292,18 +292,17 @@ func (s *Store) Accept(ctx context.Context, actor, requestID, id, signed string,
 		return supportstatus.Receipt{}, err
 	}
 	first := prior.receipt.State != "completed"
-	validate := func() error {
+	validate := func(at time.Time) error {
 		if !first {
 			return nil
 		}
-		at := current()
 		permit, err := policy.VerifySupportStatusPermit(signed, prior.command, roots, at)
 		if err != nil {
 			return ErrDenied
 		}
 		return supportstatus.ValidateResultForCommand(result, permit, prior.command, identity.Hash([]byte(signed)), at.UnixMilli())
 	}
-	if err = validate(); err != nil {
+	if err = validate(at); err != nil {
 		return supportstatus.Receipt{}, err
 	}
 	if first {
@@ -322,7 +321,7 @@ func (s *Store) Accept(ctx context.Context, actor, requestID, id, signed string,
 	if err = s.authorize(ctx, tx, check, current()); err != nil {
 		return supportstatus.Receipt{}, err
 	}
-	if err = validate(); err != nil {
+	if err = validate(current()); err != nil {
 		return supportstatus.Receipt{}, err
 	}
 	if tx.Commit() != nil {
