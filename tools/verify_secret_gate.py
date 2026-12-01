@@ -53,6 +53,8 @@ with tempfile.TemporaryDirectory() as directory:
     scan(0)
     target.write_text(json.dumps({'control-openapi.json': ('0' if control_digest[0] != '0' else '1') + control_digest[1:]}, indent=2))
     scan(1)
+    target.write_text(json.dumps({'other-control-openapi.json': control_digest}, indent=2))
+    scan(1)
     target.unlink()
     (work / 'unreviewed.json').write_text(json.dumps({'control-openapi.json': control_digest}, indent=2))
     scan(1)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -297,7 +298,26 @@ func TestSupportStatusAuthorityRestoreWithNewHeadPreservesIdentity(t *testing.T)
 		t.Fatal("invalid PostgreSQL fixture container")
 	}
 	f := newStatusAuthorityFixture(t)
-	r := f.reader(t)
+	epochFile := filepath.Join(t.TempDir(), "epoch")
+	replaceEpoch := func(value string) {
+		t.Helper()
+		next := epochFile + ".new"
+		if err := os.WriteFile(next, []byte(value), 0o600); err != nil {
+			t.Fatal("write disposable epoch", err)
+		}
+		if err := os.Rename(next, epochFile); err != nil {
+			t.Fatal("rotate disposable epoch", err)
+		}
+	}
+	head, err := supportstatusauthority.FileEpochHead(epochFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := supportstatusauthority.New(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceEpoch("7\n")
 	f.grant(t, f.base.now.Add(time.Hour))
 	supportStatusAuthorityEpoch(t, fixtureOwner, 7)
 	original, err := f.read(t, r, fixtureOwner, f.base.now)
@@ -325,6 +345,7 @@ trap 'rm -f "$scratch/snapshot.dump"; rmdir "$scratch"' EXIT
 pg_dump --username=postgres --format=custom --file="$scratch/snapshot.dump" --dbname="$1"
 pg_restore --username=postgres --single-transaction --exit-on-error --dbname="$2" "$scratch/snapshot.dump"
 `
+	replaceEpoch("8\n")
 	if err := exec.CommandContext(t.Context(), "docker", "exec", "--user", "postgres", container, "sh", "-ec",
 		drill, "syn443-support-status-authority-restore", source, restored).Run(); err != nil {
 		t.Fatal("synthetic status authority restore failed", err)
@@ -334,7 +355,6 @@ pg_restore --username=postgres --single-transaction --exit-on-error --dbname="$2
 	if err := db.QueryRow(`SELECT security_epoch FROM public.managed_support_status_epoch WHERE singleton`).Scan(&restoredEpoch); err != nil || restoredEpoch != 7 {
 		t.Fatal("restored data did not retain the original epoch", err)
 	}
-	f.head.Store(8)
 	if err := f.check(t, r, db, oldCommand, original.RequestGrantIncarnation); !errors.Is(err, supportstatusauthority.ErrDenied) {
 		t.Fatal("older restored database was admitted under later external head", err)
 	}
