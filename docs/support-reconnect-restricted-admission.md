@@ -47,6 +47,16 @@ first approval, consumes the proof and writes the CONFIG audit. If auditing
 or final head and deadline validation fails, the transaction rolls back.
 
 The separate CONFIG schema gives `syn443_identity_publisher` only the
-fence, record and bounded expired-proof cleanup functions. Scheduling
-and startup opt-in remain separate. POLICY must independently verify the
-approval, current epoch and identity before issuing a reconnect permit.
+fence, record and bounded expired-proof cleanup functions.
+
+The optional POLICY schema provides only candidate and finish functions to
+the existing `syn443_identity_publisher` role. The issuer inspects a bounded
+queue and revalidates current account, device key, grant incarnation, epoch
+and revocation floor under the command lock. It verifies the first CONFIG
+approval, signs with a distinct key and atomically writes the first permit
+and audit. Exact retry preserves the original signature, approval and
+expiry. A late external epoch change leaves the commit outcome unconfirmed.
+
+Scheduling, startup opt-in and device delivery remain separate. A device
+delivery transaction must independently recheck the permit and current
+identity and epoch.
