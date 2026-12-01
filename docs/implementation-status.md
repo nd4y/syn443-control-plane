@@ -430,6 +430,16 @@ and physical submission remain pending.
 [Archive role and installation CI](https://github.com/nd4y/syn443-control-plane/actions/runs/46687107206)
 [Joined HTTP and browser evidence](https://github.com/nd4y/syn443-control-plane/actions/runs/46723238779)
 
+## Hosted device subscription transport
+
+Restricted PostgreSQL tests verify device-bound lease claims and result uploads,
+profile selection, and separate download and parser budgets. The Android
+JVM tests verify whole-upload proof binding, conditional validators, and a
+bounded fallback for older servers. Physical provider acceptance and end-to-end
+source rollout remain open.
+[Protected Control Plane evidence](https://github.com/nd4y/syn443-control-plane/actions/runs/46726911474)
+[Android transport evidence](https://github.com/nd4y/syn443-android/actions/runs/46712367028)
+
 ## Hosted adaptive Android recovery and search
 
 The API 29 candidate passed all 816 cases. This includes 21 VPN lifecycle cases,
