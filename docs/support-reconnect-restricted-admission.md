@@ -57,6 +57,13 @@ approval, signs with a distinct key and atomically writes the first permit
 and audit. Exact retry preserves the original signature, approval and
 expiry. A late external epoch change leaves the commit outcome unconfirmed.
 
-Scheduling, startup opt-in and device delivery remain separate. A device
-delivery transaction must independently recheck the permit and current
-identity and epoch.
+Both workers stay off for reconnect unless their deployment supplies
+`SYN443_SUPPORT_RECONNECT_EPOCH_FILE`. They must reference the same
+owner-managed external epoch. Each process checks file format and permissions,
+restricted role and its exact installed functions. CONFIG uses its existing
+private signing key and OIDC verifier. The enrollment worker requires
+`SYN443_CONFIGURATION_QUEUE_MODE=external`, reads CONFIG public roots,
+and uses its existing distinct POLICY key. The bounded serial steps run
+after the existing work with their own
+database-backed time. Device delivery has separate enablement and must
+independently recheck the permit and current identity and epoch.

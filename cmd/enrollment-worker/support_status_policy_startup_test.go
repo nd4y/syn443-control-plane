@@ -196,7 +196,7 @@ func (f policyStepFixture) RunOnce(ctx context.Context, now time.Time) (bool, er
 }
 
 func TestSupportStatusPolicyStepUsesTrustedClockAndKeepsOwnBoundedContext(t *testing.T) {
-	if runSupportStatusPolicyStep(nil, nil, nil) != nil {
+	if runSupportPolicyStep(nil, nil, nil) != nil {
 		t.Fatal("off POLICY step depended on a clock or context")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -221,7 +221,7 @@ func TestSupportStatusPolicyStepUsesTrustedClockAndKeepsOwnBoundedContext(t *tes
 		}
 		return false, nil
 	})
-	if runSupportStatusPolicyStep(ctx, runner, clock) != nil || strings.Join(sequence, ",") != "clock,issuer" || stepContext.Err() == nil {
+	if runSupportPolicyStep(ctx, runner, clock) != nil || strings.Join(sequence, ",") != "clock,issuer" || stepContext.Err() == nil {
 		t.Fatal("one sequential no-work step changed its order, retried or retained a context")
 	}
 }
@@ -257,7 +257,7 @@ func TestSupportStatusPolicyStepFailureAndCancellationDoNotRetryOrLeakErrors(t *
 				cancel()
 				return true, nil
 			})
-			err := runSupportStatusPolicyStep(ctx, runner, clock)
+			err := runSupportPolicyStep(ctx, runner, clock)
 			if err == nil || strings.Contains(err.Error(), "synthetic private") || clockCalls > 1 || issuerCalls > 1 {
 				t.Fatal("failed POLICY step retried, leaked dependency detail or claimed a late success")
 			}

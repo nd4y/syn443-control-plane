@@ -150,7 +150,8 @@ jobs:
                 "TestFileEpochHeadReadsCanonicalValueAndAtomicRotation",
                 "TestFileEpochHeadRejectsMissingUnsafeOrMalformedState"
               ]) and passed("deviceprovisioning"; [
-                "TestConfigurationWorkerRuntimeStatusEpochIsOptionalAndAbsolute"
+                "TestConfigurationWorkerRuntimeStatusEpochIsOptionalAndAbsolute",
+                "TestSupportReconnectWorkerStartupUsesExplicitOwnedLiveEpoch"
               ])
           ' exit-country-core-tests.jsonl
           jq -es '
@@ -158,7 +159,8 @@ jobs:
               "TestSupportStatusApprovalRunsAfterBothExistingStepsWithFreshBoundedClock",
               "TestSupportStatusApprovalDisabledDoesNotReadClock",
               "TestSupportStatusApprovalClockFailureNeverRunsOrLeaks",
-              "TestSupportStatusApprovalCancellationJoinsActiveStep"
+              "TestSupportStatusApprovalCancellationJoinsActiveStep",
+              "TestSupportReconnectApprovalUsesOnlyOptInTrustedSerialStep"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/configuration-worker"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
@@ -174,6 +176,8 @@ jobs:
               ["enrollment-worker", "TestSupportStatusPolicyInstallUsesExistingDistinctTrustAndInstalledAuthority"],
               ["enrollment-worker", "TestSupportStatusPolicyStepUsesTrustedClockAndKeepsOwnBoundedContext"],
               ["enrollment-worker", "TestSupportStatusPolicyStepFailureAndCancellationDoNotRetryOrLeakErrors"],
+              ["enrollment-worker", "TestSupportReconnectPolicyStartupRequiresExplicitExternalConfig"],
+              ["enrollment-worker", "TestSupportReconnectPolicyStepUsesTrustedClockAndBoundedCancellation"],
               ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportStatusEpochCLIRequiresExactExpectation"]
             ][];
@@ -1005,6 +1009,7 @@ jobs:
               "TestSupportReconnectPolicyWorkerSerializesConcurrentFirstIssue",
               "TestSupportReconnectPolicyWorkerAuditAndEpochFences",
               "TestSupportReconnectPolicyWorkerRolesHaveClosedProjections",
+              "TestSupportReconnectWorkerStartupRequiresExactRoleAndFunctions",
               "TestSupportReconnectPendingCapPreservesExactRetryAndDeviceScope",
               "TestSupportReconnectPendingCapReleasesOnlyIneligibleCommands",
               "TestSupportReconnectPendingCapSerializesDistinctConcurrentRequests",
