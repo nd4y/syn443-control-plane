@@ -208,7 +208,10 @@ are still unimplemented and must be specified/tested before an endpoint is enabl
 `internal/supportstatusstore` is included in the existing owner
 `ConfigurationSchema`/`ConfigurationRoles` upgrade. All three tables remain owned by
 the migration owner. PUBLIC and all four current runtime roles have no table,
-column or trigger-function access; there is no new SECURITY DEFINER mutator.
+column or trigger-function access. The owner store itself provides no runtime
+mutator. A separate, opt-in [SQL admission path](support-status-runtime-admission.md)
+grants only two restricted request/revalidation function calls to the existing
+control role, without direct status-data access or service enablement.
 Every store operation checks `current_user = session_user = table owner` before
 reading a command or invoking its mandatory `Guard`.
 
