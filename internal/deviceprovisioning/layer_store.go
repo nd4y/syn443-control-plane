@@ -19,12 +19,25 @@ import (
 //go:embed layer_schema.sql
 var configurationSchema string
 
-var ConfigurationSchema = configurationSchema + "\n" + supportstatusstore.Schema + "\n" + supportstatusauthority.Schema
+//go:embed support_status_admission_schema.sql
+var supportStatusAdmissionSchema string
+
+//go:embed support_status_config_schema.sql
+var supportStatusConfigSchema string
+
+var ConfigurationSchema = configurationSchema + "\n" + supportstatusstore.Schema + "\n" + supportstatusauthority.Schema + "\n" +
+	supportStatusAdmissionSchema + "\n" + supportStatusConfigSchema
 
 //go:embed layer_roles.sql
 var configurationRoles string
 
-var ConfigurationRoles = configurationRoles + "\n" + supportstatusauthority.Roles
+//go:embed support_status_admission_roles.sql
+var supportStatusAdmissionRoles string
+
+//go:embed support_status_config_roles.sql
+var supportStatusConfigRoles string
+
+var ConfigurationRoles = configurationRoles + "\n" + supportstatusauthority.Roles + "\n" + supportStatusAdmissionRoles + "\n" + supportStatusConfigRoles
 
 type LayerBundle = configuration.LayerBundle
 

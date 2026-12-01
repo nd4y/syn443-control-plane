@@ -1,6 +1,7 @@
 package deviceprovisioning
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -14,13 +15,15 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 )
 
 // A separate owner-only process file. No enrollment encryption key, grants,
 // invitation authority, overlay token or compiled-policy fallback is accepted.
 type ConfigurationWorkerRuntimeConfig struct {
-	Database      string                     `json:"database"`
-	Configuration ConfigurationRuntimeConfig `json:"configuration"`
+	Database               string                     `json:"database"`
+	Configuration          ConfigurationRuntimeConfig `json:"configuration"`
+	SupportStatusEpochFile string                     `json:"supportStatusEpochFile,omitempty"`
 }
 
 func (ConfigurationWorkerRuntimeConfig) String() string {
@@ -35,6 +38,15 @@ func ParseConfigurationWorkerRuntime(raw []byte) (ConfigurationWorkerRuntimeConf
 	}
 	if c.Configuration.validate() != nil {
 		return ConfigurationWorkerRuntimeConfig{}, enrollment.ErrDenied
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || bytes.Equal(bytes.TrimSpace(fields["supportStatusEpochFile"]), []byte("null")) {
+		return ConfigurationWorkerRuntimeConfig{}, enrollment.ErrDenied
+	}
+	if c.SupportStatusEpochFile != "" {
+		if _, err := supportstatusauthority.FileEpochHead(c.SupportStatusEpochFile); err != nil {
+			return ConfigurationWorkerRuntimeConfig{}, enrollment.ErrDenied
+		}
 	}
 	parsed, e := pgx.ParseConfig(c.Database)
 	if e != nil {
@@ -69,9 +81,10 @@ func ReadConfigurationWorkerRuntime(path string) (ConfigurationWorkerRuntimeConf
 // ConfigurationWorker owns only its DB handle and the existing independent
 // administrative receipt consumer. It never creates enrollment.Publisher.
 type ConfigurationWorker struct {
-	publisher *ConfigurationPublisher
-	clockMu   sync.Mutex
-	clock     configurationWorkerClock
+	publisher          *ConfigurationPublisher
+	clockMu            sync.Mutex
+	clock              configurationWorkerClock
+	supportStatusEpoch supportstatusauthority.EpochHead
 }
 
 // SQL persists seconds, while signed previews bind exact milliseconds. Keep a
@@ -147,6 +160,13 @@ func OpenConfigurationWorker(ctx context.Context, c ConfigurationWorkerRuntimeCo
 		_ = initial.DB.Close()
 		return nil, e
 	}
+	if c.SupportStatusEpochFile != "" {
+		worker.supportStatusEpoch, e = supportstatusauthority.FileEpochHead(c.SupportStatusEpochFile)
+		if e != nil {
+			_ = worker.Close()
+			return nil, enrollment.ErrDenied
+		}
+	}
 	return worker, nil
 }
 
@@ -213,6 +233,17 @@ func (w *ConfigurationWorker) RunDiagnosticApprovalOnce(ctx context.Context, now
 		return enrollment.ErrDenied
 	}
 	return w.publisher.RunDiagnosticApprovalOnce(ctx, now)
+}
+
+func (w *ConfigurationWorker) SupportStatusApprovalEnabled() bool {
+	return w != nil && w.supportStatusEpoch != nil
+}
+
+func (w *ConfigurationWorker) RunSupportStatusApprovalOnce(ctx context.Context, now time.Time) error {
+	if !w.SupportStatusApprovalEnabled() {
+		return enrollment.ErrDenied
+	}
+	return w.publisher.runSupportStatusApproval(ctx, now, w.supportStatusEpoch)
 }
 
 func (w *ConfigurationWorker) Close() error {

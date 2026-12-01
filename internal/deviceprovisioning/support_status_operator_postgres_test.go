@@ -32,22 +32,22 @@ type supportOperatorTestBackend struct {
 }
 
 func (b *supportOperatorTestBackend) Request(ctx context.Context, tx *sql.Tx, scope SupportStatusOperatorScope,
-	sealed []byte) (supportstatus.Command, supportstatus.Receipt, error) {
+	sealed []byte) (supportstatus.Metadata, error) {
 	b.calls = append(b.calls, scope)
 	raw, err := b.control.Store.Open(sealed, supportStatusAdmissionAAD(scope.CommandID))
 	if err != nil {
-		return supportstatus.Command{}, supportstatus.Receipt{}, err
+		return supportstatus.Metadata{}, err
 	}
 	defer clear(raw)
 	var original invitation.Receipt
 	if err := identity.DecodeConfiguration(raw, &original); err != nil {
-		return supportstatus.Command{}, supportstatus.Receipt{}, err
+		return supportstatus.Metadata{}, err
 	}
 	if len(b.originals) != 0 && !bytes.Equal(original.Body, b.originals[0].Body) {
-		return supportstatus.Command{}, supportstatus.Receipt{}, enrollment.ErrConflict
+		return supportstatus.Metadata{}, enrollment.ErrConflict
 	}
 	b.originals = append(b.originals, original)
-	return b.command, b.requested, nil
+	return supportstatus.ProjectMetadata(b.command, b.requested)
 }
 
 func (b *supportOperatorTestBackend) Metadata(ctx context.Context, tx *sql.Tx, scope SupportStatusOperatorScope) (supportstatus.Command, supportstatus.Receipt, error) {

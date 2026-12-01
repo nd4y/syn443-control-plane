@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
+	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusstore"
@@ -19,8 +20,10 @@ const maxSupportStatusOperatorBody = 4096
 // transaction. The deadline bounds this operation's caller authority.
 type SupportStatusOperatorScope struct {
 	Actor, RequestID, Grant, TargetDevice, CommandID string
+	PayloadHash                                      string
 	TTLSeconds                                       int
 	UntilMs                                          int64
+	AcceptedAtMs, ObservedAtMs                       int64
 }
 
 func (SupportStatusOperatorScope) String() string   { return "SupportStatusOperatorScope([redacted])" }
@@ -34,7 +37,7 @@ func (SupportStatusOperatorScope) GoString() string { return "SupportStatusOpera
 // after the audit and before commit, with current server time and the same
 // locks. The backend must establish all original authority before effects too.
 type SupportStatusOperatorBackend interface {
-	Request(context.Context, *sql.Tx, SupportStatusOperatorScope, []byte) (supportstatus.Command, supportstatus.Receipt, error)
+	Request(context.Context, *sql.Tx, SupportStatusOperatorScope, []byte) (supportstatus.Metadata, error)
 	Metadata(context.Context, *sql.Tx, SupportStatusOperatorScope) (supportstatus.Command, supportstatus.Receipt, error)
 	Cancel(context.Context, *sql.Tx, SupportStatusOperatorScope) (supportstatus.Command, supportstatus.Receipt, error)
 	Result(context.Context, *sql.Tx, SupportStatusOperatorScope) (supportstatus.Command, supportstatus.Receipt, supportstatus.Result, error)
@@ -99,6 +102,7 @@ func (c *ConfigurationControl) supportStatusOperator(ctx context.Context, actor 
 	scope := SupportStatusOperatorScope{
 		Actor: actor, RequestID: envelope.RequestID, Grant: action.Grant, TargetDevice: action.TargetDevice,
 		CommandID: action.CommandID, TTLSeconds: action.TTLSeconds,
+		PayloadHash: identity.Hash(envelope.Payload), AcceptedAtMs: receipt.AcceptedAt * 1000,
 	}
 	if action.Grant == supportstatus.RequestGrant {
 		scope.CommandID, err = supportstatusstore.CommandID(actor, envelope.RequestID)
@@ -129,6 +133,7 @@ func (c *ConfigurationControl) supportStatusOperator(ctx context.Context, actor 
 	if _, err = tx.ExecContext(ctx, `SAVEPOINT support_status_operator_effect`); err != nil {
 		return nil, enrollment.ErrUnavailable
 	}
+	scope.ObservedAtMs = current().UnixMilli()
 	value, err := c.applySupportStatusOperator(ctx, tx, scope, receipt)
 	if err == nil {
 		if err = c.finishSupportStatusOperator(ctx, tx, scope, current, scope.UntilMs, "allowed", nil); err != nil {
@@ -181,6 +186,11 @@ func (c *ConfigurationControl) finishSupportStatusOperator(ctx context.Context, 
 		return enrollment.ErrUnavailable
 	}
 	if !live() {
+		if outcome == "allowed" && (scope.Grant == supportstatus.RequestGrant || scope.Grant == supportstatus.CancelGrant) {
+			// The mutation/audit committed, but its authorized projection cannot
+			// be disclosed now. Preserve an ambiguous outcome for exact retry.
+			return enrollment.ErrUnavailable
+		}
 		return enrollment.ErrDenied
 	}
 	return decision
@@ -188,6 +198,23 @@ func (c *ConfigurationControl) finishSupportStatusOperator(ctx context.Context, 
 
 func (c *ConfigurationControl) applySupportStatusOperator(ctx context.Context, tx *sql.Tx, scope SupportStatusOperatorScope,
 	original invitation.Receipt) (any, error) {
+	if scope.Grant == supportstatus.RequestGrant {
+		raw, err := json.Marshal(original)
+		if err != nil {
+			return nil, enrollment.ErrUnavailable
+		}
+		defer clear(raw)
+		sealed := c.Store.Seal(raw, supportStatusAdmissionAAD(scope.CommandID))
+		defer clear(sealed)
+		view, err := c.SupportStatus.Request(ctx, tx, scope, sealed)
+		if err != nil {
+			return nil, err
+		}
+		if !validSupportStatusRequestMetadata(view, scope) {
+			return nil, enrollment.ErrDenied
+		}
+		return view, nil
+	}
 	if scope.Grant == supportstatus.ReadResultGrant {
 		command, receipt, result, err := c.SupportStatus.Result(ctx, tx, scope)
 		if err != nil {
@@ -207,15 +234,6 @@ func (c *ConfigurationControl) applySupportStatusOperator(ctx context.Context, t
 	var receipt supportstatus.Receipt
 	var err error
 	switch scope.Grant {
-	case supportstatus.RequestGrant:
-		raw, e := json.Marshal(original)
-		if e != nil {
-			return nil, enrollment.ErrUnavailable
-		}
-		defer clear(raw)
-		sealed := c.Store.Seal(raw, supportStatusAdmissionAAD(scope.CommandID))
-		defer clear(sealed)
-		command, receipt, err = c.SupportStatus.Request(ctx, tx, scope, sealed)
 	case supportstatus.GetGrant:
 		command, receipt, err = c.SupportStatus.Metadata(ctx, tx, scope)
 	case supportstatus.CancelGrant:
@@ -227,9 +245,7 @@ func (c *ConfigurationControl) applySupportStatusOperator(ctx context.Context, t
 		return nil, err
 	}
 	if command.CommandID != scope.CommandID || command.TargetDevice != scope.TargetDevice ||
-		scope.Grant == supportstatus.CancelGrant && receipt.State != "canceled" ||
-		scope.Grant == supportstatus.RequestGrant &&
-			command.ExpiresAtMs-command.RequestedAtMs != int64(scope.TTLSeconds)*1000 {
+		scope.Grant == supportstatus.CancelGrant && receipt.State != "canceled" {
 		return nil, enrollment.ErrDenied
 	}
 	view, err := supportstatus.ProjectMetadata(command, receipt)
@@ -237,4 +253,19 @@ func (c *ConfigurationControl) applySupportStatusOperator(ctx context.Context, t
 		return nil, enrollment.ErrDenied
 	}
 	return view, nil
+}
+
+func validSupportStatusRequestMetadata(view supportstatus.Metadata, scope SupportStatusOperatorScope) bool {
+	if view.SchemaVersion != 1 || view.CommandID != scope.CommandID || view.TargetDevice != scope.TargetDevice ||
+		view.RequestedAtMs < 1 || view.RequestedAtMs > supportstatus.MaxInteger ||
+		view.ExpiresAtMs <= view.RequestedAtMs || view.ExpiresAtMs > supportstatus.MaxInteger ||
+		view.ExpiresAtMs-view.RequestedAtMs != int64(scope.TTLSeconds)*1000 {
+		return false
+	}
+	switch view.State {
+	case "requested", "completed", "canceled", "expired":
+		return true
+	default:
+		return false
+	}
 }

@@ -92,6 +92,36 @@ func TestConfigurationWorkerRuntimeClosedKeysAndExistingDSNGuards(t *testing.T) 
 	}
 }
 
+func TestConfigurationWorkerRuntimeStatusEpochIsOptionalAndAbsolute(t *testing.T) {
+	c, _ := configurationWorkerFixture(t)
+	var worker ConfigurationWorker
+	if worker.SupportStatusApprovalEnabled() ||
+		!errors.Is(worker.RunSupportStatusApprovalOnce(t.Context(), time.Now()), enrollment.ErrDenied) {
+		t.Fatal("unconfigured status step became enabled or callable")
+	}
+	for _, path := range []string{"", filepath.Join(t.TempDir(), "epoch")} {
+		c.SupportStatusEpochFile = path
+		encoded, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ParseConfigurationWorkerRuntime(encoded)
+		if err != nil || got.SupportStatusEpochFile != path {
+			t.Fatal("absent or exact absolute epoch setting did not round trip", err)
+		}
+	}
+	c.SupportStatusEpochFile = "epoch"
+	bad, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{bad, bytes.Replace(bad, []byte(`"supportStatusEpochFile":"epoch"`), []byte(`"supportStatusEpochFile":null`), 1)} {
+		if _, err := ParseConfigurationWorkerRuntime(raw); !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal("relative or null epoch setting was accepted")
+		}
+	}
+}
+
 func TestConfigurationWorkerRuntimeOwnerOnlyFileAndSigningKeyMatch(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX owner permissions are verified in Actions")
