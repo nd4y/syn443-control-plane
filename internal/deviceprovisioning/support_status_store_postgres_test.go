@@ -27,16 +27,24 @@ type statusGuardFunc func(context.Context, *sql.Tx, supportstatusstore.Check, ti
 func (f statusGuardFunc) Revalidate(ctx context.Context, tx *sql.Tx, c supportstatusstore.Check, now time.Time) error {
 	return f(ctx, tx, c, now)
 }
+func (f statusGuardFunc) PermitUntil(ctx context.Context, tx *sql.Tx, c supportstatusstore.Check, now time.Time) (int64, error) {
+	var until int64
+	err := tx.QueryRowContext(ctx, `SELECT LEAST(a.valid_until,acl.expires)*1000 FROM identity_accounts a JOIN identity_devices d ON d.owner=a.owner
+	 JOIN catalog_acl acl ON acl.actor=$1 AND acl.action=$2 AND acl.target_kind='device' AND acl.target_id=d.id WHERE d.id=$3 FOR SHARE OF a,acl`, c.RequestedBy, supportstatus.RequestGrant, c.Command.TargetDevice).Scan(&until)
+	return until, err
+}
 
 type statusStoreFixture struct {
-	store                         *supportstatusstore.Store
-	guard                         statusGuardFunc
-	command                       supportstatus.Command
-	input                         supportstatus.Request
-	result                        supportstatus.Result
-	signed, actor, request, owner string
-	roots                         map[string]*ecdsa.PublicKey
-	now                           time.Time
+	store                                   *supportstatusstore.Store
+	guard                                   statusGuardFunc
+	command                                 supportstatus.Command
+	input                                   supportstatus.Request
+	result                                  supportstatus.Result
+	signed, approval, actor, request, owner string
+	issuer                                  supportstatusstore.Issuer
+	configKey                               *ecdsa.PrivateKey
+	roots                                   map[string]*ecdsa.PublicKey
+	now                                     time.Time
 }
 
 func statusWire(value any) []byte { raw, _ := json.Marshal(value); return raw }
@@ -122,26 +130,39 @@ func newStatusStoreFixture(t *testing.T) *statusStoreFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.signed, err = policy.IssueSupportStatusPermit(f.command, f.actor, approval, map[string]*ecdsa.PublicKey{"config-test": &configKey.PublicKey}, "policy-test", policyKey, f.command.ExpiresAtMs, f.now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.approval, f.configKey = approval, configKey
 	f.roots = map[string]*ecdsa.PublicKey{"policy-test": &policyKey.PublicKey}
+	f.issuer = supportstatusstore.Issuer{ConfigRoots: map[string]*ecdsa.PublicKey{"config-test": &configKey.PublicKey}, PolicyRoots: f.roots, PolicyKeyID: "policy-test", PolicyKey: policyKey}
 	hash, _ := supportstatus.RequestHash(f.command)
-	f.result = supportstatus.Result{SchemaVersion: 1, Action: supportstatus.Action, CommandID: id, RequestHash: hash, PermitHash: identity.Hash([]byte(f.signed)), CapturedAfterMs: f.now.UnixMilli(), CapturedBeforeMs: f.now.UnixMilli(), Snapshot: supportstatus.Snapshot{Build: 1, Phase: "off", EngineKnown: true, Network: "none"}}
+	f.result = supportstatus.Result{SchemaVersion: 1, Action: supportstatus.Action, CommandID: id, RequestHash: hash, PermitHash: identity.Hash([]byte("synthetic not yet issued")), CapturedAfterMs: f.now.UnixMilli(), CapturedBeforeMs: f.now.UnixMilli(), Snapshot: supportstatus.Snapshot{Build: 1, Phase: "off", EngineKnown: true, Network: "none"}}
 	return f
 }
 func (f *statusStoreFixture) create(t *testing.T) {
+	f.createCommand(t)
+	f.issue(t)
+}
+func (f *statusStoreFixture) createCommand(t *testing.T) {
 	t.Helper()
 	if _, _, err := f.store.Create(context.Background(), f.actor, f.request, statusWire(f.input), f.command, f.now); err != nil {
 		t.Fatal(err)
 	}
 }
+func (f *statusStoreFixture) issue(t *testing.T) supportstatusstore.IssuedPermit {
+	t.Helper()
+	issued, err := f.store.Issue(context.Background(), "status-issue-0001", f.command.CommandID, f.approval, f.issuer, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.signed = issued.Compact
+	f.result.PermitHash = issued.Hash
+	f.result.CapturedAfterMs, f.result.CapturedBeforeMs = issued.IssuedAtMs, issued.IssuedAtMs
+	return issued
+}
 func (f *statusStoreFixture) accept(now time.Time) (supportstatus.Receipt, error) {
 	if now.Equal(f.now) {
 		now = time.Now()
 	}
-	return f.store.Accept(context.Background(), f.command.TargetDevice, "status-result-0001", f.command.CommandID, f.signed, statusResultWire(f.result), f.roots, now)
+	return f.store.Accept(context.Background(), f.command.TargetDevice, "status-result-0001", f.command.CommandID, statusResultWire(f.result), f.roots, now)
 }
 func statusStored(t *testing.T, id string) (string, int) {
 	t.Helper()
@@ -195,6 +216,7 @@ func TestSupportStatusStorageCreateAndResultIdempotence(t *testing.T) {
 	if _, _, e := f.store.Create(ctx, f.actor, f.request, statusWire(changed), candidate, f.now); !errors.Is(e, supportstatus.ErrConflict) {
 		t.Fatal("changed same-ID request was accepted")
 	}
+	f.issue(t)
 	type accepted struct {
 		receipt supportstatus.Receipt
 		err     error
@@ -213,8 +235,33 @@ func TestSupportStatusStorageCreateAndResultIdempotence(t *testing.T) {
 		t.Fatal("result cardinality")
 	}
 	originalResult := statusResultWire(f.result)
-	if r, e := f.store.Accept(ctx, f.command.TargetDevice, "status-result-0002", f.command.CommandID, f.signed, statusWire(f.result), f.roots, time.Now()); e != nil || r != x.receipt {
-		t.Fatal("canonical result retry changed original byte receipt")
+	var firstRaw []byte
+	var firstHash, firstPermitHash string
+	var firstAcceptedAt int64
+	if e := fixtureOwner.QueryRow(`SELECT result,result_hash,permit_hash,accepted_at_ms FROM managed_support_status_results WHERE command_id=$1`, f.command.CommandID).
+		Scan(&firstRaw, &firstHash, &firstPermitHash, &firstAcceptedAt); e != nil || !bytes.Equal(firstRaw, originalResult) || firstHash != x.receipt.ResultHash || firstPermitHash != f.result.PermitHash || firstAcceptedAt != x.receipt.AcceptedAtMs {
+		t.Fatal("first accepted bytes or receipt metadata were not stored exactly")
+	}
+	reencoded := statusWire(f.result)
+	decoded, e := supportstatus.DecodeResult(reencoded)
+	reencodedHash, hashErr := supportstatus.ResultHash(decoded)
+	if e != nil || hashErr != nil || bytes.Equal(firstRaw, reencoded) || reencodedHash != firstHash {
+		t.Fatal("fixture must change bytes while preserving the canonical result hash")
+	}
+	var auditBefore, auditAfter int
+	if e := fixtureOwner.QueryRow(`SELECT count(*) FROM catalog_audit WHERE before_hash=$1`, f.command.CommandID).Scan(&auditBefore); e != nil {
+		t.Fatal(e)
+	}
+	for _, at := range []time.Time{time.Now(), f.now.Add(6 * time.Minute)} {
+		if _, e := f.store.Accept(ctx, f.command.TargetDevice, "status-result-reencoded", f.command.CommandID, reencoded, f.roots, at); !errors.Is(e, supportstatus.ErrConflict) {
+			t.Fatal("same canonical hash authorized different original result bytes")
+		}
+	}
+	if e := fixtureOwner.QueryRow(`SELECT count(*) FROM catalog_audit WHERE before_hash=$1`, f.command.CommandID).Scan(&auditAfter); e != nil || auditAfter != auditBefore {
+		t.Fatal("reencoded result conflict added an audit or mutation")
+	}
+	if r, e := f.store.Accept(ctx, f.command.TargetDevice, "status-result-0002", f.command.CommandID, firstRaw, f.roots, time.Now()); e != nil || r != x.receipt {
+		t.Fatal("exact stored-byte retry changed original receipt")
 	}
 	if r, e := f.accept(f.now.Add(6 * time.Minute)); e != nil || r != x.receipt {
 		t.Fatal("lost-ACK retry after TTL renewed/rejected receipt")
@@ -225,11 +272,12 @@ func TestSupportStatusStorageCreateAndResultIdempotence(t *testing.T) {
 	}
 	var acceptedAt int64
 	var raw []byte
-	if e := fixtureOwner.QueryRow(`SELECT accepted_at_ms,result FROM managed_support_status_results WHERE command_id=$1`, f.command.CommandID).Scan(&acceptedAt, &raw); e != nil {
+	var finalHash, finalPermitHash string
+	if e := fixtureOwner.QueryRow(`SELECT accepted_at_ms,result,result_hash,permit_hash FROM managed_support_status_results WHERE command_id=$1`, f.command.CommandID).Scan(&acceptedAt, &raw, &finalHash, &finalPermitHash); e != nil {
 		t.Fatal(e)
 	}
 	stored, e := supportstatus.DecodeResult(raw)
-	if e != nil || stored.Snapshot.Network != "none" || acceptedAt != x.receipt.AcceptedAtMs || !bytes.Equal(raw, originalResult) {
+	if e != nil || stored.Snapshot.Network != "none" || acceptedAt != firstAcceptedAt || !bytes.Equal(raw, firstRaw) || finalHash != firstHash || finalPermitHash != firstPermitHash {
 		t.Fatal("stored result/receipt changed")
 	}
 }
@@ -326,10 +374,12 @@ func waitStatusAuthorityLock(t *testing.T, xid int64) {
 }
 
 func TestSupportStatusStorageAuditFailureRollsBackEveryMutation(t *testing.T) {
-	for _, operation := range []string{"create", "accept", "cancel", "expire"} {
+	for _, operation := range []string{"create", "issue", "accept", "cancel", "expire"} {
 		t.Run(operation, func(t *testing.T) {
 			f := newStatusStoreFixture(t)
-			if operation != "create" {
+			if operation == "issue" {
+				f.createCommand(t)
+			} else if operation != "create" {
 				f.create(t)
 			}
 			if _, e := fixtureOwner.Exec(`CREATE FUNCTION support_status_fixture_audit_fail() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.action LIKE 'support.status.%' THEN RAISE EXCEPTION 'synthetic required audit failure'; END IF; RETURN NEW; END$$;
@@ -347,6 +397,8 @@ func TestSupportStatusStorageAuditFailureRollsBackEveryMutation(t *testing.T) {
 				_, _, err = f.store.Create(context.Background(), f.actor, f.request, statusWire(f.input), f.command, f.now)
 			case "accept":
 				_, err = f.accept(f.now)
+			case "issue":
+				_, err = f.store.Issue(context.Background(), "status-issue-0001", f.command.CommandID, f.approval, f.issuer, f.now)
 			case "cancel":
 				_, err = f.store.Cancel(context.Background(), f.actor, "status-cancel-0001", f.command.CommandID, f.now)
 			case "expire":
@@ -354,6 +406,12 @@ func TestSupportStatusStorageAuditFailureRollsBackEveryMutation(t *testing.T) {
 			}
 			if !errors.Is(err, supportstatusstore.ErrUnavailable) {
 				t.Fatal("missing required audit did not fail mutation")
+			}
+			if operation == "issue" {
+				var count int
+				if e := fixtureOwner.QueryRow(`SELECT count(*) FROM managed_support_status_permits`).Scan(&count); e != nil || count != 0 {
+					t.Fatal("failed issue persisted permit")
+				}
 			}
 			if operation == "create" {
 				var count int
@@ -383,7 +441,7 @@ func TestSupportStatusStorageRevalidatesLiveAuthorityInsideTransaction(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = store.Accept(context.Background(), f.command.TargetDevice, "status-result-0001", f.command.CommandID, f.signed, raw, f.roots, time.Now()); err != nil {
+		if _, err = store.Accept(context.Background(), f.command.TargetDevice, "status-result-0001", f.command.CommandID, raw, f.roots, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		var stored []byte
@@ -537,7 +595,10 @@ func TestSupportStatusStorageOwnerUpgradeKeepsRuntimeRolesDenied(t *testing.T) {
 			if _, _, e = store.Create(context.Background(), f.actor, f.request, statusWire(f.input), f.command, f.now); !errors.Is(e, supportstatusstore.ErrDenied) || calls.Load() != 0 {
 				t.Fatal("runtime role reached owner storage guard/mutator")
 			}
-			for _, table := range []string{"managed_support_status_commands", "managed_support_status_results"} {
+			if _, e = store.Issue(context.Background(), "status-issue-runtime", f.command.CommandID, f.approval, f.issuer, f.now); !errors.Is(e, supportstatusstore.ErrDenied) || calls.Load() != 0 {
+				t.Fatal("runtime role reached owner permit signing")
+			}
+			for _, table := range []string{"managed_support_status_commands", "managed_support_status_permits", "managed_support_status_results"} {
 				var allowed bool
 				if e = db.QueryRow(`SELECT has_table_privilege(current_user,$1,'SELECT,INSERT,UPDATE,DELETE') OR has_any_column_privilege(current_user,$1,'SELECT,INSERT,UPDATE,REFERENCES')`, table).Scan(&allowed); e != nil || allowed {
 					t.Fatal("runtime table/column privilege")
@@ -556,6 +617,16 @@ func TestSupportStatusStorageOwnerUpgradeKeepsRuntimeRolesDenied(t *testing.T) {
 	}
 	if _, e := fixtureOwner.Exec(`UPDATE managed_support_status_commands SET request_hash=$2 WHERE id=$1`, f.command.CommandID, strings.Repeat("A", 43)); e == nil {
 		t.Fatal("SQL allowed immutable command overwrite")
+	}
+	if _, e := fixtureOwner.Exec(`UPDATE managed_support_status_permits SET permit_hash=$2 WHERE command_id=$1`, f.command.CommandID, strings.Repeat("A", 43)); e == nil {
+		t.Fatal("SQL allowed immutable first permit overwrite")
+	}
+	if _, e := fixtureOwner.Exec(`DELETE FROM managed_support_status_permits WHERE command_id=$1`, f.command.CommandID); e == nil {
+		t.Fatal("SQL allowed first permit removal/reissuance")
+	}
+	var signed []byte
+	if e := fixtureOwner.QueryRow(`SELECT permit FROM managed_support_status_permits WHERE command_id=$1`, f.command.CommandID).Scan(&signed); e != nil || string(signed) != f.signed {
+		t.Fatal("upgrade or denied SQL mutation changed first signed bytes")
 	}
 	if _, e := fixtureOwner.Exec(`UPDATE managed_support_status_commands SET state='completed' WHERE id=$1`, f.command.CommandID); e == nil {
 		t.Fatal("SQL allowed completed state without atomic receipt")

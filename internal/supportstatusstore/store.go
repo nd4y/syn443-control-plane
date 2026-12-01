@@ -3,6 +3,7 @@
 package supportstatusstore
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"database/sql"
@@ -81,8 +82,8 @@ type stored struct {
 
 func owner(ctx context.Context, tx *sql.Tx) error {
 	var allowed bool
-	err := tx.QueryRowContext(ctx, `SELECT count(*)=2 AND bool_and(current_user=pg_get_userbyid(relowner) AND session_user=pg_get_userbyid(relowner))
-	 FROM pg_class WHERE oid IN ('public.managed_support_status_commands'::regclass,'public.managed_support_status_results'::regclass)`).Scan(&allowed)
+	err := tx.QueryRowContext(ctx, `SELECT count(*)=3 AND bool_and(current_user=pg_get_userbyid(relowner) AND session_user=pg_get_userbyid(relowner))
+	 FROM pg_class WHERE oid IN ('public.managed_support_status_commands'::regclass,'public.managed_support_status_results'::regclass,'public.managed_support_status_permits'::regclass)`).Scan(&allowed)
 	if err != nil || !allowed {
 		return ErrDenied
 	}
@@ -246,16 +247,17 @@ func (s *Store) Create(ctx context.Context, actor, requestID string, rawInput []
 	return prior.command, prior.receipt, nil
 }
 
-// Accept verifies the exact signed permit for a first result using server trust
-// roots. A completed exact retry uses the stored result hash, not an expired
-// permit as fresh authority; both paths still require the live transaction guard.
-func (s *Store) Accept(ctx context.Context, actor, requestID, id, signed string, rawResult []byte, roots map[string]*ecdsa.PublicKey, now time.Time) (supportstatus.Receipt, error) {
+// Accept loads the first stored permit under the command lock and verifies it
+// for a first result using server trust roots. A completed exact retry requires
+// the stored result bytes and canonical hash, not an expired permit as fresh
+// authority; both paths still require the live transaction guard.
+func (s *Store) Accept(ctx context.Context, actor, requestID, id string, rawResult []byte, roots map[string]*ecdsa.PublicKey, now time.Time) (supportstatus.Receipt, error) {
 	if len(rawResult) == 0 || len(rawResult) > supportstatus.MaxDocumentBytes {
 		return supportstatus.Receipt{}, supportstatus.ErrInvalid
 	}
 	rawResult = append([]byte(nil), rawResult...)
 	result, decodeErr := supportstatus.DecodeResult(rawResult)
-	if !identifier.MatchString(actor) || !identifier.MatchString(requestID) || decodeErr != nil || result.CommandID != id || len(signed) == 0 || len(signed) > supportstatus.MaxSignedBytes || identity.Hash([]byte(signed)) != result.PermitHash {
+	if !identifier.MatchString(actor) || !identifier.MatchString(requestID) || decodeErr != nil || result.CommandID != id {
 		return supportstatus.Receipt{}, supportstatus.ErrInvalid
 	}
 	current := advancing(now)
@@ -292,15 +294,34 @@ func (s *Store) Accept(ctx context.Context, actor, requestID, id, signed string,
 		return supportstatus.Receipt{}, err
 	}
 	first := prior.receipt.State != "completed"
+	if !first {
+		var original []byte
+		if err = tx.QueryRowContext(ctx, `SELECT result FROM public.managed_support_status_results WHERE command_id=$1`, id).Scan(&original); err != nil {
+			return supportstatus.Receipt{}, ErrUnavailable
+		}
+		if !bytes.Equal(original, rawResult) {
+			return supportstatus.Receipt{}, supportstatus.ErrConflict
+		}
+	}
+	issued, issueErr := readIssued(ctx, tx, id)
+	if issueErr != nil && !errors.Is(issueErr, sql.ErrNoRows) {
+		return supportstatus.Receipt{}, ErrUnavailable
+	}
+	if issueErr == nil && issued.value.Hash != result.PermitHash || first && errors.Is(issueErr, sql.ErrNoRows) {
+		return supportstatus.Receipt{}, ErrDenied
+	}
 	validate := func(at time.Time) error {
 		if !first {
 			return nil
 		}
-		permit, err := policy.VerifySupportStatusPermit(signed, prior.command, roots, at)
+		permit, err := policy.VerifySupportStatusPermit(issued.value.Compact, prior.command, roots, at)
 		if err != nil {
 			return ErrDenied
 		}
-		return supportstatus.ValidateResultForCommand(result, permit, prior.command, identity.Hash([]byte(signed)), at.UnixMilli())
+		if permit.IssuedAtMs != issued.value.IssuedAtMs || permit.ExpiresAtMs != issued.value.ExpiresAtMs {
+			return ErrDenied
+		}
+		return supportstatus.ValidateResultForCommand(result, permit, prior.command, issued.value.Hash, at.UnixMilli())
 	}
 	if err = validate(at); err != nil {
 		return supportstatus.Receipt{}, err
