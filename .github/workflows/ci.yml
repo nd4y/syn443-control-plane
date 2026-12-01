@@ -125,6 +125,7 @@ jobs:
                 "TestSupportStatusAdminResultRequiresExactCompletedReceipt"
               ]) and passed("policy"; [
                 "TestSupportStatusSigningSeparatesApprovalAndPermitRoles",
+                "TestSupportStatusGoInteropSpecimen",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/diagnostic-domain",
                 "TestSupportStatusSignedOfferRejectsForeignDomainAndChangedCommand/changed-command",
