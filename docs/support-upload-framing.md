@@ -32,3 +32,16 @@ It binds the original command, device, key thumbprint, approved ZIP digest
 and envelope expiry. Both seal and open verify the exact approved manifest
 and the remote projection. The caller must independently authorize the
 upload or read and enforce its own deadline. No content is unpacked on disk.
+
+The optional owner migration stores one immutable receipt per command and
+the ciphertext in a separate foreign-key row. It requires the matching
+envelope header, ciphertext digest and bounded size before committing a new
+receipt. The receipt records the approved ZIP and manifest digests and the
+original retention deadline, up to 30 days after acceptance.
+
+`PurgeExpired` requires an explicitly supplied trusted cutoff and a bounded
+batch of at most 64. It deletes expired receipts and their ciphertext and
+records one scoped audit per receipt in the same transaction. Runtime roles
+receive no table access. Storage schema and retention are owner-only source
+prerequisites. A dedicated signed archive admission and local consent
+handoff are still required before upload.
