@@ -22,6 +22,7 @@ REQUIRED = {
         'internal/deviceprovisioning/local_trial_admission_metadata_test.go': (
             'TestLocalTrialAdmissionMetadataValidatesClosedCurrentProjection',
             'TestLocalTrialAdmissionMetadataHasNoWireOrFormattingAuthority',
+            'TestAuthenticatedLocalTrialAdmissionRequiresExactOriginalProof',
         ),
     },
     'postgres': {
@@ -58,6 +59,7 @@ REQUIRED = {
         ),
         'internal/deviceprovisioning/local_trial_admission_metadata_postgres_test.go': (
             'TestLocalTrialAdmissionMetadataJoinsFirstProofAndAcknowledgedWitness',
+            'TestAuthenticatedLocalTrialAdmissionRechecksAuthorityAfterOIDC',
             'TestLocalTrialAdmissionMetadataRejectsCurrentAuthorityDrift',
             'TestLocalTrialAdmissionMetadataDeniesProoflessAndBrokenLineage',
             'TestLocalTrialAdmissionMetadataCountsDispatchAndFinalProofLockWait',
