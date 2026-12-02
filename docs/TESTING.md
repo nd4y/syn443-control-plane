@@ -19,6 +19,12 @@ to the existing core job. A named gate requires each actual outcome and at
 least90% statement coverage for both new files. It does not add an issuer,
 runtime command or Android acceptance; ordinary policy gates remain unchanged.
 
+The [enrollment activation verifier](support-route-diagnostic-activation-verifier.md)
+adds eight mandatory ordinary crypto/ownership roots to the existing core stream.
+The seven CONFIG and eight POLICY PostgreSQL roots now reuse that component with
+the existing split-key fixture. No deployment or runtime installation is implied;
+hosted Go/PostgreSQL acceptance for this new component remains pending.
+
 The [native MFA/publication trace](native-publication-conformance.md) is a new
 source-pending hosted gate in the existing Keycloak job. A separate temporary
 realm and database execute real native-contract PKCE/DPoP and OTP, scoped draft

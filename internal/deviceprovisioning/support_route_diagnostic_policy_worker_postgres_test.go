@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -487,4 +489,39 @@ func TestRouteDiagnosticPolicyRolesAndOwnerUpgradePreserveCustody(t *testing.T) 
 	}
 	f.policyState(t, 1, 1)
 	f.state(t, 0, 1, 1)
+}
+
+func TestRouteDiagnosticPolicyCryptographicActivationAcrossPinnedRoles(t *testing.T) {
+	f := newRoutePolicyFixture(t, false)
+	pki := newRouteActivationPKI(t)
+	publisherPin := sha256.Sum256(pki.unrelated.Leaf.RawSubjectPublicKeyInfo)
+	var clock atomic.Int64
+	clock.Store(f.at.UnixMilli())
+	_, origin := startRouteActivationServer(t, pki, f.activation, func(context.Context) (time.Time, error) {
+		return time.UnixMilli(clock.Load()), nil
+	}, publisherPin)
+	configClient, err := NewRouteDiagnosticActivationClient(origin, pki.roots, pki.client, pki.serverPin)
+	if err != nil {
+		t.Fatal("CONFIG did not construct its isolated client")
+	}
+	policyClient, err := NewRouteDiagnosticActivationClient(origin, pki.roots, pki.unrelated, pki.serverPin)
+	if err != nil {
+		t.Fatal("POLICY did not construct its isolated client")
+	}
+	f.approver.activation = configClient
+	f.issuer.activation = policyClient
+	input := f.candidate(t)
+	defer input.clear()
+	approval, err := f.approve(t, input)
+	if err != nil {
+		t.Fatal("CONFIG could not verify and consume its original proof", err)
+	}
+	f.state(t, 0, 1, 1)
+	f.at = time.UnixMilli(approval.ApprovedAtMs).Add(time.Second)
+	clock.Store(f.at.UnixMilli())
+	offer, created, err := f.issue(t)
+	if err != nil || !created || offer.Command != f.command || !bytes.Equal([]byte(offer.Permit), f.policyBytes(t)) {
+		t.Fatal("POLICY could not verify the restricted first proof", err)
+	}
+	f.policyState(t, 1, 1)
 }

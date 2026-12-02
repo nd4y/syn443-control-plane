@@ -39,7 +39,9 @@ count. That separately authorized capability must retrieve its own exact current
 publication, verify its POLICY signature and full assigned profile, and return
 only `contract.LiveBinding`. CONFIG checks every returned binding against the
 locked tuple. This seam does not itself provide authority or an enrollment DSN;
-the real production verifier remains required before runtime activation.
+the [enrollment crypto component](support-route-diagnostic-activation-verifier.md)
+now implements this check, but its owned production reader/opener provisioning
+and private transport remain required before runtime activation.
 Each verifier call has a two-second child context inside the five-second step;
 a returned value after cancellation cannot authorize a write. The caller holds
 authority/command locks, so future adapters must return or cancel without taking
