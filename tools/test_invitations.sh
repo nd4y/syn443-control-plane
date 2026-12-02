@@ -22,7 +22,16 @@ fixture_failure_summary() {
   else
     printf 'PostgreSQL fixture container: state unavailable\n'
   fi
-  if ! timeout 5s docker logs --tail 400 "$container_id" 2>&1 | LC_ALL=C awk -f tools/postgres_fixture_failure.awk; then
+  local memory_events
+  memory_events=$(timeout 5s docker exec "$container_id" cat /sys/fs/cgroup/memory.events 2>/dev/null) || memory_events=''
+  if [[ -n $memory_events ]]; then
+    LC_ALL=C awk '
+      $1 == "oom" && $2 ~ /^[0-9]+$/ { oom=$2 }
+      $1 == "oom_kill" && $2 ~ /^[0-9]+$/ { killed=$2 }
+      END { printf "PostgreSQL fixture cgroup: oom=%s oom_kill=%s\n", oom == "" ? "unknown" : oom, killed == "" ? "unknown" : killed }
+    ' <<< "$memory_events"
+  fi
+  if ! timeout 5s docker logs --tail 2000 "$container_id" 2>&1 | LC_ALL=C awk -f tools/postgres_fixture_failure.awk; then
     printf 'PostgreSQL fixture log summary: incomplete\n'
   fi
 }
