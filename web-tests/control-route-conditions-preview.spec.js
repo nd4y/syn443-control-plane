@@ -23,6 +23,40 @@ async function open(page,request,{reserve=false}={}){
 }
 async function respond(route,value,status=200){return route.fulfill({status,headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});}
 
+// Synthetic fixture only. Counterfactual styles are always restored before
+// the original strict assertion; logs contain only these fixed boolean codes.
+async function overflowEvidence(page){
+ return page.locator('#route-profile-editor').evaluate(editor=>{
+  const apply=editor.querySelector('#route-profile-apply'),select=editor.querySelector('#route-profile-mode');
+  const parent=editor.parentElement.closest('fieldset'),elements=[apply,select,parent];
+  const original=elements.map(element=>element.getAttribute('style'));
+  const restore=()=>elements.forEach((element,index)=>original[index]===null?element.removeAttribute('style'):element.setAttribute('style',original[index]));
+  const fits=()=>editor.scrollWidth<=editor.clientWidth;
+  const outside=element=>{
+   const box=element.getBoundingClientRect(),bounds=editor.getBoundingClientRect();
+   return box.left<bounds.left||box.right>bounds.right;
+  };
+  const wrap=()=>{apply.style.whiteSpace='normal';};
+  const margin=()=>{apply.style.marginInlineEnd='0';};
+  const shrink=()=>{select.style.minInlineSize='0';};
+  const probe=change=>{restore();change();return fits();};
+  try{
+   const min=getComputedStyle(parent).minInlineSize;
+   const parentCandidate=parent.scrollWidth>parent.clientWidth&&(min==='min-content'||Number.parseFloat(min)>0);
+   const result={
+    baseline_fit:fits(),apply_text_overflow:apply.scrollWidth>apply.clientWidth,
+    apply_outside_editor:outside(apply),select_outside_editor:outside(select),
+    parent_min_candidate:parentCandidate,
+    apply_wrap_only_fit:probe(wrap),apply_margin_only_fit:probe(margin),
+    apply_both_fit:probe(()=>{wrap();margin();}),select_min_only_fit:probe(shrink),
+    apply_and_select_fit:probe(()=>{wrap();margin();shrink();})
+   };
+   if(parentCandidate)result.parent_min_only_fit=probe(()=>{parent.style.minInlineSize='0';});
+   return result;
+  }finally{restore();}
+ });
+}
+
 test('route conditions preview explains a nested definition without applying or publishing',async({page,request})=>{
  let previews=0,validation=0;
  await page.route('**/control/route-check-profile',route=>{validation++;return respond(route,{valid:true});});
@@ -92,6 +126,8 @@ test('route conditions preview keeps mobile focus and rejects mismatched or over
  }
  mode='valid';await button.press('Enter');await expect(page.locator('#route-profile-preview-view')).toBeVisible();
  await expect(button).toBeFocused();await expect(button).toBeEnabled();
+ if(await page.locator('#route-profile-editor').evaluate(node=>node.scrollWidth>node.clientWidth))
+  console.info('SYN443_PREVIEW_GEOMETRY_V1 '+JSON.stringify(await overflowEvidence(page)));
  expect(await page.locator('#route-profile-editor').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
  const box=await button.boundingBox();expect(box).not.toBeNull();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(320);
  expect(reads).toBe(6);expect((await(await request.post(origin+'/fixture/state',{data:{}})).json()).operations).toBe(0);
