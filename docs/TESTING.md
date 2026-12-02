@@ -1,5 +1,13 @@
 # Testing and release gates
 
+The [dedicated baseline startup](local-trial-baseline.md#dedicated-owner-startup)
+adds eight exact executable-package roots through the existing baseline checker
+(`--stage startup`). Synthetic private files and ephemeral mTLS listeners cover
+purpose/pin isolation, dual-opt-in denial, bounded startup, owned cleanup and
+clock expiry. The previous route startup and baseline verification/SQL gates
+remain mandatory. These source tests require hosted execution; no listener or
+deployment is enabled by this change.
+
 The [Enrollment-owned local-trial baseline verifier](local-trial-baseline.md)
 adds five ordinary and four restricted PostgreSQL roots, required by
 `tools/check_local_trial_baseline.py`. This is separate from final CONFIG

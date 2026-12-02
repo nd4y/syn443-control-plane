@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import tempfile
 import unittest
 
 from check_local_trial_baseline import REQUIRED, verify, verify_source
@@ -46,6 +47,34 @@ class LocalTrialBaselineEvidenceTest(unittest.TestCase):
         workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         self.assertIn('python3 tools/check_local_trial_baseline.py exit-country-core-tests.jsonl --stage ordinary', workflow)
         self.assertIn('python3 tools/check_local_trial_baseline.py exit-country-postgres-tests.jsonl --stage postgres', workflow)
+
+    def test_startup_inventory_gate_and_no_option_smoke_cannot_be_removed(self):
+        root = Path(__file__).resolve().parent.parent
+        paths = {row[1] for row in REQUIRED.values()} | {
+            '.github/workflows/ci.yml', 'internal/enrollment/local_trial_baseline_sql.go',
+            'internal/enrollment/local_trial_baseline.go'}
+        originals = {name: (root / name).read_text(encoding='utf-8') for name in paths}
+        source = REQUIRED['startup'][1]
+        first = REQUIRED['startup'][2][0]
+        workflow = '.github/workflows/ci.yml'
+        mutations = [
+            (source, originals[source].replace(first, 'TestForeignStartup')),
+            (source, originals[source] + '\nfunc TestExtraStartup(t *testing.T) {}\n'),
+            (workflow, originals[workflow].replace('python3 tools/check_local_trial_baseline.py exit-country-core-tests.jsonl --stage startup', 'true')),
+            (workflow, originals[workflow].replace('-u SYN443_LOCAL_TRIAL_BASELINE_CONFIG', '')),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            for name, text in originals.items():
+                path = target / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding='utf-8')
+            verify_source(target)
+            for name, text in mutations:
+                (target / name).write_text(text, encoding='utf-8')
+                with self.assertRaises(AssertionError):
+                    verify_source(target)
+                (target / name).write_text(originals[name], encoding='utf-8')
 
 
 if __name__ == '__main__':

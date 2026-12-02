@@ -333,6 +333,7 @@ jobs:
           python3 tools/check_route_diagnostic_activation.py exit-country-core-tests.jsonl
           python3 tools/check_local_trial_baseline.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_local_trial_baseline.py exit-country-core-tests.jsonl --stage transport
+          python3 tools/check_local_trial_baseline.py exit-country-core-tests.jsonl --stage startup
           python3 tools/check_route_diagnostic_activation_service.py exit-country-core-tests.jsonl
           python3 tools/check_route_control_inspection.py exit-country-core-tests.jsonl
           python3 tools/check_route_options_evidence.py exit-country-core-tests.jsonl
@@ -868,7 +869,7 @@ jobs:
           verifier="$RUNNER_TEMP/syn443-route-activation-verifier"
           go build -trimpath -ldflags='-s -w -buildid=' -o "$verifier" ./cmd/route-activation-verifier
           test -x "$verifier"
-          timeout 2s env -u SYN443_ROUTE_ACTIVATION_CONFIG "$verifier"
+          timeout 2s env -u SYN443_ROUTE_ACTIVATION_CONFIG -u SYN443_LOCAL_TRIAL_BASELINE_CONFIG "$verifier"
       - name: Verify and scan the bundled console assets
         run: |
           test -s internal/chatweb/assets/control/ui/console.js
