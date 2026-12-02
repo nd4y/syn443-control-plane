@@ -84,6 +84,27 @@ automatically on Wi-Fi reattachment. A fresh IPv4 HTTPS request returned
 first-launch user allow/deny matrix, captive portal, check-endpoint
 failure and cellular recovery still require verification.
 
+## Renewed policy acknowledgement on Xperia
+
+The Android client reports a renewed signed policy after an owned VPN request
+succeeds. A temporary installation on the enrolled Xperia recovered after all
+five Wi-Fi disconnect and reconnect cycles. Fresh in-tunnel IPv4 HTTPS returned
+204 after 14.265 to 15.579 seconds. The client kept the connection intent and the
+original device binding throughout the test.
+
+The same Actions APK subsequently passed 821 instrumented cases on each of
+Android API 29, 35 and 37. After the final installation, the Xperia applied a
+fresh signed policy, verified HTTPS through its VPN, and returned to its initial
+disconnected state. Control Plane readback confirmed that policy as active. The
+physical tests used USB debugging and Wi-Fi with airplane mode enabled.
+
+A connected reboot restored in-tunnel HTTPS after 48.515 seconds, before the
+first request to the app's control interface. After a test-induced crash of the
+app's native process, its replacement served in-tunnel HTTPS after 8.969 seconds.
+The VPN intent survived both tests. The phone returned to its initial Wi-Fi,
+display and VPN settings.
+[Android CI and artifacts](https://github.com/nd4y/syn443-android/actions/runs/46797547711)
+
 ## Policy publisher restart after grant expiry
 
 The packaged worker starts with an expired grant and a valid grant for another
