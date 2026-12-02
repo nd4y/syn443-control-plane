@@ -85,11 +85,20 @@ func verifyRetainedLocalTrialProof(ctx context.Context, store *enrollment.Store,
 	return scope, nil
 }
 
+type verifiedLocalTrialProof struct {
+	scope        localTrialAdmissionScope
+	binding      localTrialProofBinding
+	epoch, until int64
+}
+
+func (verifiedLocalTrialProof) String() string     { return "VerifiedLocalTrialProof([redacted])" }
+func (v verifiedLocalTrialProof) GoString() string { return v.String() }
+
 // Hold SQL locks only while copying the current exact proof. The independent
 // OIDC verifier can need network I/O and must run after that transaction.
 func readLocalTrialOriginalProof(ctx context.Context, store *enrollment.Store, verifier invitation.Verifier,
-	head supportstatusauthority.EpochHead, origin, acr, id string, now time.Time) (localTrialAdmissionScope, error) {
-	zero := localTrialAdmissionScope{}
+	head supportstatusauthority.EpochHead, origin, acr, id string, now time.Time) (verifiedLocalTrialProof, error) {
+	zero := verifiedLocalTrialProof{}
 	if ctx == nil || ctx.Err() != nil || store == nil || store.DB == nil || verifier == nil ||
 		!archiveAdmissionDigest(id) || now.Before(time.UnixMilli(1)) || !now.Before(time.UnixMilli(localtrial.MaxInteger-15000)) {
 		return zero, enrollment.ErrDenied
@@ -124,5 +133,5 @@ func readLocalTrialOriginalProof(ctx context.Context, store *enrollment.Store, v
 	if err != nil || after != epoch || ctx.Err() != nil || now.Add(time.Since(started)).UnixMilli() >= until {
 		return zero, enrollment.ErrDenied
 	}
-	return scope, nil
+	return verifiedLocalTrialProof{scope: scope, binding: binding, epoch: epoch, until: until}, nil
 }

@@ -18,9 +18,12 @@ same current device, witness, preview, privilege, lineage and epoch fence.
 That function rechecks its cutoff after the last row lock. Neither role has
 direct access to the private table. The reopen operation releases SQL locks
 before independently checking the original OIDC, MFA and DPoP receipt. It
-checks the epoch and expiry again after authentication. The returned scope is
-an input to future authorization; CONFIG must still independently verify the
-current signed baseline and lock the exact authority in its signing transaction.
+checks the epoch and expiry again after authentication. The CONFIG evidence
+reader then obtains the current restricted SQL projection and compares the
+original receipt hash, actor, request, payload, witness, preview, epoch and
+cutoffs. A changed session or grant during authentication denies the request.
+The reader returns private metadata only. CONFIG still needs the independent
+signed baseline and the final authority fence in its signing transaction.
 
 The owner may invoke `local-trial-admission-proof-purge --batch 64`. The command
 uses the database clock and locks only expired ciphertext rows. It preserves
@@ -34,3 +37,7 @@ admission handler, timer, CONFIG authority or trial executor.
 One ordinary and four real PostgreSQL cases are mandatory in GitHub Actions.
 They cover AEAD metadata/tamper substitution, first proof preservation and
 restricted reopen, atomic rollback, expiry/read-lock timing, and owner purge.
+
+GitHub Actions also requires the exact-proof comparison and a PostgreSQL
+regression that advances the device session during OIDC verification and
+confirms the original admission stays unchanged.
