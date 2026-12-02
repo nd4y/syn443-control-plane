@@ -279,6 +279,13 @@ func TestLocalTrialAdmissionJoinsRealDeviceAndExactAdminHTTP(t *testing.T) {
 		t.Fatal("exact witness retry", witnessAgain.Code)
 	}
 	f.counts(t, 1, 1, 2)
+	var actualOwnerAudits int
+	if err := fixtureOwner.QueryRow(`SELECT count(*) FROM catalog_audit x
+ JOIN pg_database d ON d.datname=current_database()
+ WHERE x.action IN ('configuration.local-trial.witness','configuration.local-trial.v1')
+ AND x.service_actor=pg_get_userbyid(d.datdba)`).Scan(&actualOwnerAudits); err != nil || actualOwnerAudits != 2 {
+		t.Fatal("audit must retain actual SECURITY DEFINER execution principal", err)
+	}
 	var owner, actor, intent, hash string
 	var epoch, policyEpoch int64
 	if err := fixtureOwner.QueryRow(`SELECT w.owner,a.actor,w.intent_hash,a.body_hash,w.security_epoch,w.policy_epoch FROM managed_local_trial_witnesses w
@@ -458,10 +465,10 @@ func TestLocalTrialAdmissionAmbiguousActionCannotBypassGlobalReplay(t *testing.T
 }
 
 func TestLocalTrialAdmissionRejectsRevokedRegrantedAndExpiredAuthority(t *testing.T) {
-	for _, name := range []string{"acl", "device", "epoch", "session", "generation", "deadline"} {
+	for _, name := range []string{"acl", "device", "epoch", "session", "generation", "deadline", "witness_audit_principal", "admission_audit_principal"} {
 		t.Run(name, func(t *testing.T) {
 			f := newTrialAdmissionFixture(t)
-			f.witness(t)
+			raw := f.witness(t)
 			first := trialAdmissionView(t, f.call(t))
 			switch name {
 			case "acl":
@@ -495,6 +502,25 @@ func TestLocalTrialAdmissionRejectsRevokedRegrantedAndExpiredAuthority(t *testin
 				}
 			case "deadline":
 				f.offset.Store(time.UnixMilli(first.ExpiresAtMs).Sub(f.now()).Nanoseconds())
+			case "witness_audit_principal", "admission_audit_principal":
+				// Only the disposable owner can corrupt retained audit evidence;
+				// neither runtime role gains audit UPDATE or raw table access.
+				action := "configuration.local-trial.witness"
+				if name == "admission_audit_principal" {
+					action = localtrial.Action
+				}
+				result, err := fixtureOwner.Exec(`UPDATE catalog_audit SET service_actor='syn443_source_worker' WHERE action=$1`, action)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+					t.Fatal("exact retained audit substitution", err)
+				}
+				if name == "witness_audit_principal" {
+					if got := f.deviceCall(t, http.MethodPost, trialWitnessPath, raw, f.n.f.phone, true); got.Code != http.StatusForbidden {
+						t.Fatal("substituted witness audit accepted on exact retry", got.Code)
+					}
+				}
 			}
 			if got := f.call(t); got.Code == http.StatusOK {
 				t.Fatal("original authority renewed")

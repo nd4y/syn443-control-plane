@@ -138,7 +138,7 @@ BEGIN
   IF NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=old.audit_id AND x.actor=old.owner
    AND x.action='configuration.local-trial.witness' AND x.target=old.device AND x.request_id=old.id
    AND x.before_hash=old.envelope_hash AND x.after_hash=old.body_hash AND x.outcome='accepted'
-   AND x.service_actor='syn443_identity_api') THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+   AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
   RETURN QUERY SELECT old.id,old.until_ms; RETURN;
  END IF;
  cutoff:=least((q->>'untilMs')::bigint,h.until_ms);
@@ -152,8 +152,10 @@ BEGIN
   AND least(live.access_until,live.refresh_until,9007199254740)*1000>at_ms AND w.revision=h.revision
   AND w.envelope_hash=h.envelope_hash AND w.activation_generation=h.activation_generation) THEN
   RAISE EXCEPTION 'local trial capacity' USING ERRCODE='23505'; END IF;
- INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome,service_actor)
- VALUES(h.owner_id,'configuration.local-trial.witness',q->>'device',q->>'id',at_ms/1000,q->>'envelopeHash',q->>'bodyHash','accepted',session_user) RETURNING id INTO audit;
+ -- The shared audit trigger records the actual SECURITY DEFINER execution
+ -- principal. The closed outer wrapper separately authenticates session_user.
+ INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+ VALUES(h.owner_id,'configuration.local-trial.witness',q->>'device',q->>'id',at_ms/1000,q->>'envelopeHash',q->>'bodyHash','accepted') RETURNING id INTO audit;
  INSERT INTO public.managed_local_trial_witnesses VALUES(q->>'id',q->>'trialId',q->>'device',h.owner_id,q->>'session',h.generation,h.key_hash,h.grant_hash,
   q->>'bodyHash',q->>'intentHash',h.revision,h.envelope_hash,h.activation_generation,q->>'contentHash',
   (q->>'baselineNotBeforeMs')::bigint,(q->>'baselineOfflineUntilMs')::bigint,(q->>'securityEpoch')::bigint,
@@ -175,7 +177,7 @@ DECLARE locator public.managed_local_trial_witnesses%ROWTYPE; h record; BEGIN
   (h.owner_id,h.key_hash,h.grant_hash,h.generation,h.revision,h.envelope_hash,h.activation_generation,h.account_floor,h.device_floor,p_epoch)
   OR NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=w.audit_id AND x.actor=w.owner AND x.action='configuration.local-trial.witness'
    AND x.target=w.device AND x.request_id=w.id AND x.before_hash=w.envelope_hash AND x.after_hash=w.body_hash
-   AND x.outcome='accepted' AND x.service_actor='syn443_identity_api') THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+   AND x.outcome='accepted' AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  until_ms:=least(w.until_ms,h.until_ms); incarnation:=h.incarnation;
  IF until_ms<=public.managed_local_trial_admission_clock(p_anchor) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  RETURN NEXT;
@@ -226,14 +228,14 @@ BEGIN
    RAISE EXCEPTION 'local trial conflict' USING ERRCODE='23505'; END IF;
   IF NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=old.audit_id AND x.actor=old.actor AND x.action='configuration.local-trial.v1'
    AND x.target=w.device AND x.request_id=old.request_id AND x.before_hash=w.id AND x.after_hash=old.body_hash
-   AND x.outcome='accepted' AND x.service_actor='syn443_control_api') THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+   AND x.outcome='accepted' AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
   IF old.until_ms<=at_ms THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
   RETURN QUERY SELECT old.id,old.until_ms; RETURN;
  END IF;
  IF EXISTS(SELECT 1 FROM public.managed_local_trial_admissions a WHERE a.witness_id=w.id) THEN
   RAISE EXCEPTION 'local trial conflict' USING ERRCODE='23505'; END IF;
- INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome,service_actor)
- VALUES(q->>'actor','configuration.local-trial.v1',w.device,q->>'requestId',at_ms/1000,w.id,q->>'bodyHash','accepted',session_user) RETURNING id INTO audit;
+ INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+ VALUES(q->>'actor','configuration.local-trial.v1',w.device,q->>'requestId',at_ms/1000,w.id,q->>'bodyHash','accepted') RETURNING id INTO audit;
  INSERT INTO public.managed_local_trial_admissions VALUES(q->>'id',q->>'actor',q->>'requestId',q->>'bodyHash',q->>'intentHash',w.id,preview.id,q->>'previewHash',v.incarnation,(q->>'requestedAtMs')::bigint,cutoff,audit);
  IF cutoff<=public.managed_local_trial_admission_clock(p_anchor) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  RETURN QUERY SELECT q->>'id',cutoff;
@@ -252,7 +254,7 @@ BEGIN
  IF a.incarnation IS DISTINCT FROM v.incarnation OR cutoff IS NULL OR least(cutoff,a.until_ms)<=public.managed_local_trial_admission_clock(p_anchor)
   OR NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=a.audit_id AND x.actor=a.actor AND x.action='configuration.local-trial.v1'
    AND x.target=(v.w).device AND x.request_id=a.request_id AND x.before_hash=a.witness_id AND x.after_hash=a.body_hash
-   AND x.outcome='accepted' AND x.service_actor='syn443_control_api') THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+   AND x.outcome='accepted' AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  RETURN least(cutoff,a.until_ms);
 END$$;
 
