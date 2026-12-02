@@ -8,12 +8,16 @@ import (
 	"encoding/json"
 	"math/big"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/localtrial"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 )
+
+// Match the POLICY signer/verifier key-ID syntax, not enrollment entity IDs.
+var localTrialPolicyKeyID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 type localTrialWitnessRuntime struct {
 	head  supportstatusauthority.EpochHead
@@ -37,7 +41,7 @@ func (a *API) InstallLocalTrialWitness(ctx context.Context, head supportstatusau
 	}
 	roots := make(map[string]*ecdsa.PublicKey, len(a.Roots))
 	for id, key := range a.Roots {
-		if !idPattern.MatchString(id) || key == nil || key.Curve != elliptic.P256() || key.X == nil || key.Y == nil || !key.Curve.IsOnCurve(key.X, key.Y) {
+		if !localTrialPolicyKeyID.MatchString(id) || key == nil || key.Curve != elliptic.P256() || key.X == nil || key.Y == nil || !key.Curve.IsOnCurve(key.X, key.Y) {
 			return ErrDenied
 		}
 		roots[id] = &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).Set(key.X), Y: new(big.Int).Set(key.Y)}

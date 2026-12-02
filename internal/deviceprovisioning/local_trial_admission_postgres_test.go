@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,6 +43,7 @@ type trialAdmissionFixture struct {
 	request      localtrial.AdmissionRequest
 	requestID    string
 	baseline     policy.Payload
+	configRoots  map[string]*ecdsa.PublicKey
 	envelopeHash string
 	head         atomic.Int64
 	offset       atomic.Int64
@@ -74,6 +76,7 @@ func newTrialAdmissionFixture(t *testing.T) *trialAdmissionFixture {
 		t.Fatal("real enrolled session", status)
 	}
 	f := &trialAdmissionFixture{n: n, control: c, device: n.f.invitationAPI(t, n.deviceStore), session: complete.Session, requestID: identity.Hash([]byte("synthetic trial admission request")), started: time.Now()}
+	f.configRoots = publisher.Roots
 	f.head.Store(7)
 	f.device.Clock = f.now
 	f.request = localtrial.AdmissionRequest{SchemaVersion: 1, TrialID: identity.Hash([]byte("synthetic trial admission")), PreviewID: preview.PreviewID, PreviewHash: identity.Hash([]byte(preview.Ticket)), WitnessID: identity.Hash([]byte("not issued yet"))}
@@ -245,7 +248,7 @@ func TestLocalTrialAdmissionRejectsForeignIntentRecipientAndFreshMFAGaps(t *test
 				if err := fixtureOwner.QueryRow(`SELECT ticket FROM managed_configuration_previews WHERE id=$1`, f.request.PreviewID).Scan(&first); err != nil {
 					t.Fatal(err)
 				}
-				preview, err := configuration.VerifyPreview(t.Context(), first, f.device.Roots, f.control.Origin, f.n.actor.ID, f.now())
+				preview, err := configuration.VerifyPreview(t.Context(), first, f.configRoots, f.control.Origin, f.n.actor.ID, f.now())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -587,6 +590,27 @@ func TestLocalTrialWitnessWithholdsPostCommitReplyWithoutWriteDeadline(t *testin
 
 func TestLocalTrialAdmissionExposesOnlyFourExactRoleCalls(t *testing.T) {
 	f := newTrialAdmissionFixture(t)
+	originalRoots := f.device.Roots
+	var policyKey *ecdsa.PublicKey
+	for _, key := range originalRoots {
+		policyKey = key
+		break
+	}
+	for _, tc := range []struct{ name, kid string }{
+		{"empty", ""}, {"whitespace", "invalid kid"}, {"path", "../root"},
+		{"overlong", strings.Repeat("a", 65)}, {"non_ascii", "root-\u0430"},
+	} {
+		t.Run("malformed_policy_kid_"+tc.name, func(t *testing.T) {
+			f.device.Roots = map[string]*ecdsa.PublicKey{tc.kid: policyKey}
+			defer func() { f.device.Roots = originalRoots }()
+			if err := f.device.InstallLocalTrialWitness(t.Context(), f.epoch); err == nil {
+				t.Fatal("malformed POLICY key ID installed")
+			}
+		})
+	}
+	if err := f.device.InstallLocalTrialWitness(t.Context(), f.epoch); err != nil {
+		t.Fatal("actual POLICY key ID rejected", err)
+	}
 	for name, db := range map[string]*sql.DB{"identity": fixtureDevice, "control": fixtureControl, "publisher": fixtureSigner, "source": fixtureSourceWorker} {
 		t.Run(name, func(t *testing.T) {
 			var n int
