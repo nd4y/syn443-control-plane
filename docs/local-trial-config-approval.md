@@ -61,7 +61,10 @@ plaintext bytes, so retry cannot change a candidate or renew cutoffs. No
 plaintext candidate is returned by the public owner result.
 
 Current source, baseline, grant and time fences run before and after retention
-under the transaction. After commit, a fresh capture and a fresh fenced
+under the transaction. Both authority fences and custody use the same clock
+anchor sampled after BEGIN, so SQL can count time spent waiting for locks once.
+The readback transaction takes a new anchor after its own BEGIN. After commit,
+a fresh capture and a fresh fenced
 transaction precede any success projection. Cancellation, expiry or withdrawn
 authority can therefore leave a durable first record while returning unavailable;
 that is not permission to execute. A future consumer must revalidate current
