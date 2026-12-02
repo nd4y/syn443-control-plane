@@ -134,6 +134,10 @@ func (c *ConfigurationControl) requestLocalTrialAdmission(ctx context.Context, r
 	if err != nil {
 		return nil, err
 	}
+	receiptHash, err := localTrialOriginalReceiptHash(receipt)
+	if err != nil {
+		return nil, err
+	}
 	epoch, err := localtrial.AdmissionEpoch(ctx, c.LocalTrialAdmission.head)
 	if err != nil {
 		return nil, enrollment.ErrUnavailable
@@ -169,6 +173,8 @@ func (c *ConfigurationControl) requestLocalTrialAdmission(ctx context.Context, r
 	q["previewKey"] = recipient.Thumbprint
 	q["previewGrant"] = recipient.GrantHash
 	q["previewUntilMs"] = preview.ExpiresAtMs
+	q["acceptedAtMs"] = receipt.AcceptedAt * 1000
+	q["receiptHash"] = receiptHash
 	raw, err := json.Marshal(q)
 	if err != nil || len(raw) > 4096 {
 		return nil, enrollment.ErrDenied

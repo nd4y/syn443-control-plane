@@ -14,6 +14,10 @@ REQUIRED = {
         'cmd/enrollment-admin/local_trial_admission_owner_install_test.go': (
             'TestLocalTrialAdmissionOwnerCLIRequiresExactExplicitCommand',
         ),
+        'internal/deviceprovisioning/local_trial_admission_lineage_test.go': (
+            'TestLocalTrialAdmissionOriginalCommitmentBindsExactReceipt',
+            'TestLocalTrialAdmissionOriginalCommitmentRejectsUnboundedInput',
+        ),
     },
     'postgres': {
         'internal/deviceprovisioning/local_trial_admission_postgres_test.go': (
@@ -31,6 +35,15 @@ REQUIRED = {
         ),
         'cmd/enrollment-admin/local_trial_admission_owner_install_postgres_test.go': (
             'TestLocalTrialAdmissionOwnerUpgradeIsAtomicRepeatableAndNarrow',
+        ),
+        'internal/deviceprovisioning/local_trial_admission_lineage_postgres_test.go': (
+            'TestLocalTrialAdmissionLineagePreservesFirstReceiptOnFreshProofRetry',
+            'TestLocalTrialAdmissionLineageRejectsExpiredAndHistoricalUnboundRows',
+            'TestLocalTrialAdmissionLineageAuditFailureRollsBackExactProof',
+            'TestLocalTrialAdmissionLineageUsesOneAnchorAcrossSQLDispatchDelay',
+            'TestLocalTrialAdmissionLineageRejectsCounterfactualSQLBounds',
+            'TestLocalTrialAdmissionLineagePreservesPrivateRolesAndCompactionCommitment',
+            'TestLocalTrialAdmissionLineageDeniesChangedOriginalAudit',
         ),
     },
 }
@@ -103,7 +116,7 @@ if __name__ == '__main__':
     verify_source(Path(__file__).resolve().parent.parent)
     if args.outcomes is None:
         assert args.stage is None
-        print('Trial admission: 15 exact source roots; runtime evidence not checked')
+        print('Trial admission: 24 exact source roots; runtime evidence not checked')
     else:
         assert args.stage is not None
         with args.outcomes.open(encoding='utf-8') as stream:

@@ -89,6 +89,12 @@ in the sidecars, logs or response. Reply writers require a usable deadline; a
 late commit or unavailable writer yields an opaque unavailable response while
 the first record remains available to an exact, freshly authenticated retry.
 
+The [original lineage extension](local-trial-admission-lineage.md) records only
+the first authenticated receipt digest and original accepted/principal times,
+bound to a separate mandatory audit in that transaction. It never replaces them
+on a new DPoP proof. Historical rows without this lineage remain unbound and are
+denied by replay/readback; installation does not backfill a guessed proof.
+
 ## Remaining release dependencies
 
 This record is not `LocalTrialConfigAuthority`. A later reviewed provider must
