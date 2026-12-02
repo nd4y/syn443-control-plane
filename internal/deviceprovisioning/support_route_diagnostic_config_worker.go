@@ -22,18 +22,7 @@ var routeDiagnosticConfigSchema string
 
 // RouteDiagnosticActivationEvidence contains only the exact nonsecret tuple
 // locked by SQL. It contains neither enrollment ciphertext nor its key.
-type RouteDiagnosticActivationEvidence struct {
-	Command                                   contract.Command
-	Authority                                 supportstatus.ReconnectBinding
-	EnvelopeHash                              string
-	Generation, ActivatedAtMs, OfflineUntilMs int64
-	CheckCount                                int
-}
-
-func (RouteDiagnosticActivationEvidence) String() string {
-	return "RouteActivationEvidence([redacted])"
-}
-func (v RouteDiagnosticActivationEvidence) GoString() string { return v.String() }
+type RouteDiagnosticActivationEvidence = enrollment.RouteDiagnosticActivationEvidence
 
 // RouteDiagnosticActivationVerifier is an independently authorized capability.
 // It must retrieve/open its own exact publication and verify its POLICY signer,
@@ -41,7 +30,8 @@ func (v RouteDiagnosticActivationEvidence) GoString() string { return v.String()
 // It returns only a bound LiveBinding, obeys ctx, and retains/logs no input.
 // The caller holds authority/command locks. An adapter must return or cancel
 // without acquiring incompatible locks or waiting for this transaction.
-// There is deliberately no production implementation or fallback here.
+// Enrollment provides the crypto implementation; transport/startup installation
+// remains explicit and absent here. No in-process key fallback is installed.
 type RouteDiagnosticActivationVerifier interface {
 	VerifyRouteDiagnosticActivation(context.Context, RouteDiagnosticActivationEvidence, time.Time) (contract.LiveBinding, error)
 }
