@@ -89,6 +89,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_store.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_control.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_config.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_policy.py'
       - run: python3 tools/check_support_archive_authorization.py
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
@@ -258,6 +259,16 @@ jobs:
             | all(["TestMeasurementScopeBindsExactPolicyAndSameTrustedSigner","TestMeasurementScopeRejectsChangedFieldsPurposeShapeAndLease","TestMeasurementScopeRejectsIneligiblePolicyAndUnboundedInputs"][];
                 . as $name | [$events[] | select(.Test == $name) | .Action] == ["run","pass"])
           ' exit-country-core-tests.jsonl
+          jq -es '
+            map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action != "output")) as $events
+            | all([
+                "TestRouteActivationTransportReturnsOnlyExactPinnedProof",
+                "TestRouteActivationTransportRefusesWrongOrMissingPins",
+                "TestRouteActivationTransportRejectsAlteredWireBeforeVerification",
+                "TestRouteActivationTransportRejectsExpiredOrInconsistentProof"
+              ][];
+              . as $name | [$events[] | select(.Test == $name) | .Action] == ["run", "pass"])
+          ' exit-country-core-tests.jsonl
           python3 tools/check_exit_country_evidence.py exit-country-core-tests.jsonl --stage core
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleResourceEditsKeepCredentialsAndRequireReviewedExistingRevision" and .Action == "pass")' exit-country-core-tests.jsonl
           jq -es '
@@ -281,6 +292,7 @@ jobs:
           python3 tools/check_operation_version_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_check_plan_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_support_archive_authorization.py exit-country-core-tests.jsonl
+          python3 tools/check_route_diagnostic_activation.py exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract" and .Test == "TestAssignedRouteDeviceOpenAPIMatchesClosedGoWire" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
           python3 tools/check_local_trial_contract.py exit-country-core-tests.jsonl --coverage coverage.out
@@ -1015,7 +1027,7 @@ jobs:
   invitations:
     needs: public-data
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -1027,6 +1039,7 @@ jobs:
           go-version: '1.27.4'
           cache: true
       - run: bash -n tools/test_invitations.sh
+      - run: python3 -m unittest discover -s tools -p 'test_postgres_fixture_failure.py'
       - name: Run complete invitation and provisioning race suites with country evidence
         run: |
           set -euo pipefail

@@ -15,6 +15,14 @@ require at least90% statement coverage. Production authority
 and runtime installation remain absent; the separate custody source above does
 not enable either. Existing trial and ordinary gates remain.
 
+The archive POLICY clock regression adds
+`TestSupportArchivePolicyWorkerClockCoversDispatchAndNestedFenceOnce` to the
+mandatory restricted POLICY inventory. It checks delayed SQL entry against an
+existing first permit, expiry during that delay, and a nested record fence that
+counts transaction elapsed exactly once. Go signature time and every authority
+check stay strict; no global timeout is changed. Source-only until hosted Go
+and PostgreSQL run on this exact revision.
+
 The source-pending [local-trial CONFIG owner](local-trial-config-approval.md)
 adds four ordinary and eight actual PostgreSQL roots to the existing jobs,
 with exact source-bound outcome gates and seven checker tests. It retains no
@@ -25,6 +33,12 @@ closed synthetic cases, six pure-model and four signed-shape verification roots
 to the existing core job. A named gate requires each actual outcome and at
 least90% statement coverage for both new files. It does not add an issuer,
 runtime command or Android acceptance; ordinary policy gates remain unchanged.
+
+The [enrollment activation verifier](support-route-diagnostic-activation-verifier.md)
+adds eight mandatory ordinary crypto/ownership roots to the existing core stream.
+The seven CONFIG and eight POLICY PostgreSQL roots now reuse that component with
+the existing split-key fixture. No deployment or runtime installation is implied;
+hosted Go/PostgreSQL acceptance for this new component remains pending.
 
 The [native MFA/publication trace](native-publication-conformance.md) is a new
 source-pending hosted gate in the existing Keycloak job. A separate temporary

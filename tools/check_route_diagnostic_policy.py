@@ -17,6 +17,7 @@ REQUIRED = frozenset((
     'TestRouteDiagnosticPolicyClockCoversDispatchAndExclusiveExpiry',
     'TestRouteDiagnosticPolicyAuditAndCommitFencesAreAtomic',
     'TestRouteDiagnosticPolicyRolesAndOwnerUpgradePreserveCustody',
+    'TestRouteDiagnosticPolicyCryptographicActivationAcrossPinnedRoles',
 ))
 
 
