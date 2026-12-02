@@ -51,22 +51,26 @@ func serveLocalTrialBaseline(t *testing.T, pki routeActivationPKI, at time.Time,
 	return "https://" + listener.Addr().String()
 }
 
-func testLocalTrialBaselineInput() (enrollment.LocalTrialBaselineEvidence, time.Time) {
+func testLocalTrialBaselineInput(t *testing.T) (enrollment.LocalTrialBaselineEvidence, time.Time) {
+	t.Helper()
 	at := time.Unix(1900000000, 0)
 	key, grant := identity.Hash([]byte("fixture key")), identity.Hash([]byte("fixture grant"))
 	e := enrollment.LocalTrialBaselineEvidence{
-		Device: "fixture-device", KeyThumbprint: key, GrantHash: grant,
+		Device: identity.Hash([]byte("fixture local trial device")), KeyThumbprint: key, GrantHash: grant,
 		AuthorizationBinding: identity.Hash([]byte(key + "\x00" + grant)),
 		EnvelopeHash:         identity.Hash([]byte("fixture signed policy")), ContentHash: strings.Repeat("1a", 32),
 		Revision: 11, Generation: 4, SecurityEpoch: 2, RevocationFloor: 0,
 		NotBeforeMs: at.Add(-time.Second).UnixMilli(), OfflineUntilMs: at.Add(2 * time.Minute).UnixMilli(),
 		AuthorityUntilMs: at.Add(90 * time.Second).UnixMilli(), RestoreUntilMs: at.Add(time.Minute).UnixMilli(),
 	}
+	if !e.ValidAt(at) {
+		t.Fatal("transport fixture must satisfy the current admission evidence rules")
+	}
 	return e, at
 }
 
 func TestLocalTrialBaselineTransportRoundTripOnlyReturnsCutoff(t *testing.T) {
-	e, at := testLocalTrialBaselineInput()
+	e, at := testLocalTrialBaselineInput(t)
 	pki := newRouteActivationPKI(t)
 	var calls atomic.Int64
 	origin := serveLocalTrialBaseline(t, pki, at, localTrialBaselineVerifyFunc(func(_ context.Context, got enrollment.LocalTrialBaselineEvidence, now time.Time) (enrollment.LocalTrialBaselineResult, error) {
@@ -91,7 +95,7 @@ func TestLocalTrialBaselineTransportRoundTripOnlyReturnsCutoff(t *testing.T) {
 }
 
 func TestLocalTrialBaselineTransportRejectsWrongPeerAndPurpose(t *testing.T) {
-	e, at := testLocalTrialBaselineInput()
+	e, at := testLocalTrialBaselineInput(t)
 	pki := newRouteActivationPKI(t)
 	var calls atomic.Int64
 	origin := serveLocalTrialBaseline(t, pki, at, localTrialBaselineVerifyFunc(func(context.Context, enrollment.LocalTrialBaselineEvidence, time.Time) (enrollment.LocalTrialBaselineResult, error) {
@@ -125,7 +129,7 @@ func TestLocalTrialBaselineTransportRejectsWrongPeerAndPurpose(t *testing.T) {
 }
 
 func TestLocalTrialBaselineTransportRejectsNoncanonicalEvidenceAndExpiredCutoff(t *testing.T) {
-	e, at := testLocalTrialBaselineInput()
+	e, at := testLocalTrialBaselineInput(t)
 	pki := newRouteActivationPKI(t)
 	var calls atomic.Int64
 	origin := serveLocalTrialBaseline(t, pki, at, localTrialBaselineVerifyFunc(func(context.Context, enrollment.LocalTrialBaselineEvidence, time.Time) (enrollment.LocalTrialBaselineResult, error) {
