@@ -99,6 +99,8 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_service.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_startup.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_control_inspection.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_options_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_assigned_route_picker.py'
       - run: python3 tools/check_support_archive_authorization.py
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_signing.py'
@@ -323,6 +325,7 @@ jobs:
           python3 tools/check_route_diagnostic_activation.py exit-country-core-tests.jsonl
           python3 tools/check_route_diagnostic_activation_service.py exit-country-core-tests.jsonl
           python3 tools/check_route_control_inspection.py exit-country-core-tests.jsonl
+          python3 tools/check_route_options_evidence.py exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract" and .Test == "TestAssignedRouteDeviceOpenAPIMatchesClosedGoWire" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
           python3 tools/check_local_trial_contract.py exit-country-core-tests.jsonl --coverage coverage.out
@@ -1032,6 +1035,7 @@ jobs:
       - run: npm test
         working-directory: web-tests
       - run: python3 tools/check_web_evidence.py
+      - run: python3 tools/check_assigned_route_picker.py
       - name: Scan synthetic browser evidence
         id: web-scan
         if: always()
@@ -1095,6 +1099,7 @@ jobs:
           python3 tools/check_route_diagnostic_device.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_activation_sql.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_control_inspection.py exit-country-postgres-tests.jsonl --postgres
+          python3 tools/check_route_options_evidence.py exit-country-postgres-tests.jsonl --postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestRouteDiagnosticOwnerReinstallPreservesExactRestrictedReplay" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestRouteDiagnosticOwnerUpgradePreservesRowsAndRollsBackLateDDL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/check_support_reconnect_producer_e2e.py exit-country-postgres-tests.jsonl
