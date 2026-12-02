@@ -44,11 +44,11 @@ func (v *StoredLocalTrialBaselineVerifier) VerifyLocalTrialBaseline(ctx context.
 	}
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
-	started := time.Now()
 	now, err := v.owner.now(ctx)
 	if err != nil || now.Before(at) {
 		return zero, ErrUnavailable
 	}
+	started := time.Now()
 	result, err := v.verifier.VerifyLocalTrialBaseline(ctx, e, now)
 	if err != nil {
 		return zero, err

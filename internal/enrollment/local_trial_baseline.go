@@ -71,7 +71,7 @@ func localTrialBaselineInput(e LocalTrialBaselineEvidence, now time.Time) bool {
 		overlayDigest(e.AuthorizationBinding) && overlayDigest(e.EnvelopeHash) && localTrialContentHash.MatchString(e.ContentHash) &&
 		e.AuthorizationBinding == identity.Hash([]byte(e.KeyThumbprint+"\x00"+e.GrantHash)) &&
 		e.Revision > 0 && e.Revision <= localtrial.MaxInteger && e.Generation > 0 && e.Generation <= localtrial.MaxInteger &&
-		e.SecurityEpoch > 0 && e.SecurityEpoch <= localtrial.MaxInteger && e.RevocationFloor > 0 && e.RevocationFloor <= e.Revision &&
+		e.SecurityEpoch > 0 && e.SecurityEpoch <= localtrial.MaxInteger && e.RevocationFloor >= 0 && e.RevocationFloor <= e.Revision &&
 		e.NotBeforeMs > 0 && e.NotBeforeMs <= now.UnixMilli() && e.OfflineUntilMs > e.NotBeforeMs && e.OfflineUntilMs <= localtrial.MaxInteger &&
 		e.RestoreUntilMs > now.UnixMilli() && e.RestoreUntilMs < e.OfflineUntilMs &&
 		e.AuthorityUntilMs > e.RestoreUntilMs && e.AuthorityUntilMs <= localtrial.MaxInteger &&
@@ -115,7 +115,7 @@ func (v *LocalTrialBaselineVerifier) VerifyLocalTrialBaseline(ctx context.Contex
 	// Existing signature APIs use transient strings; buffer clearing does not
 	// promise erasure of immutable Go string representations.
 	signed, err := policy.VerifyBound(string(plain), v.roots, e.Device, e.KeyThumbprint, current())
-	if err != nil || signed.Operation != "configure" || signed.Revision != e.Revision || signed.ContentHash != e.ContentHash ||
+	if err != nil || signed.SchemaVersion != 2 || signed.Operation != "configure" || signed.Revision != e.Revision || signed.ContentHash != e.ContentHash ||
 		signed.SecurityEpoch != e.SecurityEpoch || signed.RevocationFloor != e.RevocationFloor ||
 		signed.NotBeforeMs != e.NotBeforeMs || signed.OfflineUntilMs != e.OfflineUntilMs {
 		return zero, ErrDenied

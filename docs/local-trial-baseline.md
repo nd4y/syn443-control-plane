@@ -26,6 +26,10 @@ external epoch are rechecked after signature verification. Existing route
 endpoints and count1..4 verification stay unchanged; no route command or profile
 is manufactured for baseline verification.
 
+A zero revocation floor is valid only with exact signed/current tuple equality
+and a reader that allows it. The reused stored reader's existing positive-floor
+SQL restriction remains unchanged; this component does not widen that grant.
+
 This snapshot proves signed publication/acknowledgement, not present engine
 health. It does not authenticate original admin/MFA proof, device session or ACL
 incarnation. Retained historical proof and a future CONFIG authority adapter

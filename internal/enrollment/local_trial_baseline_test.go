@@ -145,6 +145,16 @@ func TestLocalTrialBaselineVerifiesSignedMinimalPolicyWithoutRouteSemantics(t *t
 	if f.readCount != 2 || f.openCount != 2 {
 		t.Fatal("unexpected baseline reads")
 	}
+	// An independently supplied current snapshot may legitimately have no
+	// revocation floor. Equality stays exact; the stored reader's own stricter
+	// SQL floor capability is unchanged and is not bypassed by this fixture.
+	zero := newLocalTrialBaselineFixture(t)
+	zero.payload.RevocationFloor, zero.e.RevocationFloor, zero.p.RevocationFloor = 0, 0, 0
+	zero.sign(t, "syn443-policy+jws")
+	if got, err := zero.verifier(t).VerifyLocalTrialBaseline(t.Context(), zero.e, zero.now); err != nil || got.UntilMs != zero.e.AuthorityUntilMs {
+		t.Fatal("legitimate exact zero revocation floor rejected", err)
+	}
+	zero.cleared(t)
 }
 
 func TestLocalTrialBaselineRejectsForeignAuthorityAndAcknowledgement(t *testing.T) {
@@ -315,7 +325,7 @@ func TestLocalTrialBaselineRejectsMissingRootsInputAndRedactsMetadata(t *testing
 	if _, err := f.verifier(t).VerifyLocalTrialBaseline(nil, f.e, f.now); err == nil {
 		t.Fatal("missing context accepted")
 	}
-	for _, change := range []func(*LocalTrialBaselineEvidence){func(e *LocalTrialBaselineEvidence) { e.Device = strings.Repeat("a", 65) }, func(e *LocalTrialBaselineEvidence) { e.SecurityEpoch = 0 }, func(e *LocalTrialBaselineEvidence) { e.RevocationFloor = e.Revision + 1 }, func(e *LocalTrialBaselineEvidence) { e.NotBeforeMs = 0 }, func(e *LocalTrialBaselineEvidence) { e.OfflineUntilMs = 0 }, func(e *LocalTrialBaselineEvidence) { e.Generation = 0 }, func(e *LocalTrialBaselineEvidence) { e.AuthorityUntilMs = localtrialMaxForTest() }} {
+	for _, change := range []func(*LocalTrialBaselineEvidence){func(e *LocalTrialBaselineEvidence) { e.Device = strings.Repeat("a", 65) }, func(e *LocalTrialBaselineEvidence) { e.SecurityEpoch = 0 }, func(e *LocalTrialBaselineEvidence) { e.RevocationFloor = -1 }, func(e *LocalTrialBaselineEvidence) { e.RevocationFloor = e.Revision + 1 }, func(e *LocalTrialBaselineEvidence) { e.NotBeforeMs = 0 }, func(e *LocalTrialBaselineEvidence) { e.OfflineUntilMs = 0 }, func(e *LocalTrialBaselineEvidence) { e.Generation = 0 }, func(e *LocalTrialBaselineEvidence) { e.AuthorityUntilMs = localtrialMaxForTest() }} {
 		e := f.e
 		change(&e)
 		if _, err := f.verifier(t).VerifyLocalTrialBaseline(t.Context(), e, f.now); err == nil {
