@@ -11,8 +11,9 @@ pins allowed CONFIG clients. The client pins its configured HTTPS origin and
 server certificate. Both sides enforce the original restore deadline against
 their own clocks. Three mandatory GitHub Actions cases cover the mTLS round trip,
 peer and endpoint isolation, noncanonical input and insufficient restore time.
-Enrollment retains the signed publication and decryption keys. The standard
-startup remains unchanged; a deployment must explicitly install this transport.
+Enrollment retains the signed publication and decryption keys. Ordinary route
+startup remains unchanged; the dedicated baseline opt-in below must be explicitly
+installed by its Enrollment owner.
 
 The typed expectation binds device, key, current grant/authorization binding,
 policy revision, envelope/content hashes, activation generation, epoch/floor,
@@ -54,3 +55,36 @@ tests reuse the existing restricted reader fixture with separate enrollment and
 layer keys, reject current changes/foreign roles and post-crypto clock/epoch
 drift, and hold incompatible writer locks during the unlocked read. These gates
 do not establish final CONFIG, deployment, trial restoration or LTE acceptance.
+
+## Dedicated owner startup
+
+The existing `cmd/route-activation-verifier` executable has a separate opt-in
+`SYN443_LOCAL_TRIAL_BASELINE_CONFIG`. One invocation selects either that baseline
+service or the unchanged `SYN443_ROUTE_ACTIVATION_CONFIG` route service. Setting
+both, even to the same path, fails before reading either file or opening a
+database/listener. With neither set, it exits successfully without those effects.
+CLI options remain unsupported; failures emit only the existing closed error.
+
+The baseline file is strict bounded JSON with `schemaVersion: 1` and exact
+`purpose: "syn443/local-trial-baseline-startup/v1"`. Its remaining fields are
+`listen`, `databaseFile`, `enrollmentKeyFile`, `epochFile`, `policyRoots`,
+`tlsCaFile`, `tlsCertificateFile`, `tlsKeyFile`, and `configClientSpkiSha256`.
+The last field pins exactly one independently provisioned CONFIG client SPKI.
+POLICY/CONTROL peer fields, legacy route JSON, missing/foreign purposes and
+duplicate/unknown fields are rejected. Baseline JSON also fails the route loader.
+The CONFIG pin must differ from the server identity and public POLICY roots.
+
+This path reuses private-file ownership/mode/size checks, distinct absolute paths,
+private literal listener addresses, strict Enrollment database/key validation,
+current independent epoch and owned clock, and actual `syn443_identity_api`
+runtime-role preflight. It constructs `NewStoredLocalTrialBaselineVerifier` and
+only `NewLocalTrialBaselineServer`. Preflight and bind remain bounded to five
+and two seconds, shutdown to three; late resources close and owned key/DSN input
+buffers clear. TLS/request details are discarded, not logged. No SQL grants,
+owner migration, public endpoint, release manifest or deployment is added.
+
+Eight mandatory startup roots and the existing ordinary/transport/PostgreSQL
+roots run in GitHub Actions. Synthetic startup tests use ephemeral files/PKI and
+the real private TLS listener with a bounded verifier fixture. They do not prove
+that a production baseline channel was configured, final CONFIG authority was
+installed, or candidate execution/restoration occurred.

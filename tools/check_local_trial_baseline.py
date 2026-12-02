@@ -19,6 +19,16 @@ REQUIRED = {
         'TestLocalTrialBaselineTransportRejectsWrongPeerAndPurpose',
         'TestLocalTrialBaselineTransportRejectsNoncanonicalEvidenceAndExpiredCutoff',
     )),
+    'startup': ('github.com/nd4y/syn443-control-plane/cmd/route-activation-verifier', 'cmd/route-activation-verifier/baseline_test.go', (
+        'TestLocalTrialBaselineStartupRequiresClosedPurposeAndOneIndependentPin',
+        'TestLocalTrialBaselineStartupDefaultsOffAndRejectsBothOptIns',
+        'TestLocalTrialBaselineStartupSharesPrivateFilesAndClearsOwnedBuffers',
+        'TestLocalTrialBaselineStartupPreflightsAndRejectsLateOpen',
+        'TestLocalTrialBaselineStartupClosesLateAndForeignListeners',
+        'TestLocalTrialBaselineStartupServesOnlyPinnedConfigAndDedicatedPurpose',
+        'TestLocalTrialBaselineStartupCancellationDrainsOnlyOwnedRequests',
+        'TestLocalTrialBaselineStartupClockCannotOutliveOwnCertificate',
+    )),
     'postgres': ('github.com/nd4y/syn443-control-plane/internal/deviceprovisioning', 'internal/deviceprovisioning/local_trial_baseline_postgres_test.go', (
         'TestLocalTrialBaselineSQLUsesExistingRestrictedEnrollmentOwner',
         'TestLocalTrialBaselineSQLRejectsChangedActivationFloorAndHolder',
@@ -32,6 +42,8 @@ def verify_source(root):
     workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
     assert "python3 -m unittest discover -s tools -p 'test_local_trial_baseline.py'" in workflow, 'Baseline checker meta-tests missing from Actions'
     assert workflow.count('python3 tools/check_local_trial_baseline.py exit-country-core-tests.jsonl --stage transport') == 1, 'Baseline transport gate missing from Actions'
+    assert workflow.count('python3 tools/check_local_trial_baseline.py exit-country-core-tests.jsonl --stage startup') == 1, 'Baseline startup gate missing from Actions'
+    assert 'timeout 2s env -u SYN443_ROUTE_ACTIVATION_CONFIG -u SYN443_LOCAL_TRIAL_BASELINE_CONFIG "$verifier"' in workflow, 'No-option executable smoke must clear both opt-ins'
     for _, source, expected in REQUIRED.values():
         names = re.findall(r'^func (Test\w+)\(t \*testing\.T\)', (root / source).read_text(encoding='utf-8'), re.M)
         assert names == list(expected), 'Baseline source inventory changed'

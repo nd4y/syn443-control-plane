@@ -600,7 +600,7 @@ func TestRouteActivationServiceDefaultsOffAndOutputsOnlyClosedErrors(t *testing.
 	}
 	var out bytes.Buffer
 	if code := command(t.Context(), nil, func(name string) string {
-		if name != configEnvironment {
+		if name != configEnvironment && name != baselineConfigEnvironment {
 			t.Fatal("unexpected environment dependency")
 		}
 		return ""

@@ -83,7 +83,18 @@ func pin(value string) ([sha256.Size]byte, bool) {
 	return result, result != ([sha256.Size]byte{})
 }
 
-func load(ctx context.Context, path string, read func(string, int64) ([]byte, error), at time.Time) (result *prepared, err error) {
+func privateConfigurationPaths(path string, c configuration) bool {
+	seen := map[string]bool{}
+	for _, name := range []string{path, c.DatabaseFile, c.EnrollmentKeyFile, c.EpochFile, c.TLSCAFile, c.TLSCertificateFile, c.TLSKeyFile} {
+		if !privatePath(name) || seen[name] {
+			return false
+		}
+		seen[name] = true
+	}
+	return true
+}
+
+func load(ctx context.Context, path string, read func(string, int64) ([]byte, error), at time.Time) (*prepared, error) {
 	if ctx == nil || ctx.Err() != nil || !privatePath(path) || read == nil {
 		return nil, errUnavailable
 	}
@@ -103,20 +114,10 @@ func load(ctx context.Context, path string, read func(string, int64) ([]byte, er
 	if value, exists := fields["controlClientSpkiSha256"]; exists && (bytes.Equal(value, []byte("null")) || c.ControlClientSPKI == "") {
 		return nil, errUnavailable
 	}
-	paths := []string{path, c.DatabaseFile, c.EnrollmentKeyFile, c.EpochFile, c.TLSCAFile, c.TLSCertificateFile, c.TLSKeyFile}
-	seen := map[string]bool{}
-	for _, name := range paths {
-		if !privatePath(name) || seen[name] {
-			return nil, errUnavailable
-		}
-		seen[name] = true
+	if !privateConfigurationPaths(path, c) {
+		return nil, errUnavailable
 	}
 	p := &prepared{listen: c.Listen}
-	defer func() {
-		if err != nil {
-			p.clear()
-		}
-	}()
 	var ok bool
 	p.pins[0], ok = pin(c.ConfigClientSPKI)
 	if !ok {
@@ -132,6 +133,18 @@ func load(ctx context.Context, path string, read func(string, int64) ([]byte, er
 			return nil, errUnavailable
 		}
 	}
+	return loadMaterial(ctx, c, p, read, at)
+}
+
+// Shared private material validation; the caller has already admitted its own
+// closed purpose and exact peer pins. This helper cannot select a service.
+func loadMaterial(ctx context.Context, c configuration, p *prepared, read func(string, int64) ([]byte, error), at time.Time) (result *prepared, err error) {
+	defer func() {
+		if err != nil {
+			p.clear()
+		}
+	}()
+	var e error
 	p.roots, e = enrollment.PublicRoots(enrollment.Config{Roots: c.PolicyRoots})
 	if e != nil {
 		return nil, errUnavailable
