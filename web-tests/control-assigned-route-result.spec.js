@@ -31,7 +31,16 @@ async function select(page,device){await page.locator('#inventory-device').fill(
 async function open(page,request,{read=true,admit=true,reauthentication=false,fresh=false}={}){
  await request.post(origin+'/fixture/reset',{data:{runtimeSecondDevice:true,supportRouteDiagnosticActions:admit,supportRouteDiagnosticResults:read,reauthentication}});
  if(fresh)await request.post(origin+'/fixture/reauth-complete',{data:{}});
- await page.setViewportSize({width:390,height:844});await page.goto(origin+'/#inventory-title');await expect(page.locator('#load-inventory')).toBeEnabled();
+ await page.setViewportSize({width:390,height:844});
+ const target=origin+'/#inventory-title';
+ const sessionReply=page.waitForResponse(response=>response.url()===origin+'/session'&&response.request().method()==='POST');
+ // Reopening the same fragment must bootstrap the newly reset fixture capabilities.
+ if(page.url()===target)await page.reload();else await page.goto(target);
+ const reply=await sessionReply;expect(reply.status()).toBe(200);const capabilities=await reply.json();
+ expect(capabilities.authenticated).toBe(true);
+ expect(capabilities.supportRouteDiagnosticActions===true).toBe(admit);
+ expect(capabilities.supportRouteDiagnosticResults===true).toBe(read);
+ await expect(page.locator('#load-inventory')).toBeEnabled();
  await select(page,'device-a');await field(page).locator('summary').click();
 }
 async function admit(page,{read=true,ttl='300',confirmed=true}={}){
