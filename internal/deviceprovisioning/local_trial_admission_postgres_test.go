@@ -52,6 +52,7 @@ type trialAdmissionFixture struct {
 
 func newTrialAdmissionFixture(t *testing.T) *trialAdmissionFixture {
 	t.Helper()
+	started := time.Now()
 	n, c, p, publisher := layerPublisherFixture(t)
 	preview := prepareLayerPreview(t, n, c, p, publisher, "synthetic real trial preview")
 	for _, definition := range LocalTrialAdmissionOwnerDefinitions() {
@@ -75,10 +76,15 @@ func newTrialAdmissionFixture(t *testing.T) *trialAdmissionFixture {
 	if status != http.StatusOK || identity.Decode(raw, &complete, true) != nil {
 		t.Fatal("real enrolled session", status)
 	}
-	f := &trialAdmissionFixture{n: n, control: c, device: n.f.invitationAPI(t, n.deviceStore), session: complete.Session, requestID: identity.Hash([]byte("synthetic trial admission request")), started: time.Now()}
+	f := &trialAdmissionFixture{n: n, control: c, device: n.f.invitationAPI(t, n.deviceStore), session: complete.Session, requestID: identity.Hash([]byte("synthetic trial admission request")), started: started}
 	f.configRoots = publisher.Roots
 	f.head.Store(7)
 	f.device.Clock = f.now
+	// Keep one advancing fixture clock across preview production and consumption.
+	// Resetting it after setup could put the exact signed IssuedAt in the future.
+	if _, err := configuration.VerifyPreview(t.Context(), preview.Ticket, f.configRoots, c.Origin, n.actor.ID, f.now()); err != nil {
+		t.Fatal("exact first preview at advancing fixture clock", err)
+	}
 	f.request = localtrial.AdmissionRequest{SchemaVersion: 1, TrialID: identity.Hash([]byte("synthetic trial admission")), PreviewID: preview.PreviewID, PreviewHash: identity.Hash([]byte(preview.Ticket)), WitnessID: identity.Hash([]byte("not issued yet"))}
 	reply := f.deviceCall(t, http.MethodGet, "/v1/device/policy", nil, n.f.phone, true)
 	if reply.Code != http.StatusOK {
@@ -157,11 +163,61 @@ func (f *trialAdmissionFixture) witness(t *testing.T) []byte {
 		ExpiresAtMs   int64  `json:"expiresAtMs"`
 	}
 	if reply.Code != http.StatusOK || identity.Decode(reply.Body.Bytes(), &view, true) != nil || view.SchemaVersion != 1 || view.WitnessID == "" || reply.Header().Get("Cache-Control") != "no-store" {
+		f.logWitnessFailure(t, raw)
 		t.Fatal("closed real witness", reply.Code)
 	}
 	f.request.WitnessID = view.WitnessID
 	return raw
 }
+
+// Failure-only disposable fixture diagnostic. No identifiers, SQL text, error
+// messages, signed bytes or credentials leave this boundary. The original HTTP
+// success assertion remains mandatory; this probe never repairs fixture state.
+func (f *trialAdmissionFixture) logWitnessFailure(t *testing.T, raw []byte) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var count int
+	if err := fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM managed_local_trial_witnesses WHERE trial_id=$1`, f.request.TrialID).Scan(&count); err != nil {
+		t.Log("trial witness diagnostic stage=owner_count code=unavailable")
+		return
+	}
+	if count != 1 {
+		t.Log("trial witness diagnostic stage=first_record code=absent_or_ambiguous")
+		return
+	}
+	binding, err := f.n.deviceStore.Lookup(ctx, f.session.AccessToken, false)
+	if err != nil {
+		t.Log("trial witness diagnostic stage=session_lookup code=unavailable")
+		return
+	}
+	tx, err := f.n.deviceStore.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Log("trial witness diagnostic stage=fence_begin code=unavailable")
+		return
+	}
+	defer tx.Rollback()
+	id := identity.Hash([]byte("syn443.local-trial-witness/v1\x00" + identity.Hash(raw) + "\x00" + binding.Session))
+	var cutoff int64
+	err = tx.QueryRowContext(ctx, `SELECT public.managed_local_trial_witness_fence($1,$2,$3,$4,$5)`,
+		id, binding.Device, binding.Session, f.head.Load(), f.now().UnixMilli()).Scan(&cutoff)
+	code := "ok"
+	if err != nil {
+		code = "non_sql"
+		if state, ok := err.(interface{ SQLState() string }); ok {
+			value := state.SQLState()
+			valid := len(value) == 5
+			for _, ch := range value {
+				valid = valid && (ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z')
+			}
+			if valid {
+				code = value
+			}
+		}
+	}
+	t.Logf("trial witness diagnostic stage=restricted_fence sqlstate=%s", code)
+}
+
 func (f *trialAdmissionFixture) controlRequest(t *testing.T, request localtrial.AdmissionRequest, requestID string) *http.Request {
 	t.Helper()
 	payload, _ := json.Marshal(request)
