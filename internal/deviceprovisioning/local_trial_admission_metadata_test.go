@@ -73,3 +73,40 @@ func TestLocalTrialAdmissionMetadataHasNoWireOrFormattingAuthority(t *testing.T)
 		t.Fatal("missing restricted database")
 	}
 }
+
+func TestAuthenticatedLocalTrialAdmissionRequiresExactOriginalProof(t *testing.T) {
+	m := trialMetadataFixture()
+	proof := verifiedLocalTrialProof{
+		scope: localTrialAdmissionScope{
+			id: m.admission, actor: m.actor, requestID: m.request, bodyHash: m.bodyHash, intentHash: m.intentHash, until: m.principalUntil,
+			request: localtrial.AdmissionRequest{SchemaVersion: 1, TrialID: m.trial, PreviewID: m.preview, PreviewHash: m.previewHash, WitnessID: m.witness},
+		},
+		binding: localTrialProofBinding{admission: m.admission, digest: m.receiptHash, acceptedAt: m.acceptedAt, principalEnd: m.principalUntil},
+		epoch:   m.epoch, until: m.until,
+	}
+	if !m.matchesOriginalProof(proof) {
+		t.Fatal("exact authenticated original proof did not match")
+	}
+	foreign := identity.Hash([]byte("synthetic foreign original proof field"))
+	for name, change := range map[string]func(*verifiedLocalTrialProof){
+		"actor":            func(v *verifiedLocalTrialProof) { v.scope.actor = foreign },
+		"body":             func(v *verifiedLocalTrialProof) { v.scope.bodyHash = foreign },
+		"intent":           func(v *verifiedLocalTrialProof) { v.scope.intentHash = foreign },
+		"trial":            func(v *verifiedLocalTrialProof) { v.scope.request.TrialID = foreign },
+		"witness":          func(v *verifiedLocalTrialProof) { v.scope.request.WitnessID = foreign },
+		"preview":          func(v *verifiedLocalTrialProof) { v.scope.request.PreviewHash = foreign },
+		"receipt":          func(v *verifiedLocalTrialProof) { v.binding.digest = foreign },
+		"accepted":         func(v *verifiedLocalTrialProof) { v.binding.acceptedAt += 1000 },
+		"principal_expiry": func(v *verifiedLocalTrialProof) { v.binding.principalEnd += 1000 },
+		"current_expiry":   func(v *verifiedLocalTrialProof) { v.until++ },
+		"epoch":            func(v *verifiedLocalTrialProof) { v.epoch++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			copy := proof
+			change(&copy)
+			if m.matchesOriginalProof(copy) {
+				t.Fatal("different original proof or current authority matched")
+			}
+		})
+	}
+}
