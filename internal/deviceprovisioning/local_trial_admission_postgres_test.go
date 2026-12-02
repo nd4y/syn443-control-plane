@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -549,6 +550,27 @@ func TestLocalTrialAdmissionWithholdsLateCommittedReplyAndRetainsFirst(t *testin
 				}
 				return 7, nil
 			}
+			var deadlineResult any
+			var deadlineError error
+			if name == "deadline" {
+				// Dispatch deliberately captures one entry time plus monotonic
+				// elapsed, so changing the outer fixture Clock cannot advance it.
+				// Keep real catalog HTTP authentication and restricted SQL, while
+				// injecting time through the existing transaction function seam.
+				f.api.Configurations = func(ctx context.Context, accessToken, proof string, raw []byte, acceptedAt time.Time) (any, error) {
+					if err := ConfigurationRuntimeRole(ctx, f.control.Store.DB, false); err != nil {
+						return nil, catalog.ErrDenied
+					}
+					receipt := invitation.Receipt{Token: accessToken, Proof: proof, URI: f.control.Origin + "/v1/control/action",
+						Body: append([]byte(nil), raw...), AcceptedAt: acceptedAt.Unix()}
+					defer clear(receipt.Body)
+					deadlineResult, deadlineError = f.control.requestLocalTrialAdmission(ctx, receipt, f.now)
+					if errors.Is(deadlineError, enrollment.ErrUnavailable) {
+						return nil, catalog.ErrUnavailable
+					}
+					return deadlineResult, deadlineError
+				}
+			}
 			var got *httptest.ResponseRecorder
 			if name == "writer" {
 				got = httptest.NewRecorder()
@@ -558,6 +580,9 @@ func TestLocalTrialAdmissionWithholdsLateCommittedReplyAndRetainsFirst(t *testin
 			}
 			if got.Code != http.StatusServiceUnavailable || bytes.Contains(got.Body.Bytes(), []byte("admissionId")) {
 				t.Fatal("late committed result disclosed", got.Code)
+			}
+			if name == "deadline" && (calls.Load() != 3 || deadlineResult != nil || !errors.Is(deadlineError, enrollment.ErrUnavailable)) {
+				t.Fatal("postcommit deadline did not reach the actual transaction fence")
 			}
 			f.counts(t, 1, 1, 2)
 		})
