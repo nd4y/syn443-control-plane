@@ -18,21 +18,22 @@ public-address egress and no environmental proxy or custom root/network input.
 The dedicated workflow triggers only on a push to the literal branch
 `codex/netbird-owned-verifier-20261202`. It receives no credentials, account,
 groups or live input. Synthetic unit/TLS tests run in Actions; then Actions
-cross-builds Windows amd64 with CGO disabled. A Windows job runs the exact EXE
+builds Linux amd64 ELF with CGO disabled. A separate Linux job runs the exact ELF
 through real parent pipes with invalid or synthetic input. The Cloud factory
 refuses execution whenever `GITHUB_ACTIONS` is present, before creating a client.
 Tests explicitly inject a loopback TLS client; they do not contact NetBird Cloud.
 
 Six named roots, package completion, at least80% adapter and session coverage,
 the two exact adapter source hashes, public-data and Gitleaks checks are required.
-The artifact contains only EXE, SOURCE.txt and SHA256SUMS, retained three days.
+The artifact contains only ELF, SOURCE.txt and SHA256SUMS, retained three days.
 Its synthetic report is separate. There is no normal runtime/release integration
-or new provider API. Linux and Windows hosted outcomes are still required before
+or new provider API. Both hosted jobs are still required before
 using this source; no local compiled tests/builds are performed.
 
 ## Private local parent protocol
 
-Run the EXE outside Actions with no arguments. Both stdin and stdout must be
+Run `netbird-verify-linux-amd64` with no arguments, outside Actions, through the
+already verified WSL Debian runtime. No rebuild is needed. Both stdin and stdout must be
 parent-owned OS pipes, not terminal or regular-file handles. The parent must
 capture stdout in memory, never echo the full prepare response into chat,
 Actions, transcripts or files. Pipe classification cannot control a downstream
@@ -87,3 +88,9 @@ Deletion replies acknowledge the provider operation. They do not pretend an
 independent absence readback. The parent must confirm absence separately and
 retain only a sanitized outcome. No source test or successful artifact build is
 evidence that a real Cloud peer was created, disabled or deleted.
+
+The earlier Windows cross-build was rejected by the unchanged public-data
+scanner before any binary upload. Its exact matching value was not exported;
+Windows delivery is not accepted. The owner chose the narrower Linux ELF path
+with the existing scanner behavior. No scanner rule, exception or coverage floor
+was changed. This artifact must pass both Linux jobs before private local use.

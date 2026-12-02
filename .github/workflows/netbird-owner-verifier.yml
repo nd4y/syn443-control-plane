@@ -30,9 +30,9 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=verifier-coverage.out ./internal/netbirdapi ./tools/netbird-verify | tee verifier-tests.jsonl
           python3 tools/check_netbird_verifier.py verifier-tests.jsonl --coverage verifier-coverage.out
-      - name: Cross-build the non-release Windows executable
+      - name: Build the non-release Linux executable
         env:
-          GOOS: windows
+          GOOS: linux
           GOARCH: amd64
           CGO_ENABLED: '0'
         run: |
@@ -40,9 +40,9 @@ jobs:
           git diff --exit-code
           test -z "$(git ls-files --others --exclude-standard -- '*.go' 'go.mod' 'go.sum')"
           mkdir -p dist/netbird-owner-verifier
-          go build -trimpath -ldflags='-s -w -buildid=' -o dist/netbird-owner-verifier/netbird-verify-windows-amd64.exe ./tools/netbird-verify
+          go build -trimpath -ldflags='-s -w -buildid=' -o dist/netbird-owner-verifier/netbird-verify-linux-amd64 ./tools/netbird-verify
           git rev-parse HEAD > dist/netbird-owner-verifier/SOURCE.txt
-          (cd dist/netbird-owner-verifier && sha256sum netbird-verify-windows-amd64.exe > SHA256SUMS)
+          (cd dist/netbird-owner-verifier && sha256sum netbird-verify-linux-amd64 > SHA256SUMS)
       - name: Scan exact synthetic evidence and artifact bytes
         id: payload-scan
         run: |
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.payload-scan.outcome == 'success'
         with:
-          name: oneoff-netbird-verifier-windows-amd64
+          name: oneoff-netbird-verifier-linux-amd64
           path: dist/netbird-owner-verifier/
           if-no-files-found: error
           retention-days: 3
@@ -64,31 +64,32 @@ jobs:
             verifier-coverage.out
           if-no-files-found: error
           retention-days: 3
-  windows-private-pipes:
+  linux-private-pipes:
     needs: synthetic-and-build
-    runs-on: windows-2025
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: oneoff-netbird-verifier-windows-amd64
+          name: oneoff-netbird-verifier-linux-amd64
           path: verifier
-      - name: Exercise real Windows pipes with invalid synthetic input only
+      - name: Exercise real Linux pipes with invalid synthetic input only
         shell: python
         run: |
           import hashlib,json,pathlib,subprocess
           folder=pathlib.Path('verifier')
-          binary=folder/'netbird-verify-windows-amd64.exe'
+          binary=folder/'netbird-verify-linux-amd64'
+          binary.chmod(0o700)
           expected=(folder/'SHA256SUMS').read_text().split()[0]
           assert hashlib.sha256(binary.read_bytes()).hexdigest()==expected
-          result=subprocess.run([str(binary.resolve())],input=b"{}\n",stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
+          result=subprocess.run([str(binary.resolve())],input=b"{}\n",stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
           assert result.returncode==1
           assert json.loads(result.stdout)=={'schemaVersion':1,'stage':'input','ok':False,'code':'invalid_input','outcomeUnknown':False}
           assert result.stderr==b'verifier_session_incomplete\n'
           owner={'schemaVersion':1,'accountId':'fixture-account','token':'v'*32,'operationTag':'A'*43,'groups':['fixture-group']}
-          result=subprocess.run([str(binary.resolve())],input=(json.dumps(owner)+'\n').encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
+          result=subprocess.run([str(binary.resolve())],input=(json.dumps(owner)+'\n').encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
           assert result.returncode==1 and json.loads(result.stdout)=={'schemaVersion':1,'stage':'input','ok':False,'code':'hosted_execution_refused','outcomeUnknown':False}
           assert result.stderr==b'verifier_session_incomplete\n'
-          result=subprocess.run([str(binary.resolve()),'unexpected'],input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
+          result=subprocess.run([str(binary.resolve()),'unexpected'],input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
           assert result.returncode==2 and result.stdout==b'' and result.stderr==b'private_parent_pipes_required\n'
-          print('windows_private_pipe_guard_and_hosted_execution_refusal_passed')
+          print('linux_private_pipe_guard_and_hosted_execution_refusal_passed')

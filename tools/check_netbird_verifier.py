@@ -38,8 +38,8 @@ def verify_source(root):
     assert 'stage != "reconcile"' in session and 's.client.RevokeVerifiedPeer(ctx, proof)' in session
     assert 'sameProof(proof, s.proof)' in session and 'key.Secret = ""' in session
     workflow = (root / '.github/workflows/netbird-owner-verifier.yml').read_text(encoding='utf-8')
-    assert '${{ secrets.' not in workflow and 'GOOS: windows' in workflow and "CGO_ENABLED: '0'" in workflow
-    assert 'verifier-tests.jsonl' in workflow and 'windows-2025' in workflow and '"{}\\n"' in workflow
+    assert '${{ secrets.' not in workflow and 'GOOS: linux' in workflow and "CGO_ENABLED: '0'" in workflow
+    assert 'verifier-tests.jsonl' in workflow and 'linux-private-pipes:' in workflow and '"{}\\n"' in workflow
 
 
 def verify(lines):
