@@ -56,8 +56,10 @@ type LocalTrialConfigAuthority interface {
 // must reject foreign admission/owner/incarnation collisions. Returned bytes
 // are owned, bounded to localTrialConfigArtifactLimit+28 and cleared by caller.
 // Only sealed CONFIG-owned bytes cross this seam. It confers no SQL privileges.
+// anchor comes from the trusted monotonic owner clock immediately after BEGIN,
+// once per transaction. SQL includes elapsed transaction time, including waits.
 type LocalTrialConfigRetention interface {
-	RetainFirst(context.Context, *sql.Tx, LocalTrialConfigAdmission, []byte) ([]byte, error)
+	RetainFirst(context.Context, *sql.Tx, LocalTrialConfigAdmission, []byte, time.Time) ([]byte, error)
 }
 
 // This unsigned private metadata is not a POLICY permit or an execution grant.
@@ -231,6 +233,7 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 		return nil
 	}
 	tx, err := s.compiler.Store.DB.BeginTx(ctx, nil)
+	anchor := current()
 	if err != nil {
 		return zero, enrollment.ErrUnavailable
 	}
@@ -238,7 +241,7 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 	if err = fence(tx); err != nil {
 		return zero, enrollment.ErrDenied
 	}
-	first, err := s.retention.RetainFirst(ctx, tx, a, sealed)
+	first, err := s.retention.RetainFirst(ctx, tx, a, sealed, anchor)
 	defer clear(first)
 	if err != nil || len(first) < 29 || len(first) > localTrialConfigArtifactLimit+28 {
 		return zero, enrollment.ErrUnavailable
@@ -249,7 +252,7 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 		return zero, enrollment.ErrConflict
 	}
 	if hook != nil {
-		if err = hook(tx, a, trial, identity.Hash(plain), min(expires, trial.TrialUntilMs), true); err != nil {
+		if err = hook(tx, a, trial, identity.Hash(plain), min(expires, trial.TrialUntilMs), true, anchor); err != nil {
 			return zero, err
 		}
 	}
@@ -266,6 +269,7 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 		return zero, enrollment.ErrUnavailable
 	}
 	readback, err := s.compiler.Store.DB.BeginTx(ctx, nil)
+	readAnchor := current()
 	if err != nil {
 		return zero, enrollment.ErrUnavailable
 	}
@@ -274,7 +278,7 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 		return zero, enrollment.ErrUnavailable
 	}
 	if hook != nil {
-		if err = hook(readback, a, trial, identity.Hash(plain), min(expires, trial.TrialUntilMs), false); err != nil {
+		if err = hook(readback, a, trial, identity.Hash(plain), min(expires, trial.TrialUntilMs), false, readAnchor); err != nil {
 			return zero, enrollment.ErrUnavailable
 		}
 	}
