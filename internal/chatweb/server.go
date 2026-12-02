@@ -361,11 +361,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if profileCheck && r.URL.Path == routeProfileConditionsPath {
+		defer clear(raw)
+	}
 	if e != nil || int64(len(raw)) > limit {
 		fail(w, 413)
 		return
 	}
-	if explain || groupImpact || profileCheck && r.URL.Path == routeProfileConditionsPath {
+	if explain || groupImpact {
 		defer clear(raw)
 	}
 	if archiveDownload {

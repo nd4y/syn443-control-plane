@@ -75,4 +75,9 @@ class RouteConditionsPreviewEvidenceTest(unittest.TestCase):
         for name in BROWSER:
             self.assertIn(name, global_web)
         server = (root / 'internal/chatweb/server.go').read_text(encoding='utf-8')
-        self.assertIn('if explain || groupImpact || profileCheck && r.URL.Path == routeProfileConditionsPath {\n\t\tdefer clear(raw)', server)
+        read = server.index('raw, e := io.ReadAll(io.LimitReader(r.Body, limit+1))')
+        cleanup = server.index('if profileCheck && r.URL.Path == routeProfileConditionsPath {\n\t\tdefer clear(raw)', read)
+        reject = server.index('if e != nil || int64(len(raw)) > limit', read)
+        self.assertLess(read, cleanup)
+        self.assertLess(cleanup, reject)
+        self.assertIn('if explain || groupImpact {\n\t\tdefer clear(raw)', server)

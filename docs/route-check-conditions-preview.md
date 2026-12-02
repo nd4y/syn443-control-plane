@@ -20,7 +20,8 @@ path. The old endpoint still returns exactly `{"valid":true}`. Preview itself
 makes no upstream profile, provider, runtime or target request; ordinary verified
 Keycloak session refresh retains its existing behavior.
 The new route clears its submitted raw buffer on return through the existing
-defer, including failure paths; it does not retain submitted endpoint bytes.
+defer, including partial-read and oversize failure paths; it does not retain
+submitted endpoint bytes.
 
 The new [closed response](../contracts/v1/route-check-conditions-preview.schema.json)
 contains only schema version, SHA-256 of the exact submitted UTF-8 bytes, leaf
@@ -38,6 +39,10 @@ also discard late replies. No retry, background read or storage is added.
 Pending preview remains keyboard focusable with `aria-disabled`; the next
 control cancels it. Success and errors preserve focus and input. The bounded
 stream reader rejects mismatched, open or oversized summaries before rendering.
+The existing Apply button has no trailing margin, so its full-width box fits the
+320px editor. Hosted counterfactual geometry identified that exact margin;
+native select and fieldset sizing remain unchanged. The original strict overflow
+assertion and failure-only, restored-style fixture diagnostics remain in place.
 
 GitHub Actions must execute three exact Go roots and three exact browser roots
 from `check_route_conditions_preview.py`, in addition to every existing gate.
