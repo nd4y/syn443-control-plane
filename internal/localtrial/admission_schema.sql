@@ -60,6 +60,15 @@ END$$;
 CREATE INDEX IF NOT EXISTS managed_local_trial_lineage_audit_lookup
  ON public.catalog_audit(actor,request_id) WHERE action='configuration.local-trial.lineage';
 
+-- Short-lived sealed original proof, with separate storage and purpose.
+CREATE TABLE IF NOT EXISTS public.managed_local_trial_admission_proofs(
+ admission_id text PRIMARY KEY REFERENCES public.managed_local_trial_admissions(id) ON DELETE CASCADE,
+ expires_at_ms bigint NOT NULL CHECK(expires_at_ms BETWEEN 1 AND 9007199254740991),
+ sealed bytea NOT NULL CHECK(octet_length(sealed) BETWEEN 29 AND 32796)
+);
+CREATE INDEX IF NOT EXISTS managed_local_trial_admission_proof_expiry
+ ON public.managed_local_trial_admission_proofs(expires_at_ms,admission_id);
+
 -- Private storage commitment, not a wire canonicalization or signature. The
 -- complete original row binding and audit are preserved without JWT/DPoP bytes.
 CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_lineage_hash(a public.managed_local_trial_admissions)
@@ -88,6 +97,9 @@ CREATE TRIGGER managed_local_trial_witness_immutable BEFORE UPDATE ON public.man
  FOR EACH ROW EXECUTE FUNCTION public.managed_local_trial_admission_immutable();
 DROP TRIGGER IF EXISTS managed_local_trial_admission_immutable ON public.managed_local_trial_admissions;
 CREATE TRIGGER managed_local_trial_admission_immutable BEFORE UPDATE ON public.managed_local_trial_admissions
+ FOR EACH ROW EXECUTE FUNCTION public.managed_local_trial_admission_immutable();
+DROP TRIGGER IF EXISTS managed_local_trial_admission_proof_immutable ON public.managed_local_trial_admission_proofs;
+CREATE TRIGGER managed_local_trial_admission_proof_immutable BEFORE UPDATE ON public.managed_local_trial_admission_proofs
  FOR EACH ROW EXECUTE FUNCTION public.managed_local_trial_admission_immutable();
 
 -- Permanent compact identity barriers, not renewed authority or replay receipts.
@@ -270,9 +282,9 @@ DECLARE v record; BEGIN
  RETURN v.until_ms;
 END$$;
 
-CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_record(p_scope bytea,p_anchor bigint)
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_record_inner(p_scope bytea,p_anchor bigint,p_sealed bytea)
 RETURNS TABLE(admission_id text,expires_at_ms bigint)
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE q jsonb; v record; w public.managed_local_trial_witnesses%ROWTYPE;
  preview public.managed_configuration_previews%ROWTYPE; old public.managed_local_trial_admissions%ROWTYPE;
  at_ms bigint; cutoff bigint; audit bigint;
@@ -313,6 +325,9 @@ BEGIN
    AND x.outcome='accepted' AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
   IF old.until_ms<=at_ms OR public.managed_local_trial_admission_lineage_valid(old.id,w.device) IS DISTINCT FROM true THEN
    RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+  IF p_sealed IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.managed_local_trial_admission_proofs p
+   WHERE p.admission_id=old.id AND p.expires_at_ms=old.until_ms) THEN
+   RAISE EXCEPTION 'local trial proof unavailable' USING ERRCODE='42501'; END IF;
   RETURN QUERY SELECT old.id,old.until_ms; RETURN;
  END IF;
  IF EXISTS(SELECT 1 FROM public.managed_local_trial_admission_tombstones t
@@ -330,14 +345,31 @@ BEGIN
  INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
  VALUES(old.actor,'configuration.local-trial.lineage',w.device,old.request_id,at_ms/1000,old.body_hash,old.admission_lineage_hash,'accepted') RETURNING id INTO old.lineage_audit_id;
  INSERT INTO public.managed_local_trial_admissions SELECT (old).*;
+ IF p_sealed IS NOT NULL THEN
+  INSERT INTO public.managed_local_trial_admission_proofs(admission_id,expires_at_ms,sealed)
+  VALUES(old.id,old.until_ms,p_sealed);
+ END IF;
  IF cutoff<=public.managed_local_trial_admission_clock(p_anchor) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  RETURN QUERY SELECT q->>'id',cutoff;
 END$$;
-CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_fence(p_id text,p_actor text,p_epoch bigint,p_anchor bigint)
-RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_record(p_scope bytea,p_anchor bigint)
+RETURNS TABLE(admission_id text,expires_at_ms bigint)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT * FROM public.managed_local_trial_admission_record_inner(p_scope,p_anchor,NULL)
+$$;
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_record_custodied(p_scope bytea,p_anchor bigint,p_sealed bytea)
+RETURNS TABLE(admission_id text,expires_at_ms bigint)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF p_sealed IS NULL OR octet_length(p_sealed) NOT BETWEEN 29 AND 32796 THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT * FROM public.managed_local_trial_admission_record_inner(p_scope,p_anchor,p_sealed);
+END$$;
+
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_fence_inner(p_id text,p_actor text,p_epoch bigint,p_anchor bigint)
+RETURNS bigint LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE locator public.managed_local_trial_admissions%ROWTYPE; a public.managed_local_trial_admissions%ROWTYPE; v record; cutoff bigint;
 BEGIN
- PERFORM public.managed_local_trial_admission_role('syn443_control_api');
  SELECT * INTO locator FROM public.managed_local_trial_admissions WHERE id=p_id AND actor=p_actor;
  IF NOT FOUND THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  SELECT * INTO v FROM public.managed_local_trial_witness_current(locator.witness_id,p_actor,p_epoch,p_anchor);
@@ -352,17 +384,49 @@ BEGIN
  RETURN least(cutoff,a.until_ms);
 END$$;
 
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_fence(p_id text,p_actor text,p_epoch bigint,p_anchor bigint)
+RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ PERFORM public.managed_local_trial_admission_role('syn443_control_api');
+ RETURN public.managed_local_trial_admission_fence_inner(p_id,p_actor,p_epoch,p_anchor);
+END$$;
+
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_proof(p_id text,p_epoch bigint,p_anchor bigint)
+RETURNS TABLE(receipt_hash text,accepted_ms bigint,principal_until_ms bigint,current_until_ms bigint,sealed bytea)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE holder text; cutoff bigint;
+BEGIN
+ PERFORM public.managed_local_trial_admission_role('syn443_identity_publisher');
+ IF COALESCE(p_id,'') !~ '^[A-Za-z0-9_-]{43}$' THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT a.actor INTO holder FROM public.managed_local_trial_admissions a WHERE a.id=p_id;
+ cutoff:=public.managed_local_trial_admission_fence_inner(p_id,holder,p_epoch,p_anchor);
+ SELECT a.original_receipt_hash,a.original_accepted_at_ms,a.original_principal_until_ms,p.sealed
+ INTO receipt_hash,accepted_ms,principal_until_ms,sealed
+  FROM public.managed_local_trial_admissions a JOIN public.managed_local_trial_admission_proofs p ON p.admission_id=a.id
+  WHERE a.id=p_id AND p.expires_at_ms=a.until_ms
+  FOR SHARE OF p;
+ IF NOT FOUND OR cutoff<=public.managed_local_trial_admission_clock(p_anchor) THEN
+  RAISE EXCEPTION 'local trial proof unavailable' USING ERRCODE='42501'; END IF;
+ current_until_ms:=cutoff;
+ RETURN NEXT;
+END$$;
+
 REVOKE ALL ON public.managed_local_trial_witnesses,public.managed_local_trial_admissions,
- public.managed_local_trial_witness_tombstones,public.managed_local_trial_admission_tombstones FROM PUBLIC,
+ public.managed_local_trial_witness_tombstones,public.managed_local_trial_admission_tombstones,
+ public.managed_local_trial_admission_proofs FROM PUBLIC,
  syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
 REVOKE ALL ON FUNCTION public.managed_local_trial_admission_immutable(),public.managed_local_trial_admission_clock(bigint),
  public.managed_local_trial_admission_lineage_hash(public.managed_local_trial_admissions),public.managed_local_trial_admission_lineage_valid(text,text),
  public.managed_local_trial_admission_role(text),public.managed_local_trial_admission_holder(text,text,text,bigint,bigint),
  public.managed_local_trial_witness_current(text,text,bigint,bigint),public.managed_local_trial_witness_record(bytea,text,bigint),
  public.managed_local_trial_witness_fence(text,text,text,bigint,bigint),public.managed_local_trial_admission_record(bytea,bigint),
- public.managed_local_trial_admission_fence(text,text,bigint,bigint) FROM PUBLIC,
+ public.managed_local_trial_admission_record_inner(bytea,bigint,bytea),public.managed_local_trial_admission_record_custodied(bytea,bigint,bytea),
+ public.managed_local_trial_admission_fence_inner(text,text,bigint,bigint),public.managed_local_trial_admission_fence(text,text,bigint,bigint),
+ public.managed_local_trial_admission_proof(text,bigint,bigint) FROM PUBLIC,
  syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
 GRANT EXECUTE ON FUNCTION public.managed_local_trial_witness_record(bytea,text,bigint),
  public.managed_local_trial_witness_fence(text,text,text,bigint,bigint) TO syn443_identity_api;
 GRANT EXECUTE ON FUNCTION public.managed_local_trial_admission_record(bytea,bigint),
+ public.managed_local_trial_admission_record_custodied(bytea,bigint,bytea),
  public.managed_local_trial_admission_fence(text,text,bigint,bigint) TO syn443_control_api;
+GRANT EXECUTE ON FUNCTION public.managed_local_trial_admission_proof(text,bigint,bigint) TO syn443_identity_publisher;

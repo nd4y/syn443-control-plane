@@ -27,13 +27,16 @@ func AdmissionPreflight(ctx context.Context, db *sql.DB, device bool) error {
  AND has_function_privilege(current_user,'public.managed_local_trial_witness_record(bytea,text,bigint)','EXECUTE')=$2
  AND has_function_privilege(current_user,'public.managed_local_trial_witness_fence(text,text,text,bigint,bigint)','EXECUTE')=$2
  AND has_function_privilege(current_user,'public.managed_local_trial_admission_record(bytea,bigint)','EXECUTE')=NOT $2
+ AND has_function_privilege(current_user,'public.managed_local_trial_admission_record_custodied(bytea,bigint,bytea)','EXECUTE')=NOT $2
  AND has_function_privilege(current_user,'public.managed_local_trial_admission_fence(text,text,bigint,bigint)','EXECUTE')=NOT $2
  AND NOT EXISTS(SELECT 1 FROM (VALUES('managed_local_trial_witnesses'),('managed_local_trial_admissions'),
- ('managed_local_trial_witness_tombstones'),('managed_local_trial_admission_tombstones')) t(name)
+ ('managed_local_trial_witness_tombstones'),('managed_local_trial_admission_tombstones'),('managed_local_trial_admission_proofs')) t(name)
   WHERE has_table_privilege(current_user,'public.'||t.name,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
   OR has_any_column_privilege(current_user,'public.'||t.name,'SELECT,INSERT,UPDATE,REFERENCES'))
  AND NOT EXISTS(SELECT 1 FROM (VALUES('managed_local_trial_admission_clock(bigint)'),('managed_local_trial_admission_role(text)'),
   ('managed_local_trial_admission_lineage_hash(public.managed_local_trial_admissions)'),('managed_local_trial_admission_lineage_valid(text,text)'),
+  ('managed_local_trial_admission_record_inner(bytea,bigint,bytea)'),('managed_local_trial_admission_fence_inner(text,text,bigint,bigint)'),
+  ('managed_local_trial_admission_proof(text,bigint,bigint)'),
   ('managed_local_trial_admission_holder(text,text,text,bigint,bigint)'),('managed_local_trial_witness_current(text,text,bigint,bigint)')) f(name)
   WHERE has_function_privilege(current_user,'public.'||f.name,'EXECUTE'))
  FROM pg_catalog.pg_roles r WHERE r.rolname=session_user`, role, device).Scan(&allowed)

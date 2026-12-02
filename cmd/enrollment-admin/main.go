@@ -41,6 +41,8 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		return runSupportReconnectMaintenance(args[1:])
 	case "local-trial-admission-maintain":
 		return runLocalTrialAdmissionMaintenance(args[1:])
+	case "local-trial-admission-proof-purge":
+		return runLocalTrialAdmissionProofPurge(args[1:])
 	case "support-archive-maintain":
 		var err error
 		archiveBatch, err = supportArchiveBatch(args[1:])

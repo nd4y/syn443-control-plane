@@ -16,8 +16,13 @@ The [original admission lineage](local-trial-admission-lineage.md) adds two
 ordinary and seven real-role PostgreSQL roots to that same mandatory exact gate.
 They preserve original timing/receipt hashes on fresh-proof retries, reject
 historical unbound rows, and require audit rollback, dispatch-clock boundaries,
-private role limits and compaction lineage. Encrypted proof custody and actual
-CONFIG authority remain unimplemented; no trial delivery is implied.
+private role limits and compaction lineage.
+
+The [sealed original admission proof](local-trial-admission-proof.md) adds one
+ordinary and four PostgreSQL roots to the admission gate. They verify the
+purpose-bound AEAD, real OIDC and DPoP reopen, atomic first retention,
+post-lock expiry and bounded owner purge. CONFIG still needs current signed
+baseline verification and an authority fence before trial delivery.
 
 The explicit [owner compaction](local-trial-admission-compaction.md) adds three
 ordinary and seven PostgreSQL roots through `tools/check_local_trial_compaction.py`.
