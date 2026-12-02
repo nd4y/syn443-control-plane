@@ -42,9 +42,10 @@ func (s *Store) VerifySupportStatusPolicy(ctx context.Context, tx *sql.Tx, autho
 }
 
 type verifiedActiveSupportPolicy struct {
-	envelope string
-	payload  policy.Payload
-	until    int64
+	envelope             string
+	payload              policy.Payload
+	until                int64
+	activationGeneration int64
 }
 
 func (s *Store) loadActiveSupportPolicy(ctx context.Context, tx *sql.Tx, authority DeviceAuthority,
@@ -98,5 +99,5 @@ func (s *Store) loadActiveSupportPolicy(ctx context.Context, tx *sql.Tx, authori
 	if ctx.Err() != nil || until <= current().UnixMilli() {
 		return verifiedActiveSupportPolicy{}, ErrDenied
 	}
-	return verifiedActiveSupportPolicy{envelope: signedEnvelope, payload: published, until: until}, nil
+	return verifiedActiveSupportPolicy{envelope: signedEnvelope, payload: published, until: until, activationGeneration: generation}, nil
 }
