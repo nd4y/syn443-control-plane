@@ -57,7 +57,7 @@ class AssignedRoutePickerEvidenceTest(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         ui = (root / 'console-ui/workspace.jsx').read_text(encoding='utf-8').split('<details id="device-assigned-route"',1)[1].split('</details>',1)[0]
         self.assertNotIn('contentHash', ui);self.assertNotIn('routeRef', ui)
-        self.assertIn('isReadOnly', ui)
+        self.assertIn('readOnlyVariant="default"', ui)
         app = (root / 'internal/chatweb/assets/control/app.js').read_text(encoding='utf-8').split('const assignedRouteField=',1)[1].split('const archiveField=',1)[0]
         self.assertNotIn('result.read', app);self.assertNotIn('result-read', app)
         self.assertIn("Состояние запуска неизвестно; повтора не будет.", app)

@@ -49,6 +49,7 @@ test('assigned route picker loads real references and submits only the explicit 
  await load(page);await expect(field(page,'coverage')).toContainText('Показаны все назначенные профили политики 23: 1.');
  await expect(page.getByRole('combobox',{name:'Назначенный профиль проверки'})).toHaveCount(1);
  expect(await field(page).locator('input:not([type="checkbox"]):not([readonly])').count()).toBe(0);
+ await expect(field(page,'command')).toHaveJSProperty('readOnly',true);
  await field(page,'profile').selectOption('0');await field(page,'confirm').check();
  await field(page,'duration').selectOption('600');await expect(field(page,'confirm')).not.toBeChecked();
  await expect(field(page,'request')).toBeDisabled();expect(submits).toHaveLength(0);
@@ -149,7 +150,8 @@ test('assigned route picker erases navigation and expired session data without a
  let expired=false;const submits=[];
  await intercept(page,(route,body)=>expired?route.continue():route.fulfill({json:projection(body.payload.id)}),(route,body)=>{submits.push(body);return route.fulfill({status:503,json:{}});});
  await open(page,request);await load(page);await choose(page);
- await page.locator('#console-nav a[href="#sources-title"]').click();
+ await page.locator('#console-nav-toggle').click();
+ await page.getByRole('link',{name:'Источники',exact:true}).click({timeout:5000});
  await expect(field(page,'profile').locator('option')).toHaveCount(1);await expect(field(page,'confirm')).not.toBeChecked();
  await page.goto(origin+'/#inventory-title');await expect(page.locator('#load-inventory')).toBeEnabled();await select(page,'device-a');await field(page).locator('summary').click();
  await load(page);await request.post(origin+'/fixture/expire',{data:{}});expired=true;

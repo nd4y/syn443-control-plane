@@ -323,7 +323,7 @@ function Devices() {
           <section id="device-assigned-route-metadata" aria-label="Запрос назначенной проверки" hidden>
             <p id="device-assigned-route-state"></p>
             <label htmlFor="device-assigned-route-command">Идентификатор запроса проверки</label>
-            <TextInput id="device-assigned-route-command" type="text" isReadOnly />
+            <TextInput id="device-assigned-route-command" type="text" readOnlyVariant="default" />
             <p>Срок до <time id="device-assigned-route-expires-at"></time></p>
           </section>
         </details>
