@@ -16,7 +16,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
-type localTrialConfigHook func(*sql.Tx, LocalTrialConfigAdmission, localtrial.Trial, string, int64, bool) error
+type localTrialConfigHook func(*sql.Tx, LocalTrialConfigAdmission, localtrial.Trial, string, int64, bool, time.Time) error
 
 // Metadata from immutable first-record custody, never a bearer capability.
 // The owner must check one exact audit action/actor/device/admission row and
@@ -41,8 +41,8 @@ func (r LocalTrialFirstCompact) valid(before string) bool {
 // the original unchanged. No independent commit, signer, wildcard actor match
 // or private artifact access is permitted. No implementation is installed here.
 type LocalTrialApprovalRetention interface {
-	LoadFirst(context.Context, *sql.Tx, LocalTrialConfigAdmission) (LocalTrialFirstCompact, error)
-	RecordFirst(context.Context, *sql.Tx, LocalTrialConfigAdmission, LocalTrialFirstCompact) (LocalTrialFirstCompact, error)
+	LoadFirst(context.Context, *sql.Tx, LocalTrialConfigAdmission, time.Time) (LocalTrialFirstCompact, error)
+	RecordFirst(context.Context, *sql.Tx, LocalTrialConfigAdmission, LocalTrialFirstCompact, time.Time) (LocalTrialFirstCompact, error)
 }
 
 type LocalTrialSignedApproval struct {
@@ -154,12 +154,12 @@ func (s *LocalTrialConfigSigner) Approve(ctx context.Context, id string, now tim
 	started := time.Now()
 	current := func() time.Time { return now.Add(time.Since(started)) }
 	var first LocalTrialFirstCompact
-	hook := func(tx *sql.Tx, a LocalTrialConfigAdmission, t localtrial.Trial, artifact string, until int64, create bool) error {
+	hook := func(tx *sql.Tx, a LocalTrialConfigAdmission, t localtrial.Trial, artifact string, until int64, create bool, anchor time.Time) error {
 		binding, err := localTrialApprovalBinding(a, t, artifact, until)
 		if err != nil {
 			return err
 		}
-		row, err := s.retention.LoadFirst(step, tx, a)
+		row, err := s.retention.LoadFirst(step, tx, a, anchor)
 		if err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func (s *LocalTrialConfigSigner) Approve(ctx context.Context, id string, now tim
 			}
 			digest := identity.Hash([]byte(compact))
 			proposed := LocalTrialFirstCompact{compact, digest, artifact, digest, 1}
-			row, err = s.retention.RecordFirst(step, tx, a, proposed)
+			row, err = s.retention.RecordFirst(step, tx, a, proposed, anchor)
 			if err != nil {
 				return err
 			}

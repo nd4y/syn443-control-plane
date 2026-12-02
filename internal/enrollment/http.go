@@ -52,6 +52,7 @@ type API struct {
 	supportArchive          *supportArchiveDevice
 	archiveDownload         archiveDownloadEndpoint
 	assignedRouteDiagnostic *assignedRouteDevice
+	localTrialWitness       *localTrialWitnessRuntime
 }
 type bucket struct {
 	minute int64
@@ -206,6 +207,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isSupportStatus := a.supportStatus != nil && supportStatusDevicePath(path) && r.Method == http.MethodPost
 	isSupportReconnect := a.supportReconnect != nil && supportReconnectDevicePath(path) && r.Method == http.MethodPost
 	isAssignedRoute := a.assignedRouteDiagnostic != nil && assignedRouteDevicePath(path) && r.Method == http.MethodPost
+	isLocalTrialWitness := a.localTrialWitness != nil && path == localTrialDeviceWitnessPath && r.Method == http.MethodPost
 	isControlPanel := a.ControlPanelDiscovery && path == controlPanelPath && r.Method == "GET"
 	if a.TelemetryStore != nil && path == telemetryPath && r.Method == http.MethodPost {
 		serveTelemetry(w, r, a.TelemetryStore, a.Origin, a.Clock, &a.uploads)
@@ -217,7 +219,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isInvite := path == "/v1/invitations/time" || path == "/v1/invitations/claim" || path == "/v1/invitations/status" || path == "/v1/invitations/complete" || path == "/v1/invitations/abandon"
 	isRefresh := path == sessionRefreshPath && r.Method == http.MethodPost
 	allowed := isCapabilities && (r.Method == "GET" || r.Method == "POST") || isOverlay && r.Method == "POST" || isInvite && a.Invitations != nil && (r.Method == "POST" && path != "/v1/invitations/time" || r.Method == "GET" && path == "/v1/invitations/time") || isRefresh || r.Method == "POST" && (path == "/v1/devices/enroll" || path == "/v1/identity/devices/revoke" || path == "/v1/device/revoke") || r.Method == "GET" && path == "/v1/device/policy"
-	if !allowed && !isActivation && !isRuntime && !isDiagnosticResult && !isSupportStatus && !isSupportReconnect && !isAssignedRoute && !isControlPanel && !isFetchClaim && !isFetchResult {
+	if !allowed && !isActivation && !isRuntime && !isDiagnosticResult && !isSupportStatus && !isSupportReconnect && !isAssignedRoute && !isLocalTrialWitness && !isControlPanel && !isFetchClaim && !isFetchResult {
 		http.NotFound(w, r)
 		return
 	}
@@ -239,7 +241,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, ErrUnavailable)
 		return
 	}
-	if isSupportReconnect || isAssignedRoute {
+	if isSupportReconnect || isAssignedRoute || isLocalTrialWitness {
 		// The durable clock stores whole seconds. A permit is bounded in
 		// milliseconds, so retain the sampled fraction once that second is trusted.
 		if now.Unix() != wall.Unix() {
@@ -294,6 +296,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	maxBody := int64(8192)
+	if isLocalTrialWitness {
+		w.Header().Set("Cache-Control", "no-store")
+		maxBody = maxLocalTrialDeviceWitnessBody
+		if len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" {
+			failure(w, identity.ErrInvalid)
+			return
+		}
+	}
 	if isAssignedRoute {
 		maxBody = assignedRouteDeviceBodyLimit
 		if len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" {
@@ -372,6 +382,11 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "POST" && !isFetchResult && r.Header.Get("Content-Type") != "application/json" {
 		failure(w, identity.ErrInvalid)
+		return
+	}
+	if isLocalTrialWitness {
+		defer clear(raw)
+		a.serveLocalTrialWitness(ctx, w, r, token, raw, now.Add(time.Since(millisecondStarted)))
 		return
 	}
 	proof, e := boundRequestProof(r, a.Origin+path, token, raw, now)
