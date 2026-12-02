@@ -239,7 +239,7 @@ func TestLocalTrialOwnersCopyKeysRejectMissingCapabilitiesAndRedact(t *testing.T
 		t.Fatal("shared purpose key")
 	}
 	bad := &ecdsa.PrivateKey{PublicKey: k.PublicKey, D: big.NewInt(0)}
-	if _, e := localTrialOwnedSigner("shared", bad, roots); e == nil {
+	if _, _, e := localTrialOwnedSigner("shared", bad, roots); e == nil {
 		t.Fatal("bad scalar")
 	}
 	if _, e := NewLocalTrialConfigSigner(nil, nil, "shared", k, roots); e == nil {
