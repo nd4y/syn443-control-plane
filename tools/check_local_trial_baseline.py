@@ -24,6 +24,8 @@ REQUIRED = {
 
 
 def verify_source(root):
+    workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    assert "python3 -m unittest discover -s tools -p 'test_local_trial_baseline.py'" in workflow, 'Baseline checker meta-tests missing from Actions'
     for _, source, expected in REQUIRED.values():
         names = re.findall(r'^func (Test\w+)\(t \*testing\.T\)', (root / source).read_text(encoding='utf-8'), re.M)
         assert names == list(expected), 'Baseline source inventory changed'

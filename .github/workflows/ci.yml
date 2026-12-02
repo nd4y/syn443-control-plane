@@ -123,6 +123,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_local_trial_retention.py'
       - run: python3 -m unittest discover -s tools -p 'test_local_trial_admission.py'
       - run: python3 -m unittest discover -s tools -p 'test_local_trial_compaction.py'
+      - run: python3 -m unittest discover -s tools -p 'test_local_trial_baseline.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
