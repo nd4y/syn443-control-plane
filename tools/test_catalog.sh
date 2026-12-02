@@ -26,10 +26,10 @@ test "$ready" = true
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 2 -tags postgres -race -count=1 -timeout=3m \
   -coverpkg=./internal/catalog -coverprofile=catalog-coverage.out ./internal/catalog
 
-# Use the production enrollment schema and existing role grants for this
-# catalog action. Keep its fixture database separate from the catalog suite.
-docker exec --user postgres "$container_id" createdb syn443_ci_catalog_advisory
-SYN443_TEST_DATABASE="postgres://postgres@127.0.0.1:$port/syn443_ci_catalog_advisory?sslmode=disable" \
+# Measure the Catalog handlers whose actual restricted role and transaction
+# fixtures live in deviceprovisioning. Keep this database separate.
+docker exec --user postgres "$container_id" createdb syn443_ci_catalog_provisioning
+SYN443_TEST_DATABASE="postgres://postgres@127.0.0.1:$port/syn443_ci_catalog_provisioning?sslmode=disable" \
   GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 2 -tags postgres -race -count=1 -timeout=90s \
-  -run '^TestAdvisoryResetRequiresOnlineExactAuthorityAndSpendsNonceOnce$' \
-  -coverpkg=./internal/catalog -coverprofile=catalog-advisory-coverage.out ./internal/deviceprovisioning
+  -run '^Test(AdvisoryResetRequiresOnlineExactAuthorityAndSpendsNonceOnce|RouteResultHTTP[[:alnum:]]+)$' \
+  -coverpkg=./internal/catalog -coverprofile=catalog-provisioning-coverage.out ./internal/deviceprovisioning
