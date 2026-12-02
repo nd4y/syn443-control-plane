@@ -19,6 +19,10 @@ REQUIRED = {
             'TestLocalTrialAdmissionOriginalCommitmentRejectsUnboundedInput',
             'TestLocalTrialAdmissionProofBindsSealedBytesToOriginalAuthority',
         ),
+        'internal/deviceprovisioning/local_trial_admission_metadata_test.go': (
+            'TestLocalTrialAdmissionMetadataValidatesClosedCurrentProjection',
+            'TestLocalTrialAdmissionMetadataHasNoWireOrFormattingAuthority',
+        ),
     },
     'postgres': {
         'internal/deviceprovisioning/local_trial_admission_postgres_test.go': (
@@ -51,6 +55,14 @@ REQUIRED = {
             'TestLocalTrialAdmissionProofWriteFailureRollsBackAdmission',
             'TestLocalTrialAdmissionProofPurgesOnlyExpiredCiphertext',
             'TestLocalTrialAdmissionProofRechecksExpiryAfterRowLock',
+        ),
+        'internal/deviceprovisioning/local_trial_admission_metadata_postgres_test.go': (
+            'TestLocalTrialAdmissionMetadataJoinsFirstProofAndAcknowledgedWitness',
+            'TestLocalTrialAdmissionMetadataRejectsCurrentAuthorityDrift',
+            'TestLocalTrialAdmissionMetadataDeniesProoflessAndBrokenLineage',
+            'TestLocalTrialAdmissionMetadataCountsDispatchAndFinalProofLockWait',
+            'TestLocalTrialAdmissionMetadataWithholdsChangedPostCommitEpoch',
+            'TestLocalTrialAdmissionMetadataExposesOnlyPublisherProjection',
         ),
     },
 }
@@ -123,7 +135,7 @@ if __name__ == '__main__':
     verify_source(Path(__file__).resolve().parent.parent)
     if args.outcomes is None:
         assert args.stage is None
-        print('Trial admission: 24 exact source roots; runtime evidence not checked')
+        print(f'Trial admission: {sum(len(names) for group in REQUIRED.values() for names in group.values())} exact source roots; runtime evidence not checked')
     else:
         assert args.stage is not None
         with args.outcomes.open(encoding='utf-8') as stream:

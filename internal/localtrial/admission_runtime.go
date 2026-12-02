@@ -37,6 +37,7 @@ func AdmissionPreflight(ctx context.Context, db *sql.DB, device bool) error {
   ('managed_local_trial_admission_lineage_hash(public.managed_local_trial_admissions)'),('managed_local_trial_admission_lineage_valid(text,text)'),
   ('managed_local_trial_admission_record_inner(bytea,bigint,bytea)'),('managed_local_trial_admission_fence_inner(text,text,bigint,bigint)'),
   ('managed_local_trial_admission_proof(text,bigint,bigint)'),
+  ('managed_local_trial_admission_metadata(text,bigint,bigint)'),
   ('managed_local_trial_admission_holder(text,text,text,bigint,bigint)'),('managed_local_trial_witness_current(text,text,bigint,bigint)')) f(name)
   WHERE has_function_privilege(current_user,'public.'||f.name,'EXECUTE'))
  FROM pg_catalog.pg_roles r WHERE r.rolname=session_user`, role, device).Scan(&allowed)

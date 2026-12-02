@@ -411,6 +411,48 @@ BEGIN
  RETURN NEXT;
 END$$;
 
+-- Current metadata only. This is neither an original-proof verifier nor a
+-- signed-baseline verifier. No receipt, preview payload or publication escapes.
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_metadata(p_id text,p_epoch bigint,p_anchor bigint)
+RETURNS TABLE(admission_id text,actor_hash text,request_id text,body_hash text,intent_hash text,
+ witness_id text,trial_id text,preview_id text,preview_hash text,receipt_hash text,lineage_hash text,
+ owner_hash text,device_id text,key_hash text,grant_hash text,envelope_hash text,content_hash text,
+ incarnation bigint,current_until_ms bigint,admitted_until_ms bigint,requested_at_ms bigint,accepted_at_ms bigint,principal_until_ms bigint,
+ session_generation bigint,baseline_revision bigint,activation_generation bigint,security_epoch bigint,policy_epoch bigint,
+ policy_floor bigint,account_floor bigint,device_floor bigint,baseline_not_before_ms bigint,baseline_offline_until_ms bigint)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE holder text; cutoff bigint; a public.managed_local_trial_admissions%ROWTYPE;
+ w public.managed_local_trial_witnesses%ROWTYPE; preview_actor text; actual_preview_hash text;
+ proof_id text; at_ms bigint;
+BEGIN
+ PERFORM public.managed_local_trial_admission_role('syn443_identity_publisher');
+ IF COALESCE(p_id,'') !~ '^[A-Za-z0-9_-]{43}$' THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT x.actor INTO holder FROM public.managed_local_trial_admissions x WHERE x.id=p_id;
+ -- The existing helper locks account, device, session, exact ACL/incarnation,
+ -- epoch/floors, activation, witness, preview and admission, in that order.
+ cutoff:=public.managed_local_trial_admission_fence_inner(p_id,holder,p_epoch,p_anchor);
+ SELECT * INTO a FROM public.managed_local_trial_admissions x WHERE x.id=p_id;
+ SELECT * INTO w FROM public.managed_local_trial_witnesses x WHERE x.id=a.witness_id;
+ SELECT x.actor,translate(encode(sha256(convert_to(x.ticket,'UTF8')),'base64'),'+/=','-_')
+ INTO preview_actor,actual_preview_hash FROM public.managed_configuration_previews x WHERE x.id=a.preview_id;
+ IF a.intent_hash IS DISTINCT FROM w.intent_hash OR a.actor IS DISTINCT FROM holder
+  OR preview_actor IS DISTINCT FROM a.actor OR a.preview_hash IS DISTINCT FROM actual_preview_hash
+  OR a.original_receipt_hash IS NULL OR a.admission_lineage_hash IS NULL THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ -- Historical/proofless/purged rows cannot acquire authority by a metadata read.
+ -- This final child lock is compatible with the proof-only owner purge.
+ SELECT x.admission_id INTO proof_id FROM public.managed_local_trial_admission_proofs x
+  WHERE x.admission_id=a.id AND x.expires_at_ms=a.until_ms FOR SHARE OF x;
+ at_ms:=public.managed_local_trial_admission_clock(p_anchor);
+ IF NOT FOUND OR a.requested_at_ms>at_ms OR cutoff<=at_ms OR w.baseline_not_before_ms>at_ms OR w.baseline_offline_until_ms<=at_ms THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT a.id,a.actor,a.request_id,a.body_hash,a.intent_hash,w.id,w.trial_id,a.preview_id,a.preview_hash,
+  a.original_receipt_hash,a.admission_lineage_hash,w.owner,w.device,w.key_thumbprint,w.grant_hash,w.envelope_hash,w.content_hash,
+  a.incarnation,least(cutoff,w.baseline_offline_until_ms),a.until_ms,a.requested_at_ms,a.original_accepted_at_ms,a.original_principal_until_ms,
+  w.session_generation,w.revision,w.activation_generation,w.security_epoch,w.policy_epoch,w.policy_floor,w.account_floor,w.device_floor,
+  w.baseline_not_before_ms,w.baseline_offline_until_ms;
+END$$;
+
 REVOKE ALL ON public.managed_local_trial_witnesses,public.managed_local_trial_admissions,
  public.managed_local_trial_witness_tombstones,public.managed_local_trial_admission_tombstones,
  public.managed_local_trial_admission_proofs FROM PUBLIC,
@@ -422,7 +464,7 @@ REVOKE ALL ON FUNCTION public.managed_local_trial_admission_immutable(),public.m
  public.managed_local_trial_witness_fence(text,text,text,bigint,bigint),public.managed_local_trial_admission_record(bytea,bigint),
  public.managed_local_trial_admission_record_inner(bytea,bigint,bytea),public.managed_local_trial_admission_record_custodied(bytea,bigint,bytea),
  public.managed_local_trial_admission_fence_inner(text,text,bigint,bigint),public.managed_local_trial_admission_fence(text,text,bigint,bigint),
- public.managed_local_trial_admission_proof(text,bigint,bigint) FROM PUBLIC,
+ public.managed_local_trial_admission_proof(text,bigint,bigint),public.managed_local_trial_admission_metadata(text,bigint,bigint) FROM PUBLIC,
  syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
 GRANT EXECUTE ON FUNCTION public.managed_local_trial_witness_record(bytea,text,bigint),
  public.managed_local_trial_witness_fence(text,text,text,bigint,bigint) TO syn443_identity_api;
@@ -430,3 +472,4 @@ GRANT EXECUTE ON FUNCTION public.managed_local_trial_admission_record(bytea,bigi
  public.managed_local_trial_admission_record_custodied(bytea,bigint,bytea),
  public.managed_local_trial_admission_fence(text,text,bigint,bigint) TO syn443_control_api;
 GRANT EXECUTE ON FUNCTION public.managed_local_trial_admission_proof(text,bigint,bigint) TO syn443_identity_publisher;
+GRANT EXECUTE ON FUNCTION public.managed_local_trial_admission_metadata(text,bigint,bigint) TO syn443_identity_publisher;
