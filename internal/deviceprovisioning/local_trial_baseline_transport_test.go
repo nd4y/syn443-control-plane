@@ -23,6 +23,10 @@ func (f localTrialBaselineVerifyFunc) VerifyLocalTrialBaseline(ctx context.Conte
 	return f(ctx, evidence, at)
 }
 
+type baselineReplyTransport func(*http.Request) (*http.Response, error)
+
+func (f baselineReplyTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func serveLocalTrialBaseline(t *testing.T, pki routeActivationPKI, at time.Time, verify LocalTrialBaselineVerification) string {
 	t.Helper()
 	server, err := NewLocalTrialBaselineServer(verify, func(context.Context) (time.Time, error) { return at, nil },
@@ -159,4 +163,24 @@ func TestLocalTrialBaselineTransportRejectsNoncanonicalEvidenceAndExpiredCutoff(
 	if _, err := client.VerifyLocalTrialBaseline(t.Context(), e, at); !errors.Is(err, enrollment.ErrUnavailable) || calls.Load() != 1 {
 		t.Fatal("no restore headroom was accepted", err)
 	}
+	t.Run("valid_response_after_restore_deadline", func(t *testing.T) {
+		nearExpiry := e
+		nearExpiry.RestoreUntilMs = at.Add(25 * time.Millisecond).UnixMilli()
+		payload, err := json.Marshal(localTrialBaselineReply{UntilMs: nearExpiry.AuthorityUntilMs})
+		if err != nil || !validLocalTrialBaselineReply(nearExpiry, nearExpiry.AuthorityUntilMs, at) {
+			t.Fatal("fixture response must be valid at dispatch", err)
+		}
+		headers := http.Header{"Content-Type": {"application/json"}, "Cache-Control": {"no-store"}}
+		client := &LocalTrialBaselineClient{
+			endpoint: "https://baseline.example.invalid" + localTrialBaselinePath,
+			client: &http.Client{Transport: baselineReplyTransport(func(*http.Request) (*http.Response, error) {
+				time.Sleep(75 * time.Millisecond)
+				return &http.Response{StatusCode: http.StatusOK, Header: headers,
+					ContentLength: int64(len(payload)), Body: io.NopCloser(bytes.NewReader(payload))}, nil
+			})},
+		}
+		if _, err := client.VerifyLocalTrialBaseline(t.Context(), nearExpiry, at); !errors.Is(err, enrollment.ErrUnavailable) {
+			t.Fatal("expired local restore deadline accepted a successful wire reply", err)
+		}
+	})
 }
