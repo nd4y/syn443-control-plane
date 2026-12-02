@@ -93,6 +93,12 @@ func layerDependencyHash(layers string, dependencies []configurationLayerDepende
 }
 
 func (p *ConfigurationPublisher) compile(ctx context.Context, actor, action string, proposal LayerProposal, now time.Time) (*compiledLayerProposal, error) {
+	return p.compileCaptured(ctx, actor, action, proposal, now, nil)
+}
+
+// The private capture is used only by the independently admitted local-trial
+// producer. Ordinary preview/publication callers retain their existing path.
+func (p *ConfigurationPublisher) compileCaptured(ctx context.Context, actor, action string, proposal LayerProposal, now time.Time, capture func(enrollment.ConfigurationTarget, *enrollment.PreparedConfiguration) error) (*compiledLayerProposal, error) {
 	snapshot, e := prepareConfigurationLayers(ctx, p.Store, actor, action, proposal, now)
 	if e != nil {
 		return nil, e
@@ -105,6 +111,9 @@ func (p *ConfigurationPublisher) compile(ctx context.Context, actor, action stri
 		prepared, e := authority.Prepare(ctx, target, now)
 		if e != nil {
 			return nil, e
+		}
+		if capture != nil {
+			defer clear(prepared.EngineConfig)
 		}
 		for _, capability := range prepared.RequiredCapabilities {
 			if !slices.Contains(target.Capabilities, capability) {
@@ -122,6 +131,11 @@ func (p *ConfigurationPublisher) compile(ctx context.Context, actor, action stri
 		dependencies = append(dependencies, d)
 		c.fences = append(c.fences, f)
 		c.until = min(c.until, prepared.UntilMs)
+		if capture != nil {
+			if e := capture(target, prepared); e != nil {
+				return nil, e
+			}
+		}
 	}
 	c.dependencyHash, e = layerDependencyHash(snapshot.Hash, dependencies)
 	if e != nil {
