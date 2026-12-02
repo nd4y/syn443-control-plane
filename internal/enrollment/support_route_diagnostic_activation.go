@@ -24,6 +24,21 @@ type RouteDiagnosticActivationEvidence struct {
 	CheckCount                                int
 }
 
+// RouteDiagnosticActivationInspectionEvidence is CONTROL's first-admission
+// expectation. Only the independent enrollment owner learns the check count
+// from the complete signed assigned profile; no zero-count CONFIG proof exists.
+type RouteDiagnosticActivationInspectionEvidence struct {
+	Command                                   contract.Command
+	Authority                                 supportstatus.ReconnectBinding
+	EnvelopeHash                              string
+	Generation, ActivatedAtMs, OfflineUntilMs int64
+}
+
+func (RouteDiagnosticActivationInspectionEvidence) String() string {
+	return "RouteActivationInspectionEvidence([redacted])"
+}
+func (v RouteDiagnosticActivationInspectionEvidence) GoString() string { return v.String() }
+
 func (RouteDiagnosticActivationEvidence) String() string {
 	return "RouteActivationEvidence([redacted])"
 }
@@ -101,17 +116,38 @@ func NewRouteDiagnosticActivationVerifier(read RouteDiagnosticPublicationReader,
 	return &RouteDiagnosticActivationVerifier{read: read, open: open, roots: owned}, nil
 }
 
-// now must be the enrollment owner's trusted clock anchor (normally Store.Now),
-// never a request timestamp. This helper only advances it with monotonic time.
+// now must be the enrollment owner's trusted clock anchor, never a request
+// timestamp. An inter-service reader must not acquire a shared clock row lock
+// while its caller holds authority locks. This helper advances with local time.
 func (v *RouteDiagnosticActivationVerifier) VerifyRouteDiagnosticActivation(ctx context.Context, e RouteDiagnosticActivationEvidence, now time.Time) (contract.LiveBinding, error) {
 	started := time.Now()
 	return v.verify(ctx, e, func() time.Time { return now.Add(time.Since(started)) })
 }
 
 func (v *RouteDiagnosticActivationVerifier) verify(ctx context.Context, e RouteDiagnosticActivationEvidence, current func() time.Time) (contract.LiveBinding, error) {
+	// CONFIG/POLICY still supply an exact independently locked count. Unknown
+	// count is permitted only by the distinct inspection purpose below.
+	if e.CheckCount < 1 || e.CheckCount > 4 {
+		return contract.LiveBinding{}, ErrDenied
+	}
+	return v.verifyCount(ctx, e, current, e.CheckCount)
+}
+
+func (v *RouteDiagnosticActivationVerifier) InspectRouteDiagnosticActivation(ctx context.Context, e RouteDiagnosticActivationInspectionEvidence, now time.Time) (contract.LiveBinding, error) {
+	started := time.Now()
+	return v.inspect(ctx, e, func() time.Time { return now.Add(time.Since(started)) })
+}
+
+func (v *RouteDiagnosticActivationVerifier) inspect(ctx context.Context, e RouteDiagnosticActivationInspectionEvidence, current func() time.Time) (contract.LiveBinding, error) {
+	expected := RouteDiagnosticActivationEvidence{Command: e.Command, Authority: e.Authority, EnvelopeHash: e.EnvelopeHash,
+		Generation: e.Generation, ActivatedAtMs: e.ActivatedAtMs, OfflineUntilMs: e.OfflineUntilMs}
+	return v.verifyCount(ctx, expected, current, 0)
+}
+
+func (v *RouteDiagnosticActivationVerifier) verifyCount(ctx context.Context, e RouteDiagnosticActivationEvidence, current func() time.Time, expectedCount int) (contract.LiveBinding, error) {
 	zero := contract.LiveBinding{}
 	if v == nil || v.read == nil || v.open == nil || ctx == nil || current == nil || e.Command.Validate() != nil ||
-		len(e.EnvelopeHash) != 43 || !overlayDigest(e.EnvelopeHash) || e.Generation < 1 || e.Generation > contract.MaxInteger || e.CheckCount < 1 || e.CheckCount > 4 ||
+		len(e.EnvelopeHash) != 43 || !overlayDigest(e.EnvelopeHash) || e.Generation < 1 || e.Generation > contract.MaxInteger || expectedCount < 0 || expectedCount > 4 ||
 		e.ActivatedAtMs < 1 || e.ActivatedAtMs > contract.MaxInteger || e.OfflineUntilMs < 1 || e.OfflineUntilMs > contract.MaxInteger {
 		return zero, ErrDenied
 	}
@@ -162,7 +198,7 @@ func (v *RouteDiagnosticActivationVerifier) verify(ctx context.Context, e RouteD
 	}
 	live, err := supportdiagnostic.VerifyActiveRouteForPermit(envelope, v.roots,
 		supportdiagnostic.ActivePolicy{DeviceID: ref.TargetDevice, KeyThumbprint: ref.KeyThumbprint, Revision: ref.Revision, ContentHash: signed.ContentHash}, e.Command, e.Authority, current())
-	if err != nil || !validTime() || live.CheckCount != e.CheckCount || live.UntilMs <= current().UnixMilli() || live.UntilMs > e.Authority.UntilMs {
+	if err != nil || !validTime() || live.CheckCount < 1 || live.CheckCount > 4 || expectedCount > 0 && live.CheckCount != expectedCount || live.UntilMs <= current().UnixMilli() || live.UntilMs > e.Authority.UntilMs {
 		return zero, ErrDenied
 	}
 	return live, nil

@@ -87,7 +87,7 @@ owner_upgrade_sql 5ffc6e2ae0fa78ff5e10d693930f8c6200d132df "$recent_owner_upgrad
 export SYN443_TEST_PREVIOUS_OWNER_UPGRADE_SQL="$previous_owner_upgrade"
 export SYN443_TEST_RECENT_OWNER_UPGRADE_SQL="$recent_owner_upgrade"
 
-container_id=$(docker run -d --cpus=1 --memory=512m --shm-size=32m \
+container_id=$(docker run -d --cpus=1 --memory=1g --shm-size=32m \
   -p "127.0.0.1:$port:5432" -e POSTGRES_PASSWORD \
   postgres@sha256:afc7e2d441324c0388fa80c3d24f733b4194a4eb7f47dd8ee2b08eb1a24a647c)
 ready=false
@@ -100,7 +100,7 @@ export SYN443_RESTORE_FIXTURE_CONTAINER="$container_id"
 # Startup owns fresh fixture roles only, before other suites provision theirs.
 # It removes its database/roles; it never resets another suite's credentials.
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=2m \
-  -run '^TestEnrollmentArchiveStartup.*Postgres$' ./cmd/enrollment-api
+  -run '^TestEnrollment(Archive|RouteDiagnostic)Startup.*Postgres$' ./cmd/enrollment-api
 
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 2 -tags postgres -race -count=1 -timeout=3m \
   -coverpkg=./internal/invitation -coverprofile=invitation-coverage.out ./internal/invitation

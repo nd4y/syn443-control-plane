@@ -165,6 +165,98 @@ func TestRouteActivationVerifierUsesOwnedPublicationAndExactAssignedProfile(t *t
 	}
 }
 
+func inspectionEvidence(e RouteDiagnosticActivationEvidence) RouteDiagnosticActivationInspectionEvidence {
+	return RouteDiagnosticActivationInspectionEvidence{Command: e.Command, Authority: e.Authority, EnvelopeHash: e.EnvelopeHash,
+		Generation: e.Generation, ActivatedAtMs: e.ActivatedAtMs, OfflineUntilMs: e.OfflineUntilMs}
+}
+
+func TestRouteActivationInspectorLearnsCountWithoutRelaxingConfigPolicy(t *testing.T) {
+	f := newRouteActivationFixture(t)
+	v := f.verifier(t)
+	e := inspectionEvidence(f.e)
+	live, err := v.InspectRouteDiagnosticActivation(t.Context(), e, f.now)
+	if err != nil || live.RouteRef != f.e.Command.RouteRef || live.CheckCount != 2 || f.readCount != 1 || f.openCount != 1 {
+		t.Fatal("independent first inspection did not learn signed profile", err)
+	}
+	if !bytes.Equal(f.returnedCipher, make([]byte, len(f.returnedCipher))) || !bytes.Equal(f.returnedPlain, make([]byte, len(f.returnedPlain))) {
+		t.Fatal("inspection retained owned publication bytes")
+	}
+	for _, count := range []int{-1, 0, 5} {
+		known := f.e
+		known.CheckCount = count
+		before := f.readCount
+		if result, err := v.VerifyRouteDiagnosticActivation(t.Context(), known, f.now); err == nil || result != (contract.LiveBinding{}) || f.readCount != before {
+			t.Fatal("inspection weakened strict CONFIG/POLICY count")
+		}
+	}
+	known := f.e
+	known.CheckCount = 1
+	if result, err := v.VerifyRouteDiagnosticActivation(t.Context(), known, f.now); err == nil || result != (contract.LiveBinding{}) {
+		t.Fatal("known wrong count adopted inspected count")
+	}
+	raw, err := json.Marshal(e)
+	if err != nil || strings.Contains(string(raw), "CheckCount") || strings.Contains(fmt.Sprintf("%v %#v", e, e), e.EnvelopeHash) {
+		t.Fatal("inspection conveyed caller count or exposed protected metadata")
+	}
+}
+
+func TestRouteActivationInspectorKeepsAuthorityActivationClockAndBufferFences(t *testing.T) {
+	for _, mode := range []string{"holder", "binding", "epoch", "floor", "hash", "generation", "activated", "offline", "route", "account", "expired", "cancelled", "late-read", "late-open"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newRouteActivationFixture(t)
+			e := inspectionEvidence(f.e)
+			v := f.verifier(t)
+			at := f.now
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch mode {
+			case "holder":
+				e.Command.KeyThumbprint = identity.Hash([]byte("synthetic foreign holder"))
+			case "binding":
+				e.Authority.AuthorizationBinding = identity.Hash([]byte("synthetic other grant"))
+			case "epoch":
+				f.p.SecurityEpoch++
+			case "floor":
+				f.p.RevocationFloor++
+			case "hash":
+				e.EnvelopeHash = identity.Hash([]byte("synthetic other signed envelope"))
+			case "generation":
+				e.Generation++
+			case "activated":
+				e.ActivatedAtMs++
+			case "offline":
+				e.OfflineUntilMs++
+			case "route":
+				e.Command.RouteRef.ProfileRevision++
+			case "account":
+				f.p.AccountEnabled = false
+			case "expired":
+				at = time.UnixMilli(e.Command.ExpiresAtMs)
+			case "cancelled":
+				cancel()
+			case "late-read":
+				v.read = func(ctx context.Context, ref RouteDiagnosticPublicationRef) (RouteDiagnosticPublication, error) {
+					p, err := f.read(ctx, ref)
+					at = time.UnixMilli(e.Command.ExpiresAtMs)
+					return p, err
+				}
+			case "late-open":
+				v.open = func(ctx context.Context, ref RouteDiagnosticPublicationRef, ciphertext []byte) ([]byte, error) {
+					plain, err := f.open(ctx, ref, ciphertext)
+					at = time.UnixMilli(e.Command.ExpiresAtMs)
+					return plain, err
+				}
+			}
+			if result, err := v.inspect(ctx, e, func() time.Time { return at }); err == nil || result != (contract.LiveBinding{}) {
+				t.Fatal("inspection accepted changed independent authority", mode)
+			}
+			if !bytes.Equal(f.returnedCipher, make([]byte, len(f.returnedCipher))) || !bytes.Equal(f.returnedPlain, make([]byte, len(f.returnedPlain))) {
+				t.Fatal("failed inspection retained owned bytes")
+			}
+		})
+	}
+}
+
 func TestRouteActivationVerifierRejectsIndependentCurrentAuthorityChanges(t *testing.T) {
 	changes := map[string]func(*routeActivationFixture){
 		"revoked account":            func(f *routeActivationFixture) { f.p.AccountEnabled = false },
