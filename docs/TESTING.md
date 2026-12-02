@@ -1,10 +1,25 @@
 # Testing and release gates
 
+The source-pending [CONFIG custody provider](local-trial-config-retention.md)
+adds 3 ordinary and 9 PostgreSQL roots required by
+`tools/check_local_trial_retention.py`. The existing hosted provisioning suite
+uses actual restricted LOGINs; the owner CLI suite adds repeat installation and
+late DDL rollback. Original own-device/MFA authority remains an explicit
+synthetic capability, not M3 acceptance. No consumer, worker, POLICY owner or
+physical cleanup is installed.
+
+The [local-trial device witness](local-trial-device-witness.md) adds four
+required PostgreSQL roots to the actual enrollment suite. They verify the
+purpose-bound device proof against an existing signed and acknowledged
+publication. Joined administrative admission and native trial acceptance
+still have separate gates.
+
 The source-pending [local-trial signing owners](local-trial-signing.md) add
 14 exact ordinary roots and four actual CONFIG PostgreSQL roots. Five checker
 tests require the exact outcomes and additive gates; both new pure crypto files
-require at least90% statement coverage. Production authority/storage providers
-and runtime installation remain absent; existing trial and ordinary gates remain.
+require at least90% statement coverage. Production authority
+and runtime installation remain absent; the separate custody source above does
+not enable either. Existing trial and ordinary gates remain.
 
 The archive POLICY clock regression adds
 `TestSupportArchivePolicyWorkerClockCoversDispatchAndNestedFenceOnce` to the

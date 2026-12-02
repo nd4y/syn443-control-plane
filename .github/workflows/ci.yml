@@ -113,6 +113,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_download.py'
       - run: python3 -m unittest discover -s tools -p 'test_local_trial_config.py'
       - run: python3 -m unittest discover -s tools -p 'test_local_trial_signing.py'
+      - run: python3 -m unittest discover -s tools -p 'test_local_trial_retention.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -311,6 +312,7 @@ jobs:
           python3 tools/check_local_trial_contract.py exit-country-core-tests.jsonl --coverage coverage.out
           python3 tools/check_local_trial_config.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_local_trial_signing.py exit-country-core-tests.jsonl --stage ordinary --coverage coverage.out
+          python3 tools/check_local_trial_retention.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_support_archive_upload.py exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestControlRouteDiagnosticSchemaReusesClosedAssignedProfile" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-worker" and .Test == "TestArchivePolicyStartupRequiresAnExternalConfigurationSigner" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
@@ -1068,6 +1070,7 @@ jobs:
           python3 tools/check_route_diagnostic_startup.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_local_trial_config.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_local_trial_signing.py exit-country-postgres-tests.jsonl --stage postgres
+          python3 tools/check_local_trial_retention.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
@@ -1310,7 +1313,13 @@ jobs:
           python3 tools/check_support_status_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_reconnect_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
-          for scenario in TestAssignedRouteDeviceHTTPDefaultsClosedAndUsesExactDeviceProof TestAssignedRouteDeviceHTTPRequiresActualActivationAndReceiptsFirstExactResult; do
+          for scenario in \
+            TestAssignedRouteDeviceHTTPDefaultsClosedAndUsesExactDeviceProof \
+            TestAssignedRouteDeviceHTTPRequiresActualActivationAndReceiptsFirstExactResult \
+            TestLocalTrialDeviceWitnessUsesCurrentAcknowledgedEnrollment \
+            TestLocalTrialDeviceWitnessRejectsForeignProofPurposeAndSubstitution \
+            TestLocalTrialDeviceWitnessRejectsUnreportedAndChangedBaseline \
+            TestLocalTrialDeviceWitnessRejectsExpiredOrDisabledEnrollment; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           done
           test -s "$RUNNER_TEMP/measurement-scope-interop.json"
