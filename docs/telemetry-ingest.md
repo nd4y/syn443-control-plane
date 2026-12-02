@@ -28,6 +28,22 @@ Replaying the older batch must return its original event order and keep its firs
 receipt time. The binary and the release container exercise this path separately.
 [Enrollment database tests](../internal/enrollment/telemetry_postgres_test.go)
 
+### Android delivery schedule
+
+The Android controller checks current device authorization and technical telemetry
+consent before collecting or sending a batch over validated unmetered Wi-Fi. It
+allows routine delivery at five-minute intervals. Critical events or a full batch
+can prompt an earlier attempt with a one-minute floor. Repeated attempts for the
+same batch prefix retain their normal delay across process restarts.
+
+For an explicitly stopped VPN, the consent-scoped WorkManager task requests an
+unmetered connection and a 15-minute interval. It checks that both the current
+VPN intent and the native tunnel are stopped. Android can defer the task.
+The Android implementation and hosted fixtures cover the schedule and ownership
+checks. Physical acceptance against the pilot ingestion service and natural
+background scheduling remains open.
+[Android telemetry delivery and test scope](https://github.com/nd4y/syn443-android/blob/2aba5919627c604fd4b9d74a64d1c1584243510d/docs/technical-telemetry.md)
+
 ### Capacity during reconnects
 
 When intake is enabled, each enrollment API instance reserves a separate pool

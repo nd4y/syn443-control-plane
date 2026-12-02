@@ -1854,8 +1854,12 @@
     {
       "id": "TEL-11",
       "text": "При работающем foreground VPN типовая отправка - раз в 5 минут или при достижении размера пакета; критические события пытаются отправиться раньше. При остановленном VPN используется WorkManager с окном от 15 минут и без гарантии точного расписания. Android может откладывать такие задания. [WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work).",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/telemetry-ingest.md#android-delivery-schedule"
+      ],
+      "implementationScope": "Android schedules routine delivery at five minutes on validated unmetered Wi-Fi. Critical events and full batches can use an earlier one-minute floor. Stopped VPN delivery uses consent-scoped periodic WorkManager with a 15-minute interval.",
+      "remainingScope": "Field acceptance against the enrolled pilot telemetry service and natural background scheduling on a physical handset."
     },
     {
       "id": "TEL-12",
