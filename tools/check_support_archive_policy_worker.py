@@ -19,6 +19,7 @@ REQUIRED = frozenset((
     'TestSupportArchivePolicyWorkerAuditAndConstraintFailuresRollback',
     'TestSupportArchivePolicyWorkerRechecksSQLAuthorityAfterCommit',
     'TestSupportArchivePolicyWorkerRestrictsRuntimeRolesAndRawAccess',
+    'TestSupportArchivePolicyWorkerClockCoversDispatchAndNestedFenceOnce',
 ))
 
 

@@ -3085,7 +3085,8 @@
         "docs/enrollment-pilot.md#grant-expiry-and-cold-start",
         "docs/identity-lifecycle.md",
         "docs/implementation-status.md#evidence-index-and-register-semantics",
-        "docs/m2-m3-completion.md#installed-apk-trust-transition"
+        "docs/m2-m3-completion.md#installed-apk-trust-transition",
+        "docs/support-route-diagnostic-activation-verifier.md"
       ]
     },
     {
