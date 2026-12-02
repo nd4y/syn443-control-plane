@@ -134,3 +134,28 @@ publisher state. Success also requires a final backend fence after commit.
 The adapter remains disabled until restricted command and result storage is
 installed. The PostgreSQL adapter fixture exercises actual device DPoP and
 activation rows with a bounded synthetic command store.
+
+### Private activation verification channel
+
+CONFIG and POLICY can use the same private enrollment-owned activation
+verifier through a dedicated TLS 1.3 listener. The listener requires a verified
+client certificate and an exact leaf public-key pin. Each client requires the
+server CA, hostname and leaf public-key pin. The clients send an explicit v1
+request containing the command and exact activation evidence. The response
+contains only a bounded cutoff. Both ends enforce the original authority
+deadline and the transaction caller revalidates its ordinary epoch and
+commit-time authority.
+
+The endpoint uses a dedicated private listener, a distinct certificate per
+service role and a private CA. It applies four concurrent verifier slots, a
+4 KiB message ceiling and bounded I/O. Clock failure, stale evidence, TLS
+failure, invalid or mismatched proof and capacity exhaustion fail closed. The
+channel cannot write, issue a permit or return publication contents. It is
+independent of the public enrollment and browser API route tables.
+
+GitHub Actions requires four exact loopback mTLS results covering successful
+proof reconstruction, wrong and missing pins, strict request framing, and
+invalid or stale authority. The PostgreSQL matrix also requires the real
+restricted CONFIG and POLICY workers to verify the sealed publication through
+this channel with distinct client identities. Runtime configuration and
+deployment of the private listener remain pending.
