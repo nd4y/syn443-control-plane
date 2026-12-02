@@ -926,7 +926,8 @@ jobs:
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action == "pass" and .Test == "TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource")' adaptive-catalog-postgres-tests.jsonl
           python3 tools/check_operation_reconcile_evidence.py adaptive-catalog-postgres-tests.jsonl --stage catalog
           python3 tools/check_operation_version_evidence.py adaptive-catalog-postgres-tests.jsonl --stage catalog
-      - run: python3 tools/check_catalog_coverage.py catalog-advisory-coverage.out
+          python3 tools/check_route_diagnostic_result_http.py adaptive-catalog-postgres-tests.jsonl
+      - run: python3 tools/check_catalog_coverage.py catalog-provisioning-coverage.out
       - name: Scan catalog evidence
         id: catalog-scan
         if: always()
