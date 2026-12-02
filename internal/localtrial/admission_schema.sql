@@ -55,6 +55,11 @@ DO $$ BEGIN
  END IF;
 END$$;
 
+-- Preserve the exact duplicate-audit guard without scanning unrelated history
+-- while authority locks are held. Non-unique: duplicate events still fail closed.
+CREATE INDEX IF NOT EXISTS managed_local_trial_lineage_audit_lookup
+ ON public.catalog_audit(actor,request_id) WHERE action='configuration.local-trial.lineage';
+
 -- Private storage commitment, not a wire canonicalization or signature. The
 -- complete original row binding and audit are preserved without JWT/DPoP bytes.
 CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_lineage_hash(a public.managed_local_trial_admissions)

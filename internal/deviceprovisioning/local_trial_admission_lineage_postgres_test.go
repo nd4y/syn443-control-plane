@@ -272,6 +272,34 @@ func TestLocalTrialAdmissionLineagePreservesPrivateRolesAndCompactionCommitment(
 	f := newTrialAdmissionFixture(t)
 	f.witness(t)
 	first := trialAdmissionView(t, f.call(t))
+	index := func() string {
+		t.Helper()
+		var oid string
+		var exact bool
+		err := fixtureOwner.QueryRow(`SELECT i.indexrelid::text,
+ i.indrelid='public.catalog_audit'::regclass AND NOT i.indisunique AND i.indisvalid AND i.indisready
+ AND i.indnkeyatts=2 AND i.indnatts=2 AND i.indexprs IS NULL AND am.amname='btree'
+ AND i.indkey[0]=(SELECT attnum FROM pg_attribute WHERE attrelid=i.indrelid AND attname='actor')
+ AND i.indkey[1]=(SELECT attnum FROM pg_attribute WHERE attrelid=i.indrelid AND attname='request_id')
+ AND pg_get_expr(i.indpred,i.indrelid)=$1
+ FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am am ON am.oid=c.relam
+ WHERE i.indexrelid=to_regclass('public.managed_local_trial_lineage_audit_lookup')`,
+			`(action = 'configuration.local-trial.lineage'::text)`).Scan(&oid, &exact)
+		if err != nil || !exact {
+			t.Fatal("exact non-unique partial lineage audit index", err)
+		}
+		return oid
+	}
+	originalIndex := index()
+	beforeInstall := trialLineageRow(t, first.AdmissionID)
+	for range 2 {
+		if _, err := fixtureOwner.Exec(localtrial.AdmissionSchema); err != nil {
+			t.Fatal("repeat explicit owner definition", err)
+		}
+		if index() != originalIndex || !bytes.Equal(beforeInstall, trialLineageRow(t, first.AdmissionID)) {
+			t.Fatal("repeat installation replaced index or first lineage")
+		}
+	}
 	for _, db := range []*sql.DB{fixtureControl, fixtureDevice, fixtureSigner, fixtureSourceWorker} {
 		if _, err := db.Exec(`SELECT original_receipt_hash FROM managed_local_trial_admissions`); err == nil {
 			t.Fatal("raw lineage read")
@@ -307,18 +335,31 @@ func TestLocalTrialAdmissionLineagePreservesPrivateRolesAndCompactionCommitment(
 }
 
 func TestLocalTrialAdmissionLineageDeniesChangedOriginalAudit(t *testing.T) {
-	f := newTrialAdmissionFixture(t)
-	f.witness(t)
-	first := trialAdmissionView(t, f.call(t))
-	before := trialLineageRow(t, first.AdmissionID)
-	if _, err := fixtureOwner.Exec(`UPDATE catalog_audit SET after_hash=$1 WHERE action='configuration.local-trial.lineage'`, identity.Hash([]byte("synthetic altered lineage"))); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"altered", "duplicate"} {
+		t.Run(name, func(t *testing.T) {
+			f := newTrialAdmissionFixture(t)
+			f.witness(t)
+			first := trialAdmissionView(t, f.call(t))
+			before := trialLineageRow(t, first.AdmissionID)
+			var err error
+			if name == "altered" {
+				_, err = fixtureOwner.Exec(`UPDATE catalog_audit SET after_hash=$1 WHERE action='configuration.local-trial.lineage'`, identity.Hash([]byte("synthetic altered lineage")))
+			} else {
+				// The lookup index is intentionally non-unique. Even an otherwise
+				// exact owner-written duplicate must fail the existing count guard.
+				_, err = fixtureOwner.Exec(`INSERT INTO catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+ SELECT actor,action,target,request_id,observed_at,before_hash,after_hash,outcome FROM catalog_audit WHERE action='configuration.local-trial.lineage'`)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.call(t).Code == http.StatusOK || !bytes.Equal(before, trialLineageRow(t, first.AdmissionID)) {
+				t.Fatal("changed or duplicated audit accepted or repaired")
+			}
+			if _, err := localtrial.MaintainAdmissions(t.Context(), fixtureOwner, trialCompactionExpiry(t, f).Add(localtrial.MinAdmissionRetention), localtrial.MinAdmissionRetention, 1); !errors.Is(err, localtrial.ErrMaintenanceUnavailable) {
+				t.Fatal("changed or duplicated original audit compacted", err)
+			}
+			trialCompactionCounts(t, 1, 1, 0, 0, 0)
+		})
 	}
-	if f.call(t).Code == http.StatusOK || !bytes.Equal(before, trialLineageRow(t, first.AdmissionID)) {
-		t.Fatal("changed audit accepted or repaired")
-	}
-	if _, err := localtrial.MaintainAdmissions(t.Context(), fixtureOwner, trialCompactionExpiry(t, f).Add(localtrial.MinAdmissionRetention), localtrial.MinAdmissionRetention, 1); !errors.Is(err, localtrial.ErrMaintenanceUnavailable) {
-		t.Fatal("changed original audit compacted", err)
-	}
-	trialCompactionCounts(t, 1, 1, 0, 0, 0)
 }

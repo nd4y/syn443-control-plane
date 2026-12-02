@@ -19,6 +19,9 @@ incarnation, requested/expiry times, first admission audit and these original
 receipt fields. It is a storage commitment, not a wire signature or proof custody.
 The separate required `configuration.local-trial.lineage` audit records only
 hashes, existing opaque scope and the actual definer execution principal.
+An owner-installed non-unique partial index covers actor/request ID for precisely
+this audit action. The duplicate-count check is unchanged; unrelated audit history
+does not require a full scan while current authority locks are held.
 
 First insertion, both audits and original DPoP consumption share one transaction.
 An audit failure rolls them all back. SQL requires accepted-at <= requested-at <=
@@ -48,7 +51,9 @@ Two ordinary commitment roots and seven real-role PostgreSQL roots are added to
 the existing exact admission evidence gate. They cover first receipt and fresh
 proof retry, historical/expired denial, atomic lineage-audit rollback, pre-SQL
 dispatch delay and invalid clock bounds, raw-role denial, compaction and altered
-audit. Existing admission, owner migration and concurrent compaction roots remain
+or duplicated audit. Repeated owner installation must retain the same index OID,
+exact key columns/action predicate and original admission bytes. Existing
+admission, owner migration and concurrent compaction roots remain
 mandatory. Local formatting and source/evidence checks are not Go/PG acceptance.
 
 The digest cannot reopen or independently verify the original OIDC/DPoP receipt.
