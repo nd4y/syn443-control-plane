@@ -512,3 +512,123 @@ func TestSupportArchivePolicyWorkerRestrictsRuntimeRolesAndRawAccess(t *testing.
 	}
 	f.statePolicy(t, 0, 0)
 }
+
+func TestSupportArchivePolicyWorkerClockCoversDispatchAndNestedFenceOnce(t *testing.T) {
+	t.Run("existing-first-after-pre-SQL-delay", func(t *testing.T) {
+		f := newArchivePolicyWorkerFixture(t, true)
+		first, created, err := f.policy.issue(t.Context(), f.id, f.at.Add(2*time.Second))
+		if err != nil || !created {
+			t.Fatal("first real permit", err)
+		}
+		raw, issued, until := f.permit(t)
+		tx, err := fixtureSigner.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		anchor := time.UnixMilli(issued - 150)
+		// Before the fix the function-entry clock omits this dispatch interval
+		// and rejects the already committed first permit as being in the future.
+		if _, err = tx.ExecContext(t.Context(), `SELECT pg_sleep(0.35)`); err != nil {
+			t.Fatal(err)
+		}
+		view, err := readRestrictedArchivePolicy(t.Context(), tx, f.id, f.f.head.Load(), anchor)
+		defer view.record.clear()
+		if err != nil || !bytes.Equal(view.record.permit, raw) || view.record.issued != issued || view.record.permitUntil != until {
+			t.Fatal("pre-dispatch time lost the immutable first permit", err)
+		}
+		if err = tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		// The change does not waive the independent fresh Go signature clock.
+		if _, _, err = f.policy.issue(t.Context(), f.id, time.UnixMilli(issued-5000)); !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal("genuinely future permit became usable", err)
+		}
+		f.policy.key = nil
+		again, made, err := f.policy.issue(t.Context(), f.id, time.UnixMilli(issued+750))
+		if err != nil || made || again != first {
+			t.Fatal("retry changed first bytes or required signer", err)
+		}
+		f.statePolicy(t, 1, 1)
+	})
+	t.Run("expired-before-function-entry", func(t *testing.T) {
+		f := newArchivePolicyWorkerFixture(t, true)
+		if _, _, err := f.policy.issue(t.Context(), f.id, f.at); err != nil {
+			t.Fatal(err)
+		}
+		first, _, until := f.permit(t)
+		tx, err := fixtureSigner.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		anchor := time.UnixMilli(until - 150)
+		if _, err = tx.ExecContext(t.Context(), `SELECT pg_sleep(0.35)`); err != nil {
+			t.Fatal(err)
+		}
+		view, err := readRestrictedArchivePolicy(t.Context(), tx, f.id, f.f.head.Load(), anchor)
+		defer view.record.clear()
+		if !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal("dispatch omitted from strict expiry", err)
+		}
+		if err = tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		again, _, _ := f.permit(t)
+		if !bytes.Equal(first, again) {
+			t.Fatal("expired read changed first bytes")
+		}
+		f.statePolicy(t, 1, 1)
+	})
+	t.Run("record-and-nested-final-fence-count-time-once", func(t *testing.T) {
+		f := newArchivePolicyWorkerFixture(t, true)
+		tx, err := fixtureSigner.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		anchor := f.at
+		scope, err := readRestrictedArchivePolicy(t.Context(), tx, f.id, f.f.head.Load(), anchor)
+		defer scope.record.clear()
+		if err != nil {
+			t.Fatal(err)
+		}
+		command, _, err := scope.record.decode(f.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		operator := supportarchive.OperatorBinding{RequesterHash: scope.record.actor, GrantIncarnation: scope.record.incarnation, UntilMs: scope.until}
+		live := supportarchive.LiveBinding{TargetDevice: command.TargetDevice, KeyThumbprint: command.KeyThumbprint,
+			AuthorizationBinding: command.AuthorizationBinding, SecurityEpoch: command.SecurityEpoch, RevocationFloor: command.RevocationFloor,
+			UntilMs: anchor.Add(4 * time.Second).UnixMilli()}
+		issuedAt := anchor.Add(500 * time.Millisecond)
+		compact, err := policy.IssueSupportArchivePermit(command, string(scope.record.approval), f.policy.configRoots, f.policy.kid, f.policy.key, live, operator, issuedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verified, err := policy.VerifySupportArchivePermit(compact, string(scope.record.approval), command, live, operator, f.policy.configRoots, f.policy.policyRoots, issuedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// If record advances p_at and the nested fence also adds transaction
+		// elapsed, this valid four-second first permit is incorrectly expired.
+		if _, err = tx.ExecContext(t.Context(), `SELECT pg_sleep(2.5)`); err != nil {
+			t.Fatal(err)
+		}
+		var recorded bool
+		if err = tx.QueryRowContext(t.Context(), `SELECT managed_support_archive_policy_record($1,$2,$3,$4,$5,$6,$7,$8)`,
+			f.id, f.f.head.Load(), anchor.UnixMilli(), scope.record.requestHash, scope.record.approvalHash, []byte(compact),
+			verified.Claims.IssuedAtMs, verified.Claims.ExpiresAtMs).Scan(&recorded); err != nil || !recorded {
+			t.Fatal("nested elapsed duplicated", err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		f.policy.key = nil
+		again, created, err := f.policy.issue(t.Context(), f.id, anchor.Add(3*time.Second))
+		if err != nil || created || again.Compact != compact {
+			t.Fatal("exact short first retry", err)
+		}
+		f.statePolicy(t, 1, 1)
+	})
+}

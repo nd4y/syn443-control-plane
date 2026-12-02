@@ -92,6 +92,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_policy.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_result.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_result_http.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_device.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_sql.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_service.py'
@@ -112,6 +113,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_policy_worker.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_enrollment_startup.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_download.py'
+      - run: python3 -m unittest discover -s tools -p 'test_local_trial_config.py'
       - run: python3 -m unittest discover -s tools -p 'support_status_policy_issue_evidence_test.py'
       - run: python3 -m unittest discover -s tools -p 'test_secret_findings_summary.py'
   go:
@@ -283,6 +285,13 @@ jobs:
                    "TestRouteResultReadNormativeSchemaIsClosedAndPurposeBound"][];
                 . as $name | [$events[] | select(.Test == $name) | .Action] == ["run","pass"])
           ' exit-country-core-tests.jsonl
+          jq -es '
+            map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")) as $events
+            | all(["TestRouteResultHTTPOptInIsFixedAndHiddenByDefault",
+                   "TestRouteResultHTTPClosedEnvelopeAndPurposeDoNotReachGenericDispatch",
+                   "TestRouteResultHTTPReleaseRequiresExactViewAndUnexpiredDeadline"][];
+                . as $name | [$events[] | select(.Test == $name) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
           python3 tools/check_exit_country_evidence.py exit-country-core-tests.jsonl --stage core
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleResourceEditsKeepCredentialsAndRequireReviewedExistingRevision" and .Action == "pass")' exit-country-core-tests.jsonl
           jq -es '
@@ -315,6 +324,7 @@ jobs:
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract" and .Test == "TestAssignedRouteDeviceOpenAPIMatchesClosedGoWire" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
           python3 tools/check_local_trial_contract.py exit-country-core-tests.jsonl --coverage coverage.out
+          python3 tools/check_local_trial_config.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_support_archive_upload.py exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestControlRouteDiagnosticSchemaReusesClosedAssignedProfile" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-worker" and .Test == "TestArchivePolicyStartupRequiresAnExternalConfigurationSigner" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
@@ -918,7 +928,8 @@ jobs:
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action == "pass" and .Test == "TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource")' adaptive-catalog-postgres-tests.jsonl
           python3 tools/check_operation_reconcile_evidence.py adaptive-catalog-postgres-tests.jsonl --stage catalog
           python3 tools/check_operation_version_evidence.py adaptive-catalog-postgres-tests.jsonl --stage catalog
-      - run: python3 tools/check_catalog_coverage.py catalog-advisory-coverage.out
+          python3 tools/check_route_diagnostic_result_http.py adaptive-catalog-postgres-tests.jsonl
+      - run: python3 tools/check_catalog_coverage.py catalog-provisioning-coverage.out
       - name: Scan catalog evidence
         id: catalog-scan
         if: always()
@@ -1063,12 +1074,14 @@ jobs:
           go-version: '1.27.4'
           cache: true
       - run: bash -n tools/test_invitations.sh
+      - run: python3 -m unittest discover -s tools -p 'test_postgres_fixture_failure.py'
       - name: Run complete invitation and provisioning race suites with country evidence
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_route_diagnostic_startup.py exit-country-postgres-tests.jsonl --stage postgres
+          python3 tools/check_local_trial_config.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_support_status_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_maintenance_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
           python3 tools/check_support_reconnect_sql_evidence.py exit-country-postgres-tests.jsonl --coverage provisioning-coverage.out
@@ -1077,6 +1090,7 @@ jobs:
           python3 tools/check_route_diagnostic_config.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_policy.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_result.py exit-country-postgres-tests.jsonl
+          python3 tools/check_route_diagnostic_result_http.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_device.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_activation_sql.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_control_inspection.py exit-country-postgres-tests.jsonl --postgres

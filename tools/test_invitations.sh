@@ -14,8 +14,34 @@ previous_configuration="$fixture_dir/configuration.sql"
 previous_invitation="$fixture_dir/invitation.sql"
 previous_owner_upgrade="$fixture_dir/owner-upgrade.sql"
 recent_owner_upgrade="$fixture_dir/recent-owner-upgrade.sql"
+fixture_failure_summary() {
+  local state
+  state=$(timeout 5s docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}' "$container_id" 2>/dev/null) || state=''
+  if [[ $state =~ ^(true|false)[[:space:]](true|false)[[:space:]]([0-9]{1,3})$ ]]; then
+    printf 'PostgreSQL fixture container: running=%s oom_killed=%s exit_code=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+  else
+    printf 'PostgreSQL fixture container: state unavailable\n'
+  fi
+  local memory_events
+  memory_events=$(timeout 5s docker exec "$container_id" cat /sys/fs/cgroup/memory.events 2>/dev/null) || memory_events=''
+  if [[ -n $memory_events ]]; then
+    LC_ALL=C awk '
+      $1 == "oom" && $2 ~ /^[0-9]+$/ { oom=$2 }
+      $1 == "oom_kill" && $2 ~ /^[0-9]+$/ { killed=$2 }
+      END { printf "PostgreSQL fixture cgroup: oom=%s oom_kill=%s\n", oom == "" ? "unknown" : oom, killed == "" ? "unknown" : killed }
+    ' <<< "$memory_events"
+  fi
+  if ! timeout 5s docker logs --tail 2000 "$container_id" 2>&1 | LC_ALL=C awk -f tools/postgres_fixture_failure.awk; then
+    printf 'PostgreSQL fixture log summary: incomplete\n'
+  fi
+}
+
 cleanup() {
-  if [ -n "$container_id" ]; then docker rm -f -v "$container_id" >/dev/null; fi
+  local status=$?
+  if [ -n "$container_id" ]; then
+    if [ "$status" -ne 0 ]; then fixture_failure_summary >&2; fi
+    docker rm -f -v "$container_id" >/dev/null
+  fi
   rm -f -- "$previous_configuration" "$previous_invitation" "$previous_owner_upgrade" "$recent_owner_upgrade"
   rmdir -- "$fixture_dir"
   unset POSTGRES_PASSWORD PGPASSWORD SYN443_TEST_DATABASE SYN443_RESTORE_FIXTURE_CONTAINER
@@ -61,7 +87,7 @@ owner_upgrade_sql 5ffc6e2ae0fa78ff5e10d693930f8c6200d132df "$recent_owner_upgrad
 export SYN443_TEST_PREVIOUS_OWNER_UPGRADE_SQL="$previous_owner_upgrade"
 export SYN443_TEST_RECENT_OWNER_UPGRADE_SQL="$recent_owner_upgrade"
 
-container_id=$(docker run -d --cpus=0.5 --memory=256m --shm-size=32m \
+container_id=$(docker run -d --cpus=1 --memory=512m --shm-size=32m \
   -p "127.0.0.1:$port:5432" -e POSTGRES_PASSWORD \
   postgres@sha256:afc7e2d441324c0388fa80c3d24f733b4194a4eb7f47dd8ee2b08eb1a24a647c)
 ready=false

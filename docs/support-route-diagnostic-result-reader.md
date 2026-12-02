@@ -1,8 +1,9 @@
 # Retained assigned-route diagnostic result reader
 
-This source component is not registered with catalog HTTP, ConfigurationControl
-or the console BFF. It adds no environment flag, startup, scheduler, live grant,
-public route or automatic schema installation. The existing owner-only
+This reader has an [explicit private HTTP transport](support-route-diagnostic-result-http.md),
+but is not installed by production startup, ConfigurationControl or the console
+BFF. It adds no environment flag, scheduler, live grant, public ingress or
+automatic schema installation. The existing owner-only
 `upgrade-support-route-diagnostic` definition list gains the explicit reader
 schema; that command must still be authorized and executed separately.
 
@@ -76,7 +77,9 @@ is durable, a fresh transaction checks both original and reader incarnations,
 exact custody and current deadlines again. Late changes yield an opaque failure;
 the committed audit means an authorized read attempt, not completed delivery.
 The final read-only transaction retains its locks until the return boundary.
-No HTTP serialization/delivery acceptance is claimed by this internal component.
+The original Read method returns only at this internal boundary. The separate
+HTTP entry uses the same fence and a synchronous bounded release while those
+locks remain held; its tests do not establish live operator delivery.
 
 Only `syn443_control_api` receives two fixed SECURITY DEFINER EXECUTEs. Helpers,
 reader-incarnation data/sequence and original custody tables remain private.

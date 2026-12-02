@@ -8,10 +8,12 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
@@ -191,6 +193,10 @@ func (r *RouteDiagnosticResultReader) verifyStored(v routeResultRecord, s routeR
 // fences grant reincarnation/head changes. A denied late response can therefore
 // have an immutable allowed-attempt audit, but never a false delivery claim.
 func (r *RouteDiagnosticResultReader) Read(ctx context.Context, receipt invitation.Receipt, now time.Time) (contract.RetainedResultView, error) {
+	return r.read(ctx, receipt, now, false, nil)
+}
+
+func (r *RouteDiagnosticResultReader) read(ctx context.Context, receipt invitation.Receipt, now time.Time, transport bool, release catalog.RouteDiagnosticResultRelease) (contract.RetainedResultView, error) {
 	zero := contract.RetainedResultView{}
 	if r == nil || r.db == nil || r.verifier == nil || r.head == nil || len(r.configs) == 0 || len(r.policies) == 0 || ctx == nil || ctx.Err() != nil || now.Before(time.UnixMilli(1)) || now.After(time.UnixMilli(contract.MaxInteger-5000)) {
 		return zero, enrollment.ErrDenied
@@ -201,9 +207,13 @@ func (r *RouteDiagnosticResultReader) Read(ctx context.Context, receipt invitati
 	current := func() time.Time { return now.Add(time.Since(started)) }
 	receipt.Body = bytes.Clone(receipt.Body)
 	defer clear(receipt.Body)
+	uri := r.origin + "/v1/control/action"
+	if transport {
+		uri = r.origin + contract.ResultReadPath
+	}
 	var envelope invitation.Envelope
 	if len(receipt.Body) > 4096 || identity.DecodeConfiguration(receipt.Body, &envelope) != nil || envelope.Version != 1 || envelope.Action != contract.ReadResultGrant ||
-		!configurationRequestID.MatchString(envelope.RequestID) || receipt.URI != r.origin+"/v1/control/action" || receipt.AcceptedAt < 1 || receipt.AcceptedAt > now.Unix() || receipt.AcceptedAt <= now.Unix()-180 || len(receipt.Token) < 24 || len(receipt.Token) > 16384 {
+		!configurationRequestID.MatchString(envelope.RequestID) || receipt.URI != uri || receipt.AcceptedAt < 1 || receipt.AcceptedAt > now.Unix() || receipt.AcceptedAt <= now.Unix()-180 || len(receipt.Token) < 24 || len(receipt.Token) > 16384 {
 		return zero, enrollment.ErrDenied
 	}
 	canonical, err := policy.Canonical(receipt.Body)
@@ -216,14 +226,23 @@ func (r *RouteDiagnosticResultReader) Read(ctx context.Context, receipt invitati
 	}
 	actor, _, principalUntil, err := verifyConfigurationReceiptPrincipal(bounded, r.verifier, receipt, envelope, r.acr, current(), true)
 	if err != nil {
+		if transport && !errors.Is(err, errConfigurationReauthentication) {
+			return zero, catalog.ErrRouteResultAuthentication
+		}
 		return zero, err
 	}
 	proof, err := identity.VerifyProof(receipt.Proof, identity.ProofContext{Method: "POST", URI: receipt.URI, Token: receipt.Token, BodyHash: identity.Hash(receipt.Body), Now: current()})
 	if err != nil || !routeDiagnosticDigest(actor) || principalUntil < 1 || principalUntil > contract.MaxInteger/1000 {
+		if transport {
+			return zero, catalog.ErrRouteResultAuthentication
+		}
 		return zero, enrollment.ErrDenied
 	}
 	epoch, err := readSupportStatusEpoch(bounded, r.head)
 	if err != nil {
+		if transport {
+			return zero, enrollment.ErrUnavailable
+		}
 		return zero, err
 	}
 	s := routeResultScope{actor: actor, request: envelope.RequestID, device: request.TargetDevice, id: request.CommandID, jkt: proof.Thumbprint, jti: proof.Claims.Jti,
@@ -268,6 +287,9 @@ func (r *RouteDiagnosticResultReader) Read(ctx context.Context, receipt invitati
 	}
 	cutoff = min(cutoff, again.until)
 	after, err := readSupportStatusEpoch(bounded, r.head)
+	if err != nil && transport {
+		return zero, enrollment.ErrUnavailable
+	}
 	if err != nil || after != epoch || !live() {
 		return zero, enrollment.ErrDenied
 	}
@@ -294,6 +316,21 @@ func (r *RouteDiagnosticResultReader) Read(ctx context.Context, receipt invitati
 	after, err = readSupportStatusEpoch(bounded, r.head)
 	if err != nil || after != epoch || !live() {
 		return zero, enrollment.ErrUnavailable
+	}
+	if release != nil {
+		remaining := time.Duration(cutoff-current().UnixMilli()) * time.Millisecond
+		if remaining <= 0 || !live() {
+			return zero, enrollment.ErrUnavailable
+		}
+		deadline := time.Now().Add(remaining)
+		if outer, ok := bounded.Deadline(); ok && outer.Before(deadline) {
+			deadline = outer
+		}
+		delivery, stop := context.WithDeadline(bounded, deadline)
+		defer stop()
+		if release(delivery, view, deadline) != nil {
+			return zero, enrollment.ErrUnavailable
+		}
 	}
 	// Keep the final authority locks until the return boundary. This read-only
 	// transaction has no proof/audit mutation and is rolled back on return.
