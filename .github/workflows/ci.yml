@@ -91,6 +91,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_config.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_policy.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_result.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_device.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_sql.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_service.py'
@@ -276,6 +277,13 @@ jobs:
                 "TestRouteDiagnosticWorkerRuntimeReadsOnlyExplicitPrivateClient"
               ][];
               . as $name | [$events[] | select(.Test == $name) | .Action] == ["run", "pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es '
+            map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract" and .Action != "output")) as $events
+            | all(["TestRouteResultReadContractRejectsSelectorsAndPurposeSubstitution",
+                   "TestRouteRetainedResultProjectionPreservesOrdinalsAndExclusiveAcceptance",
+                   "TestRouteResultReadNormativeSchemaIsClosedAndPurposeBound"][];
+                . as $name | [$events[] | select(.Test == $name) | .Action] == ["run","pass"])
           ' exit-country-core-tests.jsonl
           python3 tools/check_exit_country_evidence.py exit-country-core-tests.jsonl --stage core
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleResourceEditsKeepCredentialsAndRequireReviewedExistingRevision" and .Action == "pass")' exit-country-core-tests.jsonl
@@ -1075,6 +1083,7 @@ jobs:
           python3 tools/check_route_diagnostic_control.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_config.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_policy.py exit-country-postgres-tests.jsonl
+          python3 tools/check_route_diagnostic_result.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_device.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_activation_sql.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_control_inspection.py exit-country-postgres-tests.jsonl --postgres
@@ -1310,7 +1319,13 @@ jobs:
           python3 tools/check_support_status_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_reconnect_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
-          for scenario in TestAssignedRouteDeviceHTTPDefaultsClosedAndUsesExactDeviceProof TestAssignedRouteDeviceHTTPRequiresActualActivationAndReceiptsFirstExactResult; do
+          for scenario in \
+            TestAssignedRouteDeviceHTTPDefaultsClosedAndUsesExactDeviceProof \
+            TestAssignedRouteDeviceHTTPRequiresActualActivationAndReceiptsFirstExactResult \
+            TestLocalTrialDeviceWitnessUsesCurrentAcknowledgedEnrollment \
+            TestLocalTrialDeviceWitnessRejectsForeignProofPurposeAndSubstitution \
+            TestLocalTrialDeviceWitnessRejectsUnreportedAndChangedBaseline \
+            TestLocalTrialDeviceWitnessRejectsExpiredOrDisabledEnrollment; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           done
           test -s "$RUNNER_TEMP/measurement-scope-interop.json"

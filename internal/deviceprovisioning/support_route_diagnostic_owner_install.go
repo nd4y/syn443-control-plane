@@ -6,7 +6,7 @@ import (
 )
 
 // SupportRouteDiagnosticOwnerDefinitions returns only the explicit owner
-// storage and restricted Control/CONFIG/POLICY/DEVICE/activation entries, in dependency order.
+// storage and restricted Control/CONFIG/POLICY/DEVICE/activation/result entries, in dependency order.
 // Its caller installs every definition in one protected owner transaction.
 // It enables no backend, worker loop or device operation.
 func SupportRouteDiagnosticOwnerDefinitions() []string {
@@ -18,5 +18,6 @@ func SupportRouteDiagnosticOwnerDefinitions() []string {
 		routeDiagnosticPolicySchema,
 		routeDiagnosticDeviceSchema,
 		enrollment.RouteDiagnosticActivationReadSchema,
+		routeDiagnosticResultReadSchema,
 	}
 }

@@ -1,5 +1,11 @@
 # Testing and release gates
 
+The [local-trial device witness](local-trial-device-witness.md) adds four
+required PostgreSQL roots to the actual enrollment suite. They verify the
+purpose-bound device proof against an existing signed and acknowledged
+publication. Joined administrative admission and native trial acceptance
+still have separate gates.
+
 The source-pending [local-trial signing owners](local-trial-signing.md) add
 14 exact ordinary roots and four actual CONFIG PostgreSQL roots. Five checker
 tests require the exact outcomes and additive gates; both new pure crypto files
@@ -24,6 +30,13 @@ closed synthetic cases, six pure-model and four signed-shape verification roots
 to the existing core job. A named gate requires each actual outcome and at
 least90% statement coverage for both new files. It does not add an issuer,
 runtime command or Android acceptance; ordinary policy gates remain unchanged.
+
+The [retained route result reader](support-route-diagnostic-result-reader.md)
+adds three closed contract/schema roots and eight actual-role PostgreSQL roots.
+The source remains unregistered in HTTP/BFF/startup; historical first-custody
+verification, separate current read grants and exclusive retention are required.
+Five evidence-validator cases reject omitted, substituted or failed hosted roots.
+Go/PostgreSQL and deployed operator acceptance remain separate from local checks.
 
 The [paired-file DEVICE startup](support-route-diagnostic-device-startup.md)
 adds five ordinary and two actual-login PostgreSQL roots, plus five evidence
