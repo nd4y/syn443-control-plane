@@ -14,7 +14,7 @@ class NetBirdOwnerVerifierEvidenceTest(unittest.TestCase):
 
     def test_each_actual_root_and_package_completion_is_required(self):
         rows = self.rows()
-        self.assertEqual(6, self.check(rows))
+        self.assertEqual(8, self.check(rows))
         for index in range(len(rows)):
             with self.assertRaises(AssertionError):
                 self.check(rows[:index] + rows[index + 1:])

@@ -23,7 +23,7 @@ through real parent pipes with invalid or synthetic input. The Cloud factory
 refuses execution whenever `GITHUB_ACTIONS` is present, before creating a client.
 Tests explicitly inject a loopback TLS client; they do not contact NetBird Cloud.
 
-Six named roots, package completion, at least80% adapter and session coverage,
+Eight named roots, package completion, at least80% adapter and session/recovery coverage,
 the two exact adapter source hashes, public-data and Gitleaks checks are required.
 The artifact contains only ELF, SOURCE.txt and SHA256SUMS, retained three days.
 Its synthetic report is separate. There is no normal runtime/release integration
@@ -88,6 +88,39 @@ Deletion replies acknowledge the provider operation. They do not pretend an
 independent absence readback. The parent must confirm absence separately and
 retain only a sanitized outcome. No source test or successful artifact build is
 evidence that a real Cloud peer was created, disabled or deleted.
+
+## Resume only the already-issued disposable fixture
+
+This additional owner-test entry point is for a known successful prepare followed
+only by a read-only reconciliation failure. It is never an automatic fallback or
+production broker recovery. The ordinary create flow's exact expiry checks remain
+unchanged; the cause of its observed Cloud metadata mismatch is not assumed.
+
+The first JSON line is a distinct closed nine-field object: the original five
+owner fields plus `mode:"resume_fixture"`, the persisted `setupKeyId`, exact
+`expectedPeerId` and original UTC Unix-millisecond `dispatchAtMs`. All four extra
+fields are mandatory together; ordinary mode still accepts exactly five fields.
+Dispatch must not be in the future or one hour old. The original cutoff is fixed
+and checked again after admission and before every step, with its remaining time
+also bounding calls. The existing five-minute session and other limits apply.
+
+Before replying, resume performs fresh FindOperation and InspectOwned. They must
+agree exactly on ID, opaque operation name, one-off type, groups, usage limit1,
+used-times1, flags and expiry. Their authoritative expiry must be within23–25hours
+of the original dispatch. Fresh FindOwnedPeer must then prove the exact requested
+peer and audit/creation identity. No caller-supplied receipt or setup value is
+accepted. Successful startup replies with the usual base fields plus
+`stage:"ready",ok:true,code:"fixture_reconciled",peerOwned:true`; there is no
+setup secret or key ID in this reply.
+
+`prepare` is always refused with `fixture_prepare_forbidden` in this mode.
+The parent can request explicit disable, delete-peer and delete-key, each through
+the unchanged adapter and fresh ownership gates. No CreateOneOff call can occur.
+An uncertain mutation still blocks later mutations; do not use this manual entry
+point to silently retry such an outcome. Fresh provider disagreement, foreign
+identity, expiry, counter drift or an expired cutoff gives no mutation authority.
+The two additional synthetic roots cover those rejections, no-create cleanup,
+secret-free output and the original unknown-outcome latch.
 
 The earlier Windows cross-build was rejected by the unchanged public-data
 scanner before any binary upload. Its exact matching value was not exported;

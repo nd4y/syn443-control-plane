@@ -59,13 +59,15 @@ func decodedReplies(t *testing.T, raw []byte) []reply {
 }
 
 type fakeProvider struct {
-	owner   ownerInput
-	key     netbirdapi.SetupKey
-	proof   netbirdapi.PeerOwnership
-	calls   []string
-	unknown string
-	foreign bool
-	closed  bool
+	owner        ownerInput
+	key          netbirdapi.SetupKey
+	proof        netbirdapi.PeerOwnership
+	calls        []string
+	unknown      string
+	foreign      bool
+	existing     bool
+	inspectDrift bool
+	closed       bool
 }
 
 func fakeClient() *fakeProvider {
@@ -83,16 +85,22 @@ func (f *fakeProvider) CreateOneOff(context.Context, string, []string, time.Time
 }
 func (f *fakeProvider) FindOperation(context.Context, string) ([]netbirdapi.SetupKey, error) {
 	f.calls = append(f.calls, "find-key")
-	if len(f.calls) == 1 {
+	if len(f.calls) == 1 && !f.existing {
 		return []netbirdapi.SetupKey{}, nil
 	}
 	key := f.key
-	key.UsedTimes = 1
+	if !f.existing {
+		key.UsedTimes = 1
+	}
 	return []netbirdapi.SetupKey{key}, nil
 }
 func (f *fakeProvider) InspectOwned(context.Context, string, string) (netbirdapi.SetupKey, error) {
 	f.calls = append(f.calls, "inspect-key")
-	return f.key, nil
+	key := f.key
+	if f.inspectDrift {
+		key.Expires = key.Expires.Add(time.Microsecond)
+	}
+	return key, nil
 }
 func (f *fakeProvider) DisableOwned(context.Context, string, string) (netbirdapi.SetupKey, error) {
 	f.calls = append(f.calls, "disable")
@@ -417,5 +425,86 @@ func TestOwnerVerifierActualAdapterUsesBoundAccountTLSAndOwnership(t *testing.T)
 			}
 		}
 		t.Fatalf("actual adapter lifecycle failed stage=%s code=%s", stage, code)
+	}
+}
+
+func fixtureResumeOwner() ownerInput {
+	owner := fixtureOwner()
+	owner.Mode = "resume_fixture"
+	owner.SetupKeyID = "fixture-key"
+	owner.ExpectedPeerID = "fixture-peer"
+	owner.DispatchAtMs = fixtureNow.UnixMilli()
+	return owner
+}
+func existingFixture() *fakeProvider {
+	client := fakeClient()
+	client.existing = true
+	client.key.UsedTimes = 1
+	return client
+}
+
+func TestOwnerVerifierResumesOnlyTheIssuedFixtureWithoutCreatingOrReturningASecret(t *testing.T) {
+	client := existingFixture()
+	code, replies, raw := runFixture(t, client, frames(fixtureResumeOwner(), fixtureCommands()))
+	if code != 0 || len(replies) != 6 || replies[0].Code != "fixture_reconciled" || !replies[0].PeerOwned || replies[1].Code != "fixture_prepare_forbidden" || !replies[5].KeyDeleteAcknowledged {
+		t.Fatal("bounded fixture resume failed")
+	}
+	if slicesCount(client.calls, "create") != 0 || slicesCount(client.calls, "disable") != 1 || slicesCount(client.calls, "delete-peer") != 1 || slicesCount(client.calls, "delete-key") != 1 {
+		t.Fatal("resume created or repeated a mutation")
+	}
+	for _, r := range replies {
+		if r.SetupKey != "" || r.SetupKeyID != "" {
+			t.Fatal("resume returned setup material")
+		}
+	}
+	if strings.Contains(string(raw), fixtureSecret) || strings.Contains(string(raw), fixtureOwner().Token) {
+		t.Fatal("resume exposed a credential")
+	}
+	client = existingFixture()
+	client.unknown = "disable"
+	code, replies, _ = runFixture(t, client, frames(fixtureResumeOwner(), []command{{Action: "disable"}, {Action: "delete-peer"}, {Action: "delete-key"}}))
+	if code == 0 || !replies[1].OutcomeUnknown || slicesCount(client.calls, "create") != 0 || slicesCount(client.calls, "disable") != 1 || slicesCount(client.calls, "delete-peer") != 0 || slicesCount(client.calls, "delete-key") != 0 {
+		t.Fatal("resume ignored an uncertain mutation")
+	}
+}
+
+func TestOwnerVerifierRejectsOpenStaleForeignAndDivergentFixtureRecovery(t *testing.T) {
+	for _, change := range []func(*ownerInput, *fakeProvider){
+		func(o *ownerInput, _ *fakeProvider) { o.Mode = "" },
+		func(o *ownerInput, _ *fakeProvider) { o.Mode = "arbitrary" },
+		func(o *ownerInput, _ *fakeProvider) { o.SetupKeyID = "another-key" },
+		func(o *ownerInput, _ *fakeProvider) { o.ExpectedPeerID = "another-peer" },
+		func(o *ownerInput, _ *fakeProvider) { o.Groups = []string{"another-group"} },
+		func(o *ownerInput, _ *fakeProvider) { o.DispatchAtMs = 0 },
+		func(o *ownerInput, _ *fakeProvider) { o.DispatchAtMs = fixtureNow.Add(2 * time.Hour).UnixMilli() },
+		func(o *ownerInput, _ *fakeProvider) {
+			o.DispatchAtMs = fixtureNow.Add(-2 * fixtureResumeLifetime).UnixMilli()
+		},
+		func(_ *ownerInput, f *fakeProvider) { f.key.Type = "reusable" },
+		func(_ *ownerInput, f *fakeProvider) { f.key.UsageLimit = 2 },
+		func(_ *ownerInput, f *fakeProvider) { f.key.UsedTimes = 0 },
+		func(_ *ownerInput, f *fakeProvider) { f.key.UsedTimes = 2 },
+		func(_ *ownerInput, f *fakeProvider) { f.key.Expires = fixtureNow.Add(22 * time.Hour) },
+		func(_ *ownerInput, f *fakeProvider) { f.key.Expires = fixtureNow.Add(26 * time.Hour) },
+		func(_ *ownerInput, f *fakeProvider) { f.inspectDrift = true },
+		func(_ *ownerInput, f *fakeProvider) { f.foreign = true },
+		func(_ *ownerInput, f *fakeProvider) { f.proof.AccountID = "another-account" },
+	} {
+		owner, client := fixtureResumeOwner(), existingFixture()
+		change(&owner, client)
+		code, _, _ := runFixture(t, client, frames(owner, []command{{Action: "disable"}, {Action: "delete-peer"}, {Action: "delete-key"}}))
+		if code == 0 || slicesCount(client.calls, "create") != 0 || slicesCount(client.calls, "disable") != 0 || slicesCount(client.calls, "delete-peer") != 0 || slicesCount(client.calls, "delete-key") != 0 {
+			t.Fatal("foreign, stale or inconsistent recovery obtained mutation authority")
+		}
+	}
+	client := existingFixture()
+	current := fixtureNow.Add(time.Minute)
+	state := session{client: client, owner: fixtureResumeOwner(), now: func() time.Time { return current }}
+	if result := state.resumeFixture(context.Background()); !result.OK {
+		t.Fatal("synthetic recovery precondition failed")
+	}
+	current = fixtureNow.Add(fixtureResumeLifetime)
+	if result := state.step(context.Background(), command{Action: "disable"}); result.Code != "fixture_resume_expired" || slicesCount(client.calls, "disable") != 0 {
+		t.Fatal("recovery cutoff extended after admission")
 	}
 }

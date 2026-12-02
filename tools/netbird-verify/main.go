@@ -37,11 +37,43 @@ func cloudProvider(account, token string) (provider, error) {
 }
 
 type ownerInput struct {
-	SchemaVersion int      `json:"schemaVersion"`
-	AccountID     string   `json:"accountId"`
-	Token         string   `json:"token"`
-	OperationTag  string   `json:"operationTag"`
-	Groups        []string `json:"groups"`
+	SchemaVersion  int      `json:"schemaVersion"`
+	AccountID      string   `json:"accountId"`
+	Token          string   `json:"token"`
+	OperationTag   string   `json:"operationTag"`
+	Groups         []string `json:"groups"`
+	Mode           string   `json:"mode,omitempty"`
+	SetupKeyID     string   `json:"setupKeyId,omitempty"`
+	ExpectedPeerID string   `json:"expectedPeerId,omitempty"`
+	DispatchAtMs   int64    `json:"dispatchAtMs,omitempty"`
+}
+
+func (value *ownerInput) UnmarshalJSON(raw []byte) error {
+	type plain ownerInput
+	var decoded plain
+	if identity.Decode(raw, &decoded, true) != nil {
+		return io.ErrUnexpectedEOF
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return io.ErrUnexpectedEOF
+	}
+	keys := []string{"schemaVersion", "accountId", "token", "operationTag", "groups"}
+	if decoded.Mode == "resume_fixture" {
+		keys = append(keys, "mode", "setupKeyId", "expectedPeerId", "dispatchAtMs")
+	} else if decoded.Mode != "" {
+		return io.ErrUnexpectedEOF
+	}
+	if len(fields) != len(keys) {
+		return io.ErrUnexpectedEOF
+	}
+	for _, key := range keys {
+		if raw, ok := fields[key]; !ok || string(raw) == "null" {
+			return io.ErrUnexpectedEOF
+		}
+	}
+	*value = ownerInput(decoded)
+	return nil
 }
 
 type command struct {
@@ -138,7 +170,13 @@ func run(ctx context.Context, input io.ReadCloser, out io.Writer, factory provid
 	}
 	defer client.Close()
 	state := session{client: client, owner: owner, now: now}
-	if !writeReply(out, reply{Stage: "ready", OK: true, Code: "ready"}) {
+	ready := reply{Stage: "ready", OK: true, Code: "ready"}
+	if owner.Mode == "resume_fixture" {
+		step, cancel := context.WithTimeout(ctx, 45*time.Second)
+		ready = state.resumeFixture(step)
+		cancel()
+	}
+	if !writeReply(out, ready) || !ready.OK {
 		return 1
 	}
 	for range maxCommands {

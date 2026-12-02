@@ -15,6 +15,8 @@ REQUIRED = (
     'TestOwnerVerifierRequiresActualPipeHandles',
     'TestOwnerVerifierCancellationAndOutputLossNeverStartCleanup',
     'TestOwnerVerifierActualAdapterUsesBoundAccountTLSAndOwnership',
+    'TestOwnerVerifierResumesOnlyTheIssuedFixtureWithoutCreatingOrReturningASecret',
+    'TestOwnerVerifierRejectsOpenStaleForeignAndDivergentFixtureRecovery',
 )
 ADAPTER = {
     'internal/netbirdapi/client.go': '1a0f6dd581858f966fa77edc1df5e921861d51eb9a10c5c6a496ff3ab4353da8',
@@ -37,6 +39,9 @@ def verify_source(root):
     assert session.count('s.client.CreateOneOff(') == 1 and 's.attempted = true' in session
     assert 'stage != "reconcile"' in session and 's.client.RevokeVerifiedPeer(ctx, proof)' in session
     assert 'sameProof(proof, s.proof)' in session and 'key.Secret = ""' in session
+    recovery = (root / 'tools/netbird-verify/resume.go').read_text(encoding='utf-8')
+    assert 'CreateOneOff(' not in recovery and 'sameCurrentKey(keys[0], key)' in recovery and 's.start.Add(23*time.Hour)' in recovery and 's.start.Add(25*time.Hour)' in recovery
+    assert 'fixture_prepare_forbidden' in session and 'fixture_resume_expired' in session
     workflow = (root / '.github/workflows/netbird-owner-verifier.yml').read_text(encoding='utf-8')
     assert '${{ secrets.' not in workflow and 'GOOS: linux' in workflow and "CGO_ENABLED: '0'" in workflow
     assert 'verifier-tests.jsonl' in workflow and 'linux-private-pipes:' in workflow and '"{}\\n"' in workflow
@@ -72,7 +77,7 @@ def verify_coverage(text):
     for line in text.splitlines()[1:]:
         place, statements, hits = line.split()
         name = place.rsplit(':', 1)[0]
-        kind = 'adapter' if '/internal/netbirdapi/' in name else 'session' if name.endswith('/tools/netbird-verify/session.go') else None
+        kind = 'adapter' if '/internal/netbirdapi/' in name else 'session' if name.endswith(('/tools/netbird-verify/session.go', '/tools/netbird-verify/resume.go')) else None
         if kind:
             statements, hits = int(statements), int(hits)
             totals[kind][0] += statements if hits else 0

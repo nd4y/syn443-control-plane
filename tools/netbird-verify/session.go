@@ -38,6 +38,12 @@ func validOwner(value ownerInput) bool {
 		}
 		seen[group] = true
 	}
+	if value.Mode == "resume_fixture" {
+		return identifier.MatchString(value.SetupKeyID) && identifier.MatchString(value.ExpectedPeerID) && value.DispatchAtMs > 0 && value.DispatchAtMs <= 9007199254740991
+	}
+	if value.Mode != "" || value.SetupKeyID != "" || value.ExpectedPeerID != "" || value.DispatchAtMs != 0 {
+		return false
+	}
 	return true
 }
 
@@ -54,6 +60,8 @@ type session struct {
 	now                                  func() time.Time
 	phase                                string
 	attempted, created, blocked, unknown bool
+	recovery, recovered                  bool
+	recoveryUntil                        time.Time
 	key                                  netbirdapi.SetupKey
 	start, end                           time.Time
 	expected                             string
@@ -114,6 +122,18 @@ func (s *session) step(ctx context.Context, request command) reply {
 	stage := request.Action
 	if ctx.Err() != nil {
 		return localFailure(stage, "session_expired")
+	}
+	if s.recovery {
+		if stage == "prepare" {
+			return localFailure(stage, "fixture_prepare_forbidden")
+		}
+		current := s.now()
+		if current.Before(s.start) || !current.Before(s.recoveryUntil) {
+			return localFailure(stage, "fixture_resume_expired")
+		}
+		bounded, cancel := context.WithTimeout(ctx, s.recoveryUntil.Sub(current))
+		defer cancel()
+		ctx = bounded
 	}
 	if s.blocked && stage != "reconcile" {
 		return reply{Stage: stage, Code: "mutations_blocked", OutcomeUnknown: s.unknown}
@@ -176,7 +196,7 @@ func (s *session) step(ctx context.Context, request command) reply {
 		}
 		return reply{Stage: stage, OK: true, Code: "owned", PeerOwned: true, OutcomeUnknown: s.unknown}
 	case "disable":
-		if !s.created || s.phase != "reconciled" {
+		if !(s.created || s.recovered) || s.phase != "reconciled" {
 			return localFailure(stage, "reconcile_required")
 		}
 		if _, err := s.freshPeer(ctx); err != nil {
@@ -194,7 +214,7 @@ func (s *session) step(ctx context.Context, request command) reply {
 		s.key.Secret = ""
 		return reply{Stage: stage, OK: true, Code: "disabled", KeyDisabled: true}
 	case "delete-peer":
-		if !s.created || s.phase != "disabled" {
+		if !(s.created || s.recovered) || s.phase != "disabled" {
 			return localFailure(stage, "disable_required")
 		}
 		key, err := s.client.InspectOwned(ctx, s.owner.OperationTag, s.key.ID)
@@ -214,7 +234,7 @@ func (s *session) step(ctx context.Context, request command) reply {
 		s.phase = "peer_delete_acknowledged"
 		return reply{Stage: stage, OK: true, Code: "peer_delete_acknowledged", PeerDeleteAcknowledged: true}
 	case "delete-key":
-		if !s.created || s.phase != "peer_delete_acknowledged" {
+		if !(s.created || s.recovered) || s.phase != "peer_delete_acknowledged" {
 			return localFailure(stage, "peer_delete_required")
 		}
 		if err := s.client.RevokeOwned(ctx, s.owner.OperationTag, s.key.ID); err != nil {
