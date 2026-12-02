@@ -134,10 +134,11 @@ func (c *ConfigurationControl) requestLocalTrialAdmission(ctx context.Context, r
 	if err != nil {
 		return nil, err
 	}
-	receiptHash, err := localTrialOriginalReceiptHash(receipt)
+	binding, sealed, err := sealLocalTrialOriginalReceipt(c.Store, scope, receipt)
 	if err != nil {
 		return nil, err
 	}
+	defer clear(sealed)
 	epoch, err := localtrial.AdmissionEpoch(ctx, c.LocalTrialAdmission.head)
 	if err != nil {
 		return nil, enrollment.ErrUnavailable
@@ -173,15 +174,15 @@ func (c *ConfigurationControl) requestLocalTrialAdmission(ctx context.Context, r
 	q["previewKey"] = recipient.Thumbprint
 	q["previewGrant"] = recipient.GrantHash
 	q["previewUntilMs"] = preview.ExpiresAtMs
-	q["acceptedAtMs"] = receipt.AcceptedAt * 1000
-	q["receiptHash"] = receiptHash
+	q["acceptedAtMs"] = binding.acceptedAt
+	q["receiptHash"] = binding.digest
 	raw, err := json.Marshal(q)
 	if err != nil || len(raw) > 4096 {
 		return nil, enrollment.ErrDenied
 	}
 	defer clear(raw)
 	view := localTrialAdmissionView{SchemaVersion: 1}
-	err = tx.QueryRowContext(ctx, `SELECT * FROM public.managed_local_trial_admission_record($1,$2)`, raw, anchor.UnixMilli()).Scan(&view.AdmissionID, &view.ExpiresAtMs)
+	err = tx.QueryRowContext(ctx, `SELECT * FROM public.managed_local_trial_admission_record_custodied($1,$2,$3)`, raw, anchor.UnixMilli(), sealed).Scan(&view.AdmissionID, &view.ExpiresAtMs)
 	if err != nil {
 		return nil, localTrialSQLFailure(err)
 	}

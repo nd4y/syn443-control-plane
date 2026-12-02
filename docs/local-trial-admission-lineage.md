@@ -56,7 +56,7 @@ exact key columns/action predicate and original admission bytes. Existing
 admission, owner migration and concurrent compaction roots remain
 mandatory. Local formatting and source/evidence checks are not Go/PG acceptance.
 
-The digest cannot reopen or independently verify the original OIDC/DPoP receipt.
+The digest alone cannot reopen or independently verify the original OIDC/DPoP receipt.
 Actual CONFIG authority still requires purpose-separated encrypted proof custody
 with a short original-cutoff purge contract, an independent current signed-baseline
 verifier and fixed production execution/restoration bounds. The current approver
@@ -64,3 +64,6 @@ captures authority again after commit, so deleting its only proof during signing
 would break exact readback/retry. This slice deliberately adds no ciphertext
 lifecycle, silently chosen trial durations, production service-authority recipe,
 CONFIG reader grant, scheduler, deployment or candidate execution capability.
+
+The next [custody slice](local-trial-admission-proof.md) adds only the sealed
+original proof, its fenced reopen and bounded owner purge.

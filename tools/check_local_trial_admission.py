@@ -17,6 +17,7 @@ REQUIRED = {
         'internal/deviceprovisioning/local_trial_admission_lineage_test.go': (
             'TestLocalTrialAdmissionOriginalCommitmentBindsExactReceipt',
             'TestLocalTrialAdmissionOriginalCommitmentRejectsUnboundedInput',
+            'TestLocalTrialAdmissionProofBindsSealedBytesToOriginalAuthority',
         ),
     },
     'postgres': {
@@ -31,7 +32,7 @@ REQUIRED = {
             'TestLocalTrialWitnessBoundsConcurrentPendingAndCannotRenewExpiredIdentity',
             'TestLocalTrialWitnessWithholdsPostCommitReplyWithoutWriteDeadline',
             'TestLocalTrialWitnessRollsBackRequiredAuditAndExactDPoP',
-            'TestLocalTrialAdmissionExposesOnlyFourExactRoleCalls',
+            'TestLocalTrialAdmissionExposesOnlyExactRoleCalls',
         ),
         'cmd/enrollment-admin/local_trial_admission_owner_install_postgres_test.go': (
             'TestLocalTrialAdmissionOwnerUpgradeIsAtomicRepeatableAndNarrow',
@@ -44,6 +45,12 @@ REQUIRED = {
             'TestLocalTrialAdmissionLineageRejectsCounterfactualSQLBounds',
             'TestLocalTrialAdmissionLineagePreservesPrivateRolesAndCompactionCommitment',
             'TestLocalTrialAdmissionLineageDeniesChangedOriginalAudit',
+        ),
+        'internal/deviceprovisioning/local_trial_admission_proof_postgres_test.go': (
+            'TestLocalTrialAdmissionProofReopensOnlyFirstOriginalReceipt',
+            'TestLocalTrialAdmissionProofWriteFailureRollsBackAdmission',
+            'TestLocalTrialAdmissionProofPurgesOnlyExpiredCiphertext',
+            'TestLocalTrialAdmissionProofRechecksExpiryAfterRowLock',
         ),
     },
 }
