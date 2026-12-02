@@ -28,6 +28,46 @@ type AdmissionMaintenanceSummary struct {
 	Admissions int `json:"admissions"`
 }
 
+// PurgeExpiredAdmissionProofs removes only expired ciphertext using the
+// database clock. It takes proof locks alone, independently of compaction
+// and its audits, so an unrelated damaged admission cannot prevent purging.
+func PurgeExpiredAdmissionProofs(ctx context.Context, db *sql.DB, batch int) (int64, error) {
+	if batch < 1 || batch > MaxAdmissionMaintenanceBatch {
+		return 0, ErrInvalid
+	}
+	if ctx == nil || db == nil {
+		return 0, ErrMaintenanceDenied
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return 0, ErrMaintenanceUnavailable
+	}
+	defer tx.Rollback()
+	var owner bool
+	err = tx.QueryRowContext(ctx, `SELECT current_user=session_user
+	 AND current_user=(SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database())
+	 AND current_user=(SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='public.managed_local_trial_admission_proofs'::regclass)`).Scan(&owner)
+	if err != nil || !owner {
+		return 0, ErrMaintenanceDenied
+	}
+	result, err := tx.ExecContext(ctx, `WITH due AS (
+	 SELECT admission_id FROM public.managed_local_trial_admission_proofs
+	 WHERE expires_at_ms<=floor(extract(epoch FROM statement_timestamp())*1000)::bigint
+	 ORDER BY expires_at_ms,admission_id LIMIT $1 FOR UPDATE SKIP LOCKED)
+	 DELETE FROM public.managed_local_trial_admission_proofs p USING due
+	 WHERE p.admission_id=due.admission_id`, batch)
+	if err != nil {
+		return 0, ErrMaintenanceUnavailable
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count < 0 || count > int64(batch) || tx.Commit() != nil {
+		return 0, ErrMaintenanceUnavailable
+	}
+	return count, nil
+}
+
 // MaintainAdmissions is an explicit owner-only operation with no default caller.
 // It locks expired witness rows, then their at-most-one admission, never acquiring
 // authority/device/advisory locks afterwards. CONFIG-linked trials are excluded.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -45,6 +46,21 @@ func TestLocalTrialAdmissionMaintenanceCLIRequiresExplicitBoundedArguments(t *te
 	} {
 		if err := runArguments(append([]string{"local-trial-admission-maintain"}, args...), nil, nil); !errors.Is(err, identity.ErrInvalid) {
 			t.Fatal("invalid maintenance arguments reached the owner configuration", err)
+		}
+	}
+	for _, batch := range []int{1, 64} {
+		got, err := localTrialAdmissionProofPurgeOptions([]string{"--batch", strconv.Itoa(batch)})
+		if err != nil || got != batch {
+			t.Fatal("invalid proof purge bound", err)
+		}
+	}
+	for _, args := range [][]string{
+		nil, {"--batch"}, {"--batch", "0"}, {"--batch", "65"}, {"--batch", "01"},
+		{"--batch", "+1"}, {"--batch", "-1"}, {"--batch", "1 "}, {"--batch", "1", "--batch", "1"},
+		{"--batch", "1", "--retention-hours", "24"}, {"--limit", "1"},
+	} {
+		if err := runArguments(append([]string{"local-trial-admission-proof-purge"}, args...), nil, nil); !errors.Is(err, identity.ErrInvalid) {
+			t.Fatal("invalid proof purge arguments reached the owner configuration", err)
 		}
 	}
 }

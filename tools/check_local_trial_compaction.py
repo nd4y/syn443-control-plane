@@ -49,7 +49,8 @@ def verify_source(root):
     grants = re.findall(r'^GRANT EXECUTE ON FUNCTION (.*?);', sql, re.M | re.S)
     assert [' '.join(g.split()) for g in grants] == [
         'public.managed_local_trial_witness_record(bytea,text,bigint), public.managed_local_trial_witness_fence(text,text,text,bigint,bigint) TO syn443_identity_api',
-        'public.managed_local_trial_admission_record(bytea,bigint), public.managed_local_trial_admission_fence(text,text,bigint,bigint) TO syn443_control_api',
+        'public.managed_local_trial_admission_record(bytea,bigint), public.managed_local_trial_admission_record_custodied(bytea,bigint,bytea), public.managed_local_trial_admission_fence(text,text,bigint,bigint) TO syn443_control_api',
+        'public.managed_local_trial_admission_proof(text,bigint,bigint) TO syn443_identity_publisher',
     ], 'Runtime function grants changed'
     for folder in ('internal', 'cmd'):
         for path in (root / folder).rglob('*.go'):

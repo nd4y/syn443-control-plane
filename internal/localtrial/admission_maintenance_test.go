@@ -33,6 +33,16 @@ func TestLocalTrialAdmissionMaintenanceRejectsUnsafeBoundsBeforeDatabase(t *test
 			t.Fatal("valid bounds require explicit owner database", err)
 		}
 	}
+	for _, batch := range []int{-1, 0, 65} {
+		if _, err := PurgeExpiredAdmissionProofs(context.Background(), nil, batch); !errors.Is(err, ErrInvalid) {
+			t.Fatal("invalid proof purge bound reached the database", err)
+		}
+	}
+	for _, batch := range []int{1, 64} {
+		if _, err := PurgeExpiredAdmissionProofs(nil, nil, batch); !errors.Is(err, ErrMaintenanceDenied) {
+			t.Fatal("valid bounds require explicit owner database", err)
+		}
+	}
 }
 
 func TestLocalTrialAdmissionCompactionLineageCannotSwapOriginalIdentity(t *testing.T) {
