@@ -87,6 +87,7 @@ type ConfigurationWorker struct {
 	supportStatusEpoch    supportstatusauthority.EpochHead
 	supportReconnectEpoch supportstatusauthority.EpochHead
 	supportArchiveEpoch   supportstatusauthority.EpochHead
+	routeDiagnostic       *RouteDiagnosticConfigApprover
 }
 
 // SQL persists seconds, while signed previews bind exact milliseconds. Keep a

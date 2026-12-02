@@ -34,8 +34,37 @@ to the existing core job. A named gate requires each actual outcome and at
 least90% statement coverage for both new files. It does not add an issuer,
 runtime command or Android acceptance; ordinary policy gates remain unchanged.
 
+The [paired-file DEVICE startup](support-route-diagnostic-device-startup.md)
+adds five ordinary and two actual-login PostgreSQL roots, plus five evidence
+checker cases. The first-in-job startup selection retains both original archive
+roots. Exact four DEVICE functions and the optional named activation reader are
+checked without any raw grants or mTLS/CONTROL dependency. Deployment remains
+separate from this source and hosted evidence.
+
+The optional [CONTROL inspection](support-route-diagnostic-control-inspection.md)
+adds seven named ordinary and three actual-role PostgreSQL outcomes, enforced
+separately by `tools/check_route_control_inspection.py`. Its five negative
+checker tests are mandatory. Existing CONFIG/POLICY, reader and service roots
+are unchanged; source/static checks do not replace hosted TLS/SQL execution.
+
+The [opt-in private activation service](support-route-diagnostic-activation-service.md)
+adds eight mandatory ordinary startup/TLS/lifecycle roots plus five evidence
+checker tests. They retain the separate six actual-role reader PostgreSQL roots;
+the listener fixtures inject a verifier and do not claim a production database
+process. No package/deployment or public Enrollment route is added.
+
+The [restricted activation reader](support-route-diagnostic-activation-reader.md)
+adds six mandatory actual-role PostgreSQL roots and five evidence-checker tests.
+The joined fixture connects both pinned CONFIG/POLICY clients to Enrollment's
+real bounded SQL/AEAD reader; authority-lock, clock, epoch, cancellation and
+role/upgrade failure paths remain required. This source adds no startup and
+does not claim hosted execution or deployment.
+
 The [enrollment activation verifier](support-route-diagnostic-activation-verifier.md)
-adds eight mandatory ordinary crypto/ownership roots to the existing core stream.
+adds ten mandatory ordinary crypto/ownership roots to the existing core stream,
+including purpose-separated CONTROL count discovery. The nine actual restricted
+CONTROL roots also require split-key receipt/publication ownership, metadata-only
+SQL projection and removal of raw-wrapper EXECUTE after owner reinstall.
 The seven CONFIG and eight POLICY PostgreSQL roots now reuse that component with
 the existing split-key fixture. No deployment or runtime installation is implied;
 hosted Go/PostgreSQL acceptance for this new component remains pending.

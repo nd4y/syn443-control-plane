@@ -51,7 +51,10 @@ func routeStoreWire(v any) []byte {
 }
 func newRouteStorageFixture(t *testing.T) *routeStorageFixture {
 	t.Helper()
-	base := newStatusBoundFixture(t)
+	// This fixture also feeds the real enrollment DEVICE path, whose opaque
+	// identity IDs have the ordinary 24..128 byte minimum. Keep legacy status
+	// fixture IDs unchanged and use a valid synthetic device here.
+	base := newStatusBoundFixture(t, "route-diagnostic-device-0001")
 	if _, err := fixtureOwner.Exec(supportdiagnosticstore.Schema); err != nil {
 		t.Fatal("explicit owner route storage schema", err)
 	}

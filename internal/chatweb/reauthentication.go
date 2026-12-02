@@ -57,6 +57,9 @@ func (s *Server) sessionStatus(w http.ResponseWriter, r *http.Request, id string
 		if s.config.ControlConsole && s.config.ControlSupportArchive {
 			result["supportArchiveActions"] = true
 		}
+		if s.config.ControlConsole && s.config.ControlSupportRouteDiagnostic {
+			result["supportRouteDiagnosticActions"] = true
+		}
 		if s.supportArchiveDownloadEnabled() {
 			result["supportArchiveDownloads"] = true
 		}
