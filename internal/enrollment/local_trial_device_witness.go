@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"database/sql"
+	"encoding/json"
 	"net/url"
 	"time"
 
@@ -35,6 +36,15 @@ func decodeLocalTrialDeviceWitness(raw []byte) (localTrialDeviceWitnessInput, er
 		input.BaselineActivationGeneration < 1 || input.BaselineActivationGeneration > localtrial.MaxInteger {
 		return localTrialDeviceWitnessInput{}, identity.ErrInvalid
 	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 7 {
+		return localTrialDeviceWitnessInput{}, identity.ErrInvalid
+	}
+	for _, name := range []string{"schemaVersion", "trialId", "targetDevice", "adminIntentHash", "baselinePolicyRevision", "baselineEnvelopeHash", "baselineActivationGeneration"} {
+		if _, ok := fields[name]; !ok {
+			return localTrialDeviceWitnessInput{}, identity.ErrInvalid
+		}
+	}
 	return input, nil
 }
 
@@ -48,6 +58,8 @@ type localTrialDeviceWitness struct {
 	baselineContentHash                         string
 	baselineNotBeforeMs, baselineOfflineUntilMs int64
 	untilMs                                     int64
+	securityEpoch, policyEpoch, policyFloor     int64
+	view                                        localTrialWitnessView
 }
 
 func (localTrialDeviceWitness) String() string     { return "LocalTrialDeviceWitness([redacted])" }
@@ -58,6 +70,12 @@ func (v localTrialDeviceWitness) GoString() string { return v.String() }
 // The returned witness contains authenticated enrollment and policy metadata.
 func (s *Store) captureLocalTrialDeviceWitness(ctx context.Context,
 	origin, token, compact string, raw []byte, roots map[string]*ecdsa.PublicKey, now time.Time,
+) (localTrialDeviceWitness, error) {
+	return s.captureLocalTrialDeviceWitnessRecorded(ctx, origin, token, compact, raw, roots, now, nil)
+}
+
+func (s *Store) captureLocalTrialDeviceWitnessRecorded(ctx context.Context,
+	origin, token, compact string, raw []byte, roots map[string]*ecdsa.PublicKey, now time.Time, runtime *localTrialWitnessRuntime,
 ) (localTrialDeviceWitness, error) {
 	var zero localTrialDeviceWitness
 	if s == nil || s.DB == nil || s.telemetryOnly || ctx == nil || ctx.Err() != nil ||
@@ -83,6 +101,14 @@ func (s *Store) captureLocalTrialDeviceWitness(ctx context.Context,
 	defer cancel()
 	started := time.Now()
 	current := func() time.Time { return now.Add(time.Since(started)) }
+	var epoch int64
+	if runtime != nil {
+		var err error
+		epoch, err = localtrial.AdmissionEpoch(ctx, runtime.head)
+		if err != nil {
+			return zero, ErrDenied
+		}
+	}
 	bodyHash := identity.Hash(body)
 	proof, err := identity.RequestProof(compact, identity.ProofContext{
 		Method: "POST", URI: origin + localTrialDeviceWitnessPath, Token: token, BodyHash: bodyHash, Now: current(),
@@ -116,8 +142,22 @@ func (s *Store) captureLocalTrialDeviceWitness(ctx context.Context,
 				baselineContentHash:    baseline.payload.ContentHash,
 				baselineNotBeforeMs:    baseline.payload.NotBeforeMs,
 				baselineOfflineUntilMs: baseline.payload.OfflineUntilMs, untilMs: until,
+				policyEpoch: baseline.payload.SecurityEpoch, policyFloor: baseline.payload.RevocationFloor,
 			}
-			return DeviceResult{Value: result, UntilMs: until}, nil
+			if runtime != nil {
+				result.securityEpoch = epoch
+				view, err := runtime.record(ctx, tx, auth, result, proof, epoch, current())
+				if err != nil {
+					return DeviceResult{}, err
+				}
+				result.view = view
+				result.untilMs = min(result.untilMs, view.ExpiresAtMs)
+				after, err := localtrial.AdmissionEpoch(ctx, runtime.head)
+				if err != nil || after != epoch {
+					return DeviceResult{}, ErrDenied
+				}
+			}
+			return DeviceResult{Value: result, UntilMs: result.untilMs}, nil
 		})
 	if err != nil {
 		return zero, err

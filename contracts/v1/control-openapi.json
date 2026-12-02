@@ -1165,6 +1165,28 @@
             "required": ["version", "action", "requestId", "payload"],
             "properties": {
               "version": {"const": 1},
+              "action": {"const": "configuration.local-trial.v1"},
+              "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+              "payload": {
+                "type": "object", "additionalProperties": false,
+                "required": ["schemaVersion", "trialId", "previewId", "previewHash", "witnessId"],
+                "properties": {
+                  "schemaVersion": {"const": 1},
+                  "trialId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"},
+                  "previewId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
+                  "previewHash": {"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"},
+                  "witnessId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}
+                }
+              }
+            },
+            "description": "Default-disabled admission only. Canonical envelope at most 2048 bytes, payload at most 1024. Current OIDC DPoP, fresh MFA and exact configuration.local-trial.v1/device ACL join an independently authenticated enrolled-device witness to this exact reviewed preview. One witness is consumed once; exact fresh-proof retries preserve original metadata. Reply has only schemaVersion, admissionId and expiresAtMs. It does not issue CONFIG/POLICY approval, deliver a candidate or execute a trial."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "action", "requestId", "payload"],
+            "properties": {
+              "version": {"const": 1},
               "action": {"const": "support.route-diagnostic.request"},
               "requestId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{24,128}$"},
               "payload": {"$ref": "https://syn443.example.invalid/contracts/v1/support-assigned-route-diagnostic.schema.json"}

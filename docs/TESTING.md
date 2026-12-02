@@ -1,5 +1,12 @@
 # Testing and release gates
 
+The default-disabled [local-trial admission boundary](local-trial-admission.md)
+adds three ordinary and twelve PostgreSQL roots through
+`tools/check_local_trial_admission.py`. Actual restricted enrollment and catalog
+HTTP fixtures cover the one-use own-device/admin join and atomic audit/replay.
+CONFIG authority, candidate delivery, sidecar pruning and native trial execution
+remain separate release dependencies; this gate does not establish them.
+
 The [local-trial device witness](local-trial-device-witness.md) adds four
 required PostgreSQL roots to the actual enrollment suite. They verify the
 purpose-bound device proof against an existing signed and acknowledged

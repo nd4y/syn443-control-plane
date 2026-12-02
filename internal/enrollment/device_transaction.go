@@ -16,6 +16,9 @@ type DeviceAuthority struct {
 	Issuer, Subject string
 	GrantHash       string
 	AccountUntilMs  int64
+	// Private trusted anchor for additive transaction-bound consumers. Existing
+	// callers retain their original authority and result deadline behavior.
+	transactionAnchor time.Time
 }
 
 func (DeviceAuthority) String() string   { return "DeviceAuthority([redacted])" }
@@ -39,6 +42,7 @@ func (s *Store) WithDeviceSession(ctx context.Context, b Binding, token string, 
 		return nil, e
 	}
 	defer tx.Rollback()
+	transactionAnchor := now.Add(time.Since(started))
 	a, current, e := s.lockSession(ctx, tx, b, proof, now.Unix(), false)
 	if e != nil {
 		return nil, e
@@ -55,7 +59,7 @@ func (s *Store) WithDeviceSession(ctx context.Context, b Binding, token string, 
 			return nil, e
 		}
 	}
-	result, e := operation(ctx, tx, DeviceAuthority{Binding: current, Issuer: issuer, Subject: subject, GrantHash: a.Grant, AccountUntilMs: a.Until * 1000})
+	result, e := operation(ctx, tx, DeviceAuthority{Binding: current, Issuer: issuer, Subject: subject, GrantHash: a.Grant, AccountUntilMs: a.Until * 1000, transactionAnchor: transactionAnchor})
 	if e != nil {
 		return nil, e
 	}
