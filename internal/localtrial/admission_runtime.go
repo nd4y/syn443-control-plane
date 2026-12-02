@@ -28,7 +28,8 @@ func AdmissionPreflight(ctx context.Context, db *sql.DB, device bool) error {
  AND has_function_privilege(current_user,'public.managed_local_trial_witness_fence(text,text,text,bigint,bigint)','EXECUTE')=$2
  AND has_function_privilege(current_user,'public.managed_local_trial_admission_record(bytea,bigint)','EXECUTE')=NOT $2
  AND has_function_privilege(current_user,'public.managed_local_trial_admission_fence(text,text,bigint,bigint)','EXECUTE')=NOT $2
- AND NOT EXISTS(SELECT 1 FROM (VALUES('managed_local_trial_witnesses'),('managed_local_trial_admissions')) t(name)
+ AND NOT EXISTS(SELECT 1 FROM (VALUES('managed_local_trial_witnesses'),('managed_local_trial_admissions'),
+ ('managed_local_trial_witness_tombstones'),('managed_local_trial_admission_tombstones')) t(name)
   WHERE has_table_privilege(current_user,'public.'||t.name,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
   OR has_any_column_privilege(current_user,'public.'||t.name,'SELECT,INSERT,UPDATE,REFERENCES'))
  AND NOT EXISTS(SELECT 1 FROM (VALUES('managed_local_trial_admission_clock(bigint)'),('managed_local_trial_admission_role(text)'),

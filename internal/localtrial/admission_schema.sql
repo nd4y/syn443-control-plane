@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS public.managed_local_trial_witnesses(
   AND requested_at_ms>0 AND until_ms-requested_at_ms BETWEEN 1 AND 180000 AND until_ms<=9007199254740991)
 );
 CREATE INDEX IF NOT EXISTS managed_local_trial_witness_device_deadline ON public.managed_local_trial_witnesses(device,until_ms);
+CREATE INDEX IF NOT EXISTS managed_local_trial_witness_retention_deadline ON public.managed_local_trial_witnesses(until_ms,id);
 CREATE TABLE IF NOT EXISTS public.managed_local_trial_admissions(
  id text PRIMARY KEY CHECK(id ~ '^[A-Za-z0-9_-]{43}$'),actor text NOT NULL,request_id text NOT NULL,
  body_hash text NOT NULL,intent_hash text NOT NULL,witness_id text NOT NULL UNIQUE REFERENCES public.managed_local_trial_witnesses(id),
@@ -39,6 +40,32 @@ CREATE TRIGGER managed_local_trial_witness_immutable BEFORE UPDATE ON public.man
  FOR EACH ROW EXECUTE FUNCTION public.managed_local_trial_admission_immutable();
 DROP TRIGGER IF EXISTS managed_local_trial_admission_immutable ON public.managed_local_trial_admissions;
 CREATE TRIGGER managed_local_trial_admission_immutable BEFORE UPDATE ON public.managed_local_trial_admissions
+ FOR EACH ROW EXECUTE FUNCTION public.managed_local_trial_admission_immutable();
+
+-- Permanent compact identity barriers, not renewed authority or replay receipts.
+-- No ciphertext, compact JWT, source body or reusable authorization is retained.
+CREATE TABLE IF NOT EXISTS public.managed_local_trial_witness_tombstones(
+ id text PRIMARY KEY CHECK(id ~ '^[A-Za-z0-9_-]{43}$'),trial_id text NOT NULL UNIQUE CHECK(trial_id ~ '^[A-Za-z0-9_-]{43}$'),
+ body_hash text NOT NULL CHECK(body_hash ~ '^[A-Za-z0-9_-]{43}$'),intent_hash text NOT NULL CHECK(intent_hash ~ '^[A-Za-z0-9_-]{43}$'),
+ until_ms bigint NOT NULL CHECK(until_ms BETWEEN 1 AND 9007199254740991),
+ source_audit_id bigint NOT NULL REFERENCES public.catalog_audit(id),
+ lineage_hash text NOT NULL CHECK(lineage_hash ~ '^[A-Za-z0-9_-]{43}$'),
+ compaction_audit_id bigint NOT NULL UNIQUE REFERENCES public.catalog_audit(id)
+);
+CREATE TABLE IF NOT EXISTS public.managed_local_trial_admission_tombstones(
+ id text PRIMARY KEY CHECK(id ~ '^[A-Za-z0-9_-]{43}$'),actor text NOT NULL CHECK(actor ~ '^[A-Za-z0-9_-]{43}$'),
+ request_id text NOT NULL CHECK(request_id ~ '^[A-Za-z0-9_-]{24,128}$'),
+ witness_id text NOT NULL UNIQUE CHECK(witness_id ~ '^[A-Za-z0-9_-]{43}$'),
+ body_hash text NOT NULL CHECK(body_hash ~ '^[A-Za-z0-9_-]{43}$'),
+ until_ms bigint NOT NULL CHECK(until_ms BETWEEN 1 AND 9007199254740991),source_audit_id bigint NOT NULL REFERENCES public.catalog_audit(id),
+ lineage_hash text NOT NULL CHECK(lineage_hash ~ '^[A-Za-z0-9_-]{43}$'),compaction_audit_id bigint NOT NULL UNIQUE REFERENCES public.catalog_audit(id),
+ UNIQUE(actor,request_id)
+);
+DROP TRIGGER IF EXISTS managed_local_trial_witness_tombstone_guard ON public.managed_local_trial_witness_tombstones;
+CREATE TRIGGER managed_local_trial_witness_tombstone_guard BEFORE UPDATE OR DELETE ON public.managed_local_trial_witness_tombstones
+ FOR EACH ROW EXECUTE FUNCTION public.managed_local_trial_admission_immutable();
+DROP TRIGGER IF EXISTS managed_local_trial_admission_tombstone_guard ON public.managed_local_trial_admission_tombstones;
+CREATE TRIGGER managed_local_trial_admission_tombstone_guard BEFORE UPDATE OR DELETE ON public.managed_local_trial_admission_tombstones
  FOR EACH ROW EXECUTE FUNCTION public.managed_local_trial_admission_immutable();
 
 -- Private helpers run only through the four closed wrappers. They do not
@@ -141,6 +168,10 @@ BEGIN
    AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
   RETURN QUERY SELECT old.id,old.until_ms; RETURN;
  END IF;
+ -- This statement must follow the first-row lock/lookup: an owner compaction
+ -- may commit while SELECT FOR SHARE waits. READ COMMITTED then sees its tombstone.
+ IF EXISTS(SELECT 1 FROM public.managed_local_trial_witness_tombstones t WHERE t.trial_id=q->>'trialId' OR t.id=q->>'id') THEN
+  RAISE EXCEPTION 'local trial conflict' USING ERRCODE='23505'; END IF;
  cutoff:=least((q->>'untilMs')::bigint,h.until_ms);
  IF (q->>'requestedAtMs')::bigint IS NULL OR (q->>'requestedAtMs')::bigint<p_anchor OR (q->>'requestedAtMs')::bigint>at_ms
   OR cutoff<=at_ms OR cutoff-(q->>'requestedAtMs')::bigint NOT BETWEEN 1 AND 180000 THEN
@@ -232,6 +263,9 @@ BEGIN
   IF old.until_ms<=at_ms THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
   RETURN QUERY SELECT old.id,old.until_ms; RETURN;
  END IF;
+ IF EXISTS(SELECT 1 FROM public.managed_local_trial_admission_tombstones t
+  WHERE t.id=q->>'id' OR (t.actor=q->>'actor' AND t.request_id=q->>'requestId') OR t.witness_id=w.id) THEN
+  RAISE EXCEPTION 'local trial conflict' USING ERRCODE='23505'; END IF;
  IF EXISTS(SELECT 1 FROM public.managed_local_trial_admissions a WHERE a.witness_id=w.id) THEN
   RAISE EXCEPTION 'local trial conflict' USING ERRCODE='23505'; END IF;
  INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
@@ -258,7 +292,8 @@ BEGIN
  RETURN least(cutoff,a.until_ms);
 END$$;
 
-REVOKE ALL ON public.managed_local_trial_witnesses,public.managed_local_trial_admissions FROM PUBLIC,
+REVOKE ALL ON public.managed_local_trial_witnesses,public.managed_local_trial_admissions,
+ public.managed_local_trial_witness_tombstones,public.managed_local_trial_admission_tombstones FROM PUBLIC,
  syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
 REVOKE ALL ON FUNCTION public.managed_local_trial_admission_immutable(),public.managed_local_trial_admission_clock(bigint),
  public.managed_local_trial_admission_role(text),public.managed_local_trial_admission_holder(text,text,text,bigint,bigint),

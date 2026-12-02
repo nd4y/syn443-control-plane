@@ -97,10 +97,12 @@ base revision/hash and capabilities inside the CONFIG transaction. Existing
 CONFIG/POLICY first-record/signature custody and candidate delivery remain
 unconnected. Merely possessing an admission reference/hash cannot authorize them.
 
-Expired entries become unusable and free the pending slot, but durable sidecar
-pruning is not implemented. There is no runtime DELETE grant, background task or
-automatic retention default. A bounded owner maintenance path, its audit and
-retained-idempotency contract are explicit blockers before enabling this feature.
+Expired entries become unusable and free the pending slot. The separate
+[owner-only compaction](local-trial-admission-compaction.md) preserves permanent
+identity tombstones and first audits while removing eligible expired sidecars.
+There is no runtime DELETE grant, background task or automatic retention default.
+Hosted compaction acceptance, explicit installation, permanent-tombstone quotas
+and separate CONFIG ciphertext cleanup remain release dependencies.
 Source fixtures use disposable databases and synthetic keys only; actual hosted
 outcomes, deployment and physical Android acceptance are separate evidence.
 
