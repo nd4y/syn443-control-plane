@@ -10,7 +10,7 @@ import (
 )
 
 func TestLocalTrialRetentionScopeBindsEveryOriginalField(t *testing.T) {
-	a := pureTrialConfigAdmission()
+	a := pureTrialConfigAdmission(t)
 	first, err := localTrialRetentionScope(a)
 	if err != nil || len(first) == 0 || len(first) > 8192 {
 		t.Fatal("private admission encoding", err)
@@ -40,7 +40,7 @@ func TestLocalTrialRetentionScopeBindsEveryOriginalField(t *testing.T) {
 
 func TestLocalTrialRetentionPortsRejectMissingTransactionAndClock(t *testing.T) {
 	port := &SQLLocalTrialConfigRetention{}
-	a := pureTrialConfigAdmission()
+	a := pureTrialConfigAdmission(t)
 	if _, err := port.RetainFirst(context.Background(), nil, a, make([]byte, 29), time.Time{}); err == nil {
 		t.Fatal("unbound custody")
 	}

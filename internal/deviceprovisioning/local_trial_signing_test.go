@@ -70,7 +70,7 @@ func trialOwnerKey(t *testing.T) *ecdsa.PrivateKey {
 }
 func trialPolicyFixture(t *testing.T) (*LocalTrialPolicyIssuer, *trialPolicyOwnerFixture, time.Time, *ecdsa.PrivateKey) {
 	t.Helper()
-	a := pureTrialConfigAdmission()
+	a := pureTrialConfigAdmission(t)
 	trial := a.trial(strings.Repeat("b", 64))
 	at := time.UnixMilli(a.CreatedAtMs + 1000)
 	b, err := localTrialApprovalBinding(a, trial, identity.Hash([]byte("retained CONFIG bytes")), trial.TrialUntilMs)
@@ -152,6 +152,14 @@ func TestLocalTrialPolicyOwnerRejectsSubstitutedAdmissionAndAuditAssertions(t *t
 	changes := []func(*LocalTrialPolicySnapshot){
 		func(s *LocalTrialPolicySnapshot) { s.Admission.Owner = strings.Repeat("a", 257) },
 		func(s *LocalTrialPolicySnapshot) { s.Admission.GrantHash = strings.Repeat("a", 65537) },
+		func(s *LocalTrialPolicySnapshot) {
+			s.Admission.CapabilitiesHash = identity.Hash([]byte("capabilities"))
+		},
+		func(s *LocalTrialPolicySnapshot) {
+			s.Admission.CapabilitiesHash = strings.ToUpper(s.Admission.CapabilitiesHash)
+		},
+		func(s *LocalTrialPolicySnapshot) { s.Admission.CapabilitiesHash = strings.Repeat("g", 64) },
+		func(s *LocalTrialPolicySnapshot) { s.Admission.CapabilitiesHash = strings.Repeat("c", 64) },
 		func(s *LocalTrialPolicySnapshot) { s.Admission.Binding.ProposalHash = strings.Repeat("a", 65537) },
 		func(s *LocalTrialPolicySnapshot) { s.Admission.GrantIncarnation++ }, func(s *LocalTrialPolicySnapshot) { s.Admission.Actor = identity.Hash([]byte("other actor")) },
 		func(s *LocalTrialPolicySnapshot) { s.Admission.Owner = "other-owner" }, func(s *LocalTrialPolicySnapshot) {

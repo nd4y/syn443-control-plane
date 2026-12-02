@@ -16,10 +16,11 @@ import (
 )
 
 type sqlTrialRetentionFixture struct {
-	f      *localTrialConfigFixture
-	port   *SQLLocalTrialConfigRetention
-	signer *LocalTrialConfigSigner
-	key    *ecdsa.PrivateKey
+	f       *localTrialConfigFixture
+	port    *SQLLocalTrialConfigRetention
+	signer  *LocalTrialConfigSigner
+	key     *ecdsa.PrivateKey
+	started time.Time
 }
 
 func newSQLTrialRetentionFixture(t *testing.T) *sqlTrialRetentionFixture {
@@ -52,12 +53,12 @@ func newSQLTrialRetentionFixture(t *testing.T) *sqlTrialRetentionFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &sqlTrialRetentionFixture{f, port, signer, key}
+	return &sqlTrialRetentionFixture{f, port, signer, key, time.Now()}
 }
 
 func (f *sqlTrialRetentionFixture) approve(t *testing.T) (LocalTrialSignedApproval, error) {
 	t.Helper()
-	return f.signer.Approve(t.Context(), f.f.authority.a.ID, f.f.n.f.now.Add(time.Second))
+	return f.signer.Approve(t.Context(), f.f.authority.a.ID, f.f.n.f.now.Add(time.Second).Add(time.Since(f.started)))
 }
 func (f *sqlTrialRetentionFixture) counts(t *testing.T, wantRetained, wantApproved, wantAudit int) {
 	t.Helper()

@@ -134,7 +134,7 @@ func newLocalTrialConfigFixture(t *testing.T) *localTrialConfigFixture {
 		t.Fatal(err)
 	}
 	defer clear(proposal)
-	a := pureTrialConfigAdmission()
+	a := pureTrialConfigAdmission(t)
 	a.ID = identity.Hash([]byte("actual local trial admission"))
 	a.Actor = n.actor.ID
 	a.Owner = n.target.Owner
