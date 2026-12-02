@@ -97,10 +97,11 @@ type Config struct {
 	ControlConsole      bool   `json:"controlConsole,omitempty"`
 	ReauthenticationACR string `json:"reauthenticationAcr,omitempty"`
 
-	ControlSupportStatus         bool   `json:"controlSupportStatus,omitempty"`
-	ControlSupportReconnect      bool   `json:"controlSupportReconnect,omitempty"`
-	ControlSupportArchive        bool   `json:"controlSupportArchive,omitempty"`
-	ControlArchiveDownloadOrigin string `json:"controlArchiveDownloadOrigin,omitempty"`
+	ControlSupportStatus          bool   `json:"controlSupportStatus,omitempty"`
+	ControlSupportReconnect       bool   `json:"controlSupportReconnect,omitempty"`
+	ControlSupportArchive         bool   `json:"controlSupportArchive,omitempty"`
+	ControlSupportRouteDiagnostic bool   `json:"controlSupportRouteDiagnostic,omitempty"`
+	ControlArchiveDownloadOrigin  string `json:"controlArchiveDownloadOrigin,omitempty"`
 }
 type verifier interface {
 	Verify(context.Context, string, time.Time) (identity.Principal, error)
@@ -139,7 +140,8 @@ func validURL(raw string, origin, fixture bool) bool {
 		(u.Scheme == "https" || fixture && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "")
 }
 func New(ctx context.Context, c Config, transport http.RoundTripper) (*Server, error) {
-	if (c.ControlSupportStatus || c.ControlSupportReconnect || c.ControlSupportArchive) && !c.ControlConsole {
+	if (c.ControlSupportStatus || c.ControlSupportReconnect || c.ControlSupportArchive || c.ControlSupportRouteDiagnostic) && !c.ControlConsole ||
+		c.ControlSupportRouteDiagnostic && c.ReauthenticationACR == "" {
 		return nil, invalid
 	}
 	if c.ReauthenticationACR != "" && (!c.ControlConsole || !reauthenticationACR.MatchString(c.ReauthenticationACR)) {
@@ -368,7 +370,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if control && !bounds && !profileCheck && !replay && !explain && !cohorts && !groupImpact && !archiveDownload &&
-		!validConsoleAction(raw, sourceImport, consoleActionCapabilities{status: s.config.ControlSupportStatus, reconnect: s.config.ControlSupportReconnect, archive: s.config.ControlSupportArchive}) {
+		!validConsoleAction(raw, sourceImport, consoleActionCapabilities{status: s.config.ControlSupportStatus, reconnect: s.config.ControlSupportReconnect, archive: s.config.ControlSupportArchive, routeDiagnostic: s.config.ControlSupportRouteDiagnostic}) {
 		fail(w, 400)
 		return
 	}
