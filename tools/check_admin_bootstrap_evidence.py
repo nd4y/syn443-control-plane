@@ -6,6 +6,8 @@ import sys
 PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/bootstrap'
 REQUIRED = {
     'TestAdminBootstrapSchemaClosesFieldsAndPreservesManifestBudgets',
+    'TestDeviceBootstrapAuthorityRejectsAndroidIncompatibleEndpoint',
+    'TestDeviceDescriptorRejectsSignedNullControlOrigin',
     'TestSharedAdminBootstrapVectorsRequireClosedObjectAndKeepLegacySignedBytes',
     'TestSignedAdminBootstrapKeepsDeviceProjectionAndRequiresRevisionAdvance',
     'TestSignedAdminBootstrapTamperRemovalAndRevisionFences',
