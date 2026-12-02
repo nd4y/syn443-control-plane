@@ -68,8 +68,97 @@ func TestSignedAdminBootstrapKeepsDeviceProjectionAndRequiresRevisionAdvance(t *
 	if _, _, e := VerifyDescriptor(legacy, root, next, now); !errors.Is(e, ErrRollback) {
 		t.Fatal("legacy absence bypassed the accepted service floor", e)
 	}
+	oldAuthority, e := VerifyDeviceBootstrapAuthority(legacy, root, floor, now)
+	if e != nil || oldAuthority == "" {
+		t.Fatal("missing original device authority", e)
+	}
+	if authority, err := VerifyDeviceBootstrapAuthority(changed, root, next, now); err != nil || authority != oldAuthority {
+		t.Fatal("admin-only update altered device authority", err)
+	}
+	if authority, err := VerifyDeviceBootstrapAuthority(legacy, root, next, now); !errors.Is(err, ErrRollback) || authority != "" {
+		t.Fatal("rolled back descriptor created device authority", err)
+	}
+	if authority, err := VerifyDeviceBootstrapAuthority(changed, root, floor, now); !errors.Is(err, ErrRollback) || authority != "" {
+		t.Fatal("uninstalled newer descriptor created device authority", err)
+	}
+	d.Revision++
+	d.ControlPanelOrigin = "https://alternate-console.example.invalid"
+	newConsole, e := SignDescriptor(d, root, key, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, consoleFloor, e := VerifyDescriptor(newConsole, root, next, now)
+	if e != nil {
+		t.Fatal("active console profile was not verified", e)
+	}
+	if authority, err := VerifyDeviceBootstrapAuthority(newConsole, root, consoleFloor, now); err != nil || authority == oldAuthority || authority == "" {
+		t.Fatal("changed device control origin retained the same authority", err)
+	}
 	if AdminScope != "openid syn443.control" || AdminCallback != "syn443://admin/oauth/callback" {
 		t.Fatal("fixed administrative OAuth protocol changed")
+	}
+}
+
+func TestDeviceDescriptorRejectsSignedNullControlOrigin(t *testing.T) {
+	d, root, key, now := descriptorFixture(t)
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var invalid map[string]any
+	if json.Unmarshal(raw, &invalid) != nil {
+		t.Fatal("fixture descriptor")
+	}
+	invalid["controlPanelOrigin"] = nil
+	signed, err := sign(invalid, "syn443-bootstrap+jws", root, key)
+	if err != nil {
+		t.Fatal("malformed signed descriptor fixture", err)
+	}
+	if _, _, err = VerifyDescriptor(signed, root, Floor{}, now); !errors.Is(err, ErrUntrusted) {
+		t.Fatal("present null control origin was treated as absent", err)
+	}
+	if authority, err := VerifyDeviceBootstrapAuthority(signed, root, Floor{}, now); !errors.Is(err, ErrUntrusted) || authority != "" {
+		t.Fatal("present null control origin created device authority", err)
+	}
+}
+
+func TestDeviceBootstrapAuthorityRejectsAndroidIncompatibleEndpoint(t *testing.T) {
+	for _, origin := range []string{
+		"https://api.example.invalid#", "https://api_bad.example.invalid",
+		"https://api.example.123", "https://[endpoint]",
+	} {
+		t.Run(origin, func(t *testing.T) {
+			d, root, key, now := descriptorFixture(t)
+			d.APIOrigin = origin
+			raw, err := sign(d, "syn443-bootstrap+jws", root, key)
+			if err != nil {
+				t.Fatal("could not sign malformed endpoint fixture", err)
+			}
+			_, floor, _ := VerifyDescriptor(raw, root, Floor{}, now)
+			if binding, e := VerifyDeviceBootstrapAuthority(raw, root, floor, now); !errors.Is(e, ErrUntrusted) || binding != "" {
+				t.Fatal("Android could not accept the projected device authority", e)
+			}
+		})
+	}
+	for _, origin := range []string{
+		"https://api.example.invalid", "https://localhost:8443", "https://192.0.2.1",
+		"https://192.000.002.001", "https://[2001:db8::1]",
+	} {
+		t.Run(origin, func(t *testing.T) {
+			d, root, key, now := descriptorFixture(t)
+			d.APIOrigin = origin
+			raw, err := SignDescriptor(d, root, key, now)
+			if err != nil {
+				t.Fatal("valid endpoint was not signed", err)
+			}
+			_, floor, err := VerifyDescriptor(raw, root, Floor{}, now)
+			if err != nil {
+				t.Fatal("valid descriptor did not yield an installed floor", err)
+			}
+			if binding, e := VerifyDeviceBootstrapAuthority(raw, root, floor, now); e != nil || binding == "" {
+				t.Fatal("valid Android device endpoint had no authority", e)
+			}
+		})
 	}
 }
 

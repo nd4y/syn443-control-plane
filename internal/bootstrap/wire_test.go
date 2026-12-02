@@ -55,6 +55,18 @@ func TestSharedGoKotlinBootstrapCertificates(t *testing.T) {
 	if _, _, e := VerifyDescriptor(fixture.Manifest.compact(), advanced, Floor{}, now); e == nil {
 		t.Fatal("shared retired root remained enrollment authority")
 	}
+	// Android projects the same signed descriptor into Bootstrap, including the
+	// empty development CA and omitting the absent optional control origin.
+	const expectedAuthority = "4YF1DZlnS3g7431wIA_3OZZpUVIfBLTU-cB7FKqXdDc"
+	if got, err := VerifyDeviceBootstrapAuthority(fixture.Manifest.compact(), fixture.Anchor, floor, now); err != nil || got != expectedAuthority {
+		t.Fatal("shared original device bootstrap projection differs", err)
+	}
+	if got, err := VerifyDeviceBootstrapAuthority(fixture.Fresh.compact(), advanced, next, now); err != nil || got != expectedAuthority {
+		t.Fatal("same operational profile changed after offline root rotation", err)
+	}
+	if got, err := VerifyDeviceBootstrapAuthority(fixture.Manifest.compact(), advanced, Floor{}, now); err == nil || got != "" {
+		t.Fatal("retired anchor created a device authority")
+	}
 	link, e := Link(Invitation{ServiceID: d.ServiceID, Origin: d.APIOrigin, Code: fixture.Code, Manifest: fixture.Manifest.compact()})
 	if e != nil {
 		t.Fatal(e)

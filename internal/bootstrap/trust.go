@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -265,7 +266,9 @@ func SignDescriptor(d Descriptor, anchor Anchor, key *ecdsa.PrivateKey, now time
 func VerifyDescriptor(raw string, anchor Anchor, floor Floor, now time.Time) (Descriptor, Floor, error) {
 	var d Descriptor
 	payload, e := verify(raw, "syn443-bootstrap+jws", anchor, &d)
-	if e != nil || d.validate(anchor, now) != nil {
+	// A present null origin is outside the closed string schema, and differs
+	// from an absent origin on Android. verify has authenticated canonical JSON.
+	if e != nil || d.validate(anchor, now) != nil || bytes.Contains(payload, []byte(`"controlPanelOrigin":null`)) {
 		return Descriptor{}, floor, ErrUntrusted
 	}
 	hash := identity.Hash(payload)
@@ -276,6 +279,87 @@ func VerifyDescriptor(raw string, anchor Anchor, floor Floor, now time.Time) (De
 		return Descriptor{}, floor, ErrRollback
 	}
 	return d, Floor{d.ServiceID, d.Revision, hash}, nil
+}
+
+var deviceBootstrapDNSLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
+
+// A descriptor can be valid to the Go URL parser but have no server-based
+// host, or have an empty fragment, under Android's java.net.URI parser.
+func deviceBootstrapURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || strings.ContainsRune(raw, '#') {
+		return false
+	}
+	host := u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		address, err := netip.ParseAddr(host)
+		return err == nil && address.Is6()
+	}
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if !deviceBootstrapDNSLabel.MatchString(label) {
+			return false
+		}
+	}
+	last := labels[len(labels)-1]
+	if len(labels) == 1 || last[0] >= 'a' && last[0] <= 'z' {
+		return true
+	}
+	// Java permits up to three decimal digits per IPv4 octet, including
+	// leading zeroes. The exact original URL is still hashed unchanged.
+	if len(labels) != 4 {
+		return false
+	}
+	for _, octet := range labels {
+		if len(octet) > 3 {
+			return false
+		}
+		if _, err := strconv.ParseUint(octet, 10, 8); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// VerifyDeviceBootstrapAuthority derives the same authority as Android
+// Identity.bootstrapAuthority for an authenticated device profile. The owner
+// supplies the signed descriptor, trusted anchor, and exact installed floor.
+// The hash binds device URLs and policy roots, but excludes manifest lifetime,
+// revision, and the separately signed admin OIDC projection. A signed device
+// descriptor never installs an Android development CA.
+func VerifyDeviceBootstrapAuthority(raw string, anchor Anchor, floor Floor, now time.Time) (string, error) {
+	descriptor, verified, err := VerifyDescriptor(raw, anchor, floor, now)
+	if err != nil {
+		return "", err
+	}
+	if verified != floor {
+		return "", ErrRollback
+	}
+	if !deviceBootstrapURL(descriptor.Issuer) || !deviceBootstrapURL(descriptor.APIOrigin) ||
+		(descriptor.ControlPanelOrigin != "" && !deviceBootstrapURL(descriptor.ControlPanelOrigin)) {
+		return "", ErrUntrusted
+	}
+	profile := struct {
+		ServiceID          string            `json:"serviceId"`
+		Issuer             string            `json:"issuer"`
+		ClientID           string            `json:"clientId"`
+		APIOrigin          string            `json:"apiOrigin"`
+		Roots              map[string]string `json:"roots"`
+		TLSCADER           string            `json:"tlsCaDer"`
+		ControlPanelOrigin string            `json:"controlPanelOrigin,omitempty"`
+	}{
+		ServiceID: descriptor.ServiceID, Issuer: descriptor.Issuer, ClientID: descriptor.ClientID,
+		APIOrigin: descriptor.APIOrigin, Roots: descriptor.Roots, ControlPanelOrigin: descriptor.ControlPanelOrigin,
+	}
+	encoded, err := json.Marshal(profile)
+	if err != nil {
+		return "", ErrUntrusted
+	}
+	canonical, err := policy.Canonical(encoded)
+	if err != nil {
+		return "", ErrUntrusted
+	}
+	return identity.Hash(canonical), nil
 }
 
 type Transition struct {
