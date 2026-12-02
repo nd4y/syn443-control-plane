@@ -52,3 +52,29 @@ func runLocalTrialAdmissionMaintenance(args []string) error {
 	}
 	return json.NewEncoder(os.Stdout).Encode(summary)
 }
+
+func runLocalTrialAdmissionProofPurge(args []string) error {
+	if len(args) != 2 || args[0] != "--batch" {
+		return identity.ErrInvalid
+	}
+	batch, err := strconv.Atoi(args[1])
+	if err != nil || strconv.Itoa(batch) != args[1] || batch < 1 || batch > localtrial.MaxAdmissionMaintenanceBatch {
+		return identity.ErrInvalid
+	}
+	config, err := enrollment.ReadConfig(os.Getenv("SYN443_ENROLLMENT_CONFIG"))
+	if err != nil {
+		return err
+	}
+	store, err := enrollment.OpenStore(config)
+	if err != nil {
+		return err
+	}
+	defer store.DB.Close()
+	count, err := localtrial.PurgeExpiredAdmissionProofs(context.Background(), store.DB, batch)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(struct {
+		Proofs int64 `json:"proofs"`
+	}{count})
+}

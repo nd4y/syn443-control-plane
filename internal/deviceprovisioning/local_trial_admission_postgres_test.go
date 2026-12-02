@@ -695,7 +695,7 @@ func TestLocalTrialWitnessWithholdsPostCommitReplyWithoutWriteDeadline(t *testin
 	f.counts(t, 1, 0, 1)
 }
 
-func TestLocalTrialAdmissionExposesOnlyFourExactRoleCalls(t *testing.T) {
+func TestLocalTrialAdmissionExposesOnlyExactRoleCalls(t *testing.T) {
 	f := newTrialAdmissionFixture(t)
 	originalRoots := f.device.Roots
 	var policyKey *ecdsa.PublicKey
@@ -725,14 +725,11 @@ func TestLocalTrialAdmissionExposesOnlyFourExactRoleCalls(t *testing.T) {
  WHERE n.nspname='public' AND p.proname LIKE 'managed_local_trial_%' AND p.proname NOT LIKE 'managed_local_trial_config_%' AND has_function_privilege(current_user,p.oid,'EXECUTE')`).Scan(&n); err != nil {
 				t.Fatal(err)
 			}
-			want := 0
-			if name == "identity" || name == "control" {
-				want = 2
-			}
+			want := map[string]int{"identity": 2, "control": 3, "publisher": 1, "source": 0}[name]
 			if n != want {
 				t.Fatal("unexpected runtime calls", n)
 			}
-			for _, table := range []string{"managed_local_trial_witnesses", "managed_local_trial_admissions"} {
+			for _, table := range []string{"managed_local_trial_witnesses", "managed_local_trial_admissions", "managed_local_trial_admission_proofs"} {
 				if _, err := db.Exec("SELECT * FROM " + table); err == nil {
 					t.Fatal("raw table read")
 				}
