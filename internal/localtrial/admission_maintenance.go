@@ -88,10 +88,10 @@ func MaintainAdmissions(ctx context.Context, db *sql.DB, now time.Time, retentio
 	}
 	var summary AdmissionMaintenanceSummary
 	for _, w := range selected {
-		var id, actor, request, body string
+		var id, actor, request, body, originalLineage string
 		var until, audit int64
-		err = tx.QueryRowContext(ctx, `SELECT id,actor,request_id,body_hash,until_ms,audit_id
-		 FROM public.managed_local_trial_admissions WHERE witness_id=$1 FOR UPDATE`, w.id).Scan(&id, &actor, &request, &body, &until, &audit)
+		err = tx.QueryRowContext(ctx, `SELECT id,actor,request_id,body_hash,until_ms,audit_id,COALESCE(admission_lineage_hash,'')
+		 FROM public.managed_local_trial_admissions WHERE witness_id=$1 FOR UPDATE`, w.id).Scan(&id, &actor, &request, &body, &until, &audit, &originalLineage)
 		paired := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return empty, ErrMaintenanceUnavailable
@@ -124,7 +124,15 @@ func MaintainAdmissions(ctx context.Context, db *sql.DB, now time.Time, retentio
 			if err != nil || !intact {
 				return empty, ErrMaintenanceUnavailable
 			}
-			lineage := admissionCompactionHash("admission", id, w.id, body, "", until, audit)
+			// Old proofless rows remain removable, but never gain authenticated
+			// lineage. New lineage and its original audit must survive as a
+			// commitment in the tombstone before the first row is removed.
+			if originalLineage != "" {
+				if err = tx.QueryRowContext(ctx, `SELECT public.managed_local_trial_admission_lineage_valid($1,$2)`, id, w.device).Scan(&intact); err != nil || !intact {
+					return empty, ErrMaintenanceUnavailable
+				}
+			}
+			lineage := admissionCompactionHash("admission", id, w.id, body, originalLineage, until, audit)
 			purge, err := recordAdmissionCompaction(ctx, tx, "configuration.local-trial.admission.compact", w.device, id, body, lineage, now.Unix())
 			if err != nil {
 				return empty, err

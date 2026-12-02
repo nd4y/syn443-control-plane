@@ -32,6 +32,49 @@ CREATE TABLE IF NOT EXISTS public.managed_local_trial_admissions(
  audit_id bigint NOT NULL UNIQUE REFERENCES public.catalog_audit(id),UNIQUE(actor,request_id),
  CHECK(requested_at_ms>0 AND until_ms-requested_at_ms BETWEEN 1 AND 180000 AND until_ms<=9007199254740991)
 );
+-- Forward-only authenticated lineage. Historical rows stay wholly unbound;
+-- installation never guesses original proof/time or adopts a later request.
+ALTER TABLE public.managed_local_trial_admissions
+ ADD COLUMN IF NOT EXISTS original_accepted_at_ms bigint,
+ ADD COLUMN IF NOT EXISTS original_principal_until_ms bigint,
+ ADD COLUMN IF NOT EXISTS original_receipt_hash text,
+ ADD COLUMN IF NOT EXISTS admission_lineage_hash text,
+ ADD COLUMN IF NOT EXISTS lineage_audit_id bigint REFERENCES public.catalog_audit(id);
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid='public.managed_local_trial_admissions'::regclass
+  AND conname='managed_local_trial_admission_lineage_bounds') THEN
+  ALTER TABLE public.managed_local_trial_admissions ADD CONSTRAINT managed_local_trial_admission_lineage_bounds CHECK(
+   (original_accepted_at_ms IS NULL AND original_principal_until_ms IS NULL AND original_receipt_hash IS NULL
+    AND admission_lineage_hash IS NULL AND lineage_audit_id IS NULL) OR
+   (original_accepted_at_ms IS NOT NULL AND original_principal_until_ms IS NOT NULL AND original_receipt_hash IS NOT NULL
+    AND admission_lineage_hash IS NOT NULL AND lineage_audit_id IS NOT NULL
+    AND original_accepted_at_ms BETWEEN 1 AND 9007199254560991 AND original_accepted_at_ms%1000=0
+    AND original_accepted_at_ms<=requested_at_ms AND until_ms<=original_principal_until_ms
+    AND original_principal_until_ms<=original_accepted_at_ms+180000
+    AND original_receipt_hash ~ '^[A-Za-z0-9_-]{43}$' AND admission_lineage_hash ~ '^[A-Za-z0-9_-]{43}$'));
+ END IF;
+END$$;
+
+-- Private storage commitment, not a wire canonicalization or signature. The
+-- complete original row binding and audit are preserved without JWT/DPoP bytes.
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_lineage_hash(a public.managed_local_trial_admissions)
+RETURNS text LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
+ SELECT translate(encode(sha256(convert_to(jsonb_build_object(
+  'domain','syn443.local-trial-admission-lineage/v1','id',(a).id,'actor',(a).actor,'requestId',(a).request_id,
+  'bodyHash',(a).body_hash,'intentHash',(a).intent_hash,'witnessId',(a).witness_id,'previewId',(a).preview_id,'previewHash',(a).preview_hash,
+  'incarnation',(a).incarnation,'requestedAtMs',(a).requested_at_ms,'untilMs',(a).until_ms,'admissionAudit',(a).audit_id,
+  'acceptedAtMs',(a).original_accepted_at_ms,'principalUntilMs',(a).original_principal_until_ms,'receiptHash',(a).original_receipt_hash
+ )::text,'UTF8')),'base64'),'+/=','-_')
+$$;
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_lineage_valid(p_id text,p_device text)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+ SELECT COALESCE((SELECT a.original_receipt_hash IS NOT NULL
+  AND a.admission_lineage_hash=public.managed_local_trial_admission_lineage_hash(a)
+  AND (SELECT count(*)=1 AND bool_and(x.id=a.lineage_audit_id AND x.target=p_device AND x.before_hash=a.body_hash
+   AND x.after_hash=a.admission_lineage_hash AND x.outcome='accepted' AND x.service_actor=current_user)
+   FROM public.catalog_audit x WHERE x.actor=a.actor AND x.action='configuration.local-trial.lineage' AND x.request_id=a.request_id)
+  FROM public.managed_local_trial_admissions a WHERE a.id=p_id),false)
+$$;
 CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_immutable() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$ BEGIN
  RAISE EXCEPTION 'immutable local trial admission' USING ERRCODE='23505'; END$$;
@@ -232,11 +275,11 @@ BEGIN
  PERFORM public.managed_local_trial_admission_role('syn443_control_api');
  IF p_scope IS NULL OR octet_length(p_scope) NOT BETWEEN 1 AND 4096 THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  q:=convert_from(p_scope,'UTF8')::jsonb;
- IF jsonb_typeof(q) IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(q))<>19
+ IF jsonb_typeof(q) IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(q))<>21
   OR NOT(q ?& ARRAY['id','actor','requestId','bodyHash','intentHash','witnessId','previewId','previewHash','trialId','jkt','jti','epoch',
-   'authorityUntilMs','requestedAtMs','previewDevice','previewOwner','previewKey','previewGrant','previewUntilMs'])
-  OR EXISTS(SELECT 1 FROM unnest(ARRAY['epoch','authorityUntilMs','requestedAtMs','previewUntilMs']) k WHERE COALESCE(q->>k,'') !~ '^[1-9][0-9]{0,15}$')
-  OR EXISTS(SELECT 1 FROM unnest(ARRAY['id','actor','bodyHash','intentHash','witnessId','previewHash','trialId','jkt']) k WHERE COALESCE(q->>k,'') !~ '^[A-Za-z0-9_-]{43}$')
+   'authorityUntilMs','requestedAtMs','previewDevice','previewOwner','previewKey','previewGrant','previewUntilMs','acceptedAtMs','receiptHash'])
+  OR EXISTS(SELECT 1 FROM unnest(ARRAY['epoch','authorityUntilMs','requestedAtMs','previewUntilMs','acceptedAtMs']) k WHERE COALESCE(q->>k,'') !~ '^[1-9][0-9]{0,15}$')
+  OR EXISTS(SELECT 1 FROM unnest(ARRAY['id','actor','bodyHash','intentHash','witnessId','previewHash','trialId','jkt','receiptHash']) k WHERE COALESCE(q->>k,'') !~ '^[A-Za-z0-9_-]{43}$')
   OR COALESCE(q->>'requestId','') !~ '^[A-Za-z0-9_-]{24,128}$' OR COALESCE(q->>'previewId','') !~ '^[A-Za-z0-9_-]{24,128}$'
   OR COALESCE(q->>'jti','') !~ '^[A-Za-z0-9_-]{16,128}$' THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  SELECT * INTO v FROM public.managed_local_trial_witness_current(q->>'witnessId',q->>'actor',(q->>'epoch')::bigint,p_anchor); w:=v.w;
@@ -249,7 +292,10 @@ BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended('local-trial-admission-device/'||w.device,0));
  at_ms:=public.managed_local_trial_admission_clock(p_anchor);
  cutoff:=least(v.until_ms,preview.expires_at_ms,(q->>'authorityUntilMs')::bigint,(q->>'previewUntilMs')::bigint);
- IF cutoff IS NULL OR cutoff<=at_ms OR preview.issued_at_ms>at_ms OR (q->>'requestedAtMs')::bigint<p_anchor OR (q->>'requestedAtMs')::bigint>at_ms THEN
+ IF cutoff IS NULL OR cutoff<=at_ms OR preview.issued_at_ms>at_ms OR (q->>'requestedAtMs')::bigint<p_anchor OR (q->>'requestedAtMs')::bigint>at_ms
+  OR (q->>'acceptedAtMs')::bigint NOT BETWEEN 1 AND 9007199254560991 OR (q->>'acceptedAtMs')::bigint%1000<>0
+  OR (q->>'acceptedAtMs')::bigint>(q->>'requestedAtMs')::bigint
+  OR (q->>'authorityUntilMs')::bigint>(q->>'acceptedAtMs')::bigint+180000 THEN
   RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  INSERT INTO public.catalog_proofs(actor,jkt,jti,expires) VALUES(q->>'actor',q->>'jkt',q->>'jti',cutoff/1000);
  SELECT * INTO old FROM public.managed_local_trial_admissions a WHERE a.actor=q->>'actor' AND a.request_id=q->>'requestId' FOR SHARE;
@@ -260,7 +306,8 @@ BEGIN
   IF NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=old.audit_id AND x.actor=old.actor AND x.action='configuration.local-trial.v1'
    AND x.target=w.device AND x.request_id=old.request_id AND x.before_hash=w.id AND x.after_hash=old.body_hash
    AND x.outcome='accepted' AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
-  IF old.until_ms<=at_ms THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+  IF old.until_ms<=at_ms OR public.managed_local_trial_admission_lineage_valid(old.id,w.device) IS DISTINCT FROM true THEN
+   RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
   RETURN QUERY SELECT old.id,old.until_ms; RETURN;
  END IF;
  IF EXISTS(SELECT 1 FROM public.managed_local_trial_admission_tombstones t
@@ -270,7 +317,14 @@ BEGIN
   RAISE EXCEPTION 'local trial conflict' USING ERRCODE='23505'; END IF;
  INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
  VALUES(q->>'actor','configuration.local-trial.v1',w.device,q->>'requestId',at_ms/1000,w.id,q->>'bodyHash','accepted') RETURNING id INTO audit;
- INSERT INTO public.managed_local_trial_admissions VALUES(q->>'id',q->>'actor',q->>'requestId',q->>'bodyHash',q->>'intentHash',w.id,preview.id,q->>'previewHash',v.incarnation,(q->>'requestedAtMs')::bigint,cutoff,audit);
+ old.id:=q->>'id'; old.actor:=q->>'actor'; old.request_id:=q->>'requestId'; old.body_hash:=q->>'bodyHash'; old.intent_hash:=q->>'intentHash';
+ old.witness_id:=w.id; old.preview_id:=preview.id; old.preview_hash:=q->>'previewHash'; old.incarnation:=v.incarnation;
+ old.requested_at_ms:=(q->>'requestedAtMs')::bigint; old.until_ms:=cutoff; old.audit_id:=audit;
+ old.original_accepted_at_ms:=(q->>'acceptedAtMs')::bigint; old.original_principal_until_ms:=(q->>'authorityUntilMs')::bigint;
+ old.original_receipt_hash:=q->>'receiptHash'; old.admission_lineage_hash:=public.managed_local_trial_admission_lineage_hash(old);
+ INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+ VALUES(old.actor,'configuration.local-trial.lineage',w.device,old.request_id,at_ms/1000,old.body_hash,old.admission_lineage_hash,'accepted') RETURNING id INTO old.lineage_audit_id;
+ INSERT INTO public.managed_local_trial_admissions SELECT (old).*;
  IF cutoff<=public.managed_local_trial_admission_clock(p_anchor) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
  RETURN QUERY SELECT q->>'id',cutoff;
 END$$;
@@ -286,6 +340,7 @@ BEGIN
   WHERE p.id=locator.preview_id AND p.actor=p_actor FOR SHARE;
  SELECT * INTO a FROM public.managed_local_trial_admissions WHERE id=p_id FOR SHARE;
  IF a.incarnation IS DISTINCT FROM v.incarnation OR cutoff IS NULL OR least(cutoff,a.until_ms)<=public.managed_local_trial_admission_clock(p_anchor)
+  OR public.managed_local_trial_admission_lineage_valid(a.id,(v.w).device) IS DISTINCT FROM true
   OR NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=a.audit_id AND x.actor=a.actor AND x.action='configuration.local-trial.v1'
    AND x.target=(v.w).device AND x.request_id=a.request_id AND x.before_hash=a.witness_id AND x.after_hash=a.body_hash
    AND x.outcome='accepted' AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
@@ -296,6 +351,7 @@ REVOKE ALL ON public.managed_local_trial_witnesses,public.managed_local_trial_ad
  public.managed_local_trial_witness_tombstones,public.managed_local_trial_admission_tombstones FROM PUBLIC,
  syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
 REVOKE ALL ON FUNCTION public.managed_local_trial_admission_immutable(),public.managed_local_trial_admission_clock(bigint),
+ public.managed_local_trial_admission_lineage_hash(public.managed_local_trial_admissions),public.managed_local_trial_admission_lineage_valid(text,text),
  public.managed_local_trial_admission_role(text),public.managed_local_trial_admission_holder(text,text,text,bigint,bigint),
  public.managed_local_trial_witness_current(text,text,bigint,bigint),public.managed_local_trial_witness_record(bytea,text,bigint),
  public.managed_local_trial_witness_fence(text,text,text,bigint,bigint),public.managed_local_trial_admission_record(bytea,bigint),

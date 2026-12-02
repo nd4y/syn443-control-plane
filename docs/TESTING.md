@@ -7,6 +7,13 @@ HTTP fixtures cover the one-use own-device/admin join and atomic audit/replay.
 CONFIG authority, candidate delivery and native trial execution remain separate
 release dependencies; this gate does not establish them.
 
+The [original admission lineage](local-trial-admission-lineage.md) adds two
+ordinary and seven real-role PostgreSQL roots to that same mandatory exact gate.
+They preserve original timing/receipt hashes on fresh-proof retries, reject
+historical unbound rows, and require audit rollback, dispatch-clock boundaries,
+private role limits and compaction lineage. Encrypted proof custody and actual
+CONFIG authority remain unimplemented; no trial delivery is implied.
+
 The explicit [owner compaction](local-trial-admission-compaction.md) adds three
 ordinary and seven PostgreSQL roots through `tools/check_local_trial_compaction.py`.
 They require durable tombstones, real HTTP replay denial after observed row waits,

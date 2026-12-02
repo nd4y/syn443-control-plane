@@ -7,8 +7,11 @@ from check_local_trial_admission import PREFIX, REQUIRED, verify, verify_source
 
 def rows(stage):
     result = []
+    packages = {}
     for path, names in REQUIRED[stage].items():
         package = PREFIX + Path(path).parent.as_posix()
+        packages.setdefault(package, []).extend(names)
+    for package, names in packages.items():
         result.extend(dict(Package=package, Test=name, Action=action) for name in names for action in ('run', 'pass'))
         result.append(dict(Package=package, Action='pass'))
     return result
