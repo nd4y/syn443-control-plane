@@ -52,16 +52,24 @@ type runtime struct {
 type factory func(context.Context, *prepared, enrollment.RouteDiagnosticActivationClock) (runtime, error)
 type listenerFactory func(context.Context, string, string) (net.Listener, error)
 
-func openRuntime(ctx context.Context, p *prepared, clock enrollment.RouteDiagnosticActivationClock) (runtime, error) {
+func openStore(ctx context.Context, p *prepared) (*enrollment.Store, error) {
 	if p == nil || ctx == nil || ctx.Err() != nil {
-		return runtime{}, errUnavailable
+		return nil, errUnavailable
 	}
 	store, err := enrollment.OpenStore(enrollment.Config{Database: strings.TrimSpace(string(p.dsn)), EncryptionKey: base64.StdEncoding.EncodeToString(p.key)})
 	if err != nil {
-		return runtime{}, errUnavailable
+		return nil, errUnavailable
 	}
 	if err = store.RuntimeRole(ctx, false); err != nil {
 		store.DB.Close()
+		return nil, errUnavailable
+	}
+	return store, nil
+}
+
+func openRuntime(ctx context.Context, p *prepared, clock enrollment.RouteDiagnosticActivationClock) (runtime, error) {
+	store, err := openStore(ctx, p)
+	if err != nil {
 		return runtime{}, errUnavailable
 	}
 	verifier, err := enrollment.NewStoredRouteDiagnosticActivationVerifier(ctx, store, p.head, clock, p.roots)
@@ -119,13 +127,17 @@ func run(ctx context.Context, path string, read func(string, int64) ([]byte, err
 	if err != nil {
 		return errUnavailable
 	}
+	return servePrivate(ctx, p.listen, server, listen)
+}
+
+func servePrivate(ctx context.Context, address string, server *http.Server, listen listenerFactory) error {
 	// The existing handler exposes only its closed internal method; TLS request
 	// errors, client identifiers and panic details are not emitted to stdout/logs.
 	server.ErrorLog = log.New(io.Discard, "", 0)
 	server.BaseContext = func(net.Listener) context.Context { return ctx }
 	bind, cancel := context.WithTimeout(ctx, 2*time.Second)
-	listener, err := listen(bind, "tcp", p.listen)
-	late = bind.Err() != nil
+	listener, err := listen(bind, "tcp", address)
+	late := bind.Err() != nil
 	cancel()
 	if err != nil || late {
 		if listener != nil {
@@ -137,7 +149,7 @@ func run(ctx context.Context, path string, read func(string, int64) ([]byte, err
 		return errUnavailable
 	}
 	defer listener.Close()
-	if listener.Addr().String() != p.listen || !privateListen(listener.Addr().String()) {
+	if listener.Addr().String() != address || !privateListen(listener.Addr().String()) {
 		return errUnavailable
 	}
 	if ctx.Err() != nil {
@@ -168,13 +180,37 @@ func serve(ctx context.Context, server *http.Server, listener net.Listener) erro
 	}
 }
 
+func selectStartupConfiguration(getenv func(string) string) (path string, baseline bool, err error) {
+	if getenv == nil {
+		return "", false, errUnavailable
+	}
+	routePath, baselinePath := getenv(configEnvironment), getenv(baselineConfigEnvironment)
+	if routePath != "" && baselinePath != "" {
+		return "", false, errUnavailable
+	}
+	if baselinePath != "" {
+		return baselinePath, true, nil
+	}
+	return routePath, false, nil
+}
+
 func command(ctx context.Context, args []string, getenv func(string) string, out io.Writer) int {
 	if len(args) != 0 || getenv == nil {
 		fmt.Fprintln(out, "route_activation_unavailable")
 		return 2
 	}
 	listen := (&net.ListenConfig{}).Listen
-	if err := run(ctx, getenv(configEnvironment), enrollment.PrivateFile, time.Now, openRuntime, listen); err != nil {
+	path, baseline, err := selectStartupConfiguration(getenv)
+	if err != nil {
+		fmt.Fprintln(out, "route_activation_unavailable")
+		return 1
+	}
+	if baseline {
+		err = runBaseline(ctx, path, enrollment.PrivateFile, time.Now, openBaselineRuntime, listen)
+	} else {
+		err = run(ctx, path, enrollment.PrivateFile, time.Now, openRuntime, listen)
+	}
+	if err != nil {
 		fmt.Fprintln(out, "route_activation_unavailable")
 		return 1
 	}
