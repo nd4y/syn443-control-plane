@@ -1,9 +1,10 @@
 import json
 from pathlib import Path
 import tempfile
+import shutil
 import unittest
 
-from check_route_diagnostic_control import PACKAGE, REQUIRED, SOURCE, verify, verify_source
+from check_route_diagnostic_control import PACKAGE, REQUIRED, SOURCE, verify, verify_source, verify_boundary
 
 
 class RouteDiagnosticControlEvidenceTest(unittest.TestCase):
@@ -62,3 +63,39 @@ class RouteDiagnosticControlEvidenceTest(unittest.TestCase):
                 path.write_text(changed, encoding='utf-8')
                 with self.assertRaises(AssertionError):
                     verify_source(Path(directory))
+
+    def test_control_capabilities_and_strict_known_count_are_source_guarded(self):
+        root = Path(__file__).resolve().parent.parent
+        verify_boundary(root)
+        paths = ('internal/deviceprovisioning/support_route_diagnostic_control.go',
+                 'internal/deviceprovisioning/support_route_diagnostic_control.sql',
+                 'internal/enrollment/support_route_diagnostic_activation.go')
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory)
+            for name in paths:
+                target = copy / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / name, target)
+            changes = ((paths[0], 'routeDiagnosticAdmissionAAD(scope.CommandID)', '"publication/v1/foreign"'),
+                       (paths[0], '_projection($1,$2,$3,$4,$5,$6,$7,$8,$9)', '($1,$2,$3,$4,$5,$6,$7,$8,$9)'),
+                       (paths[1], 'GRANT EXECUTE ON FUNCTION public.managed_support_route_control_candidate_projection', 'GRANT EXECUTE ON FUNCTION public.managed_support_route_control_candidate'),
+                       (paths[2], 'e.CheckCount < 1 || e.CheckCount > 4', 'e.CheckCount < 0 || e.CheckCount > 4'),
+                       (paths[2], 'type RouteDiagnosticActivationInspectionEvidence struct {', 'type RouteDiagnosticActivationInspectionEvidence struct {\n CheckCount int'))
+            for name, old, new in changes:
+                target = copy / name
+                original = target.read_text(encoding='utf-8')
+                self.assertIn(old, original)
+                target.write_text(original.replace(old, new, 1), encoding='utf-8')
+                with self.assertRaises(AssertionError):
+                    verify_boundary(copy)
+                target.write_text(original, encoding='utf-8')
+
+    def test_actual_role_and_split_key_fixture_assertions_remain_required(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / SOURCE).read_text(encoding='utf-8')
+        for marker in ('bytes.Repeat([]byte{91}, 32)', 'raw publication wrapper executable after owner reinstall',
+                       'CONTROL read a raw publication wrapper', 'CONTROL projection exposed ciphertext',
+                       'fixture accidentally shared layer and enrollment keys'):
+            self.assertIn(marker, source)
+        self.assertIn('verify_boundary(Path(__file__).resolve().parent.parent)',
+                      (root / 'tools/check_route_diagnostic_control.py').read_text(encoding='utf-8'))

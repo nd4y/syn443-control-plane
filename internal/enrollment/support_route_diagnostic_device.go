@@ -24,7 +24,7 @@ type assignedRouteDeviceBackend interface {
 	Load(context.Context, *sql.Tx, DeviceAuthority, string, time.Time) (*assignedRouteDeviceRecord, error)
 	RecordOffer(context.Context, *sql.Tx, DeviceAuthority, contract.Command, time.Time) error
 	AcceptResult(context.Context, *sql.Tx, DeviceAuthority, contract.Command, []byte, time.Time) (contract.DeviceReceipt, error)
-	RevalidateReply(context.Context, DeviceAuthority, contract.Command, time.Time) error
+	RevalidateReply(context.Context, DeviceAuthority, contract.Command, string, int64, time.Time) error
 }
 
 type assignedRouteDeviceRecord struct {
@@ -32,6 +32,9 @@ type assignedRouteDeviceRecord struct {
 	Approval string
 	Operator contract.OperatorBinding
 	Binding  supportstatus.ReconnectBinding
+	// Private SQL fence context. An empty candidate still carries its epoch.
+	empty bool
+	epoch int64
 }
 
 type assignedRouteDevice struct {
@@ -40,11 +43,13 @@ type assignedRouteDevice struct {
 }
 
 type assignedRouteDeviceReply struct {
-	code      int
-	body      []byte
-	until     int64
-	authority DeviceAuthority
-	command   contract.Command
+	code       int
+	body       []byte
+	until      int64
+	authority  DeviceAuthority
+	command    contract.Command
+	resultHash string
+	epoch      int64
 }
 
 func assignedRouteDevicePath(path string) bool {
@@ -61,6 +66,8 @@ func (a *API) serveAssignedRouteDevice(ctx context.Context, w http.ResponseWrite
 	binding Binding, token string, proof identity.Proof, raw []byte, now time.Time) {
 	started := time.Now()
 	current := func() time.Time { return now.Add(time.Since(started)) }
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	offerRequest := path == contract.DeviceOfferPath
 	var input contract.Result
 	var err error
@@ -82,11 +89,15 @@ func (a *API) serveAssignedRouteDevice(ctx context.Context, w http.ResponseWrite
 			if err != nil {
 				return DeviceResult{}, err
 			}
-			if record == nil {
+			if record == nil || record.empty {
 				if !offerRequest {
 					return DeviceResult{}, ErrDenied
 				}
-				return DeviceResult{Value: assignedRouteDeviceReply{code: http.StatusNoContent, until: sessionUntil}, UntilMs: sessionUntil}, nil
+				var epoch int64
+				if record != nil {
+					epoch = record.epoch
+				}
+				return DeviceResult{Value: assignedRouteDeviceReply{code: http.StatusNoContent, until: sessionUntil, authority: authority, epoch: epoch}, UntilMs: sessionUntil}, nil
 			}
 			offer := record.Offer
 			if offer.Validate() != nil || record.Binding.AuthorizationBinding != identity.Hash([]byte(authority.Binding.Jkt+"\x00"+authority.GrantHash)) {
@@ -108,7 +119,7 @@ func (a *API) serveAssignedRouteDevice(ctx context.Context, w http.ResponseWrite
 				return DeviceResult{}, ErrDenied
 			}
 			until := min(sessionUntil, activation.until, live.UntilMs, permit.ExpiresAtMs)
-			reply := assignedRouteDeviceReply{code: http.StatusOK, until: until, authority: authority, command: offer.Command}
+			reply := assignedRouteDeviceReply{code: http.StatusOK, until: until, authority: authority, command: offer.Command, epoch: record.epoch}
 			if offerRequest {
 				if err := delivery.backend.RecordOffer(ctx, tx, authority, offer.Command, current()); err != nil {
 					return DeviceResult{}, err
@@ -131,6 +142,7 @@ func (a *API) serveAssignedRouteDevice(ctx context.Context, w http.ResponseWrite
 				return DeviceResult{}, ErrUnavailable
 			}
 			reply.body, err = supportStatusCanonical(receipt, contract.MaxDocumentBytes)
+			reply.resultHash = identity.Hash(raw)
 			return DeviceResult{Value: reply, UntilMs: until}, err
 		})
 	if err != nil {
@@ -144,12 +156,12 @@ func (a *API) serveAssignedRouteDevice(ctx context.Context, w http.ResponseWrite
 		return
 	}
 	defer clear(reply.body)
+	if delivery.backend.RevalidateReply(ctx, reply.authority, reply.command, reply.resultHash, reply.epoch, current()) != nil ||
+		current().UnixMilli() >= reply.until || ctx.Err() != nil {
+		failure(w, ErrUnavailable)
+		return
+	}
 	if reply.code == http.StatusOK {
-		if delivery.backend.RevalidateReply(ctx, reply.authority, reply.command, current()) != nil ||
-			current().UnixMilli() >= reply.until || ctx.Err() != nil {
-			failure(w, ErrUnavailable)
-			return
-		}
 		w.Header().Set("Content-Type", "application/json")
 	}
 	w.WriteHeader(reply.code)

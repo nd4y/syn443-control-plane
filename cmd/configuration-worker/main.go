@@ -42,6 +42,11 @@ type supportArchiveApprovalWorker interface {
 	RunSupportArchiveApprovalOnce(context.Context, time.Time) error
 }
 
+type routeDiagnosticApprovalWorker interface {
+	RouteDiagnosticApprovalEnabled() bool
+	RunRouteDiagnosticApprovalOnce(context.Context, time.Time) error
+}
+
 func runApprovalStep(ctx context.Context, worker configurationWorker, approve func(context.Context, time.Time) error) error {
 	step, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -133,6 +138,15 @@ func runLoop(ctx context.Context, worker configurationWorker, output io.Writer, 
 				_, _ = fmt.Fprintln(output, "support_archive_approval_step_unavailable")
 			}
 		}
+		if route, supported := worker.(routeDiagnosticApprovalWorker); supported && route.RouteDiagnosticApprovalEnabled() {
+			err := runApprovalStep(ctx, worker, route.RunRouteDiagnosticApprovalOnce)
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				_, _ = fmt.Fprintln(output, "support_route_diagnostic_approval_step_unavailable")
+			}
+		}
 		if !wait(ctx) {
 			return nil
 		}
@@ -156,6 +170,11 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 	if e != nil {
 		return errWorkerFailed
 	}
+	routeRuntime, e := deviceprovisioning.ReadRouteDiagnosticWorkerRuntime(ctx,
+		getenv(deviceprovisioning.SupportRouteDiagnosticEpochEnvironment), getenv(deviceprovisioning.SupportRouteDiagnosticClientEnvironment))
+	if e != nil {
+		return errWorkerFailed
+	}
 	key, e := enrollment.PrivateKey(getenv("SYN443_CONFIGURATION_SIGNING_KEY_FILE"))
 	if e != nil {
 		return errWorkerFailed
@@ -169,6 +188,9 @@ func run(ctx context.Context, getenv func(string) string, output io.Writer) erro
 		return errWorkerFailed
 	}
 	if e := worker.InstallSupportArchiveApproval(ctx, archiveHead); e != nil {
+		return errWorkerFailed
+	}
+	if e := worker.InstallRouteDiagnosticApproval(ctx, routeRuntime); e != nil {
 		return errWorkerFailed
 	}
 	return runLoop(ctx, worker, output, waitTick)

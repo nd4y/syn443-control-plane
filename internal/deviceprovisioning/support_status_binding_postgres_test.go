@@ -31,9 +31,9 @@ func (f *statusBoundFixture) epoch(context.Context) (int64, error) {
 	return f.head.Load(), nil
 }
 
-func newStatusBoundFixture(t *testing.T) *statusBoundFixture {
+func newStatusBoundFixture(t *testing.T, target ...string) *statusBoundFixture {
 	t.Helper()
-	f := &statusBoundFixture{statusStoreFixture: newStatusStoreFixture(t)}
+	f := &statusBoundFixture{statusStoreFixture: newStatusStoreFixture(t, target...)}
 	if _, err := fixtureOwner.Exec(`TRUNCATE public.managed_support_status_epoch`); err != nil {
 		t.Fatal(err)
 	}

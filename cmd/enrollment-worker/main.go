@@ -83,6 +83,11 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	routeRuntime, e := readRouteDiagnosticPolicyStartup(ctx,
+		os.Getenv(deviceprovisioning.SupportRouteDiagnosticEpochEnvironment), os.Getenv(deviceprovisioning.SupportRouteDiagnosticClientEnvironment), configuration)
+	if e != nil {
+		return e
+	}
 	check, cancelRole := context.WithTimeout(ctx, 5*time.Second)
 	e = store.RuntimeRole(check, true)
 	cancelRole()
@@ -149,6 +154,10 @@ func run() error {
 		return e
 	}
 	supportArchiveIssuer, e := installSupportArchivePolicy(ctx, archiveHead, &p, configuration, c)
+	if e != nil {
+		return e
+	}
+	routeDiagnosticIssuer, e := installRouteDiagnosticPolicy(ctx, routeRuntime, &p, configuration, c)
 	if e != nil {
 		return e
 	}
@@ -232,6 +241,11 @@ func run() error {
 		if supportArchiveIssuer != nil && ctx.Err() == nil {
 			if err := runSupportPolicyStep(ctx, supportArchiveIssuer, store.Now); err != nil && ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "support_archive_policy_step_unavailable")
+			}
+		}
+		if routeDiagnosticIssuer != nil && ctx.Err() == nil {
+			if err := runSupportPolicyStep(ctx, routeDiagnosticIssuer, store.Now); err != nil && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "support_route_diagnostic_policy_step_unavailable")
 			}
 		}
 		if ctx.Err() != nil {
