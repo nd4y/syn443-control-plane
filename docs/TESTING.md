@@ -4,8 +4,14 @@ The default-disabled [local-trial admission boundary](local-trial-admission.md)
 adds three ordinary and twelve PostgreSQL roots through
 `tools/check_local_trial_admission.py`. Actual restricted enrollment and catalog
 HTTP fixtures cover the one-use own-device/admin join and atomic audit/replay.
-CONFIG authority, candidate delivery, sidecar pruning and native trial execution
-remain separate release dependencies; this gate does not establish them.
+CONFIG authority, candidate delivery and native trial execution remain separate
+release dependencies; this gate does not establish them.
+
+The explicit [owner compaction](local-trial-admission-compaction.md) adds three
+ordinary and seven PostgreSQL roots through `tools/check_local_trial_compaction.py`.
+They require durable tombstones, real HTTP replay denial after observed row waits,
+atomic audit rollback, exact retention and unchanged runtime privileges.
+Permanent-tombstone quotas and CONFIG custody cleanup remain separate.
 
 The [retained-route result console](assigned-route-result-console.md) adds eight
 mandatory browser roots and five evidence-validator cases. The existing eight
