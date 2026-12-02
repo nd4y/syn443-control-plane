@@ -23,7 +23,7 @@ import (
 // definition preserves the already approved exact trial ACL incarnation source.
 // No startup path invokes this installer or creates an ACL.
 func LocalTrialAdmissionOwnerDefinitions() []string {
-	return []string{localTrialConfigRetentionSchema, localtrial.AdmissionSchema}
+	return []string{localTrialConfigRetentionSchema, localtrial.AdmissionSchema, localTrialClockSchema}
 }
 
 // LocalTrialAdmissionControl has no candidate/decryption/signing capability.
