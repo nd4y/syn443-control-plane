@@ -97,11 +97,12 @@ type Config struct {
 	ControlConsole      bool   `json:"controlConsole,omitempty"`
 	ReauthenticationACR string `json:"reauthenticationAcr,omitempty"`
 
-	ControlSupportStatus          bool   `json:"controlSupportStatus,omitempty"`
-	ControlSupportReconnect       bool   `json:"controlSupportReconnect,omitempty"`
-	ControlSupportArchive         bool   `json:"controlSupportArchive,omitempty"`
-	ControlSupportRouteDiagnostic bool   `json:"controlSupportRouteDiagnostic,omitempty"`
-	ControlArchiveDownloadOrigin  string `json:"controlArchiveDownloadOrigin,omitempty"`
+	ControlSupportStatus                bool   `json:"controlSupportStatus,omitempty"`
+	ControlSupportReconnect             bool   `json:"controlSupportReconnect,omitempty"`
+	ControlSupportArchive               bool   `json:"controlSupportArchive,omitempty"`
+	ControlSupportRouteDiagnostic       bool   `json:"controlSupportRouteDiagnostic,omitempty"`
+	ControlSupportRouteDiagnosticResult bool   `json:"controlSupportRouteDiagnosticResult,omitempty"`
+	ControlArchiveDownloadOrigin        string `json:"controlArchiveDownloadOrigin,omitempty"`
 }
 type verifier interface {
 	Verify(context.Context, string, time.Time) (identity.Principal, error)
@@ -140,8 +141,8 @@ func validURL(raw string, origin, fixture bool) bool {
 		(u.Scheme == "https" || fixture && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "")
 }
 func New(ctx context.Context, c Config, transport http.RoundTripper) (*Server, error) {
-	if (c.ControlSupportStatus || c.ControlSupportReconnect || c.ControlSupportArchive || c.ControlSupportRouteDiagnostic) && !c.ControlConsole ||
-		c.ControlSupportRouteDiagnostic && c.ReauthenticationACR == "" {
+	if (c.ControlSupportStatus || c.ControlSupportReconnect || c.ControlSupportArchive || c.ControlSupportRouteDiagnostic || c.ControlSupportRouteDiagnosticResult) && !c.ControlConsole ||
+		(c.ControlSupportRouteDiagnostic || c.ControlSupportRouteDiagnosticResult) && c.ReauthenticationACR == "" {
 		return nil, invalid
 	}
 	if c.ReauthenticationACR != "" && (!c.ControlConsole || !reauthenticationACR.MatchString(c.ReauthenticationACR)) {
@@ -304,9 +305,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	replay := s.config.ControlConsole && r.URL.Path == "/control/route-replay"
 	explain := s.config.ControlConsole && r.URL.Path == "/control/route-explanation"
 	archiveDownload := s.supportArchiveDownloadEnabled() && r.URL.Path == archiveDownloadConsolePath
-	control := s.config.ControlConsole && (r.URL.Path == "/control/action" || sourceImport || bounds || profileCheck || replay || explain || cohorts || groupImpact || archiveDownload)
+	routeResult := s.routeDiagnosticResultEnabled() && r.URL.Path == routeResultConsolePath
+	control := s.config.ControlConsole && (r.URL.Path == "/control/action" || sourceImport || bounds || profileCheck || replay || explain || cohorts || groupImpact || archiveDownload || routeResult)
 	if !control && (s.config.ControlConsole && s.config.ChatAPIOrigin == "" || !strings.HasPrefix(r.URL.Path, "/chat/") || !allowed[action]) {
 		fail(w, 404)
+		return
+	}
+	if routeResult {
+		s.relayRetainedRouteResult(w, r, cookie.Value, v)
 		return
 	}
 	limit := int64(32768)
