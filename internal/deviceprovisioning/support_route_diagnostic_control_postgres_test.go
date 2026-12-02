@@ -13,6 +13,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,13 +28,20 @@ import (
 )
 
 type routeControlFixture struct {
-	owner   *routeStorageFixture
-	control *ConfigurationControl
-	api     *catalog.API
-	backend RouteDiagnosticOperatorBackend
-	v       *verifier
-	key     *ecdsa.PrivateKey
-	now     time.Time
+	owner     *routeStorageFixture
+	control   *ConfigurationControl
+	api       *catalog.API
+	backend   RouteDiagnosticOperatorBackend
+	inspector *enrollment.RouteDiagnosticActivationVerifier
+	v         *verifier
+	key       *ecdsa.PrivateKey
+	now       time.Time
+}
+
+type routeControlInspectionFunc func(context.Context, RouteDiagnosticActivationInspectionEvidence, time.Time) (contract.LiveBinding, error)
+
+func (f routeControlInspectionFunc) InspectRouteDiagnosticActivation(ctx context.Context, e RouteDiagnosticActivationInspectionEvidence, at time.Time) (contract.LiveBinding, error) {
+	return f(ctx, e, at)
 }
 
 func newRouteControlFixture(t *testing.T) *routeControlFixture {
@@ -52,13 +60,17 @@ func newRouteControlFixture(t *testing.T) *routeControlFixture {
 	if identity.Hash([]byte(f.v.p.Issuer+"\x00"+f.v.p.Subject)) != owner.base.actor {
 		t.Fatal("synthetic actor fixture drift")
 	}
-	store, err := enrollment.NewStore(fixtureControl, bytes.Repeat([]byte{83}, 32))
+	store, err := enrollment.NewStore(fixtureControl, bytes.Repeat([]byte{91}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.control = &ConfigurationControl{Store: store, Verifier: f.v, Origin: "https://control.example.invalid", AssuranceACR: "urn:syn443:loa:2"}
+	f.inspector, err = f.newActivationInspector(f.owner.base.issuer.PolicyRoots)
+	if err != nil {
+		t.Fatal("independent enrollment activation inspector", err)
+	}
 	f.setHead(t, owner.base.epoch)
-	cat, err := catalog.NewStore(fixtureControl, bytes.Repeat([]byte{83}, 32))
+	cat, err := catalog.NewStore(fixtureControl, bytes.Repeat([]byte{91}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,11 +85,21 @@ func newRouteControlFixture(t *testing.T) *routeControlFixture {
 func (f *routeControlFixture) setHead(t *testing.T, head supportstatusauthority.EpochHead) {
 	t.Helper()
 	var err error
-	f.backend, err = NewRouteDiagnosticOperator(f.control.Store, head, f.owner.base.issuer.PolicyRoots, time.Hour)
+	f.backend, err = NewRouteDiagnosticOperator(f.control.Store, head, f.inspector, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.control.SupportRouteDiagnostic = f.backend
+}
+
+func (f *routeControlFixture) newActivationInspector(roots map[string]*ecdsa.PublicKey) (*enrollment.RouteDiagnosticActivationVerifier, error) {
+	return enrollment.NewRouteDiagnosticActivationVerifier(f.readActivation,
+		func(ctx context.Context, ref enrollment.RouteDiagnosticPublicationRef, ciphertext []byte) ([]byte, error) {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return f.owner.opener.Open(ciphertext, "publication/v1/"+ref.TargetDevice+"/"+strconv.FormatInt(ref.Revision, 10))
+		}, roots)
 }
 func (f *routeControlFixture) operation() string {
 	return identity.Hash([]byte("synthetic route Control operation"))
@@ -154,6 +176,15 @@ func (f *routeControlFixture) input(t *testing.T) (RouteDiagnosticOperatorScope,
 
 func TestRouteDiagnosticControlPersistsAuthenticatedFirstProof(t *testing.T) {
 	f := newRouteControlFixture(t)
+	// The real enrollment owner key83 cannot decrypt CONTROL/CONFIG key91
+	// receipts. Positive admission therefore needs the independent inspector.
+	probe := f.control.Store.Seal([]byte("synthetic layer-only receipt"), "synthetic split-key purpose")
+	defer clear(probe)
+	opened, openErr := f.owner.opener.Open(probe, "synthetic split-key purpose")
+	defer clear(opened)
+	if openErr == nil {
+		t.Fatal("fixture accidentally shared layer and enrollment keys")
+	}
 	original := f.receipt(t, f.operation(), f.owner.request)
 	view := routeControlView(t, f.callReceipt(original))
 	stored := f.snapshot(t)
@@ -256,7 +287,7 @@ func TestRouteDiagnosticControlClockCoversDelayBeforeSQLInvocation(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			live, err := backend.active(candidate, scope, command, at)
+			live, err := backend.active(t.Context(), candidate, scope, command, func() time.Time { return at })
 			if err != nil {
 				t.Fatal("verified active fixture policy", err)
 			}
@@ -361,7 +392,7 @@ func TestRouteDiagnosticControlRejectsProofMFAAndScopeSubstitution(t *testing.T)
 }
 
 func TestRouteDiagnosticControlRequiresCurrentSignedActivation(t *testing.T) {
-	for _, mode := range []string{"missing", "corrupt", "revision", "profile", "hash", "foreign-root"} {
+	for _, mode := range []string{"missing", "corrupt", "revision", "profile", "hash", "foreign-root", "projection-zero", "projection-five", "projection-holder", "projection-route", "projection-until", "inspection-error"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newRouteControlFixture(t)
 			request := f.owner.request
@@ -378,7 +409,35 @@ func TestRouteDiagnosticControlRequiresCurrentSignedActivation(t *testing.T) {
 			case "hash":
 				request.RouteRef.ContentHash = archiveDeviceStoreHash([]byte("synthetic other route content"))
 			case "foreign-root":
-				f.backend, err = NewRouteDiagnosticOperator(f.control.Store, f.owner.base.epoch, f.owner.base.issuer.ConfigRoots, time.Hour)
+				var inspector *enrollment.RouteDiagnosticActivationVerifier
+				inspector, err = f.newActivationInspector(f.owner.base.issuer.ConfigRoots)
+				if err == nil {
+					f.backend, err = NewRouteDiagnosticOperator(f.control.Store, f.owner.base.epoch, inspector, time.Hour)
+				}
+				f.control.SupportRouteDiagnostic = f.backend
+			case "projection-zero", "projection-five", "projection-holder", "projection-route", "projection-until", "inspection-error":
+				inspector := routeControlInspectionFunc(func(ctx context.Context, e RouteDiagnosticActivationInspectionEvidence, at time.Time) (contract.LiveBinding, error) {
+					live, err := f.inspector.InspectRouteDiagnosticActivation(ctx, e, at)
+					if err != nil {
+						return live, err
+					}
+					switch mode {
+					case "projection-zero":
+						live.CheckCount = 0
+					case "projection-five":
+						live.CheckCount = 5
+					case "projection-holder":
+						live.KeyThumbprint = identity.Hash([]byte("synthetic foreign projection"))
+					case "projection-route":
+						live.RouteRef.ProfileRevision++
+					case "projection-until":
+						live.UntilMs = e.Authority.UntilMs + 1
+					case "inspection-error":
+						return contract.LiveBinding{}, enrollment.ErrUnavailable
+					}
+					return live, nil
+				})
+				f.backend, err = NewRouteDiagnosticOperator(f.control.Store, f.owner.base.epoch, inspector, time.Hour)
 				f.control.SupportRouteDiagnostic = f.backend
 			}
 			if err != nil {
@@ -619,7 +678,9 @@ func TestRouteDiagnosticControlEnforcesRolesAndPostCommitFences(t *testing.T) {
 		defer upgrade.Rollback()
 		if _, err = upgrade.Exec(`CREATE FUNCTION public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint)
  RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
- GRANT EXECUTE ON FUNCTION public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint) TO syn443_control_api`); err != nil {
+ GRANT EXECUTE ON FUNCTION public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint),
+ public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint),
+ public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint) TO syn443_control_api`); err != nil {
 			t.Fatal("synthetic earlier entry", err)
 		}
 		for range 2 {
@@ -630,6 +691,10 @@ func TestRouteDiagnosticControlEnforcesRolesAndPostCommitFences(t *testing.T) {
 		var obsolete bool
 		if err = upgrade.QueryRow(`SELECT to_regprocedure('public.managed_support_route_control_admit(text,text,text,bytea,text,bigint,bigint,bigint,bigint,bytea,text,integer,bigint,bigint)') IS NOT NULL`).Scan(&obsolete); err != nil || obsolete {
 			t.Fatal("earlier overload remained callable", err)
+		}
+		if err = upgrade.QueryRow(`SELECT has_function_privilege('syn443_control_api','public.managed_support_route_control_candidate(text,text,text,bytea,text,bigint,bigint,bigint,bigint)','EXECUTE')
+ OR has_function_privilege('syn443_control_api','public.managed_support_route_control_fence(text,text,text,bytea,text,bigint,bigint,bigint,bigint)','EXECUTE')`).Scan(&obsolete); err != nil || obsolete {
+			t.Fatal("raw publication wrapper executable after owner reinstall", err)
 		}
 		if err = upgrade.Commit(); err != nil {
 			t.Fatal(err)
@@ -646,8 +711,29 @@ func TestRouteDiagnosticControlEnforcesRolesAndPostCommitFences(t *testing.T) {
 			if !errors.Is(err, enrollment.ErrDenied) {
 				t.Fatal("foreign backend role", err)
 			}
-			if _, err = db.Exec(`SELECT * FROM managed_support_route_control_candidate($1,$2,$3,$4,$5,$6,$7,$8,$9)`, scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, scope.ObservedAtMs); err == nil {
+			if _, err = db.Exec(`SELECT * FROM managed_support_route_control_candidate_projection($1,$2,$3,$4,$5,$6,$7,$8,$9)`, scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, scope.ObservedAtMs); err == nil {
 				t.Fatal("foreign SQL role")
+			}
+		}
+		for _, name := range []string{"candidate", "fence"} {
+			if _, err = fixtureControl.Exec(`SELECT * FROM public.managed_support_route_control_`+name+`($1,$2,$3,$4,$5,$6,$7,$8,$9)`, scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, scope.ObservedAtMs); err == nil {
+				t.Fatal("CONTROL read a raw publication wrapper")
+			}
+		}
+		rows, err := fixtureControl.QueryContext(t.Context(), `SELECT * FROM public.managed_support_route_control_candidate_projection($1,$2,$3,$4,$5,$6,$7,$8,$9)`, scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, scope.ObservedAtMs)
+		if err != nil {
+			t.Fatal("CONTROL projection unavailable", err)
+		}
+		columns, columnErr := rows.Columns()
+		hasRow := rows.Next()
+		rowErr := rows.Err()
+		_ = rows.Close()
+		if columnErr != nil || rowErr != nil || !hasRow || len(columns) != 16 {
+			t.Fatal("unbounded CONTROL projection columns", columnErr)
+		}
+		for _, column := range columns {
+			if column == "publication" {
+				t.Fatal("CONTROL projection exposed ciphertext")
 			}
 		}
 		for _, table := range []string{"commands", "approvals", "permits", "deliveries", "results", "incarnations", "admissions", "proofs"} {

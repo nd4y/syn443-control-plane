@@ -80,8 +80,9 @@ Control, owner, HTTP and browser gates remain mandatory. Static checks do not
 establish Go compilation or PostgreSQL execution; hosted Actions must provide it.
 
 The [enrollment activation verifier](support-route-diagnostic-activation-verifier.md)
-now supplies the fixture's cryptographic implementation. Production verifier
-provisioning, external-mode worker startup, restricted
-device offer/result persistence and owner retention/pruning remain separate.
+now supplies the fixture's cryptographic implementation.
+Production verifier provisioning, external-mode worker startup and owner
+retention/pruning remain separate. Restricted device persistence is described
+in the [separate DEVICE slice](support-route-diagnostic-device-runtime.md).
 The existing archive startup is a future composition pattern only: no env var,
 credential file, scheduler or runtime enablement is added here.

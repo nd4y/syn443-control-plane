@@ -28,6 +28,11 @@ func run() error {
 }
 
 func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
+	routeConfigPath := os.Getenv(routeDiagnosticConfigEnvironment)
+	routeEpochPath := os.Getenv(routeDiagnosticEpochEnvironment)
+	if (routeConfigPath == "") != (routeEpochPath == "") {
+		return identity.ErrInvalid
+	}
 	archiveConfigPath := os.Getenv(supportArchiveConfigEnvironment)
 	archiveEpochPath := os.Getenv(deviceprovisioning.SupportArchiveEpochEnvironment)
 	if (archiveConfigPath == "") != (archiveEpochPath == "") {
@@ -43,6 +48,10 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	routeDiagnostic, e := loadEnrollmentRouteDiagnostic(ctx, routeConfigPath, routeEpochPath, c, enrollment.PrivateFile)
+	if e != nil {
+		return e
+	}
 	archive, e := loadEnrollmentSupportArchive(ctx, archiveConfigPath, archiveEpochPath, c, enrollment.PrivateFile)
 	if e != nil {
 		return e
@@ -87,6 +96,9 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 		return e
 	}
 	if e = installEnrollmentSupportReconnect(ctx, api, reconnectHead); e != nil {
+		return e
+	}
+	if e = installEnrollmentRouteDiagnostic(ctx, api, routeDiagnostic); e != nil {
 		return e
 	}
 	if e = installEnrollmentSupportArchive(ctx, api, archive); e != nil {

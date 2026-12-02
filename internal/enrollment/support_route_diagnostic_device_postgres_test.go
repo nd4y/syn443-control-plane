@@ -63,7 +63,7 @@ func (f *fixtureAssignedRouteDeviceStore) AcceptResult(_ context.Context, _ *sql
 		ResultHash: identity.Hash(raw), AcceptedAtMs: at.UnixMilli()}
 	return f.receipt, nil
 }
-func (f *fixtureAssignedRouteDeviceStore) RevalidateReply(context.Context, DeviceAuthority, contract.Command, time.Time) error {
+func (f *fixtureAssignedRouteDeviceStore) RevalidateReply(context.Context, DeviceAuthority, contract.Command, string, int64, time.Time) error {
 	if f.fenced {
 		return ErrDenied
 	}

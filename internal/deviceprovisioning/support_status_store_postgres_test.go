@@ -43,6 +43,7 @@ type statusStoreFixture struct {
 	signed, approval, actor, request, owner string
 	issuer                                  supportstatusstore.Issuer
 	configKey                               *ecdsa.PrivateKey
+	phone                                   *ecdsa.PrivateKey
 	roots                                   map[string]*ecdsa.PublicKey
 	now                                     time.Time
 }
@@ -52,24 +53,30 @@ func statusResultWire(value supportstatus.Result) []byte {
 	return append([]byte(" \n"), statusWire(value)...)
 }
 
-func newStatusStoreFixture(t *testing.T) *statusStoreFixture {
+func newStatusStoreFixture(t *testing.T, target ...string) *statusStoreFixture {
 	t.Helper()
+	device := "status-device-0001"
+	if len(target) > 1 {
+		t.Fatal("one fixture device required")
+	}
+	if len(target) == 1 {
+		device = target[0]
+	}
 	base := newFixture(t)
-	f := &statusStoreFixture{actor: identity.Hash([]byte(base.v.p.Issuer + "\x00" + base.v.p.Subject)), request: "status-request-0001", owner: base.owner, now: base.now}
+	f := &statusStoreFixture{actor: identity.Hash([]byte(base.v.p.Issuer + "\x00" + base.v.p.Subject)), request: "status-request-0001", owner: base.owner, now: base.now, phone: base.phone}
 	id, err := supportstatusstore.CommandID(f.actor, f.request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	jkt, _ := identity.PublicJWK(&base.phone.PublicKey).Thumbprint()
-	f.command = supportstatus.Command{SchemaVersion: 1, Action: supportstatus.Action, CommandID: id, TargetDevice: "status-device-0001", KeyThumbprint: jkt, AuthorizationBinding: identity.Hash([]byte(jkt + "\x00" + base.grant)), RequestedAtMs: f.now.UnixMilli(), ExpiresAtMs: f.now.Add(5 * time.Minute).UnixMilli()}
+	f.command = supportstatus.Command{SchemaVersion: 1, Action: supportstatus.Action, CommandID: id, TargetDevice: device, KeyThumbprint: jkt, AuthorizationBinding: identity.Hash([]byte(jkt + "\x00" + base.grant)), RequestedAtMs: f.now.UnixMilli(), ExpiresAtMs: f.now.Add(5 * time.Minute).UnixMilli()}
 	f.input = supportstatus.Request{SchemaVersion: 1, Action: supportstatus.Action, TargetDevice: f.command.TargetDevice, TTLSeconds: 300}
 	if _, err = fixtureOwner.Exec(`INSERT INTO identity_devices(id,owner,jkt,request_body,receipt,approved) VALUES($1,$2,$3,$4,$5,true)`, f.command.TargetDevice, base.owner, jkt, []byte("synthetic request"), []byte("synthetic receipt")); err != nil {
 		t.Fatal(err)
 	}
 	// Session/epoch data is fixture-only. No new production source of authority is
 	// introduced: the future adapter must obtain these under its real auth locks.
-	if _, err = fixtureOwner.Exec(`CREATE TABLE support_status_fixture_authority(device text PRIMARY KEY REFERENCES identity_devices(id) ON DELETE CASCADE,security_epoch bigint NOT NULL,revocation_floor bigint NOT NULL,session_live boolean NOT NULL,session_key text NOT NULL);
-	 INSERT INTO support_status_fixture_authority SELECT id,0,0,true,jkt FROM identity_devices WHERE id='status-device-0001'`); err != nil {
+	if _, err = fixtureOwner.Exec(`CREATE TABLE support_status_fixture_authority(device text PRIMARY KEY REFERENCES identity_devices(id) ON DELETE CASCADE,security_epoch bigint NOT NULL,revocation_floor bigint NOT NULL,session_live boolean NOT NULL,session_key text NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -77,6 +84,9 @@ func newStatusStoreFixture(t *testing.T) *statusStoreFixture {
 			t.Error(e)
 		}
 	})
+	if _, err = fixtureOwner.Exec(`INSERT INTO support_status_fixture_authority SELECT id,0,0,true,jkt FROM identity_devices WHERE id=$1`, device); err != nil {
+		t.Fatal(err)
+	}
 	for _, action := range []string{supportstatus.RequestGrant, supportstatus.CancelGrant} {
 		if _, err = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES($1,$2,'device',$3,$4)`, f.actor, action, f.command.TargetDevice, f.now.Add(time.Hour).Unix()); err != nil {
 			t.Fatal(err)
