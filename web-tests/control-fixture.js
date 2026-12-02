@@ -55,6 +55,7 @@ const server=http.createServer(async(req,res)=>{
    ...(options.supportReconnectActions===true?{supportReconnectActions:true}:{}),
    ...(options.supportArchiveActions===true?{supportArchiveActions:true}:{}),
    ...(options.supportRouteDiagnosticActions===true?{supportRouteDiagnosticActions:true}:{}),
+   ...(options.supportRouteDiagnosticResults===true?{supportRouteDiagnosticResults:true}:{}),
    ...(options.supportArchiveDownloads===true?{supportArchiveDownloads:true}:{}),
   });
   return;

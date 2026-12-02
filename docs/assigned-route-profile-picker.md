@@ -78,3 +78,11 @@ A browser pass must come from exact GitHub Actions raw JUnit evidence. No local
 browser execution, build, real service, handset, network mutation, grant change
 or route probe is part of this source slice. LOG-07 remains partial until the
 joined deployment/consent/result and physical acceptance boundaries are proved.
+
+## Separate retained-result reader
+
+The companion [result console](assigned-route-result-console.md) uses only this
+picker's confirmed command reference. Its in-memory receipt has a separate
+lifetime from profile choices; result delivery is authorized independently by
+the dedicated BFF. The admission picker still never dispatches a result action
+through its generic action path or retries an unknown network outcome.

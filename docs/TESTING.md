@@ -1,5 +1,11 @@
 # Testing and release gates
 
+The [retained-route result console](assigned-route-result-console.md) adds eight
+mandatory browser roots and five evidence-validator cases. The existing eight
+picker roots remain mandatory and unchanged. It reads only a confirmed
+current-card command through the dedicated BFF; browser/MFA/physical acceptance
+remain separate from local syntax and source checks.
+
 The archive POLICY clock regression adds
 `TestSupportArchivePolicyWorkerClockCoversDispatchAndNestedFenceOnce` to the
 mandatory restricted POLICY inventory. It checks delayed SQL entry against an

@@ -295,6 +295,7 @@ function Devices() {
         <details id="device-assigned-route" hidden>
           <summary>Проверка назначенного маршрута</summary>
           <p>Устройство <strong id="device-assigned-route-device"></strong></p>
+          <div id="device-assigned-route-request-fields">
           <p>Используются только проверки назначенной политики. Для запуска нужно отдельное согласие на телефоне.</p>
           <div className="diagnostic-window-actions">
             <Button id="device-assigned-route-load" variant="secondary" isDisabled>Загрузить профили проверки</Button>
@@ -319,12 +320,31 @@ function Devices() {
             <Button id="device-assigned-route-request" variant="primary" isDisabled>Запросить проверку</Button>
             <Button id="device-assigned-route-retry" variant="secondary" isDisabled hidden>Повторить после подтверждения входа</Button>
           </div>
+          </div>
           <p id="device-assigned-route-notice" role="status" aria-atomic="true"></p>
           <section id="device-assigned-route-metadata" aria-label="Запрос назначенной проверки" hidden>
             <p id="device-assigned-route-state"></p>
             <label htmlFor="device-assigned-route-command">Идентификатор запроса проверки</label>
             <TextInput id="device-assigned-route-command" type="text" readOnlyVariant="default" />
             <p>Срок до <time id="device-assigned-route-expires-at"></time></p>
+          </section>
+          <section id="device-assigned-route-result-section" aria-label="Сохранённый результат проверки маршрута" hidden>
+            <p>Сохранённая проверка может отличаться от текущего состояния маршрута.</p>
+            <div className="diagnostic-window-actions">
+              <Button id="device-assigned-route-result-load" variant="secondary" style={{whiteSpace:'normal',maxWidth:'100%'}} aria-controls="device-assigned-route-result-view" isDisabled>Загрузить сохранённый результат</Button>
+              <Button id="device-assigned-route-result-cancel" variant="link" style={{whiteSpace:'normal',maxWidth:'100%'}} isDisabled>Прервать загрузку результата</Button>
+            </div>
+            <p id="device-assigned-route-result-notice" role="status" aria-atomic="true"></p>
+            <div id="device-assigned-route-result-view" hidden>
+              <DescriptionList isCompact>
+                <DescriptionListGroup><DescriptionListTerm>Итог проверки</DescriptionListTerm><DescriptionListDescription id="device-assigned-route-result-outcome" /></DescriptionListGroup>
+                <DescriptionListGroup><DescriptionListTerm>Ревизия политики</DescriptionListTerm><DescriptionListDescription id="device-assigned-route-result-policy" /></DescriptionListGroup>
+                <DescriptionListGroup><DescriptionListTerm>Ревизия профиля</DescriptionListTerm><DescriptionListDescription id="device-assigned-route-result-profile" /></DescriptionListGroup>
+                <DescriptionListGroup><DescriptionListTerm>Принято сервером</DescriptionListTerm><DescriptionListDescription><time id="device-assigned-route-result-accepted" /></DescriptionListDescription></DescriptionListGroup>
+                <DescriptionListGroup><DescriptionListTerm>Доступно до</DescriptionListTerm><DescriptionListDescription><time id="device-assigned-route-result-until" /></DescriptionListDescription></DescriptionListGroup>
+              </DescriptionList>
+              <ol id="device-assigned-route-result-checks" aria-label="Итоги отдельных проверок" />
+            </div>
           </section>
         </details>
         <details id="device-support-archive" hidden>
