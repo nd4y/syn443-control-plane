@@ -12,6 +12,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/invitation"
 	"github.com/nd4y/syn443-control-plane/internal/localtrial"
 )
 
@@ -28,10 +29,8 @@ func TestLocalTrialAdmissionMetadataJoinsFirstProofAndAcknowledgedWitness(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof, err := readLocalTrialOriginalProof(t.Context(), signer, f.control.Verifier, f.epoch, f.control.Origin, f.control.AssuranceACR, first.AdmissionID, f.now())
-	if err != nil || m.admission != proof.id || m.actor != proof.actor || m.request != proof.requestID || m.bodyHash != proof.bodyHash ||
-		m.intentHash != proof.intentHash || m.trial != proof.request.TrialID || m.witness != proof.request.WitnessID ||
-		m.preview != proof.request.PreviewID || m.previewHash != proof.request.PreviewHash || m.principalUntil != proof.until {
+	authenticated, err := readAuthenticatedLocalTrialAdmission(t.Context(), signer, f.control.Verifier, f.epoch, f.control.Origin, f.control.AssuranceACR, first.AdmissionID, f.now())
+	if err != nil || authenticated != m {
 		t.Fatal("projection did not bind original independently verified receipt", err)
 	}
 	if m.device != f.n.target.Device || m.key != f.n.target.Thumbprint || m.owner != f.n.target.Owner || m.grant != f.n.target.GrantHash ||
@@ -57,6 +56,50 @@ func TestLocalTrialAdmissionMetadataJoinsFirstProofAndAcknowledgedWitness(t *tes
 		t.Fatal("read or retry renewed metadata", err)
 	}
 	f.counts(t, 1, 1, 2)
+}
+
+func TestAuthenticatedLocalTrialAdmissionRechecksAuthorityAfterOIDC(t *testing.T) {
+	f := newTrialAdmissionFixture(t)
+	f.witness(t)
+	first := trialAdmissionView(t, f.call(t))
+	signer, err := enrollment.NewStore(fixtureSigner, bytes.Repeat([]byte{91}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(store *enrollment.Store, verifier invitation.Verifier) (localTrialAdmissionMetadata, error) {
+		return readAuthenticatedLocalTrialAdmission(t.Context(), store, verifier, f.epoch, f.control.Origin, f.control.AssuranceACR, first.AdmissionID, f.now())
+	}
+	wrongKey, err := enrollment.NewStore(fixtureSigner, bytes.Repeat([]byte{92}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := read(wrongKey, f.control.Verifier); !errors.Is(err, enrollment.ErrDenied) || got != (localTrialAdmissionMetadata{}) {
+		t.Fatal("wrong receipt key exposed admission metadata", err)
+	}
+	before := trialLineageRow(t, first.AdmissionID)
+	changed := false
+	verifier := reconnectConfigVerifierFunc(func(ctx context.Context, token string, now time.Time) (identity.Principal, error) {
+		principal, verifyErr := f.control.Verifier.Verify(ctx, token, now)
+		if verifyErr != nil {
+			return identity.Principal{}, verifyErr
+		}
+		result, err := fixtureOwner.ExecContext(ctx, "UPDATE identity_sessions SET generation=generation+1 WHERE access_hash=$1 AND device=$2", identity.Hash([]byte(f.session.AccessToken)), f.n.target.Device)
+		if err != nil {
+			t.Fatal("could not advance device session while OIDC held no transaction", err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil || rows != 1 {
+			t.Fatal("expected the original device session", err)
+		}
+		changed = true
+		return principal, nil
+	})
+	if got, err := read(signer, verifier); !errors.Is(err, enrollment.ErrDenied) || got != (localTrialAdmissionMetadata{}) || !changed {
+		t.Fatal("previous device authority survived OIDC verification", err)
+	}
+	if !bytes.Equal(before, trialLineageRow(t, first.AdmissionID)) {
+		t.Fatal("read replaced or renewed the original admission")
+	}
 }
 
 func TestLocalTrialAdmissionMetadataRejectsCurrentAuthorityDrift(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/invitation"
 	"github.com/nd4y/syn443-control-plane/internal/localtrial"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 )
@@ -118,4 +119,45 @@ func readLocalTrialAdmissionMetadata(ctx context.Context, db *sql.DB, head suppo
 		return zero, enrollment.ErrDenied
 	}
 	return m, nil
+}
+
+// Read current metadata after the independent OIDC/DPoP check, with no
+// database transaction held across authentication. The returned snapshot is
+// evidence for CONFIG's final same-transaction fence. It carries no receipt
+// and conveys no authority to sign, run, or deliver a trial.
+func readAuthenticatedLocalTrialAdmission(ctx context.Context, store *enrollment.Store, verifier invitation.Verifier,
+	head supportstatusauthority.EpochHead, origin, acr, id string, now time.Time) (localTrialAdmissionMetadata, error) {
+	zero := localTrialAdmissionMetadata{}
+	if ctx == nil || ctx.Err() != nil || store == nil {
+		return zero, enrollment.ErrDenied
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	started := time.Now()
+	current := func() time.Time { return now.Add(time.Since(started)) }
+	proof, err := readLocalTrialOriginalProof(ctx, store, verifier, head, origin, acr, id, current())
+	if err != nil {
+		return zero, err
+	}
+	metadata, err := readLocalTrialAdmissionMetadata(ctx, store.DB, head, id, current())
+	if err != nil {
+		return zero, err
+	}
+	if ctx.Err() != nil || !metadata.valid(id, proof.epoch, current()) || !metadata.matchesOriginalProof(proof) {
+		return zero, enrollment.ErrDenied
+	}
+	return metadata, nil
+}
+
+func (m localTrialAdmissionMetadata) matchesOriginalProof(proof verifiedLocalTrialProof) bool {
+	scope, b := proof.scope, proof.binding
+	request := scope.request
+	return m.admission == scope.id && m.admission == b.admission &&
+		m.actor == scope.actor && m.request == scope.requestID &&
+		m.bodyHash == scope.bodyHash && m.intentHash == scope.intentHash &&
+		m.witness == request.WitnessID && m.trial == request.TrialID &&
+		m.preview == request.PreviewID && m.previewHash == request.PreviewHash &&
+		m.receiptHash == b.digest && m.acceptedAt == b.acceptedAt &&
+		m.principalUntil == scope.until && m.principalUntil == b.principalEnd &&
+		m.epoch == proof.epoch && m.until == proof.until
 }

@@ -61,11 +61,11 @@ func TestLocalTrialAdmissionProofReopensOnlyFirstOriginalReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := func(store *enrollment.Store, id string, now time.Time) (localTrialAdmissionScope, error) {
+	read := func(store *enrollment.Store, id string, now time.Time) (verifiedLocalTrialProof, error) {
 		return readLocalTrialOriginalProof(t.Context(), store, f.control.Verifier, f.epoch, f.control.Origin, f.control.AssuranceACR, id, now)
 	}
 	opened, err := read(publisher, first.AdmissionID, f.now())
-	if err != nil || opened.id != first.AdmissionID || opened.actor != f.n.actor.ID || opened.request != f.request || opened.proof.Claims.Jti != originalProofID {
+	if err != nil || opened.scope.id != first.AdmissionID || opened.scope.actor != f.n.actor.ID || opened.scope.request != f.request || opened.scope.proof.Claims.Jti != originalProofID {
 		t.Fatal("publisher did not independently verify the exact first OIDC and DPoP evidence", err)
 	}
 	if _, err := read(f.control.Store, first.AdmissionID, f.now()); !errors.Is(err, enrollment.ErrDenied) {
