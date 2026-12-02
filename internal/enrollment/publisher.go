@@ -10,6 +10,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
+	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic"
 )
 
 // Grant is operator-owned immutable input. API has only its hash, never the signing key.
@@ -334,6 +335,16 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 	if e != nil {
 		return e
 	}
+	// Optional metadata is derived only after this exact recipient-bound policy
+	// was signed. Unsupported policies keep ordinary publication unchanged.
+	var routeOptions any
+	if projected, err := supportdiagnostic.ProjectSignedRouteOptions(bundle, map[string]*ecdsa.PublicKey{p.KeyID: &p.Key.PublicKey}, id, payload.KeyThumbprint, now); err == nil {
+		routeOptions = projected
+	}
+	routeOptionsRaw, e := json.Marshal(routeOptions)
+	if e != nil {
+		return e
+	}
 	var encryptedScope []byte
 	if measurementContext != "" && !hasCapability(payload.RequiredCapabilities, "overlay.credentials.v1") {
 		scope := p.Store.measurementScope(id, s.Jkt, s.Grant, measurementContext)
@@ -425,9 +436,9 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 		sourcePolicyRevision = payload.Revision
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE identity_devices SET approved=true,publication=$2,revision=$3,refresh_after=$4,offline_until=$5,publication_error='',retry_after=0,publication_grant_hash=$6,publication_source_policy_revision=$7,publication_source_revision=$8,publication_source_hash=$9,publication_view=CASE WHEN $10::jsonb<>'null'::jsonb
-			THEN jsonb_build_object('settings',$10::jsonb,'envelopeHash',encode(sha256($2::bytea),'hex')) END,publication_measurement_scope=$11 WHERE id=$1`,
+			THEN jsonb_build_object('settings',$10::jsonb,'envelopeHash',encode(sha256($2::bytea),'hex'),'routeDiagnosticOptions',$12::jsonb) END,publication_measurement_scope=$11 WHERE id=$1`,
 		id, encrypted, payload.Revision, payload.RefreshAfterMs/1000, payload.OfflineUntilMs/1000, s.Grant,
-		sourcePolicyRevision, configurationSource.Revision, configurationSource.Hash, view, encryptedScope)
+		sourcePolicyRevision, configurationSource.Revision, configurationSource.Hash, view, encryptedScope, routeOptionsRaw)
 	if e != nil {
 		return e
 	}

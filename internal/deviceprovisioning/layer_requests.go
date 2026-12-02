@@ -306,14 +306,21 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	}
 	if envelope.Action == "configuration.inventory.get" {
 		var input struct {
-			ID                  string          `json:"id"`
-			IncludeReportExpiry json.RawMessage `json:"includeReportExpiry"`
+			ID                            string          `json:"id"`
+			IncludeReportExpiry           json.RawMessage `json:"includeReportExpiry"`
+			IncludeRouteDiagnosticOptions json.RawMessage `json:"includeRouteDiagnosticOptions"`
 		}
 		if identity.DecodeConfiguration(envelope.Payload, &input) != nil || !configurationObjectID.MatchString(input.ID) {
 			return nil, enrollment.ErrDenied
 		}
 		if input.IncludeReportExpiry != nil && string(input.IncludeReportExpiry) != "true" {
 			return nil, enrollment.ErrDenied
+		}
+		if input.IncludeRouteDiagnosticOptions != nil {
+			if string(input.IncludeRouteDiagnosticOptions) != "true" || c.SupportRouteDiagnostic == nil {
+				return nil, enrollment.ErrDenied
+			}
+			return c.inventorySelected(ctx, actor, input.ID, 0, "", input.IncludeReportExpiry != nil, false, true, authorityUntil, now)
 		}
 		return c.inventory(ctx, actor, input.ID, input.IncludeReportExpiry != nil, authorityUntil, now)
 	}

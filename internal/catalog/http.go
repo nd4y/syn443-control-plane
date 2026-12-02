@@ -64,6 +64,8 @@ type API struct {
 	reconcileSlots         chan struct{}
 	mu                     sync.Mutex
 	rates                  map[string]rate
+	routeResult            RouteDiagnosticResultEndpoint
+	routeResultStarted     bool
 }
 type rate struct {
 	Minute int64
@@ -164,6 +166,13 @@ func apiFailure(w http.ResponseWriter, e error) {
 	json.NewEncoder(w).Encode(map[string]string{"code": code})
 }
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	a.routeResultStarted = true
+	a.mu.Unlock()
+	if r.URL.Path == contract.ResultReadPath {
+		a.serveRouteDiagnosticResult(w, r)
+		return
+	}
 	if r.URL.Path == configurationReconcilePath {
 		a.serveConfigurationReconcile(w, r)
 		return
