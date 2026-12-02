@@ -35,6 +35,21 @@ open.
 [Android status source](https://github.com/nd4y/syn443-android/actions/runs/46608641033) ·
 [Android Wi-Fi build](https://github.com/nd4y/syn443-android/actions/runs/46496046356)
 
+## Android VPN lifecycle and address families
+
+The accepted Android source completed 817 instrumentation cases on each of
+API 29, 35 and 37. The cases cover native host freezing and replacement,
+interface changes, network loss, a newer Stop and the managed route checks.
+The VPN routes both address families in the emulator. An explicit IPv6 deny
+rule blocks IPv6 traffic while IPv4 stays available. The same test removes
+the deny rule and checks IPv6 over the owned VPN.
+
+These results cover the tested emulator routes and lifecycle events. The
+release still needs acceptance on a physical dual-stack network and across
+the cellular and background circumstances in the specification.
+[Accepted Android test run](https://github.com/nd4y/syn443-android/actions/runs/46758324233) ·
+[Android lifecycle and IPv6 cases](https://github.com/nd4y/syn443-android/blob/2aba5919627c604fd4b9d74a64d1c1584243510d/app/src/androidTest/kotlin/io/syn443/android/VpnLifecycleTest.kt)
+
 ## Embedded engine build identification (MOD-07)
 
 Android v158 shows the source revisions of the embedded sing-box and NetBird

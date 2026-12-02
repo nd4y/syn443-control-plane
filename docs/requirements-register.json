@@ -785,8 +785,11 @@
     {
       "id": "PROTO-03",
       "text": "IPv4 интернет-трафик обязателен. Для IPv6 первая версия должна либо обеспечивать проверенный путь, либо явно блокировать его в политике; нельзя допускать незаметный прямой обход VPN. NetBird IPv6 не является обязательным для 1.0.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#android-vpn-lifecycle-and-address-families"
+      ],
+      "remainingScope": "Hosted Android emulator checks cover IPv4 and explicit IPv6 denial or tunneled egress. Physical dual-stack and transport-specific release acceptance remain open."
     },
     {
       "id": "PROTO-04",
@@ -2017,10 +2020,14 @@
         "web-tests/control.spec.js",
         "docs/local-trial-contract.md",
         "internal/localtrial/model_test.go",
-        "internal/policy/local_trial_verify_test.go"
+        "internal/policy/local_trial_verify_test.go",
+        "docs/local-trial-config-approval.md",
+        "internal/deviceprovisioning/local_trial_config_test.go",
+        "internal/deviceprovisioning/local_trial_config_postgres_test.go",
+        "tools/check_local_trial_config.py"
       ],
-      "implementationScope": "Initial dark responsive control BFF/UI supports authorized source/profile metadata and private portable-network draft save/readback with exact-operation retries. Initial console Actions41447469608 all8 PASS, nine browser cases without skips; complete native/publish flow remains open. Source-pending closed local-trial data and verification-only signed-shape contract binds the own device/key/current authority, exact baseline/candidate hashes and original finite test/restoration cutoffs.36 shared cases and10 named Go roots require exact GitHub Actions evidence. It adds no issuance API, journal, publication or Android/runtime effect.",
-      "remainingScope": "Full native editing, provenance/permissions, local experiments, independent preview/MFA publication, three-way conflict editing, assignments and complete settings remain required. Actual local-test permission/issuance, separate encrypted trial journal, candidate management-path proof, native apply/restore and end-to-end AC31 remain open; wire validation is not local trial acceptance."
+      "implementationScope": "Initial dark responsive control BFF/UI supports authorized source/profile metadata and private portable-network draft save/readback with exact-operation retries. Initial console Actions41447469608 all8 PASS, nine browser cases without skips; complete native/publish flow remains open. Source-pending closed local-trial data and verification-only signed-shape contract binds the own device/key/current authority, exact baseline/candidate hashes and original finite test/restoration cutoffs.36 shared cases and10 named Go roots require exact GitHub Actions evidence. It adds no issuance API, journal, publication or Android/runtime effect. Source-pending explicit CONFIG owner reuses actual preview/compiler/source fences and retains one encrypted exact candidate behind default-uninstalled current-authority and retention capabilities. Four ordinary and eight PostgreSQL roots have mandatory exact Actions gates; no execution result is claimed.",
+      "remainingScope": "Full native editing, provenance/permissions, local experiments, independent preview/MFA publication, three-way conflict editing, assignments and complete settings remain required. Actual local-test permission/issuance, separate encrypted trial journal, candidate management-path proof, native apply/restore and end-to-end AC31 remain open; wire validation is not local trial acceptance. Production cross-realm own-device/exact-action admission, current authority provider, retention/audit installation and independent signing remain unwired."
     },
     {
       "id": "EDIT-04",
@@ -2123,10 +2130,14 @@
       "evidence": [
         "docs/local-trial-contract.md",
         "internal/localtrial/model_test.go",
-        "internal/policy/local_trial_verify_test.go"
+        "internal/policy/local_trial_verify_test.go",
+        "docs/local-trial-config-approval.md",
+        "internal/deviceprovisioning/local_trial_config_test.go",
+        "internal/deviceprovisioning/local_trial_config_postgres_test.go",
+        "tools/check_local_trial_config.py"
       ],
-      "implementationScope": "Source-pending closed local-trial data and verification-only signed-shape contract binds the own device/key/current authority, exact baseline/candidate hashes and original finite test/restoration cutoffs.36 shared cases and10 named Go roots require exact GitHub Actions evidence. It adds no issuance API, journal, publication or Android/runtime effect.",
-      "remainingScope": "Actual local-test permission/issuance, separate encrypted trial journal, candidate management-path proof, native apply/restore and end-to-end AC31 remain open; wire validation is not local trial acceptance."
+      "implementationScope": "Source-pending closed local-trial data and verification-only signed-shape contract binds the own device/key/current authority, exact baseline/candidate hashes and original finite test/restoration cutoffs.36 shared cases and10 named Go roots require exact GitHub Actions evidence. It adds no issuance API, journal, publication or Android/runtime effect. Source-pending explicit CONFIG owner reuses actual preview/compiler/source fences and retains one encrypted exact candidate behind default-uninstalled current-authority and retention capabilities. Four ordinary and eight PostgreSQL roots have mandatory exact Actions gates; no execution result is claimed.",
+      "remainingScope": "Actual local-test permission/issuance, separate encrypted trial journal, candidate management-path proof, native apply/restore and end-to-end AC31 remain open; wire validation is not local trial acceptance. Production cross-realm own-device/exact-action admission, current authority provider, retention/audit installation and independent signing remain unwired."
     },
     {
       "id": "EDIT-12",
@@ -3459,10 +3470,14 @@
       "evidence": [
         "docs/local-trial-contract.md",
         "internal/localtrial/model_test.go",
-        "internal/policy/local_trial_verify_test.go"
+        "internal/policy/local_trial_verify_test.go",
+        "docs/local-trial-config-approval.md",
+        "internal/deviceprovisioning/local_trial_config_test.go",
+        "internal/deviceprovisioning/local_trial_config_postgres_test.go",
+        "tools/check_local_trial_config.py"
       ],
-      "implementationScope": "Source-pending closed local-trial data and verification-only signed-shape contract binds the own device/key/current authority, exact baseline/candidate hashes and original finite test/restoration cutoffs.36 shared cases and10 named Go roots require exact GitHub Actions evidence. It adds no issuance API, journal, publication or Android/runtime effect.",
-      "remainingScope": "Actual local-test permission/issuance, separate encrypted trial journal, candidate management-path proof, native apply/restore and end-to-end AC31 remain open; wire validation is not local trial acceptance."
+      "implementationScope": "Source-pending closed local-trial data and verification-only signed-shape contract binds the own device/key/current authority, exact baseline/candidate hashes and original finite test/restoration cutoffs.36 shared cases and10 named Go roots require exact GitHub Actions evidence. It adds no issuance API, journal, publication or Android/runtime effect. Source-pending explicit CONFIG owner reuses actual preview/compiler/source fences and retains one encrypted exact candidate behind default-uninstalled current-authority and retention capabilities. Four ordinary and eight PostgreSQL roots have mandatory exact Actions gates; no execution result is claimed.",
+      "remainingScope": "Actual local-test permission/issuance, separate encrypted trial journal, candidate management-path proof, native apply/restore and end-to-end AC31 remain open; wire validation is not local trial acceptance. Production cross-realm own-device/exact-action admission, current authority provider, retention/audit installation and independent signing remain unwired."
     },
     {
       "id": "AC32",
@@ -4058,7 +4073,7 @@
   "evidenceSnapshot": {
     "date": "2026-12-01",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "fd6c61f3d7575831b0cf7b8e0328356bc8d7146b",
+    "androidSource": "2aba5919627c604fd4b9d74a64d1c1584243510d",
     "controlPlaneSource": "12b7367f539770ae572f1a70adfe003b89c88a7b",
     "scope": "Protected Android run https://github.com/nd4y/syn443-android/actions/runs/46536285975 completed on 2026-12-01 UTC with all eight jobs successful, 587 JVM tests and 752 outcomes on each of API 29, 35 and 37.0, including actualAlwaysOnLockdownRespectsNewerStop. The Control Plane source names the pre-checkpoint baseline; its requirement and acceptance statuses are unchanged. Physical and live acceptance remain separate."
   }

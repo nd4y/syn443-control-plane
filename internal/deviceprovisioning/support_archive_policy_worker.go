@@ -136,6 +136,9 @@ func (p *SupportArchivePolicyIssuer) issue(ctx context.Context, id string, now t
 		return zero, false, err
 	}
 	tx, err := p.store.DB.BeginTx(step, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	// One trusted time anchor per transaction. SQL adds elapsed since BEGIN,
+	// including dispatch/role checks and lock waits; never renew it per call.
+	anchor := current()
 	if err != nil {
 		return zero, false, enrollment.ErrUnavailable
 	}
@@ -158,7 +161,7 @@ func (p *SupportArchivePolicyIssuer) issue(ctx context.Context, id string, now t
 		}
 		id = selected.String
 	}
-	snapshot, err := readRestrictedArchivePolicy(step, tx, id, epoch, current())
+	snapshot, err := readRestrictedArchivePolicy(step, tx, id, epoch, anchor)
 	defer snapshot.record.clear()
 	if err != nil {
 		return zero, false, err
@@ -198,7 +201,7 @@ func (p *SupportArchivePolicyIssuer) issue(ctx context.Context, id string, now t
 	}
 	if created {
 		var recorded bool
-		err = tx.QueryRowContext(step, `SELECT public.managed_support_archive_policy_record($1,$2,$3,$4,$5,$6,$7,$8)`, id, epoch, current().UnixMilli(), saved.requestHash, saved.approvalHash, []byte(compact), claims.IssuedAtMs, claims.ExpiresAtMs).Scan(&recorded)
+		err = tx.QueryRowContext(step, `SELECT public.managed_support_archive_policy_record($1,$2,$3,$4,$5,$6,$7,$8)`, id, epoch, anchor.UnixMilli(), saved.requestHash, saved.approvalHash, []byte(compact), claims.IssuedAtMs, claims.ExpiresAtMs).Scan(&recorded)
 		if err != nil {
 			return zero, false, supportStatusConfigSQLError(err)
 		}
@@ -206,7 +209,7 @@ func (p *SupportArchivePolicyIssuer) issue(ctx context.Context, id string, now t
 			return zero, false, enrollment.ErrUnavailable
 		}
 	}
-	final, err := readRestrictedArchivePolicy(step, tx, id, epoch, current())
+	final, err := readRestrictedArchivePolicy(step, tx, id, epoch, anchor)
 	defer final.record.clear()
 	if err != nil {
 		return zero, false, err
@@ -229,6 +232,7 @@ func (p *SupportArchivePolicyIssuer) issue(ctx context.Context, id string, now t
 	// No cached authority after commit. Reacquire the same original SQL fences
 	// in a new bounded transaction, including both exact first audit links.
 	post, err := p.store.DB.BeginTx(step, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	postAnchor := current()
 	if err != nil {
 		return zero, false, enrollment.ErrUnavailable
 	}
@@ -236,7 +240,7 @@ func (p *SupportArchivePolicyIssuer) issue(ctx context.Context, id string, now t
 	if archivePolicyRuntimeRole(step, post) != nil {
 		return zero, false, enrollment.ErrUnavailable
 	}
-	after, err := readRestrictedArchivePolicy(step, post, id, epoch, current())
+	after, err := readRestrictedArchivePolicy(step, post, id, epoch, postAnchor)
 	defer after.record.clear()
 	if err != nil || !sameArchivePolicy(final.record, after.record) || !bytes.Equal(final.record.permit, after.record.permit) ||
 		final.record.permitHash != after.record.permitHash || final.record.issued != after.record.issued || final.record.permitUntil != after.record.permitUntil || after.until < deadline ||
