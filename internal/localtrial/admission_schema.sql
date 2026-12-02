@@ -1,0 +1,272 @@
+-- Explicit owner installation; no default migration or runtime table grants.
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_database WHERE datname=current_database()
+  AND current_user=pg_get_userbyid(datdba) AND session_user=pg_get_userbyid(datdba)) THEN
+  RAISE EXCEPTION 'local trial owner required' USING ERRCODE='42501'; END IF;
+END$$;
+
+CREATE TABLE IF NOT EXISTS public.managed_local_trial_witnesses(
+ id text PRIMARY KEY CHECK(id ~ '^[A-Za-z0-9_-]{43}$'),
+ trial_id text NOT NULL UNIQUE, device text NOT NULL REFERENCES public.identity_devices(id),
+ owner text NOT NULL REFERENCES public.identity_accounts(owner), session text NOT NULL REFERENCES public.identity_sessions(id),
+ session_generation bigint NOT NULL, key_thumbprint text NOT NULL, grant_hash text NOT NULL,
+ body_hash text NOT NULL, intent_hash text NOT NULL, revision bigint NOT NULL,
+ envelope_hash text NOT NULL, activation_generation bigint NOT NULL, content_hash text NOT NULL,
+ baseline_not_before_ms bigint NOT NULL, baseline_offline_until_ms bigint NOT NULL,
+ security_epoch bigint NOT NULL, policy_epoch bigint NOT NULL CHECK(policy_epoch BETWEEN 0 AND 9007199254740991),
+ policy_floor bigint NOT NULL, account_floor bigint NOT NULL, device_floor bigint NOT NULL,
+ requested_at_ms bigint NOT NULL, until_ms bigint NOT NULL,
+ audit_id bigint NOT NULL UNIQUE REFERENCES public.catalog_audit(id),
+ CHECK(session_generation BETWEEN 0 AND 9007199254740991 AND revision>0 AND activation_generation>0 AND security_epoch>0
+  AND account_floor>0 AND device_floor>0 AND policy_floor BETWEEN 0 AND revision
+  AND requested_at_ms>=baseline_not_before_ms AND until_ms<=baseline_offline_until_ms
+  AND requested_at_ms>0 AND until_ms-requested_at_ms BETWEEN 1 AND 180000 AND until_ms<=9007199254740991)
+);
+CREATE INDEX IF NOT EXISTS managed_local_trial_witness_device_deadline ON public.managed_local_trial_witnesses(device,until_ms);
+CREATE TABLE IF NOT EXISTS public.managed_local_trial_admissions(
+ id text PRIMARY KEY CHECK(id ~ '^[A-Za-z0-9_-]{43}$'),actor text NOT NULL,request_id text NOT NULL,
+ body_hash text NOT NULL,intent_hash text NOT NULL,witness_id text NOT NULL UNIQUE REFERENCES public.managed_local_trial_witnesses(id),
+ preview_id text NOT NULL REFERENCES public.managed_configuration_previews(id),preview_hash text NOT NULL,
+ incarnation bigint NOT NULL CHECK(incarnation>0),requested_at_ms bigint NOT NULL,until_ms bigint NOT NULL,
+ audit_id bigint NOT NULL UNIQUE REFERENCES public.catalog_audit(id),UNIQUE(actor,request_id),
+ CHECK(requested_at_ms>0 AND until_ms-requested_at_ms BETWEEN 1 AND 180000 AND until_ms<=9007199254740991)
+);
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_immutable() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$ BEGIN
+ RAISE EXCEPTION 'immutable local trial admission' USING ERRCODE='23505'; END$$;
+DROP TRIGGER IF EXISTS managed_local_trial_witness_immutable ON public.managed_local_trial_witnesses;
+CREATE TRIGGER managed_local_trial_witness_immutable BEFORE UPDATE ON public.managed_local_trial_witnesses
+ FOR EACH ROW EXECUTE FUNCTION public.managed_local_trial_admission_immutable();
+DROP TRIGGER IF EXISTS managed_local_trial_admission_immutable ON public.managed_local_trial_admissions;
+CREATE TRIGGER managed_local_trial_admission_immutable BEFORE UPDATE ON public.managed_local_trial_admissions
+ FOR EACH ROW EXECUTE FUNCTION public.managed_local_trial_admission_immutable();
+
+-- Private helpers run only through the four closed wrappers. They do not
+-- authenticate DPoP/OIDC themselves; that remains the verified Go boundary.
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_clock(p_anchor bigint) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE elapsed bigint; BEGIN
+ IF p_anchor IS NULL OR p_anchor NOT BETWEEN 1 AND 9007199254725990 THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ elapsed:=greatest(0,floor(extract(epoch FROM clock_timestamp()-transaction_timestamp())*1000))::bigint;
+ IF elapsed>=15000 THEN RAISE EXCEPTION 'local trial unavailable' USING ERRCODE='57014'; END IF;
+ RETURN p_anchor+elapsed;
+END$$;
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_role(p_role text) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$ BEGIN
+ IF session_user IS DISTINCT FROM p_role OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r
+  WHERE r.rolname=session_user AND NOT(r.rolsuper OR r.rolinherit OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole)
+  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid))
+  OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname=current_database() AND current_user=pg_get_userbyid(d.datdba)) THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+END$$;
+
+-- Current holder/activation is checked before any witness/admission lock.
+-- p_actor=NULL is the device leg; otherwise lock the exact independent trial ACL.
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_holder(p_device text,p_session text,p_actor text,p_epoch bigint,p_anchor bigint)
+RETURNS TABLE(owner_id text,key_hash text,grant_hash text,generation bigint,revision bigint,envelope_hash text,
+ activation_generation bigint,account_floor bigint,device_floor bigint,incarnation bigint,until_ms bigint)
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE a public.identity_accounts%ROWTYPE; d public.identity_devices%ROWTYPE; s public.identity_sessions%ROWTYPE;
+ act public.identity_policy_activation%ROWTYPE; g public.catalog_acl%ROWTYPE; actual_epoch bigint; at_ms bigint;
+BEGIN
+ SELECT owner INTO owner_id FROM public.identity_devices WHERE id=p_device;
+ SELECT * INTO a FROM public.identity_accounts WHERE owner=owner_id FOR SHARE;
+ IF NOT FOUND OR NOT a.enabled THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT * INTO d FROM public.identity_devices WHERE id=p_device FOR SHARE;
+ IF NOT FOUND OR d.owner IS DISTINCT FROM owner_id OR NOT d.active OR NOT d.approved OR d.publication IS NULL
+  OR d.publication_grant_hash IS DISTINCT FROM a.grant_hash THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT * INTO s FROM public.identity_sessions WHERE id=p_session FOR SHARE;
+ IF NOT FOUND OR s.device IS DISTINCT FROM d.id OR NOT s.active THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ incarnation:=0;
+ IF p_actor IS NOT NULL THEN
+  SELECT * INTO g FROM public.catalog_acl WHERE actor=p_actor AND action='configuration.local-trial.v1'
+   AND target_kind='device' AND target_id=d.id FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+  SELECT i.incarnation INTO incarnation FROM public.managed_local_trial_config_incarnations i
+   WHERE (i.actor,i.action,i.target_kind,i.target_id)=(g.actor,g.action,g.target_kind,g.target_id) FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ END IF;
+ SELECT e.security_epoch INTO actual_epoch FROM public.managed_support_status_epoch e WHERE singleton FOR SHARE;
+ IF NOT FOUND OR actual_epoch IS DISTINCT FROM p_epoch THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT f.floor INTO account_floor FROM public.managed_support_status_account_floors f WHERE f.owner=a.owner FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT f.floor INTO device_floor FROM public.managed_support_status_device_floors f WHERE f.device=d.id FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT * INTO act FROM public.identity_policy_activation WHERE device=d.id FOR SHARE;
+ at_ms:=public.managed_local_trial_admission_clock(p_anchor);
+ IF NOT FOUND OR act.policy_revision IS DISTINCT FROM d.revision OR act.active_policy_revision IS DISTINCT FROM d.revision
+  OR act.outcome NOT IN ('committed','degraded') OR act.received_at_ms>at_ms THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ until_ms:=least(a.valid_until,s.access_until,s.refresh_until,d.offline_until,9007199254740)*1000;
+ IF p_actor IS NOT NULL THEN until_ms:=least(until_ms,least(g.expires,9007199254740)*1000); END IF;
+ IF until_ms<=at_ms THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ key_hash:=d.jkt; grant_hash:=a.grant_hash; generation:=s.generation; revision:=d.revision;
+ envelope_hash:=act.envelope_hash; activation_generation:=act.activation_generation;
+ RETURN NEXT;
+END$$;
+
+CREATE OR REPLACE FUNCTION public.managed_local_trial_witness_record(p_scope bytea,p_jti text,p_anchor bigint)
+RETURNS TABLE(witness_id text,expires_at_ms bigint)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE q jsonb; h record; old public.managed_local_trial_witnesses%ROWTYPE; at_ms bigint; cutoff bigint; audit bigint;
+BEGIN
+ PERFORM public.managed_local_trial_admission_role('syn443_identity_api');
+ IF p_scope IS NULL OR octet_length(p_scope) NOT BETWEEN 1 AND 4096 THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ q:=convert_from(p_scope,'UTF8')::jsonb;
+ IF jsonb_typeof(q) IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(q))<>21
+  OR NOT(q ?& ARRAY['id','trialId','device','owner','key','grant','session','generation','bodyHash','intentHash','revision','envelopeHash',
+   'activationGeneration','contentHash','baselineNotBeforeMs','baselineOfflineUntilMs','securityEpoch','policyEpoch','revocationFloor','requestedAtMs','untilMs'])
+  OR EXISTS(SELECT 1 FROM unnest(ARRAY['generation','revision','activationGeneration','baselineNotBeforeMs','baselineOfflineUntilMs',
+   'securityEpoch','policyEpoch','revocationFloor','requestedAtMs','untilMs']) k WHERE COALESCE(q->>k,'') !~ '^(0|[1-9][0-9]{0,15})$')
+  OR EXISTS(SELECT 1 FROM unnest(ARRAY['id','trialId','owner','key','grant','bodyHash','intentHash','envelopeHash']) k WHERE COALESCE(q->>k,'') !~ '^[A-Za-z0-9_-]{43}$')
+  OR COALESCE(q->>'contentHash','') !~ '^[0-9a-f]{64}$'
+  OR COALESCE(q->>'device','') !~ '^[A-Za-z0-9_-]{8,64}$' OR COALESCE(q->>'session','') !~ '^[A-Za-z0-9_-]{8,128}$' THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT * INTO h FROM public.managed_local_trial_admission_holder(q->>'device',q->>'session',NULL,(q->>'securityEpoch')::bigint,p_anchor);
+ IF (h.owner_id,h.key_hash,h.grant_hash,h.generation,h.revision,h.envelope_hash,h.activation_generation) IS DISTINCT FROM
+  (q->>'owner',q->>'key',q->>'grant',(q->>'generation')::bigint,(q->>'revision')::bigint,q->>'envelopeHash',(q->>'activationGeneration')::bigint)
+  OR NOT EXISTS(SELECT 1 FROM public.identity_replays r WHERE r.jkt=h.key_hash AND r.jti=p_jti
+   AND r.xmin::text::bigint=mod(txid_current(),4294967296)) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('local-trial-admission-device/'||(q->>'device'),0));
+ at_ms:=public.managed_local_trial_admission_clock(p_anchor);
+ SELECT * INTO old FROM public.managed_local_trial_witnesses w WHERE w.trial_id=q->>'trialId' FOR SHARE;
+ IF FOUND THEN
+  IF (old.id,old.body_hash,old.intent_hash,old.owner,old.session,old.session_generation,old.security_epoch,old.account_floor,old.device_floor) IS DISTINCT FROM
+   (q->>'id',q->>'bodyHash',q->>'intentHash',h.owner_id,q->>'session',h.generation,(q->>'securityEpoch')::bigint,h.account_floor,h.device_floor)
+   OR old.until_ms<=at_ms THEN RAISE EXCEPTION 'local trial conflict' USING ERRCODE='23505'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=old.audit_id AND x.actor=old.owner
+   AND x.action='configuration.local-trial.witness' AND x.target=old.device AND x.request_id=old.id
+   AND x.before_hash=old.envelope_hash AND x.after_hash=old.body_hash AND x.outcome='accepted'
+   AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+  RETURN QUERY SELECT old.id,old.until_ms; RETURN;
+ END IF;
+ cutoff:=least((q->>'untilMs')::bigint,h.until_ms);
+ IF (q->>'requestedAtMs')::bigint IS NULL OR (q->>'requestedAtMs')::bigint<p_anchor OR (q->>'requestedAtMs')::bigint>at_ms
+  OR cutoff<=at_ms OR cutoff-(q->>'requestedAtMs')::bigint NOT BETWEEN 1 AND 180000 THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ IF EXISTS(SELECT 1 FROM public.managed_local_trial_witnesses w JOIN public.identity_sessions live ON live.id=w.session
+  WHERE w.device=q->>'device' AND w.until_ms>at_ms
+  AND w.security_epoch=(q->>'securityEpoch')::bigint AND w.account_floor=h.account_floor AND w.device_floor=h.device_floor
+  AND live.device=w.device AND live.active AND live.generation=w.session_generation
+  AND least(live.access_until,live.refresh_until,9007199254740)*1000>at_ms AND w.revision=h.revision
+  AND w.envelope_hash=h.envelope_hash AND w.activation_generation=h.activation_generation) THEN
+  RAISE EXCEPTION 'local trial capacity' USING ERRCODE='23505'; END IF;
+ -- The shared audit trigger records the actual SECURITY DEFINER execution
+ -- principal. The closed outer wrapper separately authenticates session_user.
+ INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+ VALUES(h.owner_id,'configuration.local-trial.witness',q->>'device',q->>'id',at_ms/1000,q->>'envelopeHash',q->>'bodyHash','accepted') RETURNING id INTO audit;
+ INSERT INTO public.managed_local_trial_witnesses VALUES(q->>'id',q->>'trialId',q->>'device',h.owner_id,q->>'session',h.generation,h.key_hash,h.grant_hash,
+  q->>'bodyHash',q->>'intentHash',h.revision,h.envelope_hash,h.activation_generation,q->>'contentHash',
+  (q->>'baselineNotBeforeMs')::bigint,(q->>'baselineOfflineUntilMs')::bigint,(q->>'securityEpoch')::bigint,
+  (q->>'policyEpoch')::bigint,(q->>'revocationFloor')::bigint,h.account_floor,h.device_floor,(q->>'requestedAtMs')::bigint,cutoff,audit);
+ IF cutoff<=public.managed_local_trial_admission_clock(p_anchor) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT q->>'id',cutoff;
+END$$;
+
+-- Read-only private current witness check; no authorization from a locator.
+CREATE OR REPLACE FUNCTION public.managed_local_trial_witness_current(p_id text,p_actor text,p_epoch bigint,p_anchor bigint)
+RETURNS TABLE(w public.managed_local_trial_witnesses,incarnation bigint,until_ms bigint)
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE locator public.managed_local_trial_witnesses%ROWTYPE; h record; BEGIN
+ SELECT * INTO locator FROM public.managed_local_trial_witnesses WHERE id=p_id;
+ IF NOT FOUND THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT * INTO h FROM public.managed_local_trial_admission_holder(locator.device,locator.session,p_actor,p_epoch,p_anchor);
+ SELECT * INTO w FROM public.managed_local_trial_witnesses WHERE id=p_id FOR SHARE;
+ IF (w.owner,w.key_thumbprint,w.grant_hash,w.session_generation,w.revision,w.envelope_hash,w.activation_generation,w.account_floor,w.device_floor,w.security_epoch) IS DISTINCT FROM
+  (h.owner_id,h.key_hash,h.grant_hash,h.generation,h.revision,h.envelope_hash,h.activation_generation,h.account_floor,h.device_floor,p_epoch)
+  OR NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=w.audit_id AND x.actor=w.owner AND x.action='configuration.local-trial.witness'
+   AND x.target=w.device AND x.request_id=w.id AND x.before_hash=w.envelope_hash AND x.after_hash=w.body_hash
+   AND x.outcome='accepted' AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ until_ms:=least(w.until_ms,h.until_ms); incarnation:=h.incarnation;
+ IF until_ms<=public.managed_local_trial_admission_clock(p_anchor) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ RETURN NEXT;
+END$$;
+CREATE OR REPLACE FUNCTION public.managed_local_trial_witness_fence(p_id text,p_device text,p_session text,p_epoch bigint,p_anchor bigint)
+RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v record; BEGIN
+ PERFORM public.managed_local_trial_admission_role('syn443_identity_api');
+ SELECT * INTO v FROM public.managed_local_trial_witness_current(p_id,NULL,p_epoch,p_anchor);
+ IF (v.w).device IS DISTINCT FROM p_device OR (v.w).session IS DISTINCT FROM p_session THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ RETURN v.until_ms;
+END$$;
+
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_record(p_scope bytea,p_anchor bigint)
+RETURNS TABLE(admission_id text,expires_at_ms bigint)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE q jsonb; v record; w public.managed_local_trial_witnesses%ROWTYPE;
+ preview public.managed_configuration_previews%ROWTYPE; old public.managed_local_trial_admissions%ROWTYPE;
+ at_ms bigint; cutoff bigint; audit bigint;
+BEGIN
+ PERFORM public.managed_local_trial_admission_role('syn443_control_api');
+ IF p_scope IS NULL OR octet_length(p_scope) NOT BETWEEN 1 AND 4096 THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ q:=convert_from(p_scope,'UTF8')::jsonb;
+ IF jsonb_typeof(q) IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(q))<>19
+  OR NOT(q ?& ARRAY['id','actor','requestId','bodyHash','intentHash','witnessId','previewId','previewHash','trialId','jkt','jti','epoch',
+   'authorityUntilMs','requestedAtMs','previewDevice','previewOwner','previewKey','previewGrant','previewUntilMs'])
+  OR EXISTS(SELECT 1 FROM unnest(ARRAY['epoch','authorityUntilMs','requestedAtMs','previewUntilMs']) k WHERE COALESCE(q->>k,'') !~ '^[1-9][0-9]{0,15}$')
+  OR EXISTS(SELECT 1 FROM unnest(ARRAY['id','actor','bodyHash','intentHash','witnessId','previewHash','trialId','jkt']) k WHERE COALESCE(q->>k,'') !~ '^[A-Za-z0-9_-]{43}$')
+  OR COALESCE(q->>'requestId','') !~ '^[A-Za-z0-9_-]{24,128}$' OR COALESCE(q->>'previewId','') !~ '^[A-Za-z0-9_-]{24,128}$'
+  OR COALESCE(q->>'jti','') !~ '^[A-Za-z0-9_-]{16,128}$' THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT * INTO v FROM public.managed_local_trial_witness_current(q->>'witnessId',q->>'actor',(q->>'epoch')::bigint,p_anchor); w:=v.w;
+ IF w.intent_hash IS DISTINCT FROM q->>'intentHash' OR w.trial_id IS DISTINCT FROM q->>'trialId'
+  OR (w.device,w.owner,w.key_thumbprint,w.grant_hash) IS DISTINCT FROM
+   (q->>'previewDevice',q->>'previewOwner',q->>'previewKey',q->>'previewGrant') THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT * INTO preview FROM public.managed_configuration_previews p WHERE p.id=q->>'previewId' AND p.actor=q->>'actor' FOR SHARE;
+ IF NOT FOUND OR translate(encode(sha256(convert_to(preview.ticket,'UTF8')),'base64'),'+/=','-_') IS DISTINCT FROM q->>'previewHash' THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('local-trial-admission-device/'||w.device,0));
+ at_ms:=public.managed_local_trial_admission_clock(p_anchor);
+ cutoff:=least(v.until_ms,preview.expires_at_ms,(q->>'authorityUntilMs')::bigint,(q->>'previewUntilMs')::bigint);
+ IF cutoff IS NULL OR cutoff<=at_ms OR preview.issued_at_ms>at_ms OR (q->>'requestedAtMs')::bigint<p_anchor OR (q->>'requestedAtMs')::bigint>at_ms THEN
+  RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ INSERT INTO public.catalog_proofs(actor,jkt,jti,expires) VALUES(q->>'actor',q->>'jkt',q->>'jti',cutoff/1000);
+ SELECT * INTO old FROM public.managed_local_trial_admissions a WHERE a.actor=q->>'actor' AND a.request_id=q->>'requestId' FOR SHARE;
+ IF FOUND THEN
+  IF (old.id,old.body_hash,old.intent_hash,old.witness_id,old.preview_id,old.preview_hash,old.incarnation) IS DISTINCT FROM
+   (q->>'id',q->>'bodyHash',q->>'intentHash',w.id,preview.id,q->>'previewHash',v.incarnation) THEN
+   RAISE EXCEPTION 'local trial conflict' USING ERRCODE='23505'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=old.audit_id AND x.actor=old.actor AND x.action='configuration.local-trial.v1'
+   AND x.target=w.device AND x.request_id=old.request_id AND x.before_hash=w.id AND x.after_hash=old.body_hash
+   AND x.outcome='accepted' AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+  IF old.until_ms<=at_ms THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+  RETURN QUERY SELECT old.id,old.until_ms; RETURN;
+ END IF;
+ IF EXISTS(SELECT 1 FROM public.managed_local_trial_admissions a WHERE a.witness_id=w.id) THEN
+  RAISE EXCEPTION 'local trial conflict' USING ERRCODE='23505'; END IF;
+ INSERT INTO public.catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+ VALUES(q->>'actor','configuration.local-trial.v1',w.device,q->>'requestId',at_ms/1000,w.id,q->>'bodyHash','accepted') RETURNING id INTO audit;
+ INSERT INTO public.managed_local_trial_admissions VALUES(q->>'id',q->>'actor',q->>'requestId',q->>'bodyHash',q->>'intentHash',w.id,preview.id,q->>'previewHash',v.incarnation,(q->>'requestedAtMs')::bigint,cutoff,audit);
+ IF cutoff<=public.managed_local_trial_admission_clock(p_anchor) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT q->>'id',cutoff;
+END$$;
+CREATE OR REPLACE FUNCTION public.managed_local_trial_admission_fence(p_id text,p_actor text,p_epoch bigint,p_anchor bigint)
+RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE locator public.managed_local_trial_admissions%ROWTYPE; a public.managed_local_trial_admissions%ROWTYPE; v record; cutoff bigint;
+BEGIN
+ PERFORM public.managed_local_trial_admission_role('syn443_control_api');
+ SELECT * INTO locator FROM public.managed_local_trial_admissions WHERE id=p_id AND actor=p_actor;
+ IF NOT FOUND THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ SELECT * INTO v FROM public.managed_local_trial_witness_current(locator.witness_id,p_actor,p_epoch,p_anchor);
+ SELECT least(p.expires_at_ms,v.until_ms) INTO cutoff FROM public.managed_configuration_previews p
+  WHERE p.id=locator.preview_id AND p.actor=p_actor FOR SHARE;
+ SELECT * INTO a FROM public.managed_local_trial_admissions WHERE id=p_id FOR SHARE;
+ IF a.incarnation IS DISTINCT FROM v.incarnation OR cutoff IS NULL OR least(cutoff,a.until_ms)<=public.managed_local_trial_admission_clock(p_anchor)
+  OR NOT EXISTS(SELECT 1 FROM public.catalog_audit x WHERE x.id=a.audit_id AND x.actor=a.actor AND x.action='configuration.local-trial.v1'
+   AND x.target=(v.w).device AND x.request_id=a.request_id AND x.before_hash=a.witness_id AND x.after_hash=a.body_hash
+   AND x.outcome='accepted' AND x.service_actor=current_user) THEN RAISE EXCEPTION 'local trial denied' USING ERRCODE='42501'; END IF;
+ RETURN least(cutoff,a.until_ms);
+END$$;
+
+REVOKE ALL ON public.managed_local_trial_witnesses,public.managed_local_trial_admissions FROM PUBLIC,
+ syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+REVOKE ALL ON FUNCTION public.managed_local_trial_admission_immutable(),public.managed_local_trial_admission_clock(bigint),
+ public.managed_local_trial_admission_role(text),public.managed_local_trial_admission_holder(text,text,text,bigint,bigint),
+ public.managed_local_trial_witness_current(text,text,bigint,bigint),public.managed_local_trial_witness_record(bytea,text,bigint),
+ public.managed_local_trial_witness_fence(text,text,text,bigint,bigint),public.managed_local_trial_admission_record(bytea,bigint),
+ public.managed_local_trial_admission_fence(text,text,bigint,bigint) FROM PUBLIC,
+ syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+GRANT EXECUTE ON FUNCTION public.managed_local_trial_witness_record(bytea,text,bigint),
+ public.managed_local_trial_witness_fence(text,text,text,bigint,bigint) TO syn443_identity_api;
+GRANT EXECUTE ON FUNCTION public.managed_local_trial_admission_record(bytea,bigint),
+ public.managed_local_trial_admission_fence(text,text,bigint,bigint) TO syn443_control_api;

@@ -70,7 +70,7 @@ type localTrialRetentionFixture struct {
 	foreign            bool
 }
 
-func (r *localTrialRetentionFixture) RetainFirst(ctx context.Context, tx *sql.Tx, a LocalTrialConfigAdmission, sealed []byte) ([]byte, error) {
+func (r *localTrialRetentionFixture) RetainFirst(ctx context.Context, tx *sql.Tx, a LocalTrialConfigAdmission, sealed []byte, _ time.Time) ([]byte, error) {
 	r.borrowed = sealed
 	if r.before != nil {
 		if e := r.before(ctx, tx); e != nil {
