@@ -785,8 +785,11 @@
     {
       "id": "PROTO-03",
       "text": "IPv4 интернет-трафик обязателен. Для IPv6 первая версия должна либо обеспечивать проверенный путь, либо явно блокировать его в политике; нельзя допускать незаметный прямой обход VPN. NetBird IPv6 не является обязательным для 1.0.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/implementation-status.md#android-vpn-lifecycle-and-address-families"
+      ],
+      "remainingScope": "Hosted Android emulator checks cover IPv4 and explicit IPv6 denial or tunneled egress. Physical dual-stack and transport-specific release acceptance remain open."
     },
     {
       "id": "PROTO-04",
@@ -4075,7 +4078,7 @@
   "evidenceSnapshot": {
     "date": "2026-12-01",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "fd6c61f3d7575831b0cf7b8e0328356bc8d7146b",
+    "androidSource": "2aba5919627c604fd4b9d74a64d1c1584243510d",
     "controlPlaneSource": "12b7367f539770ae572f1a70adfe003b89c88a7b",
     "scope": "Protected Android run https://github.com/nd4y/syn443-android/actions/runs/46536285975 completed on 2026-12-01 UTC with all eight jobs successful, 587 JVM tests and 752 outcomes on each of API 29, 35 and 37.0, including actualAlwaysOnLockdownRespectsNewerStop. The Control Plane source names the pre-checkpoint baseline; its requirement and acceptance statuses are unchanged. Physical and live acceptance remain separate."
   }
