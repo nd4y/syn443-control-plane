@@ -1,5 +1,10 @@
 # Testing and release gates
 
+The source-pending [local-trial CONFIG owner](local-trial-config-approval.md)
+adds four ordinary and eight actual PostgreSQL roots to the existing jobs,
+with exact source-bound outcome gates and seven checker tests. It retains no
+production-installed authority or storage provider and claims no trial execution.
+
 The source-pending [local-trial contract](local-trial-contract.md) adds36 shared
 closed synthetic cases, six pure-model and four signed-shape verification roots
 to the existing core job. A named gate requires each actual outcome and at
