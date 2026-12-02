@@ -1,0 +1,96 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from check_local_trial_signing import COVERAGE, PREFIX, REQUIRED, verify, verify_coverage, verify_source
+
+
+def rows(stage):
+    out = []
+    for path, names in REQUIRED[stage].items():
+        package = PREFIX + str(Path(path).parent).replace('\\', '/')
+        out += [dict(Package=package, Test=name, Action=action) for name in sorted(names) for action in ('run', 'pass')]
+        out.append(dict(Package=package, Action='pass'))
+    return out
+
+
+class TrialSigningEvidenceTest(unittest.TestCase):
+    def check(self, value, stage):
+        return verify((json.dumps(row) for row in value), stage)
+
+    def test_each_exact_stage_and_every_missing_or_duplicate_outcome(self):
+        for stage in REQUIRED:
+            source = rows(stage)
+            self.assertEqual(sum(map(len, REQUIRED[stage].values())), self.check(source, stage))
+            for i in range(len(source)):
+                with self.assertRaises(AssertionError):
+                    self.check(source[:i] + source[i + 1:], stage)
+            for altered in (source + source[-1:], source[:2] + source, source[1:2] + source[:1] + source[2:]):
+                with self.assertRaises(AssertionError):
+                    self.check(altered, stage)
+
+    def test_foreign_renamed_failed_skipped_or_unbound_reports(self):
+        for stage in REQUIRED:
+            source = rows(stage)
+            for field, value in (('Package', 'foreign'), ('Test', 'TestRenamed'), ('Action', 'fail'), ('Action', 'skip')):
+                bad = [dict(row) for row in source]
+                bad[0][field] = value
+                with self.assertRaises(AssertionError):
+                    self.check(bad, stage)
+            for action in ('fail', 'skip', 'error'):
+                with self.assertRaises(AssertionError):
+                    self.check(source + [dict(Action=action, Package=source[0]['Package'], Test='TestOtherGuard')], stage)
+            with self.assertRaises(AssertionError):
+                self.check(source + [dict(Action='output')], stage)
+        with self.assertRaises(AssertionError):
+            verify(['{"Action":"pass","Action":"fail","Package":"x"}'], 'ordinary')
+        with self.assertRaises(AssertionError):
+            self.check(rows('ordinary'), 'missing')
+
+    def test_both_crypto_files_have_nonempty_ninety_percent_coverage(self):
+        good = 'mode: atomic\n' + ''.join(f'{name}:1.1,2.1 90 1\n{name}:3.1,4.1 10 0\n' for name in sorted(COVERAGE))
+        verify_coverage(good)
+        for bad in ('mode: atomic\n', good.replace('90 1', '89 1', 1), good + good.splitlines()[1] + '\n', good.replace('mode: atomic', 'unknown'), good + 'malformed\n'):
+            with self.assertRaises(AssertionError):
+                verify_coverage(bad)
+
+    def test_source_inventory_and_no_installation_cannot_silently_change(self):
+        root = Path(__file__).resolve().parent.parent
+        verify_source(root)
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml']
+            for name in paths:
+                path = target / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes((root / name).read_bytes())
+            verify_source(target)
+            for group in REQUIRED.values():
+                for name, methods in group.items():
+                    path = target / name; original = path.read_text(encoding='utf-8')
+                    path.write_text(original.replace(sorted(methods)[0], 'TestRenamed'), encoding='utf-8')
+                    with self.assertRaises(AssertionError):
+                        verify_source(target)
+                    path.write_text(original, encoding='utf-8')
+            injected = target / 'internal/unsafe.go'
+            for name in ('NewLocalTrialConfigSigner', 'NewLocalTrialPolicyIssuer'):
+                injected.write_text('package unsafe\nfunc install(){'+name+'()}\n', encoding='utf-8')
+                with self.assertRaises(AssertionError):
+                    verify_source(target)
+
+    def test_old_and_new_hosted_invocations_are_additive_and_mandatory(self):
+        root = Path(__file__).resolve().parent.parent
+        self.assertEqual(18, sum(len(names) for group in REQUIRED.values() for names in group.values()))
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml']
+            for name in paths:
+                path = target / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes((root / name).read_bytes())
+            path = target / '.github/workflows/ci.yml'; original = path.read_text(encoding='utf-8')
+            for marker in ('check_local_trial_signing.py', 'check_local_trial_config.py', 'check_local_trial_contract.py', 'test_local_trial_signing.py'):
+                path.write_text(original.replace(marker, 'removed.py', 1), encoding='utf-8')
+                with self.assertRaises(AssertionError):
+                    verify_source(target)
+
+
+if __name__ == '__main__':
+    unittest.main()

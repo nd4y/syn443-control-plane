@@ -6,6 +6,12 @@ picker roots remain mandatory and unchanged. It reads only a confirmed
 current-card command through the dedicated BFF; browser/MFA/physical acceptance
 remain separate from local syntax and source checks.
 
+The source-pending [local-trial signing owners](local-trial-signing.md) add
+14 exact ordinary roots and four actual CONFIG PostgreSQL roots. Five checker
+tests require the exact outcomes and additive gates; both new pure crypto files
+require at least90% statement coverage. Production authority/storage providers
+and runtime installation remain absent; existing trial and ordinary gates remain.
+
 The archive POLICY clock regression adds
 `TestSupportArchivePolicyWorkerClockCoversDispatchAndNestedFenceOnce` to the
 mandatory restricted POLICY inventory. It checks delayed SQL entry against an

@@ -1,0 +1,140 @@
+"""Exact hosted trial signing/owner outcomes; no installation or trial claim."""
+import argparse
+import json
+from pathlib import Path
+import re
+
+PREFIX = 'github.com/nd4y/syn443-control-plane/'
+REQUIRED = {
+    'ordinary': {
+        'internal/localtrial/approval_test.go': frozenset((
+            'TestLocalTrialApprovalBindsExactRetainedArtifactAndAdmission',
+            'TestLocalTrialApprovalRejectsRenewalAndEveryCutoffEquality',
+            'TestLocalTrialApprovalClosedDecoderRejectsUnsignedAndMalformedClaims',
+            'TestLocalTrialApprovalPrivateBindingAndFormattingExposeNoAuthority',
+        )),
+        'internal/policy/local_trial_signing_test.go': frozenset((
+            'TestLocalTrialSeparateConfigApprovalIssuesExistingDevicePermit',
+            'TestLocalTrialIssuerRejectsUnsignedHashAndAllForeignPurposes',
+            'TestLocalTrialIssuerRejectsRootOverlapAndMalformedPrivateKeys',
+            'TestLocalTrialIssuerRejectsChangedAuthorityAndExpiredFirstApproval',
+            'TestLocalTrialSigningRejectsMalformedDocumentsAndEveryIncompleteChain',
+        )),
+        'internal/deviceprovisioning/local_trial_signing_test.go': frozenset((
+            'TestLocalTrialPolicyOwnerRetainsFirstCompactAndAuditWithoutResigning',
+            'TestLocalTrialPolicyOwnerSuppressesUncertainAndLateAuthorityResults',
+            'TestLocalTrialPolicyOwnerRejectsSubstitutedAdmissionAndAuditAssertions',
+            'TestLocalTrialPolicyConcurrentFirstWritersReturnOneAuditedCompact',
+            'TestLocalTrialOwnersCopyKeysRejectMissingCapabilitiesAndRedact',
+        )),
+    },
+    'postgres': {
+        'internal/deviceprovisioning/local_trial_signing_postgres_test.go': frozenset((
+            'TestLocalTrialSignedConfigActualCompilerAndPolicyUseDistinctFirstCompacts',
+            'TestLocalTrialSignedConfigRollbackKeepsArtifactApprovalAndAuditAtomic',
+            'TestLocalTrialSignedConfigSuppressesLateCommitAndRetriesExactOriginal',
+            'TestLocalTrialSignedConfigRejectsMissingForeignAndChangedAuditCustody',
+        )),
+    },
+}
+COVERAGE = {PREFIX + name for name in ('internal/localtrial/approval.go', 'internal/policy/local_trial_signing.go')}
+
+
+def pairs(items):
+    out = {}
+    for key, value in items:
+        assert key not in out, 'Duplicate trial signing outcome member'
+        out[key] = value
+    return out
+
+
+def verify_source(root):
+    for group in REQUIRED.values():
+        for path, expected in group.items():
+            names = re.findall(r'^func (Test\w+)\(t \*testing\.T\)', (root / path).read_text(encoding='utf-8'), re.M)
+            assert len(names) == len(set(names)) == len(expected) and set(names) == expected, 'Trial signing source roots changed'
+    allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
+    for folder in ('internal', 'cmd'):
+        for path in (root / folder).rglob('*.go'):
+            if path.name.endswith('_test.go') or path.relative_to(root).as_posix() in allowed:
+                continue
+            assert not re.search(r'\bNewLocalTrial(?:ConfigSigner|PolicyIssuer)\s*\(', path.read_text(encoding='utf-8')), 'Trial signing unexpectedly installed'
+    workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    for marker in (
+        'python3 tools/check_local_trial_signing.py exit-country-core-tests.jsonl --stage ordinary --coverage coverage.out',
+        'python3 tools/check_local_trial_signing.py exit-country-postgres-tests.jsonl --stage postgres',
+        "python3 -m unittest discover -s tools -p 'test_local_trial_signing.py'",
+        'python3 tools/check_local_trial_config.py exit-country-core-tests.jsonl --stage ordinary',
+        'python3 tools/check_local_trial_config.py exit-country-postgres-tests.jsonl --stage postgres',
+        'python3 tools/check_local_trial_contract.py exit-country-core-tests.jsonl --coverage coverage.out',
+    ):
+        assert workflow.count(marker) == 1, 'Missing or duplicated mandatory trial gate'
+
+
+def verify(lines, stage):
+    assert stage in REQUIRED, 'Unknown trial signing stage'
+    expected = {PREFIX + str(Path(path).parent).replace('\\', '/'): names for path, names in REQUIRED[stage].items()}
+    all_owners = {name: PREFIX + str(Path(path).parent).replace('\\', '/') for group in REQUIRED.values() for path, names in group.items() for name in names}
+    states = {package: {name: [] for name in names} for package, names in expected.items()}
+    completed = {package: [] for package in expected}
+    for line in lines:
+        if not line.strip():
+            continue
+        row = json.loads(line, object_pairs_hook=pairs)
+        assert isinstance(row, dict), 'Invalid trial signing row'
+        action, package, name = row.get('Action'), row.get('Package'), row.get('Test')
+        assert isinstance(action, str) and isinstance(package, str), 'Unbound trial signing row'
+        if name in all_owners:
+            assert package == all_owners[name], 'Foreign trial signing outcome'
+        if package not in expected:
+            continue
+        assert action not in {'fail', 'skip', 'error'}, 'Unsuccessful trial signing package'
+        if name in expected[package] and action in {'run', 'pass'}:
+            assert not completed[package], 'Trial signing root after completion'
+            states[package][name].append(action)
+        if name is None and action == 'pass':
+            assert all(value == ['run', 'pass'] for value in states[package].values()), 'Missing trial signing root'
+            completed[package].append(action)
+    assert all(value == ['pass'] for value in completed.values()), 'Missing exact trial signing package completion'
+    assert all(value == ['run', 'pass'] for package in states.values() for value in package.values()), 'Incomplete trial signing roots'
+    return sum(map(len, expected.values()))
+
+
+def verify_coverage(text):
+    lines = text.splitlines()
+    assert lines and lines[0] in {'mode: set', 'mode: count', 'mode: atomic'}, 'Invalid trial signing coverage'
+    blocks = {}
+    for line in lines[1:]:
+        match = re.fullmatch(r'([^\s:]+\.go):([0-9]+)\.([0-9]+),([0-9]+)\.([0-9]+) ([0-9]+) ([0-9]+)', line)
+        assert match, 'Invalid trial signing coverage block'
+        if match[1] not in COVERAGE:
+            continue
+        identity = match.groups()[:5]
+        assert identity not in blocks, 'Duplicate trial signing coverage block'
+        blocks[identity] = int(match[6]), int(match[7])
+    for name in COVERAGE:
+        selected = [(count, hits) for identity, (count, hits) in blocks.items() if identity[0] == name]
+        total = sum(count for count, _ in selected)
+        covered = sum(count for count, hits in selected if hits > 0)
+        assert total > 0 and covered * 100 >= total * 90, 'Insufficient trial signing file coverage'
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('outcomes', nargs='?', type=Path)
+    parser.add_argument('--stage', choices=tuple(REQUIRED))
+    parser.add_argument('--coverage', type=Path)
+    args = parser.parse_args()
+    verify_source(Path(__file__).resolve().parent.parent)
+    if args.outcomes is None:
+        assert args.stage is None and args.coverage is None, 'Outcome stage requires actual report'
+        print('Trial signing: 18 exact source roots; Go/PostgreSQL execution not checked')
+    else:
+        assert args.stage is not None and 0 < args.outcomes.stat().st_size <= 64 * 1024 * 1024, 'Unbounded or unstaged signing evidence'
+        count = verify(args.outcomes.read_text(encoding='utf-8').splitlines(), args.stage)
+        if args.stage == 'ordinary':
+            assert args.coverage is not None, 'Actual signing coverage required'
+            verify_coverage(args.coverage.read_text(encoding='utf-8'))
+        else:
+            assert args.coverage is None, 'PostgreSQL scope does not replace core crypto coverage'
+        print(f'Trial signing: {count} actual {args.stage} roots passed')

@@ -143,6 +143,12 @@ func localTrialConfigAAD(id string) string { return "local-trial-config/v1/" + i
 // Approve accepts only an opaque admission selector, never engine bytes or a
 // caller's current authority. now is a trusted owner Store.Now clock anchor.
 func (s *LocalTrialConfigApprover) Approve(ctx context.Context, id string, now time.Time) (LocalTrialConfigApproval, error) {
+	return s.approve(ctx, id, now, nil)
+}
+
+// The optional private hook runs only inside the existing exact retained-byte
+// and current-source/authority fences. No unsigned public result enters it.
+func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now time.Time, hook localTrialConfigHook) (LocalTrialConfigApproval, error) {
 	zero := LocalTrialConfigApproval{}
 	if s == nil || s.compiler == nil || s.authority == nil || s.retention == nil || ctx == nil || ctx.Err() != nil || !configurationRequestID.MatchString(id) || now.UnixMilli() < 1 || now.UnixMilli() > localtrial.MaxInteger {
 		return zero, enrollment.ErrDenied
@@ -242,6 +248,11 @@ func (s *LocalTrialConfigApprover) Approve(ctx context.Context, id string, now t
 	if err != nil || !bytes.Equal(retained, plain) {
 		return zero, enrollment.ErrConflict
 	}
+	if hook != nil {
+		if err = hook(tx, a, trial, identity.Hash(plain), min(expires, trial.TrialUntilMs), true); err != nil {
+			return zero, err
+		}
+	}
 	if err = fence(tx); err != nil {
 		return zero, enrollment.ErrDenied
 	}
@@ -261,6 +272,11 @@ func (s *LocalTrialConfigApprover) Approve(ctx context.Context, id string, now t
 	defer readback.Rollback()
 	if err = fence(readback); err != nil {
 		return zero, enrollment.ErrUnavailable
+	}
+	if hook != nil {
+		if err = hook(readback, a, trial, identity.Hash(plain), min(expires, trial.TrialUntilMs), false); err != nil {
+			return zero, enrollment.ErrUnavailable
+		}
 	}
 	if readback.Commit() != nil || ctx.Err() != nil || a.current(trial, current()) != nil || current().UnixMilli() >= expires {
 		return zero, enrollment.ErrUnavailable
