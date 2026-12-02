@@ -97,6 +97,12 @@ Android API 29, 35 and 37. After the final installation, the Xperia applied a
 fresh signed policy, verified HTTPS through its VPN, and returned to its initial
 disconnected state. Control Plane readback confirmed that policy as active. The
 physical tests used USB debugging and Wi-Fi with airplane mode enabled.
+
+A connected reboot restored in-tunnel HTTPS after 48.515 seconds, before the
+first request to the app's control interface. After a test-induced crash of the
+app's native process, its replacement served in-tunnel HTTPS after 8.969 seconds.
+The VPN intent survived both tests. The phone returned to its initial Wi-Fi,
+display and VPN settings.
 [Android CI and artifacts](https://github.com/nd4y/syn443-android/actions/runs/46797547711)
 
 ## Policy publisher restart after grant expiry
