@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -44,8 +45,9 @@ func ownedClock(now func() time.Time) enrollment.RouteDiagnosticActivationClock 
 }
 
 type runtime struct {
-	verifier deviceprovisioning.RouteDiagnosticActivationVerifier
-	close    func() error
+	verifier  deviceprovisioning.RouteDiagnosticActivationVerifier
+	inspector deviceprovisioning.RouteDiagnosticActivationInspector
+	close     func() error
 }
 type factory func(context.Context, *prepared, enrollment.RouteDiagnosticActivationClock) (runtime, error)
 type listenerFactory func(context.Context, string, string) (net.Listener, error)
@@ -67,7 +69,7 @@ func openRuntime(ctx context.Context, p *prepared, clock enrollment.RouteDiagnos
 		store.DB.Close()
 		return runtime{}, errUnavailable
 	}
-	return runtime{verifier: verifier, close: store.DB.Close}, nil
+	return runtime{verifier: verifier, inspector: verifier, close: store.DB.Close}, nil
 }
 
 func run(ctx context.Context, path string, read func(string, int64) ([]byte, error), now func() time.Time, open factory, listen listenerFactory) error {
@@ -108,7 +110,12 @@ func run(ctx context.Context, path string, read func(string, int64) ([]byte, err
 	if err != nil || late || resources.verifier == nil || resources.close == nil || ctx.Err() != nil {
 		return errUnavailable
 	}
-	server, err := deviceprovisioning.NewRouteDiagnosticActivationServer(resources.verifier, boundedClock, p.clientRoots, p.certificate, p.pins[:]...)
+	var server *http.Server
+	if p.controlPin == ([sha256.Size]byte{}) {
+		server, err = deviceprovisioning.NewRouteDiagnosticActivationServer(resources.verifier, boundedClock, p.clientRoots, p.certificate, p.pins[:]...)
+	} else {
+		server, err = deviceprovisioning.NewRouteDiagnosticActivationPurposeServer(resources.verifier, resources.inspector, boundedClock, p.clientRoots, p.certificate, p.controlPin, p.pins[:]...)
+	}
 	if err != nil {
 		return errUnavailable
 	}
