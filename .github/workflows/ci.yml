@@ -91,6 +91,11 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_config.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_policy.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_device.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_sql.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_service.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_startup.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_control_inspection.py'
       - run: python3 tools/check_support_archive_authorization.py
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_authorization.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_archive_signing.py'
@@ -143,6 +148,7 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
+          python3 tools/check_route_diagnostic_startup.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_support_archive_download.py exit-country-core-tests.jsonl --stage ordinary
           for scenario in TestConsoleArchiveDownloadRequiresFreshMFAAndExactScopedProof TestConsoleArchiveDownloadRejectsMalformedBinaryAndClosedSession; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
@@ -245,6 +251,8 @@ jobs:
               ["enrollment-worker", "TestSupportStatusPolicyStepUsesTrustedClockAndKeepsOwnBoundedContext"],
               ["enrollment-worker", "TestSupportStatusPolicyStepFailureAndCancellationDoNotRetryOrLeakErrors"],
               ["enrollment-worker", "TestSupportReconnectPolicyStartupRequiresExplicitExternalConfig"],
+              ["configuration-worker", "TestRouteDiagnosticApprovalUsesOnlyExplicitTrustedSerialStep"],
+              ["enrollment-worker", "TestRouteDiagnosticPolicyStartupRequiresExternalConfigAndPinnedRole"],
               ["enrollment-worker", "TestSupportReconnectPolicyStepUsesTrustedClockAndBoundedCancellation"],
               ["enrollment-admin", "TestSupportStatusMaintenanceCLIRequiresExplicitBoundedArguments"],
               ["enrollment-admin", "TestSupportReconnectMaintenanceCLIRequiresExplicitBoundedArguments"],
@@ -266,7 +274,8 @@ jobs:
                 "TestRouteActivationTransportReturnsOnlyExactPinnedProof",
                 "TestRouteActivationTransportRefusesWrongOrMissingPins",
                 "TestRouteActivationTransportRejectsAlteredWireBeforeVerification",
-                "TestRouteActivationTransportRejectsExpiredOrInconsistentProof"
+                "TestRouteActivationTransportRejectsExpiredOrInconsistentProof",
+                "TestRouteDiagnosticWorkerRuntimeReadsOnlyExplicitPrivateClient"
               ][];
               . as $name | [$events[] | select(.Test == $name) | .Action] == ["run", "pass"])
           ' exit-country-core-tests.jsonl
@@ -276,7 +285,10 @@ jobs:
             . as $stream | all([
               "TestConsoleAdmitsOnlyExplicitClosedReconnectSuggestion",
               "TestConsoleReconnectCapabilityIsIndependentAndAuthenticated",
-              "TestConsoleReconnectForwardsExactDPoPAndFreshAssuranceChallenge"
+              "TestConsoleReconnectForwardsExactDPoPAndFreshAssuranceChallenge",
+              "TestConsoleAcceptsOnlyCanonicalAssignedRouteRequest",
+              "TestConsoleRouteDiagnosticCapabilityRequiresControlAndAssurance",
+              "TestConsoleRouteDiagnosticForwardsExactProofAndAssuranceChallenge"
             ][];
               . as $name | [$stream[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb"
                 and .Test == $name and .Action != "output") | .Action] == ["run", "pass"])
@@ -294,6 +306,8 @@ jobs:
           python3 tools/check_check_plan_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_support_archive_authorization.py exit-country-core-tests.jsonl
           python3 tools/check_route_diagnostic_activation.py exit-country-core-tests.jsonl
+          python3 tools/check_route_diagnostic_activation_service.py exit-country-core-tests.jsonl
+          python3 tools/check_route_control_inspection.py exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract" and .Test == "TestAssignedRouteDeviceOpenAPIMatchesClosedGoWire" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           python3 tools/check_support_archive_signing.py exit-country-core-tests.jsonl
           python3 tools/check_local_trial_contract.py exit-country-core-tests.jsonl --coverage coverage.out
@@ -818,6 +832,14 @@ jobs:
           path: dist/configuration-worker/
           if-no-files-found: error
           retention-days: 14
+      - name: Smoke-test the private route activation executable
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          verifier="$RUNNER_TEMP/syn443-route-activation-verifier"
+          go build -trimpath -ldflags='-s -w -buildid=' -o "$verifier" ./cmd/route-activation-verifier
+          test -x "$verifier"
+          timeout 2s env -u SYN443_ROUTE_ACTIVATION_CONFIG "$verifier"
       - name: Verify and scan the bundled console assets
         run: |
           test -s internal/chatweb/assets/control/ui/console.js
@@ -1047,6 +1069,7 @@ jobs:
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-postgres-tests.jsonl --stage postgres
+          python3 tools/check_route_diagnostic_startup.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_local_trial_config.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_local_trial_signing.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_local_trial_retention.py exit-country-postgres-tests.jsonl --stage postgres
@@ -1058,6 +1081,9 @@ jobs:
           python3 tools/check_route_diagnostic_control.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_config.py exit-country-postgres-tests.jsonl
           python3 tools/check_route_diagnostic_policy.py exit-country-postgres-tests.jsonl
+          python3 tools/check_route_diagnostic_device.py exit-country-postgres-tests.jsonl
+          python3 tools/check_route_diagnostic_activation_sql.py exit-country-postgres-tests.jsonl
+          python3 tools/check_route_control_inspection.py exit-country-postgres-tests.jsonl --postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestRouteDiagnosticOwnerReinstallPreservesExactRestrictedReplay" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestRouteDiagnosticOwnerUpgradePreservesRowsAndRollsBackLateDDL" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/check_support_reconnect_producer_e2e.py exit-country-postgres-tests.jsonl

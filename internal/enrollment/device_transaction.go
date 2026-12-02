@@ -16,8 +16,11 @@ type DeviceAuthority struct {
 	Issuer, Subject string
 	GrantHash       string
 	AccountUntilMs  int64
-	// Private trusted anchor for additive transaction-bound consumers. Existing
-	// callers retain their original authority and result deadline behavior.
+	// The private capability and one sample immediately after BEGIN let fixed
+	// SQL adapters include dispatch/lock time without renewing the clock at each
+	// function. Other device callbacks keep their existing behavior.
+	transaction       *sql.Tx
+	observedAtMs      int64
 	transactionAnchor time.Time
 }
 
@@ -43,6 +46,7 @@ func (s *Store) WithDeviceSession(ctx context.Context, b Binding, token string, 
 	}
 	defer tx.Rollback()
 	transactionAnchor := now.Add(time.Since(started))
+	observedAtMs := transactionAnchor.UnixMilli()
 	a, current, e := s.lockSession(ctx, tx, b, proof, now.Unix(), false)
 	if e != nil {
 		return nil, e
@@ -59,7 +63,7 @@ func (s *Store) WithDeviceSession(ctx context.Context, b Binding, token string, 
 			return nil, e
 		}
 	}
-	result, e := operation(ctx, tx, DeviceAuthority{Binding: current, Issuer: issuer, Subject: subject, GrantHash: a.Grant, AccountUntilMs: a.Until * 1000, transactionAnchor: transactionAnchor})
+	result, e := operation(ctx, tx, DeviceAuthority{Binding: current, Issuer: issuer, Subject: subject, GrantHash: a.Grant, AccountUntilMs: a.Until * 1000, transaction: tx, observedAtMs: observedAtMs, transactionAnchor: transactionAnchor})
 	if e != nil {
 		return nil, e
 	}

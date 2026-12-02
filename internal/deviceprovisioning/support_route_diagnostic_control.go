@@ -3,21 +3,16 @@ package deviceprovisioning
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"database/sql"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
-	"math/big"
-	"strconv"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
-	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic"
 	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
@@ -32,10 +27,10 @@ var RouteDiagnosticAdmissionSchema string
 var RouteDiagnosticControlSchema string
 
 type sqlRouteDiagnosticOperator struct {
-	store     *enrollment.Store
-	head      supportstatusauthority.EpochHead
-	roots     map[string]*ecdsa.PublicKey
-	retention time.Duration
+	store      *enrollment.Store
+	head       supportstatusauthority.EpochHead
+	activation RouteDiagnosticActivationInspector
+	retention  time.Duration
 }
 
 var _ RouteDiagnosticOperatorBackend = (*sqlRouteDiagnosticOperator)(nil)
@@ -44,21 +39,15 @@ func (*sqlRouteDiagnosticOperator) String() string     { return "RouteDiagnostic
 func (s *sqlRouteDiagnosticOperator) GoString() string { return s.String() }
 
 // NewRouteDiagnosticOperator uses only the existing restricted Control Store.
-// POLICY public roots verify the actual active publication. No private signing
-// key, owner connection or runtime installation is accepted here.
+// Its key only authenticates the original CONTROL receipt. Independently owned
+// enrollment inspection verifies active policy without exposing publication.
+// No private signing key, enrollment key/connection or runtime install is accepted.
 func NewRouteDiagnosticOperator(store *enrollment.Store, head supportstatusauthority.EpochHead,
-	roots map[string]*ecdsa.PublicKey, retention time.Duration) (RouteDiagnosticOperatorBackend, error) {
-	if store == nil || store.DB == nil || head == nil || len(roots) == 0 || len(roots) > 16 || retention < 15*time.Minute || retention > 30*24*time.Hour || retention%time.Millisecond != 0 {
+	activation RouteDiagnosticActivationInspector, retention time.Duration) (RouteDiagnosticOperatorBackend, error) {
+	if store == nil || store.DB == nil || head == nil || activation == nil || retention < 15*time.Minute || retention > 30*24*time.Hour || retention%time.Millisecond != 0 {
 		return nil, enrollment.ErrDenied
 	}
-	owned := make(map[string]*ecdsa.PublicKey, len(roots))
-	for id, key := range roots {
-		if !configurationObjectID.MatchString(id) || key == nil || key.Curve != elliptic.P256() || key.X == nil || key.Y == nil || !elliptic.P256().IsOnCurve(key.X, key.Y) {
-			return nil, enrollment.ErrDenied
-		}
-		owned[id] = &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).Set(key.X), Y: new(big.Int).Set(key.Y)}
-	}
-	return &sqlRouteDiagnosticOperator{store: store, head: head, roots: owned, retention: retention}, nil
+	return &sqlRouteDiagnosticOperator{store: store, head: head, activation: activation, retention: retention}, nil
 }
 func routeDiagnosticDigest(v string) bool {
 	b, e := base64.RawURLEncoding.Strict().DecodeString(v)
@@ -90,14 +79,14 @@ func (s *sqlRouteDiagnosticOperator) Epoch(ctx context.Context) (int64, error) {
 }
 
 type routeDiagnosticCandidate struct {
-	raw, encrypted                                                      []byte
+	raw                                                                 []byte
 	state, requestHash, activationHash                                  string
 	bound                                                               supportstatus.ReconnectBinding
 	incarnation, offline, generation, received, created, admissionUntil int64
 	checkCount                                                          int
 }
 
-func (v *routeDiagnosticCandidate) clear()          { clear(v.raw); clear(v.encrypted) }
+func (v *routeDiagnosticCandidate) clear()          { clear(v.raw) }
 func (v routeDiagnosticCandidate) String() string   { return "RouteDiagnosticCandidate([redacted])" }
 func (v routeDiagnosticCandidate) GoString() string { return v.String() }
 
@@ -127,10 +116,10 @@ func (s *sqlRouteDiagnosticOperator) candidate(ctx context.Context, tx *sql.Tx, 
 	// advances that same anchor from transaction_timestamp(), including time
 	// spent before a later function is dispatched.
 	err = tx.QueryRowContext(ctx, `SELECT command,state,key_thumbprint,binding_hash,security_epoch,revocation_floor,grant_incarnation,authority_until_ms,
- publication,offline_until_ms,activation_hash,activation_generation,activation_at_ms,check_count,request_hash,created_at_ms,admission_until_ms
- FROM public.managed_support_route_control_`+name+`($1,$2,$3,$4,$5,$6,$7,$8,$9)`, scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, scope.ObservedAtMs).
+ offline_until_ms,activation_hash,activation_generation,activation_at_ms,check_count,request_hash,created_at_ms,admission_until_ms
+ FROM public.managed_support_route_control_`+name+`_projection($1,$2,$3,$4,$5,$6,$7,$8,$9)`, scope.Actor, scope.RequestID, scope.Device, routeDiagnosticInput(scope), scope.BodyHash, scope.AcceptedAtMs, scope.PrincipalUntilMs, scope.SecurityEpoch, scope.ObservedAtMs).
 		Scan(&v.raw, &v.state, &v.bound.KeyThumbprint, &v.bound.AuthorizationBinding, &v.bound.SecurityEpoch, &v.bound.RevocationFloor, &v.incarnation, &v.bound.UntilMs,
-			&v.encrypted, &v.offline, &v.activationHash, &v.generation, &v.received, &v.checkCount, &v.requestHash, &v.created, &v.admissionUntil)
+			&v.offline, &v.activationHash, &v.generation, &v.received, &v.checkCount, &v.requestHash, &v.created, &v.admissionUntil)
 	if err != nil {
 		v.clear()
 		return routeDiagnosticCandidate{}, supportStatusAdmissionError(err)
@@ -138,21 +127,14 @@ func (s *sqlRouteDiagnosticOperator) candidate(ctx context.Context, tx *sql.Tx, 
 	v.bound.TargetDevice = scope.Device
 	return v, nil
 }
-func (s *sqlRouteDiagnosticOperator) active(v routeDiagnosticCandidate, scope RouteDiagnosticOperatorScope, command contract.Command, now time.Time) (contract.LiveBinding, error) {
-	if len(v.encrypted) < 29 || len(v.encrypted) > policy.MaxBundle+64 || v.offline < 1 || v.offline > contract.MaxInteger || v.generation < 1 || v.generation > contract.MaxInteger || v.received < 1 || v.received > now.UnixMilli() {
+func (s *sqlRouteDiagnosticOperator) active(ctx context.Context, v routeDiagnosticCandidate, scope RouteDiagnosticOperatorScope, command contract.Command, current func() time.Time) (contract.LiveBinding, error) {
+	if s == nil || current == nil || v.offline < 1 || v.offline > contract.MaxInteger || v.generation < 1 || v.generation > contract.MaxInteger || v.received < 1 || v.received > current().UnixMilli() || !routeDiagnosticDigest(v.activationHash) {
 		return contract.LiveBinding{}, enrollment.ErrDenied
 	}
-	envelope, err := s.store.Open(v.encrypted, "publication/v1/"+scope.Device+"/"+strconv.FormatInt(scope.RouteRef.PolicyRevision, 10))
-	defer clear(envelope)
-	if err != nil || identity.Hash(envelope) != v.activationHash {
-		return contract.LiveBinding{}, enrollment.ErrDenied
-	}
-	p, err := policy.VerifyBound(string(envelope), s.roots, scope.Device, v.bound.KeyThumbprint, now)
-	if err != nil || p.Operation != "configure" || p.Revision != scope.RouteRef.PolicyRevision || p.ContentHash != scope.RouteRef.ContentHash || p.OfflineUntilMs/1000 != v.offline/1000 || v.received < p.NotBeforeMs {
-		return contract.LiveBinding{}, enrollment.ErrDenied
-	}
-	live, err := supportdiagnostic.VerifyActiveRouteForPermit(string(envelope), s.roots, supportdiagnostic.ActivePolicy{DeviceID: scope.Device, KeyThumbprint: v.bound.KeyThumbprint, Revision: p.Revision, ContentHash: p.ContentHash}, command, v.bound, now)
-	if err != nil || len(v.raw) > 0 && (v.checkCount != live.CheckCount || v.admissionUntil <= now.UnixMilli()) {
+	e := RouteDiagnosticActivationInspectionEvidence{Command: command, Authority: v.bound, EnvelopeHash: v.activationHash,
+		Generation: v.generation, ActivatedAtMs: v.received, OfflineUntilMs: v.offline}
+	live, err := inspectRouteDiagnosticActivation(ctx, s.activation, e, current)
+	if err != nil || len(v.raw) > 0 && (v.checkCount != live.CheckCount || v.admissionUntil <= current().UnixMilli()) {
 		return contract.LiveBinding{}, enrollment.ErrDenied
 	}
 	if v.admissionUntil > 0 {
@@ -216,7 +198,7 @@ func (s *sqlRouteDiagnosticOperator) Request(ctx context.Context, tx *sql.Tx, sc
 	if err != nil {
 		return zero, enrollment.ErrDenied
 	}
-	live, err := s.active(v, scope, command, current())
+	live, err := s.active(ctx, v, scope, command, current)
 	if err != nil {
 		return zero, err
 	}
@@ -234,7 +216,7 @@ func (s *sqlRouteDiagnosticOperator) Request(ctx context.Context, tx *sql.Tx, sc
 	if err != nil || !bytes.Equal(expected, persisted) || first.CommandID != scope.CommandID || first.RouteRef != scope.RouteRef || first.ExpiresAtMs-first.RequestedAtMs != int64(scope.TTLSeconds)*1000 || len(v.raw) > 0 && !bytes.Equal(v.raw, persisted) {
 		return zero, enrollment.ErrDenied
 	}
-	if _, err = s.active(v, scope, first, current()); err != nil {
+	if _, err = s.active(ctx, v, scope, first, current); err != nil {
 		return zero, err
 	}
 	view := RouteDiagnosticOperatorView{SchemaVersion: 1, Action: contract.Action, TargetDevice: first.TargetDevice, CommandID: first.CommandID, State: state, RequestedAtMs: first.RequestedAtMs, ExpiresAtMs: first.ExpiresAtMs, untilMs: min(until, live.UntilMs)}
@@ -258,7 +240,7 @@ func (s *sqlRouteDiagnosticOperator) Revalidate(ctx context.Context, tx *sql.Tx,
 	if err != nil || len(v.raw) == 0 {
 		return enrollment.ErrDenied
 	}
-	live, err := s.active(v, scope, command, current())
+	live, err := s.active(ctx, v, scope, command, current)
 	if err != nil {
 		return err
 	}

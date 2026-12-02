@@ -41,6 +41,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	configurationPath := os.Getenv("SYN443_CONFIGURATION_CONFIG")
+	routePath := os.Getenv(deviceprovisioning.SupportRouteDiagnosticControlEnvironment)
+	if routePath != "" && configurationPath == "" {
+		return identity.ErrInvalid
+	}
 	statusHead, e := loadControlSupportStatusEpoch(ctx, configurationPath, os.Getenv("SYN443_SUPPORT_STATUS_EPOCH_FILE"))
 	if e != nil {
 		return e
@@ -98,6 +102,18 @@ func run() error {
 			return err
 		}
 		service := &deviceprovisioning.ConfigurationControl{Store: layers, Verifier: providers, Origin: c.Origin, AssuranceACR: c.AssuranceACR, ConfigurationRequestVersion: cc.ConfigurationRequestVersion}
+		check, cancel = context.WithTimeout(ctx, 5*time.Second)
+		routeRuntime, err := deviceprovisioning.ReadRouteDiagnosticControlRuntime(check, routePath)
+		cancel()
+		if err != nil {
+			return identity.ErrInvalid
+		}
+		if routeRuntime.Activation != nil {
+			defer routeRuntime.Activation.Close()
+		}
+		if err := installControlSupportRouteDiagnostic(ctx, service, routeRuntime); err != nil {
+			return err
+		}
 		if err := installControlSupportStatus(ctx, service, statusHead); err != nil {
 			return err
 		}
