@@ -29,6 +29,7 @@ type localTrialAuthorityFixture struct {
 	captures      int
 	beforeCapture func(int)
 	locks         int
+	lockAnchors   []time.Time
 	beforeLock    func(context.Context, *sql.Tx, int) error
 }
 
@@ -45,6 +46,7 @@ func (f *localTrialAuthorityFixture) Capture(ctx context.Context, id string, now
 
 func (f *localTrialAuthorityFixture) LockExact(ctx context.Context, tx *sql.Tx, a LocalTrialConfigAdmission, now time.Time) error {
 	f.locks++
+	f.lockAnchors = append(f.lockAnchors, now)
 	if f.beforeLock != nil {
 		if err := f.beforeLock(ctx, tx, f.locks); err != nil {
 			return err
@@ -67,11 +69,13 @@ type localTrialRetentionFixture struct {
 	before             func(context.Context, *sql.Tx) error
 	after              func(context.Context, *sql.Tx) error
 	borrowed, returned []byte
+	anchor             time.Time
 	foreign            bool
 }
 
-func (r *localTrialRetentionFixture) RetainFirst(ctx context.Context, tx *sql.Tx, a LocalTrialConfigAdmission, sealed []byte, _ time.Time) ([]byte, error) {
+func (r *localTrialRetentionFixture) RetainFirst(ctx context.Context, tx *sql.Tx, a LocalTrialConfigAdmission, sealed []byte, anchor time.Time) ([]byte, error) {
 	r.borrowed = sealed
+	r.anchor = anchor
 	if r.before != nil {
 		if e := r.before(ctx, tx); e != nil {
 			return nil, e
@@ -219,12 +223,20 @@ func requireNoTrialConfigApproval(t *testing.T, v LocalTrialConfigApproval, err 
 
 func TestLocalTrialConfigCompilesAndRetainsWithoutOrdinaryPublication(t *testing.T) {
 	f := newLocalTrialConfigFixture(t)
+	f.retention.before = func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `SELECT pg_sleep(0.025)`)
+		return err
+	}
 	v, err := f.approve(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if f.authority.a.Actor == f.authority.a.Owner || v.Trial.TargetDevice != f.n.target.Device || f.count(t) != 1 || f.authority.captures != 2 || f.authority.locks != 3 {
 		t.Fatal("independent ownership/fences")
+	}
+	times := f.authority.lockAnchors
+	if len(times) != 3 || !times[0].Equal(f.retention.anchor) || !times[1].Equal(times[0]) || !times[2].After(times[1]) {
+		t.Fatal("CONFIG fences and custody must share the first transaction anchor, with a new readback anchor")
 	}
 	var sealed []byte
 	if err = fixtureOwner.QueryRow(`SELECT body FROM fixture_local_trial_retention`).Scan(&sealed); err != nil {

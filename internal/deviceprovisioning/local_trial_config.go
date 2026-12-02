@@ -43,12 +43,14 @@ func (v LocalTrialConfigAdmission) GoString() string { return v.String() }
 // Capture may do authentication I/O, outside SQL locks. LockExact must perform
 // only bounded current authority/baseline checks in the supplied transaction,
 // including original grant incarnation, epoch/floor and exact signed baseline.
+// anchor is sampled after BEGIN and reused for every fence in that transaction.
+// SQL adds the transaction elapsed time once, including time spent on locks.
 // It must acquire no incompatible lock through another connection. A provider
 // for a cross-process baseline must supply a compatible owned fence, not trust
 // a stale lookup. No production implementation or fallback is installed here.
 type LocalTrialConfigAuthority interface {
 	Capture(context.Context, string, time.Time) (LocalTrialConfigAdmission, error)
-	LockExact(context.Context, *sql.Tx, LocalTrialConfigAdmission, time.Time) error
+	LockExact(ctx context.Context, tx *sql.Tx, admission LocalTrialConfigAdmission, anchor time.Time) error
 }
 
 // RetainFirst atomically inserts or reads exactly the first ciphertext for this
@@ -217,14 +219,14 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 	}
 	sealed := s.compiler.Store.Seal(plain, localTrialConfigAAD(id))
 	defer clear(sealed)
-	fence := func(tx *sql.Tx) error {
+	fence := func(tx *sql.Tx, anchor time.Time) error {
 		if ctx.Err() != nil || current().UnixMilli() >= expires || a.current(trial, current()) != nil {
 			return enrollment.ErrDenied
 		}
 		if err := compiled.lock(ctx, tx, current()); err != nil {
 			return err
 		}
-		if err := s.authority.LockExact(ctx, tx, a, current()); err != nil {
+		if err := s.authority.LockExact(ctx, tx, a, anchor); err != nil {
 			return err
 		}
 		if ctx.Err() != nil || current().UnixMilli() >= expires || a.current(trial, current()) != nil {
@@ -233,12 +235,12 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 		return nil
 	}
 	tx, err := s.compiler.Store.DB.BeginTx(ctx, nil)
-	anchor := current()
 	if err != nil {
 		return zero, enrollment.ErrUnavailable
 	}
+	anchor := current()
 	defer tx.Rollback()
-	if err = fence(tx); err != nil {
+	if err = fence(tx, anchor); err != nil {
 		return zero, enrollment.ErrDenied
 	}
 	first, err := s.retention.RetainFirst(ctx, tx, a, sealed, anchor)
@@ -256,7 +258,7 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 			return zero, err
 		}
 	}
-	if err = fence(tx); err != nil {
+	if err = fence(tx, anchor); err != nil {
 		return zero, enrollment.ErrDenied
 	}
 	if tx.Commit() != nil {
@@ -269,12 +271,12 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 		return zero, enrollment.ErrUnavailable
 	}
 	readback, err := s.compiler.Store.DB.BeginTx(ctx, nil)
-	readAnchor := current()
 	if err != nil {
 		return zero, enrollment.ErrUnavailable
 	}
+	readAnchor := current()
 	defer readback.Rollback()
-	if err = fence(readback); err != nil {
+	if err = fence(readback, readAnchor); err != nil {
 		return zero, enrollment.ErrUnavailable
 	}
 	if hook != nil {

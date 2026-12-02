@@ -725,7 +725,7 @@ func TestLocalTrialAdmissionExposesOnlyExactRoleCalls(t *testing.T) {
  WHERE n.nspname='public' AND p.proname LIKE 'managed_local_trial_%' AND p.proname NOT LIKE 'managed_local_trial_config_%' AND has_function_privilege(current_user,p.oid,'EXECUTE')`).Scan(&n); err != nil {
 				t.Fatal(err)
 			}
-			want := map[string]int{"identity": 2, "control": 3, "publisher": 1, "source": 0}[name]
+			want := map[string]int{"identity": 2, "control": 3, "publisher": 2, "source": 0}[name]
 			if n != want {
 				t.Fatal("unexpected runtime calls", n)
 			}

@@ -27,9 +27,10 @@ func TestLocalTrialAdmissionOwnerUpgradeIsAtomicRepeatableAndNarrow(t *testing.T
 	defs := deviceprovisioning.LocalTrialAdmissionOwnerDefinitions()
 	check := func(want bool) {
 		t.Helper()
-		var witnesses, proofs bool
+		var witnesses, proofs, metadata bool
 		if err := db.QueryRow(`SELECT to_regclass('public.managed_local_trial_witnesses') IS NOT NULL,
- to_regclass('public.managed_local_trial_admission_proofs') IS NOT NULL`).Scan(&witnesses, &proofs); err != nil || witnesses != want || proofs != want {
+ to_regclass('public.managed_local_trial_admission_proofs') IS NOT NULL,
+ to_regprocedure('public.managed_local_trial_admission_metadata(text,bigint,bigint)') IS NOT NULL`).Scan(&witnesses, &proofs, &metadata); err != nil || witnesses != want || proofs != want || metadata != want {
 			t.Fatal("owner atomicity", err)
 		}
 	}
@@ -62,7 +63,7 @@ func TestLocalTrialAdmissionOwnerUpgradeIsAtomicRepeatableAndNarrow(t *testing.T
 	if err = db.QueryRow(`SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
  WHERE n.nspname='public' AND ((p.proname IN('managed_local_trial_witness_record','managed_local_trial_witness_fence') AND has_function_privilege('syn443_identity_api',p.oid,'EXECUTE'))
  OR (p.proname IN('managed_local_trial_admission_record','managed_local_trial_admission_record_custodied','managed_local_trial_admission_fence') AND has_function_privilege('syn443_control_api',p.oid,'EXECUTE'))
- OR (p.proname='managed_local_trial_admission_proof' AND has_function_privilege('syn443_identity_publisher',p.oid,'EXECUTE')))`).Scan(&n); err != nil || n != 6 {
+ OR (p.proname IN('managed_local_trial_admission_proof','managed_local_trial_admission_metadata') AND has_function_privilege('syn443_identity_publisher',p.oid,'EXECUTE')))`).Scan(&n); err != nil || n != 7 {
 		t.Fatal("exact fixed grants", err)
 	}
 	if err = upgradeControlPlaneDefinitions(t.Context(), db, late); err == nil {

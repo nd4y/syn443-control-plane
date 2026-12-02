@@ -24,6 +24,10 @@ purpose-bound AEAD, real OIDC and DPoP reopen, atomic first retention,
 post-lock expiry and bounded owner purge. CONFIG still needs current signed
 baseline verification and an authority fence before trial delivery.
 
+The [current CONFIG admission metadata](local-trial-config-admission-metadata.md)
+adds two ordinary and six PostgreSQL roots to the same mandatory admission gate.
+It returns no ciphertext and installs no CONFIG authority or delivery path.
+
 The explicit [owner compaction](local-trial-admission-compaction.md) adds three
 ordinary and seven PostgreSQL roots through `tools/check_local_trial_compaction.py`.
 They require durable tombstones, real HTTP replay denial after observed row waits,
