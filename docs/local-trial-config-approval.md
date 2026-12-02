@@ -1,0 +1,96 @@
+# Local-trial CONFIG admission and retained approval
+
+This source-pending component recompiles one exact retained device preview and
+retains a CONFIG-encrypted candidate under an independently supplied current
+trial admission. It returns unsigned private metadata. It does not issue a
+POLICY permit, publish an ordinary configuration, install an endpoint or run a
+trial. No production authority provider, storage migration, SQL grant or caller
+is installed by this slice.
+
+`NewLocalTrialConfigApprover` requires the actual restricted CONFIG publisher
+login, existing CONFIG store/source reader, copied public preview roots and two
+explicit owner capabilities. It holds no signing key. `Approve` accepts only an
+opaque admission selector and a trusted `Store.Now` clock anchor; the bounded
+15-second operation advances that anchor with local monotonic elapsed time.
+
+## Independent authority and exact compilation
+
+`LocalTrialConfigAuthority.Capture` must authenticate the original explicit
+trial-action request, current administrative MFA/DPoP and its exact grant and
+incarnation. Separately authenticated enrollment evidence must prove the own
+device, key and current session. A browser principal is not an enrollment owner;
+an ordinary wildcard preview grant is not a trial grant. The provider must bind
+the same immutable actor, device, key, service authority, authorization digest,
+epoch/floor, acknowledged ordinary baseline and fixed cutoffs on every capture.
+It must validate the baseline signature, envelope/content/revision, independent
+current ordinary authorization and offline validity beyond the restoration
+reserve. These are provider obligations, not assertions reconstructed from the
+preview or implied by this interface.
+
+The component verifies the original CONFIG-signed preview, actor, exact retained
+ticket digest and proposal bytes, one recipient and current capabilities. It
+reuses the actual layer/source compiler and its current source locks, compares
+the dependency/effective/draft digests and exact recipient set, then hashes the
+compiled bytes. Caller engine bytes and caller-supplied candidate hashes are
+not inputs. The private capture hook leaves ordinary preview/publication on
+the existing nil-capture path. The new path clears prepared/captured engine
+buffers, plaintext artifacts and owned ciphertext/readback buffers on exit.
+
+The generic preview snapshot deliberately omits periodically renewed POLICY
+revision. The trial component additionally checks the compiler's current policy
+revision against the exact baseline; the authority provider must fence that
+baseline and epoch/floor again in `LockExact`. A retained stale lookup is not a
+current authority proof. `Capture` performs authentication I/O outside SQL locks;
+`LockExact` performs bounded compatible checks in the supplied transaction and
+must not acquire conflicting locks through another connection.
+
+## First result and late cancellation
+
+The CONFIG-owned artifact includes the immutable admission/preview identity,
+original grant incarnation, exact compiler dependency/effective hashes, frozen
+trial and compiled candidate. `LocalTrialConfigRetention.RetainFirst` receives
+only sealed bytes and the owner tuple. Its eventual owner must atomically retain
+or return the exact first ciphertext in the supplied transaction, reject foreign
+owner/incarnation collisions, bound returned bytes, and never commit separately.
+The component opens it with admission-specific AAD and compares the complete
+plaintext bytes, so retry cannot change a candidate or renew cutoffs. No
+plaintext candidate is returned by the public owner result.
+
+Current source, baseline, grant and time fences run before and after retention
+under the transaction. After commit, a fresh capture and a fresh fenced
+transaction precede any success projection. Cancellation, expiry or withdrawn
+authority can therefore leave a durable first record while returning unavailable;
+that is not permission to execute. A future consumer must revalidate current
+authority before its separate signing, delivery and explicit foreground consent.
+No check can promise that authority remains valid after this method returns.
+
+Admission and result formatting are redacted; JSON serialization exposes no
+trusted authority fields. Original preview/proposal arrays and retained buffers
+are scoped to this component. An injected owner must not keep borrowed buffers;
+copies it independently creates remain its cleanup responsibility.
+
+## Mandatory evidence and open integration
+
+Four ordinary roots cover an uninstalled owner, immutable authority, original
+cutoffs/restoration headroom and redaction. Eight PostgreSQL roots use the actual
+CONFIG preview, real compiler, actual restricted publisher login and a separate
+ordinary signed baseline. They check exact retained bytes and repeated approval,
+split encryption ownership, recipient/ticket/proposal substitution, grant
+incarnation/epoch/floor and same-revision baseline drift, source/capability changes,
+cancel/late fences, uncertain post-commit authority, foreign retained bytes and
+unchanged ordinary heads/assignments/activation/publication.
+
+The test-only authority capability uses its own exact-action row, separate from
+the preview ACL, and current enrollment/baseline SQL checks. It is not the missing
+real cross-realm own-device admission or an actual device activation ACK. Only
+disposable fixture tables receive test grants; runtime SQL and privilege checks
+are unchanged. Seven Python checker tests require exact source roots and reject
+missing, duplicate, foreign, reordered, failed/skipped or incomplete actual
+outcomes. Existing race/coverage/role gates remain mandatory. Go/PostgreSQL
+execution is required in Actions and is not established by local source checks.
+
+Production own-device admission and original receipt verification, compatible
+current authority fencing, durable retention/audit, independent CONFIG signing
+and POLICY issuance, delivery, management-path proof, Android foreground consent,
+native application/restoration and physical acceptance remain open. EDIT-03 and
+EDIT-11 remain partial, AC31 remains planned, and M3 is not complete.

@@ -86,6 +86,11 @@ trial cannot be promoted by passing it to ordinary policy verification.
 
 ## Mandatory synthetic evidence and remaining work
 
+The separate [CONFIG owner component](local-trial-config-approval.md) recompiles
+an existing exact preview and retains the first encrypted candidate behind
+explicit, default-uninstalled current-authority and storage capabilities. Its
+unsigned metadata is not this signed permit and adds no device execution path.
+
 Six `internal/localtrial` and four verification-only `internal/policy` roots run
 in the existing race-enabled Actions core job. The additional gate requires
 exact run/pass/package completion, source inventories and at least90% statement
