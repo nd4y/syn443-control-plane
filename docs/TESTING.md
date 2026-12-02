@@ -1,5 +1,10 @@
 # Testing and release gates
 
+The [Enrollment-owned local-trial baseline verifier](local-trial-baseline.md)
+adds five ordinary and four restricted PostgreSQL roots, required by
+`tools/check_local_trial_baseline.py`. This is separate from final CONFIG
+`LockExact`, a deployed baseline channel and actual runtime trial/restore.
+
 The default-disabled [local-trial admission boundary](local-trial-admission.md)
 adds three ordinary and twelve PostgreSQL roots through
 `tools/check_local_trial_admission.py`. Actual restricted enrollment and catalog
