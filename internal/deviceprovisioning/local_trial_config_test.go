@@ -8,14 +8,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/localtrial"
 )
 
-func pureTrialConfigAdmission() LocalTrialConfigAdmission {
+func pureTrialConfigAdmission(t *testing.T) LocalTrialConfigAdmission {
+	t.Helper()
+	capabilitiesHash, err := configuration.PreviewCapabilitiesHash([]string{"vless"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	digest := func(s string) string { return identity.Hash([]byte(s)) }
 	now := int64(1900000000000)
-	return LocalTrialConfigAdmission{ID: digest("admission"), Actor: digest("actor"), Action: localtrial.Action, PreviewID: digest("preview"), PreviewHash: digest("preview bytes"), Owner: digest("owner"), GrantHash: digest("grant"), CapabilitiesHash: digest("capabilities"), GrantIncarnation: 1,
+	return LocalTrialConfigAdmission{ID: digest("admission"), Actor: digest("actor"), Action: localtrial.Action, PreviewID: digest("preview"), PreviewHash: digest("preview bytes"), Owner: digest("owner"), GrantHash: digest("grant"), CapabilitiesHash: capabilitiesHash, GrantIncarnation: 1,
 		CreatedAtMs: now, TrialUntilMs: now + 60000, RestoreUntilMs: now + 90000,
 		Binding: localtrial.CurrentBinding{TrialID: digest("trial"), OwnDevice: "synthetic-device", KeyThumbprint: digest("key"), ServiceAuthority: digest("service"), AuthorizationBinding: digest("authorization"), SecurityEpoch: 2, RevocationFloor: 1, BaselinePolicyRevision: 3, BaselineEnvelopeHash: digest("baseline"), BaselineContentHash: strings.Repeat("a", 64), ProposalHash: digest("proposal"), TrialAuthorityNotBeforeMs: now - 1000, TrialAuthorityUntilMs: now + 180000, BaselineNotBeforeMs: now - 1000, BaselineOfflineUntilMs: now + 3600000, BaselineAuthorityUntilMs: now + 3600000}}
 }
@@ -33,7 +39,7 @@ func TestLocalTrialConfigRejectsUninstalledOwner(t *testing.T) {
 }
 
 func TestLocalTrialConfigPreservesExactImmutableAuthority(t *testing.T) {
-	a := pureTrialConfigAdmission()
+	a := pureTrialConfigAdmission(t)
 	before := a
 	trial := a.trial(strings.Repeat("b", 64))
 	at := time.UnixMilli(a.CreatedAtMs + 1)
@@ -58,7 +64,7 @@ func TestLocalTrialConfigPreservesExactImmutableAuthority(t *testing.T) {
 }
 
 func TestLocalTrialConfigRequiresOriginalCutoffsAndRestoreHeadroom(t *testing.T) {
-	a := pureTrialConfigAdmission()
+	a := pureTrialConfigAdmission(t)
 	trial := a.trial(strings.Repeat("b", 64))
 	for _, at := range []int64{a.CreatedAtMs - 1, a.TrialUntilMs, a.RestoreUntilMs} {
 		if a.current(trial, time.UnixMilli(at)) == nil {
@@ -81,7 +87,7 @@ func TestLocalTrialConfigRequiresOriginalCutoffsAndRestoreHeadroom(t *testing.T)
 }
 
 func TestLocalTrialConfigRedactsAuthorityAndUnsignedApproval(t *testing.T) {
-	a := pureTrialConfigAdmission()
+	a := pureTrialConfigAdmission(t)
 	approval := LocalTrialConfigApproval{Trial: a.trial(strings.Repeat("b", 64)), ApprovalHash: identity.Hash([]byte("approval"))}
 	for _, v := range []any{a, approval, &LocalTrialConfigApprover{}} {
 		for _, format := range []string{"%v", "%+v", "%#v"} {
