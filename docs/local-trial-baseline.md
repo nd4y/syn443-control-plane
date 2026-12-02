@@ -1,9 +1,18 @@
 # Enrollment-owned local-trial baseline verifier
 
-This component verifies the exact signed and acknowledged ordinary baseline for
-a future CONFIG trial. It adds no issuer, listener, worker, deployment, API,
-permission, engine action or CONFIG authority implementation. Final same-
-transaction `LocalTrialConfigAuthority.LockExact` remains mandatory.
+Enrollment verifies the exact signed and acknowledged ordinary baseline for a
+future CONFIG trial. Final same-transaction
+`LocalTrialConfigAuthority.LockExact` remains mandatory.
+
+An explicitly configured private mTLS listener can serve the purpose-specific
+`/internal/local-trial-baseline/v1` request. CONFIG sends the expected witness
+metadata and receives only the verified baseline authority cutoff. The listener
+pins allowed CONFIG clients. The client pins its configured HTTPS origin and
+server certificate. Both sides enforce the original restore deadline against
+their own clocks. Three mandatory GitHub Actions cases cover the mTLS round trip,
+peer and endpoint isolation, noncanonical input and insufficient restore time.
+Enrollment retains the signed publication and decryption keys. The standard
+startup remains unchanged; a deployment must explicitly install this transport.
 
 The typed expectation binds device, key, current grant/authorization binding,
 policy revision, envelope/content hashes, activation generation, epoch/floor,

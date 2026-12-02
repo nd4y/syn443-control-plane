@@ -66,7 +66,9 @@ func NewLocalTrialBaselineVerifier(read RouteDiagnosticPublicationReader, open R
 	return &LocalTrialBaselineVerifier{read: read, open: open, roots: owned}, nil
 }
 
-func localTrialBaselineInput(e LocalTrialBaselineEvidence, now time.Time) bool {
+// ValidAt checks the exact request shape and existing time bounds. Signed
+// publication and activation verification still belong to the Enrollment owner.
+func (e LocalTrialBaselineEvidence) ValidAt(now time.Time) bool {
 	return idPattern.MatchString(e.Device) && len(e.Device) <= 64 && overlayDigest(e.KeyThumbprint) && overlayDigest(e.GrantHash) &&
 		overlayDigest(e.AuthorizationBinding) && overlayDigest(e.EnvelopeHash) && localTrialContentHash.MatchString(e.ContentHash) &&
 		e.AuthorizationBinding == identity.Hash([]byte(e.KeyThumbprint+"\x00"+e.GrantHash)) &&
@@ -82,14 +84,14 @@ func localTrialBaselineInput(e LocalTrialBaselineEvidence, now time.Time) bool {
 // Owned buffers returned by the reader/opener are cleared even on failure.
 func (v *LocalTrialBaselineVerifier) VerifyLocalTrialBaseline(ctx context.Context, e LocalTrialBaselineEvidence, now time.Time) (LocalTrialBaselineResult, error) {
 	zero := LocalTrialBaselineResult{}
-	if v == nil || v.read == nil || v.open == nil || ctx == nil || ctx.Err() != nil || !localTrialBaselineInput(e, now) {
+	if v == nil || v.read == nil || v.open == nil || ctx == nil || ctx.Err() != nil || !e.ValidAt(now) {
 		return zero, ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	started := time.Now()
 	current := func() time.Time { return now.Add(time.Since(started)) }
-	validTime := func() bool { return ctx.Err() == nil && localTrialBaselineInput(e, current()) }
+	validTime := func() bool { return ctx.Err() == nil && e.ValidAt(current()) }
 	ref := RouteDiagnosticPublicationRef{TargetDevice: e.Device, KeyThumbprint: e.KeyThumbprint, Revision: e.Revision}
 	p, err := v.read(ctx, ref)
 	defer clear(p.Ciphertext)

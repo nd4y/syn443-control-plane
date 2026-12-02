@@ -39,7 +39,7 @@ func NewStoredLocalTrialBaselineVerifier(ctx context.Context, store *Store, head
 // This fresh MVCC snapshot is not final CONFIG LockExact or admin authority.
 func (v *StoredLocalTrialBaselineVerifier) VerifyLocalTrialBaseline(ctx context.Context, e LocalTrialBaselineEvidence, at time.Time) (LocalTrialBaselineResult, error) {
 	zero := LocalTrialBaselineResult{}
-	if v == nil || v.owner == nil || v.verifier == nil || ctx == nil || !localTrialBaselineInput(e, at) {
+	if v == nil || v.owner == nil || v.verifier == nil || ctx == nil || !e.ValidAt(at) {
 		return zero, ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
@@ -54,11 +54,11 @@ func (v *StoredLocalTrialBaselineVerifier) VerifyLocalTrialBaseline(ctx context.
 		return zero, err
 	}
 	settled, err := v.owner.now(ctx)
-	if err != nil || settled.Before(now) || !localTrialBaselineInput(e, settled) || result.UntilMs <= e.RestoreUntilMs {
+	if err != nil || settled.Before(now) || !e.ValidAt(settled) || result.UntilMs <= e.RestoreUntilMs {
 		return zero, ErrUnavailable
 	}
 	epoch, err := v.owner.epoch(ctx)
-	if err != nil || epoch != e.SecurityEpoch || !localTrialBaselineInput(e, now.Add(time.Since(started))) || ctx.Err() != nil ||
+	if err != nil || epoch != e.SecurityEpoch || !e.ValidAt(now.Add(time.Since(started))) || ctx.Err() != nil ||
 		result.UntilMs > localtrial.MaxInteger || result.UntilMs <= settled.UnixMilli() {
 		return zero, ErrUnavailable
 	}

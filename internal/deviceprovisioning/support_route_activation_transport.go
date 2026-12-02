@@ -197,20 +197,29 @@ func (client *RouteDiagnosticActivationClient) GoString() string { return client
 // private TLS service. It never uses environment proxies or follows redirects.
 func NewRouteDiagnosticActivationClient(origin string, serverRoots *x509.CertPool, certificate tls.Certificate,
 	serverPin [sha256.Size]byte) (*RouteDiagnosticActivationClient, error) {
-	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
-		u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || len(origin) > 512 {
-		return nil, enrollment.ErrDenied
-	}
-	config, err := routeActivationPeer(serverRoots, certificate, serverPin)
+	endpoint, client, err := newPinnedActivationHTTPClient(origin, routeActivationPath, serverRoots, certificate, serverPin)
 	if err != nil {
 		return nil, err
 	}
+	return &RouteDiagnosticActivationClient{endpoint: endpoint, client: client}, nil
+}
+
+func newPinnedActivationHTTPClient(origin, path string, serverRoots *x509.CertPool, certificate tls.Certificate,
+	serverPin [sha256.Size]byte) (string, *http.Client, error) {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || len(origin) > 512 {
+		return "", nil, enrollment.ErrDenied
+	}
+	config, err := routeActivationPeer(serverRoots, certificate, serverPin)
+	if err != nil {
+		return "", nil, err
+	}
 	config.RootCAs = serverRoots.Clone()
 	config.ServerName = u.Hostname()
-	u.Path = routeActivationPath
+	u.Path = path
 	dialer := &net.Dialer{Timeout: routeActivationTimeout}
-	return &RouteDiagnosticActivationClient{endpoint: u.String(), client: &http.Client{
+	return u.String(), &http.Client{
 		Transport: &http.Transport{
 			DialContext:            dialer.DialContext,
 			TLSClientConfig:        config,
@@ -224,7 +233,7 @@ func NewRouteDiagnosticActivationClient(origin string, serverRoots *x509.CertPoo
 		},
 		Timeout:       routeActivationTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	}, nil
 }
 
 func (client *RouteDiagnosticActivationClient) VerifyRouteDiagnosticActivation(ctx context.Context,
