@@ -23,7 +23,7 @@ type trialApprovalRetentionFixture struct {
 	afterRecord func()
 }
 
-func (r *trialApprovalRetentionFixture) LoadFirst(ctx context.Context, tx *sql.Tx, a LocalTrialConfigAdmission) (LocalTrialFirstCompact, error) {
+func (r *trialApprovalRetentionFixture) LoadFirst(ctx context.Context, tx *sql.Tx, a LocalTrialConfigAdmission, _ time.Time) (LocalTrialFirstCompact, error) {
 	r.reads++
 	if r.beforeLoad != nil {
 		if e := r.beforeLoad(r.reads); e != nil {
@@ -41,7 +41,7 @@ func (r *trialApprovalRetentionFixture) LoadFirst(ctx context.Context, tx *sql.T
 	}
 	return row, err
 }
-func (r *trialApprovalRetentionFixture) RecordFirst(ctx context.Context, tx *sql.Tx, a LocalTrialConfigAdmission, row LocalTrialFirstCompact) (LocalTrialFirstCompact, error) {
+func (r *trialApprovalRetentionFixture) RecordFirst(ctx context.Context, tx *sql.Tx, a LocalTrialConfigAdmission, row LocalTrialFirstCompact, anchor time.Time) (LocalTrialFirstCompact, error) {
 	result, err := tx.ExecContext(ctx, `INSERT INTO fixture_local_trial_approvals(id,actor,owner,incarnation,compact,hash)
  VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING`, a.ID, a.Actor, a.Owner, a.GrantIncarnation, row.Compact, row.Hash)
 	if err != nil {
@@ -61,7 +61,7 @@ func (r *trialApprovalRetentionFixture) RecordFirst(ctx context.Context, tx *sql
 	if r.afterRecord != nil {
 		r.afterRecord()
 	}
-	return r.LoadFirst(ctx, tx, a)
+	return r.LoadFirst(ctx, tx, a, anchor)
 }
 
 type signedTrialFixture struct {
@@ -129,7 +129,7 @@ func (f *signedTrialFixture) snapshot(t *testing.T, approved LocalTrialSignedApp
 		t.Fatal(e)
 	}
 	defer tx.Rollback()
-	row, e := f.port.LoadFirst(t.Context(), tx, a)
+	row, e := f.port.LoadFirst(t.Context(), tx, a, f.now())
 	if e != nil {
 		t.Fatal(e)
 	}

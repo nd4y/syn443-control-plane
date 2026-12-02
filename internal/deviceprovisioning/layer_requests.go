@@ -13,6 +13,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
+	"github.com/nd4y/syn443-control-plane/internal/localtrial"
 	"github.com/nd4y/syn443-control-plane/internal/supportarchive"
 	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
@@ -129,6 +130,7 @@ type ConfigurationControl struct {
 	SupportReconnect            ReconnectOperatorBackend
 	SupportArchive              ArchiveOperatorBackend
 	SupportRouteDiagnostic      RouteDiagnosticOperatorBackend
+	LocalTrialAdmission         *LocalTrialAdmissionControl
 }
 
 func (*ConfigurationControl) String() string   { return "ConfigurationControl([redacted])" }
@@ -198,6 +200,11 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	}
 	receipt := invitation.Receipt{Token: token, Proof: proof, URI: c.Origin + "/v1/control/action", Body: append([]byte(nil), raw...), AcceptedAt: now.Unix()}
 	actor, envelope, authorityUntil, e := verifyConfigurationReceipt(ctx, c.Verifier, receipt, c.Origin, c.AssuranceACR, now)
+	_, trialErr := localtrial.DecodeAdmissionEnvelope(raw)
+	if c.LocalTrialAdmission != nil && trialErr == nil {
+		defer clear(receipt.Body)
+		return c.requestLocalTrialAdmission(ctx, receipt, current)
+	}
 	if c.SupportRouteDiagnostic != nil && envelope.Action == contract.RequestGrant {
 		defer clear(receipt.Body)
 		return c.requestRouteDiagnostic(ctx, receipt, current)

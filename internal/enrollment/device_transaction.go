@@ -19,8 +19,9 @@ type DeviceAuthority struct {
 	// The private capability and one sample immediately after BEGIN let fixed
 	// SQL adapters include dispatch/lock time without renewing the clock at each
 	// function. Other device callbacks keep their existing behavior.
-	transaction  *sql.Tx
-	observedAtMs int64
+	transaction       *sql.Tx
+	observedAtMs      int64
+	transactionAnchor time.Time
 }
 
 func (DeviceAuthority) String() string   { return "DeviceAuthority([redacted])" }
@@ -44,7 +45,8 @@ func (s *Store) WithDeviceSession(ctx context.Context, b Binding, token string, 
 		return nil, e
 	}
 	defer tx.Rollback()
-	observedAtMs := now.Add(time.Since(started)).UnixMilli()
+	transactionAnchor := now.Add(time.Since(started))
+	observedAtMs := transactionAnchor.UnixMilli()
 	a, current, e := s.lockSession(ctx, tx, b, proof, now.Unix(), false)
 	if e != nil {
 		return nil, e
@@ -61,7 +63,7 @@ func (s *Store) WithDeviceSession(ctx context.Context, b Binding, token string, 
 			return nil, e
 		}
 	}
-	result, e := operation(ctx, tx, DeviceAuthority{Binding: current, Issuer: issuer, Subject: subject, GrantHash: a.Grant, AccountUntilMs: a.Until * 1000, transaction: tx, observedAtMs: observedAtMs})
+	result, e := operation(ctx, tx, DeviceAuthority{Binding: current, Issuer: issuer, Subject: subject, GrantHash: a.Grant, AccountUntilMs: a.Until * 1000, transaction: tx, observedAtMs: observedAtMs, transactionAnchor: transactionAnchor})
 	if e != nil {
 		return nil, e
 	}
