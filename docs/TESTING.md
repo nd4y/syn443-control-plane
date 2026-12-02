@@ -19,6 +19,13 @@ picker roots remain mandatory and unchanged. It reads only a confirmed
 current-card command through the dedicated BFF; browser/MFA/physical acceptance
 remain separate from local syntax and source checks.
 
+The source-pending [route-check definition preview](route-check-conditions-preview.md)
+adds three exact Go and three exact browser roots, preserving the original
+valid-only profile endpoint and existing editor gates. Four checker tests
+require actual complete outcomes and reject failure, skip, duplicate and foreign
+evidence. Its phone/keyboard and stale-read behavior requires hosted execution;
+it does not establish network availability or change CHK-12 from partial.
+
 The [local-trial device witness](local-trial-device-witness.md) adds four
 required PostgreSQL roots to the actual enrollment suite. They verify the
 purpose-bound device proof against an existing signed and acknowledged

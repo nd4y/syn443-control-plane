@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id);
 const networkModeLabels={home_wifi:'Домашний Wi-Fi',wifi:'Wi-Fi',cellular_restricted:'Мобильная сеть с ограничениями',cellular:'Мобильная сеть'};
 const sourceImportPath='/control/source/import';
 const assignedRouteResultPath='/control/route-diagnostic/result';
+const routeConditionsPreviewPath='/control/route-check-profile/conditions';
 const sourceImportBytes=10*1024*1024;
 const jobStates={queued:'В очереди',running:'Выполняется',succeeded:'Завершено',failed:'Ошибка',cancelled:'Отменено',dead_letter:'Истёк срок или лимит повторов'};
 const recipientKinds={user:'Пользователь',device:'Устройство',group:'Группа'};
@@ -43,6 +44,7 @@ let cohortRequest=null,cohortInputs=null;
 let explanationEpoch=0,explanationContext='';
 let replayEpoch=0;
 let routeProfileEdit=null;
+let routeConditionsPreviewRequest=null;
 const runtimeRefreshMs=60000;
 const rolloutColumns={
  eligible:'Допущены',issued:'Политика выдана',committed:'Применена',
@@ -492,6 +494,7 @@ function applyRouteChecks(state){
  status('Проверки изменены в черновике. Сохраните его, чтобы не потерять правки.');
 }
 function closeRouteProfile(){
+ clearRouteConditionsPreview();
  routeProfileEdit=null;
  $('route-profile-editor').hidden=true;
  $('route-profile-json').value='';
@@ -511,6 +514,7 @@ function profileView(){
  $('route-profile-threshold').hidden=mode!=='quorum';
  $('route-profile-timing').hidden=mode==='custom';
  $('route-profile-advanced').hidden=mode!=='custom';
+ routeConditionsPreviewControls();
 }
 function profileCandidate(edit,mode=$('route-profile-mode').value){
  if(mode==='custom')return $('route-profile-json').value;
@@ -531,6 +535,108 @@ function profileCandidate(edit,mode=$('route-profile-mode').value){
 }
 function profileSubject(){
  return JSON.stringify(['draft-id','target-kind','target-id'].map(id=>$(id).value));
+}
+function routeConditionsPreviewContext(edit){
+ return authenticated&&!!edit&&routeProfileEdit===edit&&!$('route-profile-editor').hidden&&!document.hidden&&
+  edit.epoch===boundsEpoch&&edit.subject===profileSubject()&&$('route-check-path').value===edit.path;
+}
+function routeConditionsPreviewControls(){
+ const blocked=!routeConditionsPreviewContext(routeProfileEdit)||busy||!!pending;
+ const button=$('route-profile-preview');button.disabled=blocked;
+ // An in-flight preview remains focusable; a second activation has no effect.
+ button.setAttribute('aria-disabled',String(blocked||!!routeConditionsPreviewRequest));
+ button.textContent=routeConditionsPreviewRequest?'Готовим предпросмотр…':'Предпросмотр условий';
+ $('route-profile-preview-cancel').disabled=!routeConditionsPreviewRequest;
+}
+function clearRouteConditionsPreview(){
+ const owner=routeConditionsPreviewRequest;routeConditionsPreviewRequest=null;owner?.controller.abort();
+ $('route-profile-preview-view').hidden=true;
+ $('route-profile-preview-leaves').replaceChildren();$('route-profile-preview-conditions').replaceChildren();
+ $('route-profile-preview-notice').textContent='';
+}
+async function routeConditionsHash(raw){
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw));
+ return [...new Uint8Array(digest)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+async function readRouteConditionsPreviewJSON(response,signal){
+ const length=response.headers.get('Content-Length'),type=response.headers.get('Content-Type')||'';
+ if(response.status!==200||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(type)||!response.body||
+  length!==null&&(!/^[0-9]+$/.test(length)||Number(length)>1024)){
+  await response.body?.cancel().catch(()=>{});throw Error('invalid_preview');
+ }
+ const reader=response.body.getReader(),chunks=[];let size=0;
+ try{
+  for(;;){
+   if(signal.aborted)throw Error('cancelled');
+   const {done,value}=await reader.read();if(done)break;
+   size+=value.byteLength;if(size>1024)throw Error('invalid_preview');chunks.push(value);
+  }
+  if(signal.aborted)throw Error('cancelled');
+  const bytes=new Uint8Array(size);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+ }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+}
+function routeConditionsPreviewLabels(value,owner){
+ const exact=(object,keys)=>closedObject(object,keys)&&Object.keys(object).length===keys.length;
+ if(!exact(value,['schemaVersion','requestHash','leafCount','gates','stages'])||value.schemaVersion!==1||
+  value.requestHash!==owner.requestHash||!Number.isInteger(value.leafCount)||value.leafCount!==owner.profile.leaves.length||
+  value.leafCount<1||value.leafCount>4||!Array.isArray(value.gates)||value.gates.length>4||
+  !Array.isArray(value.stages)||value.stages.length>4||value.gates.length+value.stages.length===0)throw Error('invalid_preview');
+ const references=new Set();let nodes=0;
+ const reference=number=>{
+  if(!Number.isInteger(number)||number<1||number>value.leafCount||references.has(number))throw Error('invalid_preview');
+  references.add(number);return number;
+ };
+ const condition=(node,depth)=>{
+  if(++nodes>7||depth>4)throw Error('invalid_preview');
+  if(exact(node,['leaf']))return 'проверка '+reference(node.leaf);
+  if(!exact(node,['required','of'])||!Array.isArray(node.of)||node.of.length<2||node.of.length>4||
+   !Number.isInteger(node.required)||node.required<1||node.required>node.of.length)throw Error('invalid_preview');
+  const label=node.required===1?'хотя бы одно из':node.required===node.of.length?'все из':`не менее ${node.required} из ${node.of.length}`;
+  return `${label} (${node.of.map(child=>condition(child,depth+1)).join('; ')})`;
+ };
+ const lines=[];
+ if(value.gates.length)lines.push('Сначала обязательны проверки: '+value.gates.map(reference).join(', '));
+ value.stages.forEach((node,index)=>lines.push(`Этап ${index+1}: ${condition(node,1)}`));
+ if(references.size!==value.leafCount||lines.some(line=>line.length>256))throw Error('invalid_preview');
+ return lines;
+}
+async function previewRouteConditions(){
+ const edit=routeProfileEdit;
+ if(routeConditionsPreviewRequest||!routeConditionsPreviewContext(edit)||busy||pending)return;
+ clearRouteConditionsPreview();
+ let raw,profile;
+ try{
+  raw=profileCandidate(edit);if(!raw||new TextEncoder().encode(raw).length>24000)throw Error('invalid_preview');
+  profile=JSON.parse(raw);if(!Array.isArray(profile.leaves)||profile.leaves.length<1||profile.leaves.length>4)throw Error('invalid_preview');
+ }catch{$('route-profile-preview-notice').textContent='Проверьте профиль и допустимый общий тайм-аут.';return;}
+ const owner={edit,raw,profile,epoch:boundsEpoch,session:sessionEpoch,subject:profileSubject(),path:edit.path,
+  location:location.hash,controller:new AbortController(),requestHash:''};
+ routeConditionsPreviewRequest=owner;routeConditionsPreviewControls();
+ const current=()=>{
+  if(routeConditionsPreviewRequest!==owner||!routeConditionsPreviewContext(edit)||owner.controller.signal.aborted||
+   owner.epoch!==boundsEpoch||owner.session!==sessionEpoch||owner.subject!==profileSubject()||
+   owner.path!==$('route-check-path').value||owner.location!==location.hash)return false;
+  try{return profileCandidate(edit)===raw;}catch{return false;}
+ };
+ const notice=$('route-profile-preview-notice');notice.textContent='Готовим описание условий…';
+ const discard=()=>{if(routeConditionsPreviewRequest===owner){clearRouteConditionsPreview();routeConditionsPreviewControls();}};
+ try{
+  owner.requestHash=await routeConditionsHash(raw);if(!current()){discard();return;}
+  const value=await request(routeConditionsPreviewPath,raw,owner.controller.signal);
+  if(!current()){discard();return;}const lines=routeConditionsPreviewLabels(value,owner);if(!current()){discard();return;}
+  const methods={tcp:'TCP',tls:'TLS',https_204:'HTTPS 204',https_status:'HTTPS статус',ssh_banner:'SSH',https_exit_ip:'IP выхода',https_exit_country:'Страна выхода'};
+  const leaves=[...profile.leaves].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  for(const [index,leaf] of leaves.entries())textItem($('route-profile-preview-leaves'),`Проверка ${index+1}: ${methods[leaf.check?.method]||'Назначенная проверка'}`);
+  for(const line of lines)textItem($('route-profile-preview-conditions'),line);
+  $('route-profile-preview-view').hidden=false;notice.textContent='Предпросмотр готов. Черновик не изменён.';
+ }catch(error){
+  if(!current()){discard();return;}
+  notice.textContent=error.message==='timeout'?'Предпросмотр не получен вовремя. Повторите действие явно.':'Предпросмотр недоступен. Проверьте профиль и повторите действие.';
+ }finally{
+  if(routeConditionsPreviewRequest===owner){routeConditionsPreviewRequest=null;routeConditionsPreviewControls();}
+ }
 }
 function openRouteProfile(){
  const current=routeDraft(),path=$('route-check-path').value;
@@ -561,6 +667,7 @@ $('route-profile-cancel').onclick=()=>{closeRouteProfile();$('route-profile-open
 $('route-profile-mode').onchange=()=>{
  const edit=routeProfileEdit,select=$('route-profile-mode');
  if(!edit)return;
+ clearRouteConditionsPreview();
  if(select.value==='custom'&&edit.mode!=='custom'){
   try{$('route-profile-json').value=JSON.stringify(JSON.parse(profileCandidate(edit,edit.mode)),null,2);}
   catch{select.value=edit.mode;status('Проверьте тайм-аут и минимальное число успешных проверок.','danger');return;}
@@ -568,8 +675,20 @@ $('route-profile-mode').onchange=()=>{
  edit.mode=select.value;profileView();
 };
 $('route-profile-json').oninput=()=>{
+ clearRouteConditionsPreview();routeConditionsPreviewControls();
  for(const option of $('route-profile-mode').options)option.disabled=option.value!=='custom';
 };
+$('route-profile-preview').onclick=()=>void previewRouteConditions();
+$('route-profile-preview-cancel').onclick=()=>{
+ if(!routeConditionsPreviewRequest)return;
+ clearRouteConditionsPreview();routeConditionsPreviewControls();
+ $('route-profile-preview-notice').textContent='Предпросмотр отменён.';
+ if(!$('route-profile-preview').disabled)$('route-profile-preview').focus();
+};
+for(const id of ['route-profile-count','route-profile-deadline'])$(id).addEventListener('input',()=>{clearRouteConditionsPreview();routeConditionsPreviewControls();});
+for(const id of ['draft-id','target-id','target-kind'])$(id).addEventListener('input',()=>{clearRouteConditionsPreview();routeConditionsPreviewControls();});
+for(const name of ['hashchange','pagehide','syn443-console-session-ended'])window.addEventListener(name,()=>{clearRouteConditionsPreview();routeConditionsPreviewControls();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){clearRouteConditionsPreview();routeConditionsPreviewControls();}else routeConditionsPreviewControls();});
 $('route-profile-apply').onclick=()=>work(async()=>{
  const edit=routeProfileEdit;
  if(!edit||edit.subject!==profileSubject())return;
@@ -649,6 +768,7 @@ function controls(){
  supportArchiveControls();
  assignedRouteControls();
  drawRouteChecks();
+ routeConditionsPreviewControls();
 }
 function clearInventory(){
  legacyRuntimeRead=false;
@@ -730,7 +850,7 @@ async function request(path,body,signal,readHeaders){
   if(data?.code==='dns_rule_conflict'&&Object.keys(data).length===1)throw Error('dns_rule_conflict');
  }
  if(!response.ok)throw Error(response.status===409?'conflict':response.status===400?'invalid':response.status===404?'not_found':'network');
- const value=path===assignedRouteResultPath?await readAssignedRouteResultJSON(response,controller.signal):await response.json();
+ const value=path===assignedRouteResultPath?await readAssignedRouteResultJSON(response,controller.signal):path===routeConditionsPreviewPath?await readRouteConditionsPreviewJSON(response,controller.signal):await response.json();
  checkSession();
  if(signal?.aborted)throw Error('cancelled');
  readHeaders?.(response.headers);

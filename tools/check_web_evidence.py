@@ -200,6 +200,11 @@ expected.update({
     'retained route result stays readable and keyboard operable on mobile',
 })
 
+expected.update({
+    'route conditions preview explains a nested definition without applying or publishing',
+    'route conditions preview discards late candidate target and session replies',
+    'route conditions preview keeps mobile focus and rejects mismatched or oversized summaries',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)
