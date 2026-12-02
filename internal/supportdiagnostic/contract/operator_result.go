@@ -2,6 +2,8 @@ package contract
 
 const ReadResultGrant = "support.route-diagnostic.result.read"
 
+const ResultReadPath = "/v1/control/route-diagnostic/result"
+
 // ResultReadRequest addresses one original command, never an arbitrary probe.
 type ResultReadRequest struct {
 	SchemaVersion int    `json:"schemaVersion"`
@@ -58,4 +60,24 @@ func ProjectRetainedResult(c Command, result Result, receipt DeviceReceipt, reta
 	}
 	return RetainedResultView{1, Action, c.TargetDevice, c.CommandID, c.RouteRef, "completed", "retained",
 		receipt.AcceptedAtMs, retainedUntilMs, result.Outcome, append([]CheckResult(nil), result.Checks...)}, nil
+}
+
+// Validate checks only the closed retained projection, not current authority.
+func (v RetainedResultView) Validate() error {
+	if v.SchemaVersion != 1 || v.Action != Action || !deviceID.MatchString(v.TargetDevice) || !canonicalDigest(v.CommandID) || !v.RouteRef.valid() ||
+		v.State != "completed" || v.Observation != "retained" || !positive(v.AcceptedAtMs) || !positive(v.RetainedUntilMs) || v.RetainedUntilMs <= v.AcceptedAtMs ||
+		len(v.Checks) < 1 || len(v.Checks) > 4 || (v.Outcome != "TRUE" && v.Outcome != "FALSE" && v.Outcome != "UNKNOWN") {
+		return ErrInvalid
+	}
+	decisive := false
+	for _, check := range v.Checks {
+		if !check.valid() {
+			return ErrInvalid
+		}
+		decisive = decisive || check.Outcome == v.Outcome
+	}
+	if v.Outcome != "UNKNOWN" && !decisive {
+		return ErrInvalid
+	}
+	return nil
 }

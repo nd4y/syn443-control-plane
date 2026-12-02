@@ -54,6 +54,8 @@ const server=http.createServer(async(req,res)=>{
    ...(options.supportStatusActions===true?{supportStatusActions:true}:{}),
    ...(options.supportReconnectActions===true?{supportReconnectActions:true}:{}),
    ...(options.supportArchiveActions===true?{supportArchiveActions:true}:{}),
+   ...(options.supportRouteDiagnosticActions===true?{supportRouteDiagnosticActions:true}:{}),
+   ...(options.supportRouteDiagnosticResults===true?{supportRouteDiagnosticResults:true}:{}),
    ...(options.supportArchiveDownloads===true?{supportArchiveDownloads:true}:{}),
   });
   return;
@@ -213,6 +215,7 @@ const server=http.createServer(async(req,res)=>{
    ...(p.id==='device-a'?{issuedSettings:{revision:23,algorithmRevision:'m4-confirmed-v1',outbounds:[{type:'selector',tag:'selected'}]}}:{}),
    ...(p.id!=='device-expired'&&p.includeReportExpiry===true?{reportTiming:{observedAtMs:1800000000000,validUntilMs:1800003600000}}:{}),
    activation:{state:p.id==='device-expired'?'historical':'reported',policyRevision:p.id==='device-expired'?22:23,outcome:'rolled_back',activePolicyRevision:21,receivedAtMs:1800000000000},
+   ...(options.supportRouteDiagnosticActions===true&&p.id!=='device-expired'?{activation:{state:'reported',policyRevision:23,outcome:'committed',activePolicyRevision:23,receivedAtMs:Date.now()-1000}}:{}),
    ...(options.remoteChanged?{revision:8,hash:'d'.repeat(64)}:{}),
    layers:[{id:'template-a',kind:'template',priority:0,revision:2,changes:[],permissions:null},...(options.remoteChanged?[{id:p.id,kind:'device',priority:0,revision:1,changes:[{path:'/network/dnsStrategy',operation:'set',value:'ipv6_only'}],permissions:[]}]:[])],
    effective:{document:{note:'<img src=x onerror="window.injected=true">'},fields:{'/network/dnsStrategy':origin},restrictions:[{permission:{path:'/network/dnsStrategy',mode:'choice',choices:['prefer_ipv4','ipv4_only']},origin}]}});break;

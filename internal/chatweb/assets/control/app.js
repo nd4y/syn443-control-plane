@@ -2,6 +2,7 @@ import {equal,mergeDeviceProposal,prepareDecisionRollback} from './layer-merge.j
 const $=id=>document.getElementById(id);
 const networkModeLabels={home_wifi:'Домашний Wi-Fi',wifi:'Wi-Fi',cellular_restricted:'Мобильная сеть с ограничениями',cellular:'Мобильная сеть'};
 const sourceImportPath='/control/source/import';
+const assignedRouteResultPath='/control/route-diagnostic/result';
 const sourceImportBytes=10*1024*1024;
 const jobStates={queued:'В очереди',running:'Выполняется',succeeded:'Завершено',failed:'Ошибка',cancelled:'Отменено',dead_letter:'Истёк срок или лимит повторов'};
 const recipientKinds={user:'Пользователь',device:'Устройство',group:'Группа'};
@@ -22,6 +23,10 @@ let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTime
 let supportStatusActions=false,supportStatusRequest=null,supportStatusRetry=null,supportStatusTerminal='';
 let supportReconnectActions=false,supportReconnectRequest=null,supportReconnectRetry=null;
 let supportArchiveActions=false,supportArchiveDownloads=false,supportArchiveRequest=null,supportArchiveRetry=null,supportArchiveDownload=null;
+let assignedRouteActions=false,assignedRouteRead=null,assignedRouteSubmit=null,assignedRouteView=null;
+let assignedRouteRetry=null,assignedRouteUnknown=false,assignedRouteTimer;
+let assignedRouteResults=false,assignedRouteReceipt=null,assignedRouteResultRequest=null,assignedRouteResultReauth=null;
+let assignedRouteResultClock=null,assignedRouteResultTimer,assignedRouteExpiredReceipt=null;
 let sourceShares=null;
 let providerContext=null,providerEpoch=0;
 let providerEdit=null;
@@ -75,8 +80,8 @@ function updateSectionNav(focus=false){
   window.scrollTo(0,0);
  }
  syncRuntimeVisibility();
- if(heading.id!=='inventory-title'){clearSupportStatus();clearSupportReconnect();clearSupportArchive();}
- else {supportStatusControls();supportReconnectControls();supportArchiveControls();}
+ if(heading.id!=='inventory-title'){clearSupportStatus();clearSupportReconnect();clearSupportArchive();clearAssignedRoute();}
+ else {supportStatusControls();supportReconnectControls();supportArchiveControls();assignedRouteControls();}
  if(heading.id!=='layer-title')clearRolloutRead();
 }
 function actionButton(){
@@ -642,6 +647,7 @@ function controls(){
  supportStatusControls();
  supportReconnectControls();
  supportArchiveControls();
+ assignedRouteControls();
  drawRouteChecks();
 }
 function clearInventory(){
@@ -662,6 +668,7 @@ function clearInventory(){
  clearSupportStatus();
  clearSupportReconnect();
  clearSupportArchive();
+ clearAssignedRoute();
  for(const id of ['inventory-meta','inventory-layers','inventory-effective','inventory-fields','inventory-restrictions','inventory-issued-config','inventory-state','inventory-issued','inventory-issued-algorithm','inventory-report','inventory-report-time'])$(id).replaceChildren();
  for(const id of ['inventory-state','inventory-issued','inventory-report'])delete $(id).dataset.tone;
  $('inventory-issued-algorithm').hidden=true;
@@ -677,6 +684,7 @@ function erase(){
  supportStatusActions=false;
  supportReconnectActions=false;
  supportArchiveActions=false;supportArchiveDownloads=false;
+ assignedRouteActions=false;assignedRouteResults=false;
  clearCohortPreview();$('cohort-device').value='';
  resetReplay();clearDevices(true);clearInventory();clearLayers();clearTelemetry();referenceRecipient=null;pending=null;revision=0;opened=null;next='';listedOwner='';clearSource();
  for(const id of ['owner','inventory-device','draft-id','target-id','base-hash','plan','route-check-target','route-check-ip','route-check-country-class'])$(id).value='';
@@ -688,6 +696,7 @@ async function request(path,body,signal,readHeaders){
  const epoch=sessionEpoch,checkSession=()=>{if(epoch!==sessionEpoch)throw Error('stale_session');};
  const raw=typeof body==='string'?body:JSON.stringify(body);
  if(path===sourceImportPath?raw.length>14*1024*1024+65536:new TextEncoder().encode(raw).length>278528)throw Error('size');
+ if(path===assignedRouteResultPath&&new TextEncoder().encode(raw).length>4096)throw Error('size');
  const controller=new AbortController(),abort=()=>controller.abort();
  if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
  let timedOut=false,endedSession=false;
@@ -697,15 +706,20 @@ async function request(path,body,signal,readHeaders){
  checkSession();
  if(signal?.aborted)throw Error('cancelled');
  if(response.status===401&&path==='/session'&&!authenticated)throw Error('anonymous');
- if(response.status===403&&(path==='/control/action'||path===sourceImportPath)){
+ if(response.status===403&&(path==='/control/action'||path===sourceImportPath||path===assignedRouteResultPath)){
   let challenge;
-  try{const text=await response.text();if(text.length<=128)challenge=JSON.parse(text);}catch{}
+  try{
+   if(path===assignedRouteResultPath)challenge=await readAssignedRouteResultJSON(response,controller.signal,128);
+   else{const text=await response.text();if(text.length<=128)challenge=JSON.parse(text);}
+  }catch{}
   checkSession();
   if(signal?.aborted)throw Error('cancelled');
   if(challenge&&typeof challenge==='object'&&Object.keys(challenge).length===1&&challenge.code==='catalog_reauthentication_required'){
    reauthenticationNeeded=true;reauthenticationFocus=true;throw Error('reauth');
   }
  }
+ // A denied retained-result grant does not invalidate the console session.
+ if(response.status===403&&path===assignedRouteResultPath)throw Error('result_unavailable');
  if(response.status===401||response.status===403){authenticated=false;endedSession=true;erase();throw Error(response.status===401?'login':'denied');}
  if(response.status===413)throw Error(path===sourceImportPath?'importSize':'size');
  if(response.status===400&&path==='/control/route-explanation'){
@@ -716,7 +730,7 @@ async function request(path,body,signal,readHeaders){
   if(data?.code==='dns_rule_conflict'&&Object.keys(data).length===1)throw Error('dns_rule_conflict');
  }
  if(!response.ok)throw Error(response.status===409?'conflict':response.status===400?'invalid':response.status===404?'not_found':'network');
- const value=await response.json();
+ const value=path===assignedRouteResultPath?await readAssignedRouteResultJSON(response,controller.signal):await response.json();
  checkSession();
  if(signal?.aborted)throw Error('cancelled');
  readHeaders?.(response.headers);
@@ -729,6 +743,24 @@ async function request(path,body,signal,readHeaders){
   throw error;
  }
  finally{clearTimeout(deadline);signal?.removeEventListener('abort',abort);}
+}
+// Only the fixed retained-result path uses this small JSON response bound.
+async function readAssignedRouteResultJSON(response,signal,limit=4096){
+ if(!Number.isInteger(limit)||limit<1||limit>4096||response.headers.get('Content-Type')!=='application/json'||!response.body){
+  if(response.body)await response.body.cancel().catch(()=>{});
+  throw Error('invalid_reply');
+ }
+ const reader=response.body.getReader(),chunks=[];let bytes=0;
+ try{
+  for(;;){
+   if(signal.aborted)throw Error('cancelled');
+   const {done,value}=await reader.read();if(done)break;
+   bytes+=value.byteLength;if(bytes>limit||bytes>4096)throw Error('invalid_reply');chunks.push(value);
+  }
+  const body=new Uint8Array(bytes);let offset=0;
+  for(const chunk of chunks){body.set(chunk,offset);offset+=chunk.byteLength;}
+  try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body));}catch{throw Error('invalid_reply');}
+ }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 const envelope=(action,payload)=>JSON.stringify({version:1,action,requestId:crypto.randomUUID(),payload});
 export async function sendInvitation(body,signal){
@@ -805,6 +837,10 @@ function sessionCapabilities(value){
  supportArchiveActions=value.supportArchiveActions===true;
  supportArchiveDownloads=value.supportArchiveDownloads===true;
  if(!supportArchiveActions&&!supportArchiveDownloads)clearSupportArchive();
+ assignedRouteActions=value.supportRouteDiagnosticActions===true;
+ assignedRouteResults=value.supportRouteDiagnosticResults===true;
+ if(!assignedRouteActions&&!assignedRouteResults)clearAssignedRoute();
+ else if(!assignedRouteResults)clearAssignedRouteResult();
  return available&&value.reauthenticationFresh===true;
 }
 async function beginReauthentication(){
@@ -839,6 +875,10 @@ async function checkReauthentication(){
    supportArchiveRetry=archive;
    archiveField('notice').textContent='Ответ прежней сессии не подтверждён. Повторите запрос при необходимости.';
   }
+  resetAssignedRouteRead();
+  if(assignedRouteSubmit){assignedRouteSubmit.controller.abort();assignedRouteSubmit=null;assignedRouteUnknown=true;}
+  if(!assignedRouteRetry)clearAssignedRouteView();
+  resumeAssignedRouteResultAfterMFA();
   reauthenticationNeeded=false;status('Вход подтверждён. Проверьте правки и повторите выбранную операцию.');
  }
  else $('reauthentication-status').textContent='Свежий вход с подтверждением ещё не получен. Завершите вход в новой вкладке или повторите его.';
@@ -1632,6 +1672,305 @@ async function supportReconnectRun(retry){
   }
  }
 }
+// A confirmed command reference is retained only in this owned card, not as authority.
+function assignedRouteReceiptCurrent(){
+ const receipt=assignedRouteReceipt;
+ return !!receipt&&foregroundSupportDevice(assignedRouteResults)===receipt.selected&&
+  inventoryEpoch===receipt.epoch&&sessionEpoch===receipt.session&&receipt.device===receipt.selected.device;
+}
+function assignedRouteResultContext(){
+ return assignedRouteReceiptCurrent()&&$('device-assigned-route').open&&!document.hidden;
+}
+function assignedRouteResultControls(){
+ assignedRouteField('result-section').hidden=!assignedRouteResults;
+ const blocked=!assignedRouteResultContext()||busy||!!pending||!!assignedRouteRead||!!assignedRouteSubmit||
+  !!assignedRouteResultRequest||reauthenticationNeeded||assignedRouteReceipt?.state==='canceled'||assignedRouteExpiredReceipt===assignedRouteReceipt;
+ assignedRouteField('result-load').disabled=blocked;
+ assignedRouteField('result-cancel').disabled=!assignedRouteResultRequest;
+ if(!assignedRouteReceipt&&!assignedRouteResultRequest)assignedRouteField('result-notice').textContent='В этой карточке ещё нет подтверждённого запроса проверки.';
+}
+function clearAssignedRouteResult({forgetReceipt=false,preserveReauth=false}={}){
+ const prior=assignedRouteResultRequest;assignedRouteResultRequest=null;prior?.controller.abort();
+ if(!preserveReauth)assignedRouteResultReauth=null;
+ clearTimeout(assignedRouteResultTimer);assignedRouteResultTimer=null;assignedRouteResultClock=null;
+ assignedRouteField('result-view').hidden=true;assignedRouteField('result-checks').replaceChildren();
+ for(const name of ['outcome','policy','profile','notice'])assignedRouteField('result-'+name).textContent='';
+ for(const name of ['accepted','until']){
+  const time=assignedRouteField('result-'+name);time.textContent='';time.removeAttribute('datetime');
+ }
+ if(forgetReceipt){assignedRouteReceipt=null;assignedRouteExpiredReceipt=null;}
+}
+function resumeAssignedRouteResultAfterMFA(){
+ // Called only after the existing server-verified same-owner fresh-MFA check.
+ const paused=assignedRouteResultReauth;
+ clearAssignedRouteResult();
+ if(paused&&assignedRouteReceipt===paused.receipt&&assignedRouteResultContext())
+  assignedRouteField('result-notice').textContent='Вход подтверждён. Нажмите «Загрузить сохранённый результат».';
+}
+const assignedRouteResultOutcomes={TRUE:'Проверка пройдена',FALSE:'Выявлена проблема',UNKNOWN:'Недостаточно данных',SKIPPED:'Пропущена'};
+const assignedRouteResultCodes={
+ TRUE:{ok:'Успешно'},
+ FALSE:{dial_failed:'Соединение не установлено',check_timeout:'Истекло время ожидания',tls_failed:'Ошибка TLS',
+  ssh_banner_mismatch:'Ответ SSH не соответствует проверке',request_failed:'Запрос не выполнен',response_failed:'Ответ не получен',
+  http_response_mismatch:'Ответ HTTP не соответствует проверке',exit_evidence_invalid:'Точка выхода не подтверждена',
+  exit_ip_mismatch:'Адрес выхода не соответствует проверке',exit_country_mismatch:'Страна выхода не соответствует проверке'},
+ UNKNOWN:{probe_unavailable:'Проверка недоступна',cancelled:'Проверка отменена',check_timeout:'Истекло время ожидания',
+  unsupported:'Проверка не поддерживается',outbound_unavailable:'Назначенный маршрут недоступен'},
+ SKIPPED:{not_checked:'Не выполнялась'},
+};
+function decodeAssignedRouteResult(value,receipt){
+ const exact=(v,keys)=>closedObject(v,keys)&&Object.keys(v).length===keys.length;
+ const fields=['schemaVersion','action','targetDevice','commandId','routeRef','state','observation','acceptedAtMs','retainedUntilMs','outcome','checks'];
+ const refFields=['policyRevision','contentHash','outboundTag','profileId','profileRevision'];
+ if(!exact(value,fields)||value.schemaVersion!==1||value.action!==assignedRoutePurpose||value.targetDevice!==receipt.device||
+  value.commandId!==receipt.command||value.state!=='completed'||value.observation!=='retained'||
+  !exact(value.routeRef,refFields)||refFields.some(key=>value.routeRef[key]!==receipt.routeRef[key])||
+  !supportStatusTimestamp(value.acceptedAtMs)||!supportStatusTimestamp(value.retainedUntilMs)||value.retainedUntilMs<=value.acceptedAtMs||
+  !['TRUE','FALSE','UNKNOWN'].includes(value.outcome)||!Array.isArray(value.checks)||value.checks.length<1||value.checks.length>4||value.checks.length!==receipt.checkCount)throw Error('invalid_reply');
+ for(const check of value.checks){
+  if(!exact(check,['outcome','code'])||!Object.hasOwn(assignedRouteResultCodes,check.outcome)||
+   !Object.hasOwn(assignedRouteResultCodes[check.outcome],check.code))throw Error('invalid_reply');
+ }
+ if(value.outcome!=='UNKNOWN'&&!value.checks.some(check=>check.outcome===value.outcome))throw Error('invalid_reply');
+ return value;
+}
+function expireAssignedRouteResult(){
+ clearTimeout(assignedRouteResultTimer);
+ const clock=assignedRouteResultClock;
+ if(!clock)return;
+ if(!assignedRouteResultContext()||clock.receipt!==assignedRouteReceipt){clearAssignedRouteResult();assignedRouteResultControls();return;}
+ const age=Math.max(0,performance.now()-clock.mono,Date.now()-clock.wall),remaining=clock.remaining-age;
+ if(remaining<=0){
+  assignedRouteExpiredReceipt=clock.receipt;clearAssignedRouteResult();
+  assignedRouteField('result-notice').textContent='Срок хранения результата истёк.';assignedRouteResultControls();return;
+ }
+ assignedRouteResultTimer=setTimeout(expireAssignedRouteResult,Math.min(2147483647,Math.ceil(remaining)));
+}
+function showAssignedRouteResult(value,owner,observedAt){
+ const remaining=value.retainedUntilMs-observedAt;
+ if(remaining<=0){assignedRouteExpiredReceipt=owner.receipt;throw Error('result_expired');}
+ assignedRouteField('result-outcome').textContent=assignedRouteResultOutcomes[value.outcome];
+ assignedRouteField('result-policy').textContent=String(value.routeRef.policyRevision);
+ assignedRouteField('result-profile').textContent=String(value.routeRef.profileRevision);
+ for(const [name,stamp] of [['accepted',value.acceptedAtMs],['until',value.retainedUntilMs]]){
+  const time=assignedRouteField('result-'+name);time.dateTime=inventoryDate(stamp);
+  time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'short',timeStyle:'medium'}).format(stamp);
+ }
+ const list=assignedRouteField('result-checks');list.replaceChildren();
+ value.checks.forEach((check,index)=>textItem(list,`Проверка ${index+1}: ${assignedRouteResultOutcomes[check.outcome]} · ${assignedRouteResultCodes[check.outcome][check.code]}`));
+ assignedRouteResultClock={receipt:owner.receipt,remaining,mono:performance.now(),wall:Date.now()};
+ assignedRouteField('result-view').hidden=false;assignedRouteField('result-notice').textContent='Сохранённый результат загружен.';
+ expireAssignedRouteResult();
+}
+function assignedRouteResultBody(receipt){
+ return JSON.stringify({action:'support.route-diagnostic.result.read',payload:{action:assignedRoutePurpose,commandId:receipt.command,
+  schemaVersion:1,targetDevice:receipt.device},requestId:crypto.randomUUID(),version:1});
+}
+async function loadAssignedRouteResult(){
+ if(assignedRouteField('result-load').disabled||!assignedRouteResultContext())return;
+ const receipt=assignedRouteReceipt;
+ clearAssignedRouteResult();
+ const owner={receipt,selected:receipt.selected,epoch:inventoryEpoch,session:sessionEpoch,controller:new AbortController()};
+ assignedRouteResultRequest=owner;
+ const current=()=>assignedRouteResultRequest===owner&&assignedRouteReceipt===receipt&&assignedRouteResultContext()&&
+  owner.selected===layerInventory&&inventoryEpoch===owner.epoch&&sessionEpoch===owner.session;
+ const notice=assignedRouteField('result-notice');notice.textContent='Загружаем сохранённую проверку…';assignedRouteControls();
+ try{
+  const started=performance.now();let serverDate=NaN;
+  const value=await request(assignedRouteResultPath,assignedRouteResultBody(receipt),owner.controller.signal,headers=>{serverDate=Date.parse(headers.get('Date'));});
+  if(!current())return;
+  if(!Number.isFinite(serverDate))throw Error('invalid_reply');
+  const decoded=decodeAssignedRouteResult(value,receipt);
+  const observedAt=Math.max(Date.now(),serverDate+1000+performance.now()-started);
+  if(!current())return;
+  showAssignedRouteResult(decoded,owner,observedAt);
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){status('Вход завершён или доступ к сохранённому результату закрыт.','danger');controls();}
+   return;
+  }
+  if(error.message==='reauth'){
+   assignedRouteResultReauth={receipt};notice.textContent='Подтвердите вход и отдельно загрузите результат.';
+  }else notice.textContent=({invalid_reply:'Сохранённый результат не соответствует запросу.',
+   result_expired:'Срок хранения результата истёк.',timeout:'Сервер не ответил вовремя. Автоматического повтора нет.'})[error.message]||
+    'Сохранённый результат недоступен. Автоматического повтора нет.';
+ }finally{
+  if(assignedRouteResultRequest===owner){
+   assignedRouteResultRequest=null;controls();
+   if(reauthenticationFocus&&authenticated){reauthenticationFocus=false;$('reauthentication-title').focus();}
+  }
+ }
+}
+const assignedRouteField=field=>$('device-assigned-route-'+field);
+const assignedRoutePurpose='runtime.diagnostics.route.v1';
+const assignedRouteID=/^[a-z][a-z0-9._-]{0,63}$/;
+function assignedRouteContext(selected,epoch,session){
+ return foregroundSupportDevice(assignedRouteActions)===selected&&inventoryEpoch===epoch&&sessionEpoch===session&&
+  $('device-assigned-route').open&&!document.hidden;
+}
+function assignedRouteAge(view){return Math.max(0,performance.now()-view.startMono,Date.now()-view.startWall);}
+function assignedRouteLive(view){
+ return !!view&&assignedRouteContext(view.selected,view.epoch,view.session)&&view.policyRevision===view.selected.policyRevision&&
+  view.validUntilMs>view.observedAtMs+assignedRouteAge(view)&&assignedRouteAge(view)<180000;
+}
+function assignedRouteOption(){
+ const value=assignedRouteField('profile').value;
+ return assignedRouteLive(assignedRouteView)&&/^(0|[1-9][0-9]?)$/.test(value)?assignedRouteView.options[Number(value)]:null;
+}
+function assignedRouteControls(){
+ const selected=foregroundSupportDevice(assignedRouteActions||assignedRouteResults);
+ const base=!foregroundSupportDevice(assignedRouteActions)||busy||!!pending||!!assignedRouteResultRequest||reauthenticationNeeded;
+ const frozen=!!assignedRouteRetry,reading=!!assignedRouteRead,sending=!!assignedRouteSubmit;
+ $('device-assigned-route').hidden=!selected;
+ assignedRouteField('request-fields').hidden=!assignedRouteActions;
+ assignedRouteField('device').textContent=selected?.device??'';
+ assignedRouteField('load').disabled=base||sending||frozen;
+ assignedRouteField('cancel-read').disabled=!reading;
+ assignedRouteField('load').textContent=reading?'Загрузить профили заново':assignedRouteView?'Обновить профили проверки':'Загрузить профили проверки';
+ const usable=assignedRouteLive(assignedRouteView)&&assignedRouteView.options.length>0;
+ assignedRouteField('profile').disabled=base||reading||sending||frozen||assignedRouteUnknown||!usable;
+ assignedRouteField('duration').disabled=assignedRouteField('profile').disabled;
+ assignedRouteField('confirm').disabled=assignedRouteField('profile').disabled||!assignedRouteOption();
+ assignedRouteField('request').disabled=assignedRouteField('confirm').disabled||!assignedRouteField('confirm').checked||
+  !supportStatusDurations.has(Number(assignedRouteField('duration').value));
+ assignedRouteField('retry').hidden=!frozen;
+ assignedRouteField('retry').disabled=base||reading||sending||!frozen||!assignedRouteLive(assignedRouteRetry?.view);
+ assignedRouteResultControls();
+}
+function resetAssignedRouteRead(){const prior=assignedRouteRead;assignedRouteRead=null;prior?.controller.abort();}
+function clearAssignedRouteReceipt(){
+ assignedRouteField('metadata').hidden=true;assignedRouteField('state').textContent='';assignedRouteField('command').value='';
+ assignedRouteField('expires-at').textContent='';assignedRouteField('expires-at').removeAttribute('datetime');
+}
+function clearAssignedRouteView(){
+ clearTimeout(assignedRouteTimer);assignedRouteTimer=null;assignedRouteView=null;
+ const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Сначала загрузите профили';
+ assignedRouteField('profile').replaceChildren(placeholder);assignedRouteField('profile').value='';
+ assignedRouteField('coverage').textContent='';assignedRouteField('confirm').checked=false;clearAssignedRouteReceipt();
+}
+function clearAssignedRoute(){
+ clearAssignedRouteResult({forgetReceipt:true});
+ resetAssignedRouteRead();assignedRouteSubmit?.controller.abort();assignedRouteSubmit=null;assignedRouteRetry=null;assignedRouteUnknown=false;
+ clearAssignedRouteView();$('device-assigned-route').open=false;assignedRouteField('duration').value='300';assignedRouteField('notice').textContent='';
+ assignedRouteControls();
+}
+function decodeAssignedRouteView(value,owner){
+ if(!value||value.device!==owner.selected.device||value.policyRevision!==owner.policyRevision||!Number.isSafeInteger(value.policyRevision)||value.policyRevision<0)throw Error('invalid_reply');
+ const projection=value.routeDiagnosticOptions,common=['schemaVersion','state','observedAtMs','eligibleCount','complete','options'];
+ if(!projection||!closedObject(projection,[...common,'validUntilMs'])||common.some(k=>!Object.hasOwn(projection,k))||projection.schemaVersion!==1||
+  !supportStatusTimestamp(projection.observedAtMs)||!Number.isInteger(projection.eligibleCount)||projection.eligibleCount<0||projection.eligibleCount>16||
+  typeof projection.complete!=='boolean'||!Array.isArray(projection.options)||projection.options.length>16)throw Error('invalid_reply');
+ if(projection.state==='unavailable'){
+  if(projection.complete||projection.eligibleCount!==0||projection.options.length!==0||Object.hasOwn(projection,'validUntilMs'))throw Error('invalid_reply');
+  return {...owner,options:[],observedAtMs:projection.observedAtMs,validUntilMs:0,state:'unavailable',eligibleCount:0};
+ }
+ if(!['available','bounded'].includes(projection.state)||!supportStatusTimestamp(projection.validUntilMs)||
+  projection.validUntilMs<=projection.observedAtMs||value.policyRevision<1||
+  !value.activation||value.activation.state!=='reported'||!['committed','degraded'].includes(value.activation.outcome)||
+  value.activation.policyRevision!==value.policyRevision||value.activation.activePolicyRevision!==value.policyRevision||
+  (projection.state==='available'?(!projection.complete||projection.options.length!==projection.eligibleCount||projection.eligibleCount<1):
+   (projection.complete||projection.eligibleCount<=projection.options.length)))throw Error('invalid_reply');
+ const seen=new Set();let contentHash;
+ const options=projection.options.map(option=>{
+  const ref=option?.routeRef;
+  if(!closedObject(option,['routeRef','checkCount'])||Object.keys(option).length!==2||!Number.isInteger(option.checkCount)||option.checkCount<1||option.checkCount>4||
+   !closedObject(ref,['contentHash','outboundTag','policyRevision','profileId','profileRevision'])||Object.keys(ref).length!==5||
+   ref.policyRevision!==value.policyRevision||typeof ref.contentHash!=='string'||!/^[0-9a-f]{64}$/.test(ref.contentHash)||
+   typeof ref.outboundTag!=='string'||!assignedRouteID.test(ref.outboundTag)||typeof ref.profileId!=='string'||!assignedRouteID.test(ref.profileId)||
+   !Number.isSafeInteger(ref.profileRevision)||ref.profileRevision<1)throw Error('invalid_reply');
+  if(contentHash!==undefined&&contentHash!==ref.contentHash)throw Error('invalid_reply');contentHash=ref.contentHash;
+  const stamp=JSON.stringify([ref.policyRevision,ref.contentHash,ref.outboundTag,ref.profileId,ref.profileRevision]);
+  if(seen.has(stamp))throw Error('invalid_reply');seen.add(stamp);
+  return Object.freeze({routeRef:Object.freeze({...ref}),checkCount:option.checkCount});
+ });
+ if(new TextEncoder().encode(JSON.stringify(projection)).length>4096)throw Error('invalid_reply');
+ return Object.freeze({...owner,options:Object.freeze(options),observedAtMs:projection.observedAtMs,validUntilMs:projection.validUntilMs,
+  state:projection.state,eligibleCount:projection.eligibleCount});
+}
+async function loadAssignedRouteOptions(){
+ if(assignedRouteField('load').disabled||!$('device-assigned-route').open||document.hidden)return;
+ const selected=foregroundSupportDevice(assignedRouteActions);if(!selected)return;
+ resetAssignedRouteRead();clearAssignedRouteView();assignedRouteRetry=null;assignedRouteUnknown=false;
+ const owner={selected,policyRevision:selected.policyRevision,epoch:inventoryEpoch,session:sessionEpoch,
+  startMono:performance.now(),startWall:Date.now(),controller:new AbortController()};
+ assignedRouteRead=owner;assignedRouteField('notice').textContent='Загружаем назначенные профили…';assignedRouteControls();
+ const current=()=>assignedRouteRead===owner&&assignedRouteContext(selected,owner.epoch,owner.session)&&selected.policyRevision===owner.policyRevision;
+ try{
+  const reply=await action('configuration.inventory.get',{id:selected.device,includeRouteDiagnosticOptions:true},owner.controller.signal);
+  if(!current())return;
+  const view=decodeAssignedRouteView(reply,owner);
+  if(view.state!=='unavailable'&&!assignedRouteLive(view))throw Error('expired_view');
+  assignedRouteView=view;
+  const select=assignedRouteField('profile');
+  view.options.forEach((option,index)=>{const item=document.createElement('option');item.value=String(index);item.textContent=`Профиль ${index+1} · проверок: ${option.checkCount}`;select.append(item);});
+  assignedRouteField('coverage').textContent=view.state==='unavailable'?'Профили текущей активированной политики недоступны.':
+   view.state==='bounded'?`Показано ${view.options.length} из ${view.eligibleCount} профилей политики ${view.policyRevision}. Это не весь список.`:
+    `Показаны все назначенные профили политики ${view.policyRevision}: ${view.eligibleCount}.`;
+  assignedRouteField('notice').textContent='';
+  if(view.state!=='unavailable')assignedRouteTimer=setTimeout(()=>{
+   if(assignedRouteView!==view)return;
+   resetAssignedRouteRead();assignedRouteSubmit?.controller.abort();assignedRouteSubmit=null;assignedRouteRetry=null;assignedRouteUnknown=false;
+   clearAssignedRouteView();assignedRouteField('notice').textContent='Срок профилей истёк. Загрузите их заново.';assignedRouteControls();
+  },Math.max(0,Math.min(180000,view.validUntilMs-view.observedAtMs)-assignedRouteAge(view)));
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){status('Вход завершён или доступ к профилям закрыт.','danger');controls();}
+   return;
+  }
+  clearAssignedRouteView();assignedRouteField('notice').textContent=error.message==='expired_view'?'Срок профилей истёк. Загрузите их заново.':
+   error.message==='reauth'?'Подтвердите вход, затем явно загрузите профили.':'Не удалось подтвердить назначенные профили. Обновите карточку или повторите загрузку.';
+ }finally{
+  if(assignedRouteRead===owner){assignedRouteRead=null;controls();if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}}
+ }
+}
+function assignedRouteRequestBody(device,ttl,option){
+ // Canonical key order only; every reference value is the exact backend option.
+ const routeRef=Object.fromEntries(Object.keys(option.routeRef).sort().map(key=>[key,option.routeRef[key]]));
+ return JSON.stringify({action:'support.route-diagnostic.request',payload:{action:assignedRoutePurpose,routeRef,schemaVersion:1,targetDevice:device,ttlSeconds:ttl},
+  requestId:crypto.randomUUID(),version:1});
+}
+function showAssignedRouteReply(value,operation,owner){
+ const fields=['schemaVersion','action','targetDevice','commandId','state','requestedAtMs','expiresAtMs'];
+ if(!closedObject(value,fields)||Object.keys(value).length!==fields.length||value.schemaVersion!==1||value.action!==assignedRoutePurpose||
+  value.targetDevice!==operation.device||typeof value.commandId!=='string'||!supportStatusID.test(value.commandId)||!['requested','completed','canceled'].includes(value.state)||
+  !supportStatusTimestamp(value.requestedAtMs)||!supportStatusTimestamp(value.expiresAtMs)||value.expiresAtMs-value.requestedAtMs!==operation.ttl*1000)throw Error('invalid_reply');
+ clearAssignedRouteResult({forgetReceipt:true});
+ assignedRouteReceipt=Object.freeze({selected:owner.selected,epoch:owner.epoch,session:owner.session,
+  command:value.commandId,device:value.targetDevice,state:value.state,routeRef:operation.routeRef,checkCount:operation.checkCount});
+ assignedRouteField('command').value=value.commandId;
+ assignedRouteField('state').textContent={requested:'Запрос создан. Для запуска нужно согласие на устройстве.',completed:'Запрос обработан. Результат не загружен.',canceled:'Запрос отменён.'}[value.state];
+ assignedRouteField('expires-at').dateTime=inventoryDate(value.expiresAtMs);
+ assignedRouteField('expires-at').textContent=new Intl.DateTimeFormat('ru',{dateStyle:'short',timeStyle:'medium'}).format(value.expiresAtMs);
+ assignedRouteField('metadata').hidden=false;
+}
+async function submitAssignedRoute(retry){
+ if(assignedRouteField(retry?'retry':'request').disabled||!$('device-assigned-route').open||document.hidden)return;
+ const selected=foregroundSupportDevice(assignedRouteActions),option=assignedRouteOption(),ttl=Number(assignedRouteField('duration').value);
+ const operation=retry?assignedRouteRetry:option&&supportStatusDurations.has(ttl)?Object.freeze({device:selected.device,ttl,view:assignedRouteView,routeRef:option.routeRef,checkCount:option.checkCount,body:assignedRouteRequestBody(selected.device,ttl,option)}):null;
+ if(!selected||!operation||operation.device!==selected.device||operation.view!==assignedRouteView||!assignedRouteLive(operation.view))return;
+ const owner={selected,operation,epoch:inventoryEpoch,session:sessionEpoch,controller:new AbortController()};
+ clearAssignedRouteResult({forgetReceipt:true});
+ assignedRouteSubmit=owner;assignedRouteRetry=null;assignedRouteField('confirm').checked=false;clearAssignedRouteReceipt();
+ assignedRouteField('notice').textContent='Отправляем запрос проверки…';assignedRouteControls();
+ const current=()=>assignedRouteSubmit===owner&&assignedRouteContext(selected,owner.epoch,owner.session)&&assignedRouteView===operation.view&&assignedRouteLive(operation.view);
+ try{
+  const value=await request('/control/action',operation.body,owner.controller.signal);
+  if(!current())return;showAssignedRouteReply(value,operation,owner);assignedRouteField('notice').textContent='';
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){status('Вход завершён или доступ к запросу закрыт.','danger');controls();}
+   return;
+  }
+  if(error.message==='reauth'){
+   assignedRouteRetry=operation;assignedRouteField('notice').textContent='Подтвердите вход и явно повторите этот запрос.';
+  }else{
+   assignedRouteUnknown=true;assignedRouteField('notice').textContent=error.message==='conflict'?'Сервер сообщил о конфликте запроса. Повтора не будет.':
+    'Подтверждение запроса не получено. Состояние запуска неизвестно; повтора не будет.';
+  }
+ }finally{
+  if(assignedRouteSubmit===owner){assignedRouteSubmit=null;controls();if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}}
+ }
+}
 const archiveField=field=>$('device-support-archive-'+field);
 const archivePurpose='diagnostic.archive.upload.v1';
 const archiveDurations=new Set([60,300,900]);
@@ -1981,6 +2320,33 @@ archiveField('download-command').oninput=supportArchiveControls;
 archiveField('download').onclick=()=>void downloadSupportArchive();
 archiveField('retry').onclick=()=>void supportArchiveRun(true);
 $('device-support-archive').ontoggle=event=>{if(!event.currentTarget.open)clearSupportArchive();};
+assignedRouteField('load').onclick=()=>void loadAssignedRouteOptions();
+assignedRouteField('cancel-read').onclick=()=>{resetAssignedRouteRead();clearAssignedRouteView();assignedRouteField('notice').textContent='Загрузка отменена.';assignedRouteControls();};
+for(const field of ['profile','duration'])assignedRouteField(field).onchange=()=>{
+ if(assignedRouteField(field).disabled)return;
+ assignedRouteField('confirm').checked=false;clearAssignedRouteReceipt();assignedRouteControls();
+};
+assignedRouteField('confirm').onchange=assignedRouteControls;
+assignedRouteField('request').onclick=()=>void submitAssignedRoute(false);
+assignedRouteField('retry').onclick=()=>void submitAssignedRoute(true);
+assignedRouteField('result-load').onclick=loadAssignedRouteResult;
+assignedRouteField('result-cancel').onclick=()=>{
+ if(assignedRouteField('result-cancel').disabled)return;
+ clearAssignedRouteResult();assignedRouteField('result-notice').textContent='Загрузка результата прервана.';
+ controls();if(!assignedRouteField('result-load').disabled)assignedRouteField('result-load').focus();
+};
+$('device-assigned-route').ontoggle=event=>{if(!event.currentTarget.open)clearAssignedRoute();else assignedRouteControls();};
+window.addEventListener('pagehide',clearAssignedRoute);
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden){assignedRouteControls();return;}
+ // Only a server-rejected MFA operation survives a tab switch for Keycloak.
+ // No work can run while hidden, and its original expiry timer is unchanged.
+ if(assignedRouteResultReauth&&assignedRouteReceipt===assignedRouteResultReauth.receipt&&assignedRouteReceiptCurrent()&&!assignedRouteResultRequest){
+  clearAssignedRouteResult({preserveReauth:true});assignedRouteControls();
+ }else if(assignedRouteRetry&&assignedRouteView===assignedRouteRetry.view&&!assignedRouteRead&&!assignedRouteSubmit){
+  assignedRouteField('confirm').checked=false;clearAssignedRouteReceipt();assignedRouteControls();
+ }else clearAssignedRoute();
+});
 window.addEventListener('pagehide',clearSupportReconnect);
 window.addEventListener('pagehide',clearSupportArchive);
 document.addEventListener('visibilitychange',expireDiagnosticWindow);

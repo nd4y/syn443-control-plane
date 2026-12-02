@@ -24,6 +24,8 @@ if len(sys.argv) == 2:
     assert supplement_mode == mode
     assert any("/internal/catalog/advisory_reset.go:" in location and hits
                for location, (_, hits) in supplemental.items()), "advisory reset coverage missing"
+    assert any("/internal/catalog/http_route_diagnostic_result.go:" in location and hits
+               for location, (_, hits) in supplemental.items()), "route result HTTP coverage missing"
     for location, (count, hits) in supplemental.items():
         assert location in blocks and blocks[location][0] == count
         blocks[location] = (count, max(hits, blocks[location][1]))
