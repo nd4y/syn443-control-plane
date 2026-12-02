@@ -42,7 +42,7 @@ VPN intent and the native tunnel are stopped. Android can defer the task.
 The Android implementation and hosted fixtures cover the schedule and ownership
 checks. Physical acceptance against the pilot ingestion service and natural
 background scheduling remains open.
-[Android telemetry delivery and test scope](https://github.com/nd4y/syn443-android/blob/2aba5919627c604fd4b9d74a64d1c1584243510d/docs/technical-telemetry.md)
+[Android telemetry delivery and test scope](https://github.com/nd4y/syn443-android/blob/9404ecd763cfd90d36de35ba3b298ec6667942d4/docs/technical-telemetry.md)
 
 ### Capacity during reconnects
 
