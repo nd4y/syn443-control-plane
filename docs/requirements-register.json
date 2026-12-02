@@ -1735,10 +1735,11 @@
       "text": "UI и ADB позволяют создать/назначить профиль, preview его условий, проверить на конкретном пути, увидеть прогресс/частичные результаты и отменить задание. Отображаются итоговый predicate, каждое измерение, freshness, confidence и причина unsupported. Структура на сервере, в клиенте и в API одинакова.",
       "status": "partial",
       "evidence": [
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/route-check-conditions-preview.md"
       ],
-      "implementationScope": "Per-outbound TCP/SSH/TLS/HTTPS all-of profiles and bounded scoped status/check/cancel.",
-      "remainingScope": "Full traffic-rule plans, any/quorum/stages, exit attribution and profile editor."
+      "implementationScope": "Per-outbound checks and scoped status/check/cancel; existing v2 sequence/all/any/quorum editor and source-pending target-free conditions preview.",
+      "remainingScope": "Full traffic-rule conditional/fallback/reusable plans, assignment, measurement predicate/freshness/confidence UI and Android end-to-end acceptance."
     },
     {
       "id": "TEL-01",

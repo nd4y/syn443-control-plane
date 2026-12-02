@@ -301,7 +301,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	groupImpact := s.config.ControlConsole && r.URL.Path == "/control/group-network-impact"
 	cohorts := s.config.ControlConsole && r.URL.Path == "/control/rollout-preview"
 	bounds := s.config.ControlConsole && r.URL.Path == "/control/route-bounds"
-	profileCheck := s.config.ControlConsole && r.URL.Path == "/control/route-check-profile"
+	profileCheck := s.config.ControlConsole && (r.URL.Path == "/control/route-check-profile" || r.URL.Path == routeProfileConditionsPath)
 	replay := s.config.ControlConsole && r.URL.Path == "/control/route-replay"
 	explain := s.config.ControlConsole && r.URL.Path == "/control/route-explanation"
 	archiveDownload := s.supportArchiveDownloadEnabled() && r.URL.Path == archiveDownloadConsolePath
@@ -365,7 +365,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 413)
 		return
 	}
-	if explain || groupImpact {
+	if explain || groupImpact || profileCheck && r.URL.Path == routeProfileConditionsPath {
 		defer clear(raw)
 	}
 	if archiveDownload {
@@ -437,7 +437,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if profileCheck {
-			validateRouteProfile(w, raw)
+			if r.URL.Path == routeProfileConditionsPath {
+				previewRouteConditions(w, raw)
+			} else {
+				validateRouteProfile(w, raw)
+			}
 			return
 		}
 		uri = s.config.APIOrigin + "/v1/control/action"

@@ -72,6 +72,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_exit_country_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_adaptive_runtime_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_fixture_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_conditions_preview.py'
       - run: python3 -m unittest discover -s tools -p 'test_admin_bootstrap_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_enrollment_queue_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_service_discovery_evidence.py'
@@ -314,6 +315,7 @@ jobs:
           ' exit-country-core-tests.jsonl
           python3 tools/check_adaptive_runtime_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_route_fixture_evidence.py exit-country-core-tests.jsonl
+          python3 tools/check_route_conditions_preview.py exit-country-core-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleProfileValidationUsesCanonicalGatesWithoutProbing" and .Action == "pass")) | length == 1' exit-country-core-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleInvitationActionsAreBoundedAndSeparateFromImport" and .Action == "pass")) | length == 1' exit-country-core-tests.jsonl
           python3 tools/check_admin_bootstrap_evidence.py exit-country-core-tests.jsonl
@@ -1040,6 +1042,7 @@ jobs:
       - run: python3 tools/check_web_evidence.py
       - run: python3 tools/check_assigned_route_picker.py
       - run: python3 tools/check_assigned_route_result_ui.py
+      - run: python3 tools/check_route_conditions_preview.py web-tests/results.xml --web
       - name: Scan synthetic browser evidence
         id: web-scan
         if: always()
