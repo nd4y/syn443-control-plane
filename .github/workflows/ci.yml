@@ -93,6 +93,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_policy.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_result.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_result_http.py'
+      - run: python3 -m unittest discover -s tools -p 'test_route_result_bff.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_device.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_sql.py'
       - run: python3 -m unittest discover -s tools -p 'test_route_diagnostic_activation_service.py'
@@ -148,6 +149,7 @@ jobs:
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_route_diagnostic_startup.py exit-country-core-tests.jsonl --stage ordinary
+          python3 tools/check_route_result_bff.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_download.py exit-country-core-tests.jsonl --stage ordinary
           for scenario in TestConsoleArchiveDownloadRequiresFreshMFAAndExactScopedProof TestConsoleArchiveDownloadRejectsMalformedBinaryAndClosedSession; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl

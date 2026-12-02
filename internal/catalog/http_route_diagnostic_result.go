@@ -213,6 +213,11 @@ func writeRouteResult(w http.ResponseWriter, ctx context.Context, view contract.
 	if control.SetWriteDeadline(deadline) != nil || ctx.Err() != nil || !time.Now().Before(deadline) {
 		return ErrUnavailable
 	}
+	remaining := min(contract.MaxResultReadBudgetMs, time.Until(deadline).Milliseconds())
+	if remaining < 1 {
+		return ErrUnavailable
+	}
+	w.Header().Set(contract.ResultReadBudgetHeader, contract.ResultReadBudgetPrefix+strconv.FormatInt(remaining, 10))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
 	*wrote = true

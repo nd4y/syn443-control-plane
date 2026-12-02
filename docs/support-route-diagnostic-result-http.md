@@ -2,7 +2,7 @@
 
 This source composes the retained reader with the existing private Control API.
 The Control listener remains loopback-only. There is no new ingress, environment
-variable, default startup call, live ACL or owner connection. No PatternFly/BFF,
+variable, default startup call, live ACL or owner connection. This transport stage adds no PatternFly/BFF,
 profile listing, shared/public endpoint or generic action fallback is added.
 `API.InstallRouteDiagnosticResult` is an explicit one-time pre-serve call; it
 checks the reader's exact Control origin/assurance and restricted role/schema.
@@ -68,6 +68,19 @@ into another JSON reply; the audit remains an authorized attempt, not confirmed
 operator delivery. The callback must not retain the view, log it, or recursively
 query the locked custody. The old internal Read API and SQL definitions remain
 compatible; HTTP registration is deliberately separate from deployment.
+
+## Private relay budget
+
+The successful private writer additionally emits one internal versioned
+`X-SYN443-Route-Result-Budget` header, computed after installing the actual write
+deadline and capped at 5000 milliseconds. It carries remaining delivery time,
+not new authorization or a JSON field. The separately opt-in
+[retained-result BFF](support-route-diagnostic-result-bff.md) validates this
+closed header, measures from before dispatch, conservatively charges the entire
+round trip once, and strips the header before a browser response. Existing
+direct reader authentication, atomic consumption and database fences are
+unchanged. Two additional ordinary tests exercise the actual writer contract;
+they do not replace the six real PostgreSQL transport roots below.
 
 ## Required hosted evidence
 

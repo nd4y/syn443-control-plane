@@ -19,6 +19,13 @@ to the existing core job. A named gate requires each actual outcome and at
 least90% statement coverage for both new files. It does not add an issuer,
 runtime command or Android acceptance; ordinary policy gates remain unchanged.
 
+The independently opt-in [retained-result BFF](support-route-diagnostic-result-bff.md)
+adds eight ordinary authenticated-relay roots and two private budget/writer roots.
+A named gate requires all ten actual outcomes and both package completions;
+five negative checker cases are mandatory. A real TLS/buffered-hop fixture
+checks the conservative monotonic deadline without implying live operator
+acceptance. The original private PostgreSQL transport gates remain unchanged.
+
 The [private retained-result HTTP transport](support-route-diagnostic-result-http.md)
 adds three ordinary handler/codec roots and six actual-producer PostgreSQL HTTP
 roots, with exact named evidence validation. Installation remains explicit and
