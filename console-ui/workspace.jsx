@@ -924,6 +924,20 @@ function Drafts() {
               <label htmlFor="route-profile-json">Профиль проверок, JSON</label>
               <TextArea id="route-profile-json" rows={8} maxLength={24000} spellCheck={false} autoComplete="off" />
             </div>
+            <div className="diagnostic-window-actions">
+              <Button id="route-profile-preview" type="button" variant="secondary" aria-disabled="true" style={{whiteSpace:'normal',maxWidth:'100%'}}>
+                Предпросмотр условий
+              </Button>
+              <Button id="route-profile-preview-cancel" type="button" variant="link" isDisabled style={{whiteSpace:'normal',maxWidth:'100%'}}>
+                Отменить предпросмотр
+              </Button>
+            </div>
+            <p id="route-profile-preview-notice" role="status" aria-atomic="true"></p>
+            <section id="route-profile-preview-view" aria-label="Предпросмотр условий проверок" hidden>
+              <p>Это условия плана. Для изменения черновика используйте «Применить условия к черновику».</p>
+              <ul id="route-profile-preview-leaves" aria-label="Проверки плана" />
+              <ol id="route-profile-preview-conditions" aria-label="Порядок и условия этапов" />
+            </section>
             <Button id="route-profile-apply" type="button" variant="primary">
               Применить условия к черновику
             </Button>

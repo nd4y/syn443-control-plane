@@ -232,6 +232,7 @@ input, select, textarea, button { max-inline-size: 100%; }
 input[type=checkbox] { accent-color: var(--action); margin-inline-end: 0.375rem; }
 .workspace-page textarea { font-family: ui-monospace, monospace; resize: vertical; }
 .workspace-page .pf-v6-c-button, #pending .pf-v6-c-button { margin: 0.75rem 0.375rem 0 0; }
+#route-profile-apply { margin-inline-end: 0; }
 input[readonly] { color: var(--muted); }
 fieldset { min-inline-size: 0; }
 pre, dd, li, p { overflow-wrap: anywhere; }

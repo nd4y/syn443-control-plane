@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.syn443.example/v1/route-check-conditions-preview.schema.json",
+  "title": "Bounded route check definition conditions preview",
+  "description": "A target-free definition projection bound to the exact submitted UTF-8 bytes. It grants no permission and is not a network observation. At most 1024 response bytes, including the JSON newline; ordinal order is canonical leaf ID order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "requestHash", "leafCount", "gates", "stages"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "requestHash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "leafCount": {"type": "integer", "minimum": 1, "maximum": 4},
+    "gates": {"type": "array", "maxItems": 4, "uniqueItems": true, "items": {"type": "integer", "minimum": 1, "maximum": 4}},
+    "stages": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/condition"}}
+  },
+  "anyOf": [
+    {"properties": {"gates": {"minItems": 1}}},
+    {"properties": {"stages": {"minItems": 1}}}
+  ],
+  "$defs": {
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["leaf"],
+          "properties": {"leaf": {"type": "integer", "minimum": 1, "maximum": 4}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["required", "of"],
+          "properties": {
+            "required": {"type": "integer", "minimum": 1, "maximum": 4},
+            "of": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"$ref": "#/$defs/condition"}}
+          }
+        }
+      ]
+    }
+  }
+}
