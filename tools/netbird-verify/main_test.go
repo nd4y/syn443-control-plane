@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -392,11 +393,29 @@ func TestOwnerVerifierActualAdapterUsesBoundAccountTLSAndOwnership(t *testing.T)
 	var out bytes.Buffer
 	clock := 0
 	code := run(context.Background(), io.NopCloser(strings.NewReader(frames(owner, fixtureCommands()))), &out, func(account, token string) (provider, error) {
-		return netbirdapi.New(netbirdapi.Config{ResourceID: resourceID, AccountID: account, Token: token, APIOrigin: server.URL, Roots: pool, FixtureLoopback: true})
+		return netbirdapi.New(netbirdapi.Config{ResourceID: resourceID, AccountID: account, Token: token, APIOrigin: server.URL, Roots: pool, AllowedNetworks: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, FixtureLoopback: true})
 	}, func() time.Time { clock++; return fixtureNow.Add(time.Duration(clock) * time.Second) })
 	mutex.Lock()
 	defer mutex.Unlock()
 	if code != 0 || creates != 1 || !revoked || !deletedPeer || !deletedKey || strings.Count(out.String(), fixtureSecret) != 1 || strings.Contains(out.String(), owner.Token) {
-		t.Fatal("actual adapter closed lifecycle failed")
+		stage, code := "other", "other"
+		values := decodedReplies(t, out.Bytes())
+		if len(values) > 0 {
+			last := values[len(values)-1]
+			switch last.Stage {
+			case "ready", "input", "prepare", "reconcile", "disable", "delete-peer", "delete-key":
+				stage = last.Stage
+			}
+			closed := closedFailure("input", &netbirdapi.Error{Code: last.Code})
+			if closed.Code != "adapter_failure" {
+				code = closed.Code
+			} else {
+				switch last.Code {
+				case "created", "owned", "disabled", "peer_delete_acknowledged", "key_delete_acknowledged", "invalid_created_key", "key_reconciliation_failed", "usage_not_confirmed", "invalid_disabled_key", "key_changed":
+					code = last.Code
+				}
+			}
+		}
+		t.Fatalf("actual adapter lifecycle failed stage=%s code=%s", stage, code)
 	}
 }
