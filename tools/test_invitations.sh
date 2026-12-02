@@ -14,8 +14,34 @@ previous_configuration="$fixture_dir/configuration.sql"
 previous_invitation="$fixture_dir/invitation.sql"
 previous_owner_upgrade="$fixture_dir/owner-upgrade.sql"
 recent_owner_upgrade="$fixture_dir/recent-owner-upgrade.sql"
+fixture_failure_summary() {
+  local state
+  state=$(timeout 5s docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}' "$container_id" 2>/dev/null) || state=''
+  if [[ $state =~ ^(true|false)[[:space:]](true|false)[[:space:]]([0-9]{1,3})$ ]]; then
+    printf 'PostgreSQL fixture container: running=%s oom_killed=%s exit_code=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+  else
+    printf 'PostgreSQL fixture container: state unavailable\n'
+  fi
+  local memory_events
+  memory_events=$(timeout 5s docker exec "$container_id" cat /sys/fs/cgroup/memory.events 2>/dev/null) || memory_events=''
+  if [[ -n $memory_events ]]; then
+    LC_ALL=C awk '
+      $1 == "oom" && $2 ~ /^[0-9]+$/ { oom=$2 }
+      $1 == "oom_kill" && $2 ~ /^[0-9]+$/ { killed=$2 }
+      END { printf "PostgreSQL fixture cgroup: oom=%s oom_kill=%s\n", oom == "" ? "unknown" : oom, killed == "" ? "unknown" : killed }
+    ' <<< "$memory_events"
+  fi
+  if ! timeout 5s docker logs --tail 2000 "$container_id" 2>&1 | LC_ALL=C awk -f tools/postgres_fixture_failure.awk; then
+    printf 'PostgreSQL fixture log summary: incomplete\n'
+  fi
+}
+
 cleanup() {
-  if [ -n "$container_id" ]; then docker rm -f -v "$container_id" >/dev/null; fi
+  local status=$?
+  if [ -n "$container_id" ]; then
+    if [ "$status" -ne 0 ]; then fixture_failure_summary >&2; fi
+    docker rm -f -v "$container_id" >/dev/null
+  fi
   rm -f -- "$previous_configuration" "$previous_invitation" "$previous_owner_upgrade" "$recent_owner_upgrade"
   rmdir -- "$fixture_dir"
   unset POSTGRES_PASSWORD PGPASSWORD SYN443_TEST_DATABASE SYN443_RESTORE_FIXTURE_CONTAINER
