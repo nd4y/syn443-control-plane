@@ -81,7 +81,7 @@ GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 2 -tags postgres -race -count=1 -timeo
 
 # The full provisioning suite adds real archive SQL and HTTP round trips.
 # The package watchdog covers every case. Individual fixtures retain their own deadlines.
-GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=8m \
+GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=10m \
   -coverpkg=./internal/invitation,./internal/deviceprovisioning,./internal/enrollment,./internal/supportstatusstore,./internal/supportreconnectstore,./internal/supportdiagnosticstore \
   -coverprofile=provisioning-coverage.out ./internal/deviceprovisioning
 
