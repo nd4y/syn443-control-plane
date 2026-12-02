@@ -68,8 +68,8 @@ func localTrialApprovalBinding(a LocalTrialConfigAdmission, t localtrial.Trial, 
 	if a.Binding.CandidateContentHash != "" || a.Action != localtrial.Action || !configurationRequestID.MatchString(a.ID) ||
 		!configurationRequestID.MatchString(a.Actor) || !configurationRequestID.MatchString(a.PreviewID) ||
 		a.GrantIncarnation < 1 || a.GrantIncarnation > localtrial.MaxInteger || len(t.CandidateContentHash) != 64 ||
-		len(artifact) != 43 || len(a.PreviewHash) != 43 || len(a.GrantHash) != 43 || len(a.CapabilitiesHash) != 43 || !archiveAdmissionDigest(artifact) ||
-		!archiveAdmissionDigest(a.PreviewHash) || !archiveAdmissionDigest(a.GrantHash) || !archiveAdmissionDigest(a.CapabilitiesHash) ||
+		len(artifact) != 43 || len(a.PreviewHash) != 43 || len(a.GrantHash) != 43 || !archiveAdmissionDigest(artifact) ||
+		!archiveAdmissionDigest(a.PreviewHash) || !archiveAdmissionDigest(a.GrantHash) || !configurationBodyHash.MatchString(a.CapabilitiesHash) ||
 		a.Owner == "" || len(a.Owner) > 256 || !utf8.ValidString(a.Owner) || until <= a.CreatedAtMs || until > a.TrialUntilMs ||
 		a.current(t, time.UnixMilli(a.CreatedAtMs)) != nil {
 		return zero, enrollment.ErrDenied
