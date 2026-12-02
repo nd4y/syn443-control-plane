@@ -60,6 +60,9 @@ func (s *Server) sessionStatus(w http.ResponseWriter, r *http.Request, id string
 		if s.config.ControlConsole && s.config.ControlSupportRouteDiagnostic {
 			result["supportRouteDiagnosticActions"] = true
 		}
+		if s.routeDiagnosticResultEnabled() {
+			result["supportRouteDiagnosticResults"] = true
+		}
 		if s.supportArchiveDownloadEnabled() {
 			result["supportArchiveDownloads"] = true
 		}

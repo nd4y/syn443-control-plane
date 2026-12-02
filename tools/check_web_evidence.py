@@ -178,6 +178,28 @@ expected.update({
     'mobile provider usage preserves exact counters and the original provider timestamp',
     'unknown unlimited and exhausted provider quotas keep distinct labels on the phone',
 })
+expected.update({
+    'assigned route picker stays hidden without its authenticated capability',
+    'assigned route picker loads real references and submits only the explicit selected option',
+    'assigned route picker distinguishes unavailable and an explicitly bounded prefix',
+    'assigned route picker aborts an older read before an explicit refresh and ignores its late body',
+    'assigned route picker fences late reads and submissions after changing the device',
+    'assigned route picker resumes only the exact frozen request after explicit verified MFA',
+    'assigned route picker erases navigation and expired session data without automatic work',
+    'assigned route picker rejects malformed references expires locally and never retries a network outcome',
+})
+# Required source-owned retained-route result outcomes.
+expected.update({
+    'retained route result uses only the accepted command and dedicated explicit read',
+    'retained route result renders only closed historical facts and bounded checks',
+    'retained route result rejects foreign or malformed projections',
+    'retained route result requires fresh MFA and a separate explicit read',
+    'retained route result discards late replies after device or session changes',
+    'retained route result clears on navigation hide and panel close',
+    'retained route result outlives profile options without extending retention',
+    'retained route result stays readable and keyboard operable on mobile',
+})
+
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)

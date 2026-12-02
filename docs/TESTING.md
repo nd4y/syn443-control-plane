@@ -1,5 +1,11 @@
 # Testing and release gates
 
+The [retained-route result console](assigned-route-result-console.md) adds eight
+mandatory browser roots and five evidence-validator cases. The existing eight
+picker roots remain mandatory and unchanged. It reads only a confirmed
+current-card command through the dedicated BFF; browser/MFA/physical acceptance
+remain separate from local syntax and source checks.
+
 The [local-trial device witness](local-trial-device-witness.md) adds four
 required PostgreSQL roots to the actual enrollment suite. They verify the
 purpose-bound device proof against an existing signed and acknowledged
@@ -31,6 +37,18 @@ to the existing core job. A named gate requires each actual outcome and at
 least90% statement coverage for both new files. It does not add an issuer,
 runtime command or Android acceptance; ordinary policy gates remain unchanged.
 
+The independently opt-in [retained-result BFF](support-route-diagnostic-result-bff.md)
+adds eight ordinary authenticated-relay roots and two private budget/writer roots.
+A named gate requires all ten actual outcomes and both package completions;
+five negative checker cases are mandatory. A real TLS/buffered-hop fixture
+checks the conservative monotonic deadline without implying live operator
+acceptance. The original private PostgreSQL transport gates remain unchanged.
+
+The [private retained-result HTTP transport](support-route-diagnostic-result-http.md)
+adds three ordinary handler/codec roots and six actual-producer PostgreSQL HTTP
+roots, with exact named evidence validation. Installation remains explicit and
+absent from startup; neither local formatting nor handler fixtures are deployment.
+
 The [retained route result reader](support-route-diagnostic-result-reader.md)
 adds three closed contract/schema roots and eight actual-role PostgreSQL roots.
 The source remains unregistered in HTTP/BFF/startup; historical first-custody
@@ -44,6 +62,18 @@ checker cases. The first-in-job startup selection retains both original archive
 roots. Exact four DEVICE functions and the optional named activation reader are
 checked without any raw grants or mTLS/CONTROL dependency. Deployment remains
 separate from this source and hosted evidence.
+
+The optional [assigned profile snapshot](assigned-route-profile-options.md)
+adds five named core and three actual-role PostgreSQL outcomes plus five
+evidence-checker tests. It preserves the ordinary settings/wire and all prior
+route admission gates. No UI or hosted runtime acceptance is inferred from
+source/static checks.
+
+The [assigned diagnostic profile picker](assigned-route-profile-picker.md)
+adds eight exact browser outcomes and five negative evidence-checker tests.
+`tools/check_assigned_route_picker.py` requires every actual outcome alongside
+the existing full web gate. Source checks do not claim browser or live acceptance;
+result readback and physical consent remain separate.
 
 The optional [CONTROL inspection](support-route-diagnostic-control-inspection.md)
 adds seven named ordinary and three actual-role PostgreSQL outcomes, enforced
