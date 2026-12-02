@@ -15,7 +15,7 @@ class AdminBootstrapEvidenceTest(unittest.TestCase):
         return verify([json.dumps(row) for row in rows])
 
     def test_all_actual_roots_and_package_completion_are_mandatory(self):
-        self.assertEqual(4, self.run_rows(self.rows()))
+        self.assertEqual(6, self.run_rows(self.rows()))
         rows = self.rows()
         for bad in (rows[1:], rows[:-1], rows+[rows[0]], rows+[rows[-1]],
                     [dict(row, Action='skip') if i == 1 else row for i, row in enumerate(rows)],
