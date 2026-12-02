@@ -51,7 +51,7 @@ RETURNS TABLE(command bytea,input bytea,device text,actor text,request_id text,i
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE loc record; auth record; c public.managed_support_archive_commands%ROWTYPE; a public.managed_support_archive_admissions%ROWTYPE;
  s public.managed_support_archive_approvals%ROWTYPE; p public.managed_support_archive_permits%ROWTYPE;
- canonical_command bytea; canonical_input bytea; audited bigint; now_ms bigint; started timestamptz:=clock_timestamp();
+ canonical_command bytea; canonical_input bytea; audited bigint; now_ms bigint; started timestamptz:=transaction_timestamp();
 BEGIN
  IF session_user<>'syn443_identity_publisher' OR p_id IS NULL OR p_id !~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$' THEN
   RAISE EXCEPTION 'support archive POLICY denied' USING ERRCODE='42501'; END IF;
@@ -113,7 +113,7 @@ REVOKE ALL ON FUNCTION public.managed_support_archive_policy_fence(text,bigint,b
 CREATE OR REPLACE FUNCTION public.managed_support_archive_policy_record(p_id text,p_epoch bigint,p_at bigint,
  p_request_hash text,p_approval_hash text,p_signed bytea,p_issued bigint,p_until bigint)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE f record; final record; hash text; audited boolean; now_ms bigint; started timestamptz:=clock_timestamp();
+DECLARE f record; final record; hash text; audited boolean; now_ms bigint; started timestamptz:=transaction_timestamp();
 BEGIN
  IF session_user<>'syn443_identity_publisher' THEN RAISE EXCEPTION 'support archive POLICY denied' USING ERRCODE='42501'; END IF;
  SELECT * INTO f FROM public.managed_support_archive_policy_fence(p_id,p_epoch,p_at);
@@ -136,7 +136,7 @@ BEGIN
  SELECT count(*)=1 AND COALESCE(bool_and(q.actor=f.actor AND q.action='support.archive.issue' AND q.target=f.device AND q.request_id=f.request_id
   AND q.observed_at=p_issued/1000 AND q.before_hash=p_approval_hash AND q.after_hash=hash AND q.outcome='allowed'),false) INTO audited FROM audit q;
  IF NOT audited THEN RAISE EXCEPTION 'support archive POLICY audit unavailable' USING ERRCODE='55000'; END IF;
- SELECT * INTO final FROM public.managed_support_archive_policy_fence(p_id,p_epoch,p_at+GREATEST(0,ceil(extract(epoch FROM(clock_timestamp()-started))*1000)::bigint));
+ SELECT * INTO final FROM public.managed_support_archive_policy_fence(p_id,p_epoch,p_at);
  IF final.permit IS DISTINCT FROM p_signed OR final.permit_hash IS DISTINCT FROM hash THEN
   RAISE EXCEPTION 'support archive POLICY denied' USING ERRCODE='42501'; END IF;
  RETURN true;

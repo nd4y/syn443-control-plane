@@ -1,5 +1,18 @@
 # Testing and release gates
 
+The archive POLICY clock regression adds
+`TestSupportArchivePolicyWorkerClockCoversDispatchAndNestedFenceOnce` to the
+mandatory restricted POLICY inventory. It checks delayed SQL entry against an
+existing first permit, expiry during that delay, and a nested record fence that
+counts transaction elapsed exactly once. Go signature time and every authority
+check stay strict; no global timeout is changed. Source-only until hosted Go
+and PostgreSQL run on this exact revision.
+
+The source-pending [local-trial CONFIG owner](local-trial-config-approval.md)
+adds four ordinary and eight actual PostgreSQL roots to the existing jobs,
+with exact source-bound outcome gates and seven checker tests. It retains no
+production-installed authority or storage provider and claims no trial execution.
+
 The source-pending [local-trial contract](local-trial-contract.md) adds36 shared
 closed synthetic cases, six pure-model and four signed-shape verification roots
 to the existing core job. A named gate requires each actual outcome and at
