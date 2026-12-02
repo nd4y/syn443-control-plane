@@ -2,19 +2,19 @@ import json
 from pathlib import Path
 import unittest
 
-from check_netbird_verifier import PACKAGE, REQUIRED, verify, verify_coverage, verify_source
+from check_netbird_verifier import BROKER_PACKAGE, BROKER_REQUIRED, PACKAGE, REQUIRED, verify, verify_coverage, verify_source
 
 
 class NetBirdOwnerVerifierEvidenceTest(unittest.TestCase):
     def rows(self):
-        return [dict(Package=PACKAGE, Test=name, Action=action) for name in REQUIRED for action in ('run', 'pass')] + [dict(Package=PACKAGE, Action='pass')]
+        return [dict(Package=package, Test=name, Action=action) for package, names in ((PACKAGE, REQUIRED), (BROKER_PACKAGE, BROKER_REQUIRED)) for name in names for action in ('run', 'pass')] + [dict(Package=package, Action='pass') for package in (PACKAGE, BROKER_PACKAGE)]
 
     def check(self, rows):
         return verify([json.dumps(row) for row in rows])
 
     def test_each_actual_root_and_package_completion_is_required(self):
         rows = self.rows()
-        self.assertEqual(8, self.check(rows))
+        self.assertEqual(10, self.check(rows))
         for index in range(len(rows)):
             with self.assertRaises(AssertionError):
                 self.check(rows[:index] + rows[index + 1:])
@@ -43,7 +43,7 @@ class NetBirdOwnerVerifierEvidenceTest(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         verify_source(root)
         workflow = (root / '.github/workflows/netbird-owner-verifier.yml').read_text(encoding='utf-8')
-        self.assertIn('branches: [codex/netbird-owned-verifier-20261202]', workflow)
+        self.assertIn('branches: [codex/netbird-reconciliation-source-20261202]', workflow)
         self.assertNotIn('workflow_dispatch', workflow)
         self.assertNotIn('${{ secrets.', workflow)
         self.assertIn('go test -race -count=1 -json', workflow)

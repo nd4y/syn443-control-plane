@@ -1,7 +1,7 @@
 name: One-off owned NetBird adapter verifier
 on:
   push:
-    branches: [codex/netbird-owned-verifier-20261202]
+    branches: [codex/netbird-reconciliation-source-20261202]
 permissions:
   contents: read
 concurrency:
@@ -29,6 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=verifier-coverage.out ./internal/netbirdapi ./tools/netbird-verify | tee verifier-tests.jsonl
+          go test -race -count=1 -json -run '^TestBrokerProviderExpiryPersistencePreservesTheExactMillisecondFence$' ./internal/enrollment | tee -a verifier-tests.jsonl
           python3 tools/check_netbird_verifier.py verifier-tests.jsonl --coverage verifier-coverage.out
       - name: Build the non-release Linux executable
         env:

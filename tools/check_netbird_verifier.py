@@ -17,7 +17,10 @@ REQUIRED = (
     'TestOwnerVerifierActualAdapterUsesBoundAccountTLSAndOwnership',
     'TestOwnerVerifierResumesOnlyTheIssuedFixtureWithoutCreatingOrReturningASecret',
     'TestOwnerVerifierRejectsOpenStaleForeignAndDivergentFixtureRecovery',
+    'TestOwnerVerifierReproducesSubmicrosecondCreateReadMismatchWithoutMutation',
 )
+BROKER_PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/enrollment'
+BROKER_REQUIRED = ('TestBrokerProviderExpiryPersistencePreservesTheExactMillisecondFence',)
 ADAPTER = {
     'internal/netbirdapi/client.go': '1a0f6dd581858f966fa77edc1df5e921861d51eb9a10c5c6a496ff3ab4353da8',
     'internal/netbirdapi/peers.go': '09eb6dc583d8c028ec4124fbc5013ece78680fcb7444faa8331051c980368869',
@@ -27,8 +30,10 @@ ADAPTER = {
 def verify_source(root):
     for name, digest in ADAPTER.items():
         assert hashlib.sha256((root / name).read_bytes().replace(b'\r\n', b'\n')).hexdigest() == digest, 'Accepted adapter changed'
-    tests = (root / 'tools/netbird-verify/main_test.go').read_text(encoding='utf-8')
+    tests = '\n'.join(path.read_text(encoding='utf-8') for path in sorted((root / 'tools/netbird-verify').glob('*_test.go')))
     assert re.findall(r'^func (Test\w+)\(t \*testing\.T\)', tests, re.M) == list(REQUIRED), 'Verifier source inventory changed'
+    broker_test = (root / 'internal/enrollment/broker_precision_test.go').read_text(encoding='utf-8')
+    assert re.findall(r'^func (Test\w+)\(t \*testing\.T\)', broker_test, re.M) == list(BROKER_REQUIRED), 'Broker precision source inventory changed'
     main = (root / 'tools/netbird-verify/main.go').read_text(encoding='utf-8')
     session = (root / 'tools/netbird-verify/session.go').read_text(encoding='utf-8')
     assert '"https://api.netbird.io"' in main and 'APIOrigin: cloudOrigin' in main
@@ -45,29 +50,31 @@ def verify_source(root):
     workflow = (root / '.github/workflows/netbird-owner-verifier.yml').read_text(encoding='utf-8')
     assert '${{ secrets.' not in workflow and 'GOOS: linux' in workflow and "CGO_ENABLED: '0'" in workflow
     assert 'verifier-tests.jsonl' in workflow and 'linux-private-pipes:' in workflow and '"{}\\n"' in workflow
+    assert "-run '^TestBrokerProviderExpiryPersistencePreservesTheExactMillisecondFence$' ./internal/enrollment" in workflow
 
 
 def verify(lines):
-    states = {name: [] for name in REQUIRED}
-    completion = []
+    expected = {**dict.fromkeys(REQUIRED, PACKAGE), **dict.fromkeys(BROKER_REQUIRED, BROKER_PACKAGE)}
+    states = {name: [] for name in expected}
+    completion = {PACKAGE: [], BROKER_PACKAGE: []}
     for line in lines:
         row = json.loads(line, object_pairs_hook=pairs)
         assert isinstance(row, dict) and isinstance(row.get('Action'), str) and isinstance(row.get('Package'), str), 'Invalid verifier outcome'
         name, package, action = row.get('Test'), row['Package'], row['Action']
         base = name.split('/', 1)[0] if isinstance(name, str) else None
         if base in states:
-            assert package == PACKAGE, 'Foreign verifier outcome'
-        if package != PACKAGE:
+            assert package == expected[base], 'Foreign verifier outcome'
+        if package not in completion:
             continue
         assert action not in ('fail', 'error'), 'Verifier package failed'
         assert action != 'skip' or name is not None and base not in states, 'Verifier root skipped'
         if name in states and action in ('run', 'pass'):
-            assert not completion, 'Verifier outcome after package completion'
+            assert not completion[package], 'Verifier outcome after package completion'
             states[name].append(action)
         if name is None and action == 'pass':
-            assert all(value == ['run', 'pass'] for value in states.values()), 'Missing actual verifier root'
-            completion.append(action)
-    assert completion == ['pass'] and all(value == ['run', 'pass'] for value in states.values()), 'Incomplete verifier evidence'
+            assert all(value == ['run', 'pass'] for name, value in states.items() if expected[name] == package), 'Missing actual verifier root'
+            completion[package].append(action)
+    assert all(value == ['pass'] for value in completion.values()) and all(value == ['run', 'pass'] for value in states.values()), 'Incomplete verifier evidence'
     return len(states)
 
 

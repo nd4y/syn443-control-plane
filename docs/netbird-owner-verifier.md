@@ -16,14 +16,14 @@ public-address egress and no environmental proxy or custom root/network input.
 ## Build and evidence
 
 The dedicated workflow triggers only on a push to the literal branch
-`codex/netbird-owned-verifier-20261202`. It receives no credentials, account,
+`codex/netbird-reconciliation-source-20261202`. It receives no credentials, account,
 groups or live input. Synthetic unit/TLS tests run in Actions; then Actions
 builds Linux amd64 ELF with CGO disabled. A separate Linux job runs the exact ELF
 through real parent pipes with invalid or synthetic input. The Cloud factory
 refuses execution whenever `GITHUB_ACTIONS` is present, before creating a client.
 Tests explicitly inject a loopback TLS client; they do not contact NetBird Cloud.
 
-Eight named roots, package completion, at least80% adapter and session/recovery coverage,
+Ten named roots, package completion, at least80% adapter and session/recovery coverage,
 the two exact adapter source hashes, public-data and Gitleaks checks are required.
 The artifact contains only ELF, SOURCE.txt and SHA256SUMS, retained three days.
 Its synthetic report is separate. There is no normal runtime/release integration
@@ -127,3 +127,26 @@ scanner before any binary upload. Its exact matching value was not exported;
 Windows delivery is not accepted. The owner chose the narrower Linux ELF path
 with the existing scanner behavior. No scanner rule, exception or coverage floor
 was changed. This artifact must pass both Linux jobs before private local use.
+
+## CREATE-to-read precision fixture
+
+This isolated source adds two mandatory forensic roots to the existing eight.
+`TestOwnerVerifierReproducesSubmicrosecondCreateReadMismatchWithoutMutation`
+uses the actual pgx timestamp codec and original verifier session: nanosecond
+CREATE metadata becomes a microsecond read, yielding the original closed
+`key_reconciliation_failed` with no peer lookup or cleanup mutation.
+`TestBrokerProviderExpiryPersistencePreservesTheExactMillisecondFence` uses the
+actual binary/text codecs and production broker predicate at eight fractional
+boundaries, preserving ID, name, group, type, usage and +/-1ms expiry negatives.
+It runs alone from the enrollment package, without PostgreSQL or provider calls.
+
+The public NetBird v0.84.1 CREATE path returns the generated in-memory expiry
+after storage; GET/LIST reload it. Its pinned pgx5.10 timestamp codecs truncate
+to microseconds. The production broker already persists and compares UnixMilli;
+this transformation preserves that exact millisecond fence. The verifier uses
+full Time.Equal. See the public [CREATE implementation](https://github.com/netbirdio/netbird/blob/v0.84.1/management/server/setupkey.go#L76)
+and [timestamp encoder](https://github.com/jackc/pgx/blob/v5.10.0/pgtype/timestamptz.go#L177).
+This is a deterministic mechanism fixture, not attribution of the original
+Cloud failure: its original POST expiry and deployed provider version were not
+preserved. Production and verifier runtime sources remain unchanged; there is
+no expiry tolerance, new cleanup admission or repeated provider experiment.
