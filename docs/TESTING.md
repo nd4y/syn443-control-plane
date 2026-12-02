@@ -6,6 +6,12 @@ picker roots remain mandatory and unchanged. It reads only a confirmed
 current-card command through the dedicated BFF; browser/MFA/physical acceptance
 remain separate from local syntax and source checks.
 
+The [local-trial device witness](local-trial-device-witness.md) adds four
+required PostgreSQL roots to the actual enrollment suite. They verify the
+purpose-bound device proof against an existing signed and acknowledged
+publication. Joined administrative admission and native trial acceptance
+still have separate gates.
+
 The source-pending [local-trial signing owners](local-trial-signing.md) add
 14 exact ordinary roots and four actual CONFIG PostgreSQL roots. Five checker
 tests require the exact outcomes and additive gates; both new pure crypto files

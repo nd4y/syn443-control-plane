@@ -1,0 +1,130 @@
+package enrollment
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"database/sql"
+	"net/url"
+	"time"
+
+	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/localtrial"
+)
+
+const localTrialDeviceWitnessPath = "/v1/device/local-trial/witness"
+const maxLocalTrialDeviceWitnessBody = 1024
+
+type localTrialDeviceWitnessInput struct {
+	SchemaVersion                int    `json:"schemaVersion"`
+	TrialID                      string `json:"trialId"`
+	TargetDevice                 string `json:"targetDevice"`
+	AdminIntentHash              string `json:"adminIntentHash"`
+	BaselinePolicyRevision       int64  `json:"baselinePolicyRevision"`
+	BaselineEnvelopeHash         string `json:"baselineEnvelopeHash"`
+	BaselineActivationGeneration int64  `json:"baselineActivationGeneration"`
+}
+
+func decodeLocalTrialDeviceWitness(raw []byte) (localTrialDeviceWitnessInput, error) {
+	var input localTrialDeviceWitnessInput
+	if len(raw) == 0 || len(raw) > maxLocalTrialDeviceWitnessBody ||
+		identity.Decode(raw, &input, true) != nil || input.SchemaVersion != 1 ||
+		!overlayDigest(input.TrialID) || !idPattern.MatchString(input.TargetDevice) ||
+		!overlayDigest(input.AdminIntentHash) || !overlayDigest(input.BaselineEnvelopeHash) ||
+		input.BaselinePolicyRevision < 1 || input.BaselinePolicyRevision > localtrial.MaxInteger ||
+		input.BaselineActivationGeneration < 1 || input.BaselineActivationGeneration > localtrial.MaxInteger {
+		return localTrialDeviceWitnessInput{}, identity.ErrInvalid
+	}
+	return input, nil
+}
+
+// This is the device half of an own-device trial admission. An admin receipt,
+// its ACL and a durable same-transaction join are independently required.
+type localTrialDeviceWitness struct {
+	input                                       localTrialDeviceWitnessInput
+	bodyHash                                    string
+	owner, keyThumbprint, grantHash, session    string
+	sessionGeneration                           int64
+	baselineContentHash                         string
+	baselineNotBeforeMs, baselineOfflineUntilMs int64
+	untilMs                                     int64
+}
+
+func (localTrialDeviceWitness) String() string     { return "LocalTrialDeviceWitness([redacted])" }
+func (v localTrialDeviceWitness) GoString() string { return v.String() }
+
+// The origin and trusted policy roots belong to the enrollment service.
+// Future transport registration and a combined trial authority are separate.
+// The returned witness contains authenticated enrollment and policy metadata.
+func (s *Store) captureLocalTrialDeviceWitness(ctx context.Context,
+	origin, token, compact string, raw []byte, roots map[string]*ecdsa.PublicKey, now time.Time,
+) (localTrialDeviceWitness, error) {
+	var zero localTrialDeviceWitness
+	if s == nil || s.DB == nil || s.telemetryOnly || ctx == nil || ctx.Err() != nil ||
+		len(origin) > 2048 || len(token) < 24 || len(token) > 128 || len(compact) > 16384 ||
+		len(roots) < 1 || len(roots) > 8 || now.UnixMilli() < 1 || now.UnixMilli() > localtrial.MaxInteger-180000 {
+		return zero, ErrDenied
+	}
+	base, err := url.Parse(origin)
+	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil ||
+		base.Path != "" || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.String() != origin {
+		return zero, ErrDenied
+	}
+	if len(raw) == 0 || len(raw) > maxLocalTrialDeviceWitnessBody {
+		return zero, identity.ErrInvalid
+	}
+	body := bytes.Clone(raw)
+	defer clear(body)
+	input, err := decodeLocalTrialDeviceWitness(body)
+	if err != nil {
+		return zero, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	started := time.Now()
+	current := func() time.Time { return now.Add(time.Since(started)) }
+	bodyHash := identity.Hash(body)
+	proof, err := identity.RequestProof(compact, identity.ProofContext{
+		Method: "POST", URI: origin + localTrialDeviceWitnessPath, Token: token, BodyHash: bodyHash, Now: current(),
+	})
+	if err != nil {
+		return zero, ErrDenied
+	}
+
+	binding, err := s.Lookup(ctx, token, false)
+	if err != nil || !binding.Active || binding.Device != input.TargetDevice || binding.Jkt != proof.Thumbprint ||
+		binding.AccessUntil > localtrial.MaxInteger/1000 || binding.RefreshUntil > localtrial.MaxInteger/1000 {
+		return zero, ErrDenied
+	}
+	value, err := s.WithDeviceSession(ctx, binding, token, proof, current(),
+		func(ctx context.Context, tx *sql.Tx, auth DeviceAuthority) (DeviceResult, error) {
+			baseline, err := s.loadActiveSupportPolicy(ctx, tx, auth, input.BaselinePolicyRevision, roots, current())
+			if err != nil {
+				return DeviceResult{}, err
+			}
+			if baseline.payload.SchemaVersion != 2 ||
+				identity.Hash([]byte(baseline.envelope)) != input.BaselineEnvelopeHash ||
+				baseline.activationGeneration != input.BaselineActivationGeneration {
+				return DeviceResult{}, ErrDenied
+			}
+			until := min(baseline.until, auth.Binding.AccessUntil*1000, auth.Binding.RefreshUntil*1000,
+				now.Add(3*time.Minute).UnixMilli())
+			result := localTrialDeviceWitness{
+				input: input, bodyHash: bodyHash, owner: auth.Binding.Owner,
+				keyThumbprint: auth.Binding.Jkt, grantHash: auth.GrantHash,
+				session: auth.Binding.Session, sessionGeneration: auth.Binding.Generation,
+				baselineContentHash:    baseline.payload.ContentHash,
+				baselineNotBeforeMs:    baseline.payload.NotBeforeMs,
+				baselineOfflineUntilMs: baseline.payload.OfflineUntilMs, untilMs: until,
+			}
+			return DeviceResult{Value: result, UntilMs: until}, nil
+		})
+	if err != nil {
+		return zero, err
+	}
+	witness, ok := value.(localTrialDeviceWitness)
+	if !ok || witness.untilMs <= current().UnixMilli() || ctx.Err() != nil {
+		return zero, ErrUnavailable
+	}
+	return witness, nil
+}
