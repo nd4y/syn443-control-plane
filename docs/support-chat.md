@@ -15,6 +15,11 @@ client IDs and publication atomicity. Expired unlinked uploads are deleted after
 24 hours by the bounded owner cleanup command. The full retention editor is not
 implemented. SQL backup/access controls must cover chat BLOBs as sensitive data.
 
+Retrying a draft after its unlinked upload expires starts a fresh upload with
+the same client ID, even if the owner cleanup has not run yet. Previously linked
+uploads keep their attachment ID so an already published message can replay the
+original receipt.
+
 The standalone web chat and the administrative console retain a pending reply
 until its receipt matches the conversation, client ID, text and every uploaded
 file. Retrying sends the same message and file IDs. A valid receipt confirms
