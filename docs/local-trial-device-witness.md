@@ -28,3 +28,5 @@ publication. They cover exact acknowledged state and replay, foreign purpose,
 different key, request substitution, a foreign device selector, missing or
 changed activation, expiration and withdrawal. The same fixture also checks
 the current response for an unregistered witness path.
+
+The database owner can provision the [expected bootstrap association](local-trial-expected-bootstrap.md) separately. Witness v1 does not read it.

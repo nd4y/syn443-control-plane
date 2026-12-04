@@ -134,6 +134,8 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	switch command {
+	case "put-local-trial-bootstrap":
+		return runPutLocalTrialBootstrap(ctx, store.DB)
 	case "overlay-resource-put":
 		raw, e := enrollment.PrivateFile(os.Getenv("SYN443_OVERLAY_RESOURCE"), 98304)
 		if e != nil {
