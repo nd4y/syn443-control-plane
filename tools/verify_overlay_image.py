@@ -9,6 +9,77 @@ import tarfile
 
 CERTS = 'etc/ssl/certs/ca-certificates.crt'
 DIRECTORIES = {'.', 'etc', 'etc/ssl', 'etc/ssl/certs'}
+OCI_INDEX = 'application/vnd.oci.image.index.v1+json'
+OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
+OCI_CONFIG = 'application/vnd.oci.image.config.v1+json'
+OCI_LAYERS = ('application/vnd.oci.image.layer.v1.tar', 'application/vnd.oci.image.layer.v1.tar+gzip')
+MAX_METADATA_BYTES = 64 * 1024
+MAX_BLOB_BYTES = 128 * 1024 * 1024
+
+
+def regular_member(image, name, maximum):
+    try:
+        member = image.getmember(name)
+    except KeyError:
+        raise ValueError('Missing release archive entry') from None
+    if not member.isfile() or member.issparse() or not 0 < member.size <= maximum:
+        raise ValueError('Invalid release archive entry type or size')
+    return member
+
+
+def unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('Repeated release metadata field')
+    return obj
+
+
+def metadata(image, name):
+    member = regular_member(image, name, MAX_METADATA_BYTES)
+    with image.extractfile(member) as stream:
+        return json.load(stream, object_pairs_hook=unique_object)
+
+
+def verified_blob(image, descriptor, media_types, maximum=MAX_BLOB_BYTES):
+    if not isinstance(descriptor, dict) or descriptor.get('mediaType') not in media_types:
+        raise ValueError('Unexpected OCI descriptor media type')
+    digest = descriptor.get('digest')
+    size = descriptor.get('size')
+    if not isinstance(digest, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest) or type(size) is not int:
+        raise ValueError('Invalid OCI descriptor')
+    name = 'blobs/sha256/' + digest.removeprefix('sha256:')
+    member = regular_member(image, name, maximum)
+    with image.extractfile(member) as stream:
+        if size != member.size or 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
+            raise ValueError('OCI descriptor does not match its archive blob')
+    return name
+
+
+def verify_oci(image, names, docker, tag):
+    if 'index.json' not in names and 'oci-layout' not in names:
+        return
+    if metadata(image, 'oci-layout') != {'imageLayoutVersion': '1.0.0'}:
+        raise ValueError('Unsupported OCI layout')
+    index = metadata(image, 'index.json')
+    if not isinstance(index, dict) or index.get('schemaVersion') != 2 or index.get('mediaType') != OCI_INDEX:
+        raise ValueError('Invalid OCI index')
+    descriptors = index.get('manifests')
+    if not isinstance(descriptors, list) or len(descriptors) != 1:
+        raise ValueError('Expected exactly one OCI image')
+    descriptor = descriptors[0]
+    manifest = metadata(image, verified_blob(image, descriptor, (OCI_MANIFEST,), MAX_METADATA_BYTES))
+    annotations = descriptor.get('annotations')
+    if not isinstance(annotations, dict) or annotations.get('org.opencontainers.image.ref.name') != tag.rpartition(':')[2]:
+        raise ValueError('Unexpected OCI tag')
+    if not isinstance(manifest, dict) or manifest.get('schemaVersion') != 2 or manifest.get('mediaType') != OCI_MANIFEST:
+        raise ValueError('Invalid OCI image manifest')
+    layers = manifest.get('layers')
+    if not isinstance(layers, list) or len(layers) != 2:
+        raise ValueError('Unexpected OCI layer count')
+    config_name = verified_blob(image, manifest.get('config'), (OCI_CONFIG,), MAX_METADATA_BYTES)
+    layer_names = [verified_blob(image, layer, OCI_LAYERS) for layer in layers]
+    if config_name != docker.get('Config') or layer_names != docker['Layers']:
+        raise ValueError('OCI image differs from the Docker manifest')
 
 
 def check_layer(layer, seen, expected, service='overlay-worker'):
@@ -42,13 +113,20 @@ def verify(archive, binary, tag, service='overlay-worker'):
         names = image.getnames()
         if len(names) != len(set(names)):
             raise ValueError('Duplicate image archive entries')
-        with image.extractfile('manifest.json') as stream:
-            manifest, = json.load(stream)
-        if manifest['RepoTags'] != [tag] or len(manifest['Layers']) != 2:
+        manifests = metadata(image, 'manifest.json')
+        if not isinstance(manifests, list) or len(manifests) != 1 or not isinstance(manifests[0], dict):
+            raise ValueError('Expected exactly one Docker image')
+        manifest = manifests[0]
+        layers = manifest.get('Layers')
+        if manifest.get('RepoTags') != [tag] or not isinstance(layers, list) or len(layers) != 2:
             raise ValueError('Unexpected image tag or layer count')
+        if not all(isinstance(layer, str) for layer in layers):
+            raise ValueError('Invalid Docker layer name')
+        verify_oci(image, names, manifest, tag)
         seen = set()
-        for name in manifest['Layers']:
-            with image.extractfile(name) as raw, tarfile.open(fileobj=raw, mode='r|*') as layer:
+        for name in layers:
+            member = regular_member(image, name, MAX_BLOB_BYTES)
+            with image.extractfile(member) as raw, tarfile.open(fileobj=raw, mode='r|*') as layer:
                 check_layer(layer, seen, expected, service)
         if seen != {service, CERTS}:
             raise ValueError('Incomplete release root filesystem')
