@@ -196,7 +196,12 @@ func Dispatch(ctx context.Context, tx *sql.Tx, owner, action string, raw []byte,
 		}
 		var id string
 		var old UploadRequest
-		e = tx.QueryRowContext(ctx, `SELECT id,conversation,client_id,name,mime,size,sha256,kind FROM chat_uploads WHERE sender=$1 AND client_id=$2`, owner, r.ClientID).Scan(&id, &old.Conversation, &old.ClientID, &old.Name, &old.MIME, &old.Size, &old.SHA256, &old.Kind)
+		// A retry after the orphan TTL can reserve a new upload even if
+		// maintenance has not pruned the old one. Published uploads still
+		// replay their original ID when the client retries the message.
+		e = tx.QueryRowContext(ctx, `SELECT id,conversation,client_id,name,mime,size,sha256,kind
+            FROM chat_uploads WHERE sender=$1 AND client_id=$2
+            AND (message_id IS NOT NULL OR expires_at>$3)`, owner, r.ClientID, now.Unix()).Scan(&id, &old.Conversation, &old.ClientID, &old.Name, &old.MIME, &old.Size, &old.SHA256, &old.Kind)
 		if e == nil {
 			if old != r {
 				return nil, ErrConflict
