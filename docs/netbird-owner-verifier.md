@@ -130,11 +130,13 @@ was changed. This artifact must pass both Linux jobs before private local use.
 
 ## CREATE-to-read precision fixture
 
-This isolated source adds two mandatory forensic roots to the existing eight.
-`TestOwnerVerifierReproducesSubmicrosecondCreateReadMismatchWithoutMutation`
-uses the actual pgx timestamp codec and original verifier session: nanosecond
-CREATE metadata becomes a microsecond read, yielding the original closed
-`key_reconciliation_failed` with no peer lookup or cleanup mutation.
+`TestOwnerVerifierBindsCanonicalExpiryOnlyFromCreatedKey` uses the actual
+PostgreSQL timestamp codec. During the first owned read, the verifier accepts
+the exact CREATE timestamp or that timestamp truncated to microseconds.
+The read must still match the operation, setup key, groups and usage constraints.
+The verifier pins the returned timestamp and requires exact equality for
+subsequent cleanup. A different timestamp in the same millisecond cannot
+establish ownership. Drift after reconciliation cannot authorize deletion.
 `TestBrokerProviderExpiryPersistencePreservesTheExactMillisecondFence` uses the
 actual binary/text codecs and production broker predicate at eight fractional
 boundaries, preserving ID, name, group, type, usage and +/-1ms expiry negatives.
@@ -143,10 +145,10 @@ It runs alone from the enrollment package, without PostgreSQL or provider calls.
 The public NetBird v0.84.1 CREATE path returns the generated in-memory expiry
 after storage; GET/LIST reload it. Its pinned pgx5.10 timestamp codecs truncate
 to microseconds. The production broker already persists and compares UnixMilli;
-this transformation preserves that exact millisecond fence. The verifier uses
-full Time.Equal. See the public [CREATE implementation](https://github.com/netbirdio/netbird/blob/v0.84.1/management/server/setupkey.go#L76)
+this transformation preserves that exact millisecond fence. See the public
+[CREATE implementation](https://github.com/netbirdio/netbird/blob/v0.84.1/management/server/setupkey.go#L76)
 and [timestamp encoder](https://github.com/jackc/pgx/blob/v5.10.0/pgtype/timestamptz.go#L177).
 This is a deterministic mechanism fixture, not attribution of the original
 Cloud failure: its original POST expiry and deployed provider version were not
-preserved. Production and verifier runtime sources remain unchanged; there is
-no expiry tolerance, new cleanup admission or repeated provider experiment.
+preserved. The production broker is unaffected. The fixture makes no Cloud
+calls and leaves live provider validation open.

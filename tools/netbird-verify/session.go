@@ -92,10 +92,21 @@ func (s *session) failed(stage string, err error) reply {
 	return result
 }
 func (s *session) ownedKey(key netbirdapi.SetupKey) bool {
+	if s.key.ID != "" && (key.ID != s.key.ID || !s.matchesKeyExpiry(key.Expires)) {
+		return false
+	}
 	groups, expected := append([]string(nil), key.Groups...), append([]string(nil), s.owner.Groups...)
 	slices.Sort(groups)
 	slices.Sort(expected)
-	return key.ID != "" && key.Name == "syn443-"+s.owner.OperationTag && key.Type == "one-off" && key.UsageLimit == 1 && key.UsedTimes >= s.key.UsedTimes && key.UsedTimes <= 1 && slices.Equal(groups, expected) && (s.key.ID == "" || key.ID == s.key.ID && key.Expires.Equal(s.key.Expires))
+	return key.ID != "" && key.Name == "syn443-"+s.owner.OperationTag && key.Type == "one-off" && key.UsageLimit == 1 && key.UsedTimes >= s.key.UsedTimes && key.UsedTimes <= 1 && slices.Equal(groups, expected)
+}
+
+func (s *session) matchesKeyExpiry(actual time.Time) bool {
+	expected := s.key.Expires
+	// CREATE can return its in-memory timestamp. A subsequent LIST can return
+	// the same value truncated by PostgreSQL. The first owned read replaces
+	// the CREATE value, and reconciled or recovered sessions compare exactly.
+	return actual.Equal(expected) || s.phase == "created" && actual.Equal(expected.Truncate(time.Microsecond))
 }
 func sameProof(a, b netbirdapi.PeerOwnership) bool {
 	return a.ResourceID == b.ResourceID && a.AccountID == b.AccountID && a.PeerID == b.PeerID && a.SetupKeyID == b.SetupKeyID && a.OperationName == b.OperationName && a.EventID == b.EventID && a.RegisteredAt.Equal(b.RegisteredAt) && a.CreatedAt.Equal(b.CreatedAt)

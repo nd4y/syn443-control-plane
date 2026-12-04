@@ -17,7 +17,7 @@ REQUIRED = (
     'TestOwnerVerifierActualAdapterUsesBoundAccountTLSAndOwnership',
     'TestOwnerVerifierResumesOnlyTheIssuedFixtureWithoutCreatingOrReturningASecret',
     'TestOwnerVerifierRejectsOpenStaleForeignAndDivergentFixtureRecovery',
-    'TestOwnerVerifierReproducesSubmicrosecondCreateReadMismatchWithoutMutation',
+    'TestOwnerVerifierBindsCanonicalExpiryOnlyFromCreatedKey',
 )
 BROKER_PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/enrollment'
 BROKER_REQUIRED = ('TestBrokerProviderExpiryPersistencePreservesTheExactMillisecondFence',)
