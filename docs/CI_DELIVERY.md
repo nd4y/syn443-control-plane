@@ -7,5 +7,7 @@ Physical cellular/Doze/energy/native-host gates remain pending and cannot be inf
 The saved runtime images are checked before their archives are published.
 When Docker includes an OCI index, the indexed image must use the same
 configuration and ordered layers as the Docker manifest. Referenced OCI
-blobs are checked against their declared sizes and SHA-256 digests.
+blobs are checked against their declared sizes and SHA-256 digests. Outer
+archive paths must be canonical and unique, with only regular files and
+directories.
 

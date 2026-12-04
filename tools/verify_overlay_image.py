@@ -110,9 +110,18 @@ def verify(archive, binary, tag, service='overlay-worker'):
     with binary.open('rb') as data:
         expected = hashlib.file_digest(data, 'sha256').digest()
     with tarfile.open(archive, 'r:gz') as image:
-        names = image.getnames()
-        if len(names) != len(set(names)):
-            raise ValueError('Duplicate image archive entries')
+        names = set()
+        for member in image.getmembers():
+            name = member.name
+            path = PurePosixPath(name)
+            if (name != str(path) or path.is_absolute() or '..' in path.parts
+                    or '\\' in name or (name == '.' and not member.isdir())):
+                raise ValueError('Noncanonical image archive path')
+            if name in names:
+                raise ValueError('Duplicate image archive entries')
+            if not (member.isdir() or member.isfile() and not member.issparse()):
+                raise ValueError('Unexpected image archive entry type')
+            names.add(name)
         manifests = metadata(image, 'manifest.json')
         if not isinstance(manifests, list) or len(manifests) != 1 or not isinstance(manifests[0], dict):
             raise ValueError('Expected exactly one Docker image')

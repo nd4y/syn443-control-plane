@@ -24,13 +24,20 @@ def inspect(name, payload, seen, mode=0o555, kind=tarfile.REGTYPE):
         check_layer(layer, seen, hashlib.sha256(WORKER).digest())
 
 
-def archive_bytes(files, mode):
+def archive_bytes(files, mode, link=None):
     content = io.BytesIO()
     with tarfile.open(fileobj=content, mode=mode) as archive:
         for name, (data, permissions) in files.items():
             entry = tarfile.TarInfo(name)
             entry.size, entry.mode = len(data), permissions
+            if name == '.':
+                entry.type = tarfile.DIRTYPE
             archive.addfile(entry, io.BytesIO(data))
+        if link is not None:
+            name, target = link
+            entry = tarfile.TarInfo(name)
+            entry.type, entry.linkname = tarfile.SYMTYPE, target
+            archive.addfile(entry)
     return content.getvalue()
 
 
@@ -52,7 +59,8 @@ def docker_save(with_oci, substitute_layer=False):
         files[name] = (json.dumps(value).encode(), 0o444)
 
     if not with_oci:
-        files.update({'config.json': (b'{}', 0o444), 'roots/layer.tar': (roots, 0o444), 'worker/layer.tar': (worker, 0o444)})
+        files.update({'.': (b'', 0o755), 'config.json': (b'{}', 0o444),
+                      'roots/layer.tar': (roots, 0o444), 'worker/layer.tar': (worker, 0o444)})
         write_metadata('manifest.json', [{'RepoTags': [TAG], 'Config': 'config.json', 'Layers': ['roots/layer.tar', 'worker/layer.tar']}])
         return files
     config = blob(OCI_CONFIG, b'{}')
@@ -86,10 +94,10 @@ class OverlayImageTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 inspect(name, b'unexpected', set(), kind=kind)
 
-    def verify_saved_archive(self, files):
+    def verify_saved_archive(self, files, link=None):
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / 'fixture.tar.gz'
-            archive.write_bytes(archive_bytes(files, 'w:gz'))
+            archive.write_bytes(archive_bytes(files, 'w:gz', link))
             worker = Path(directory) / 'worker'
             worker.write_bytes(WORKER)
             with patch('verify_overlay_image.ssl.SSLContext'):
@@ -124,3 +132,23 @@ class OverlayImageTest(unittest.TestCase):
         files['index.json'] = (json.dumps(index).encode(), 0o444)
         with self.assertRaisesRegex(ValueError, 'Expected exactly one OCI image'):
             self.verify_saved_archive(files)
+
+    def test_saved_archive_rejects_aliases_of_metadata_and_blob_paths(self):
+        original = docker_save(with_oci=True)
+        manifest, = json.loads(original['manifest.json'][0])
+        blob_name = manifest['Layers'][0]
+        aliases = (
+            ('./index.json', 'index.json'),
+            ('meta/../oci-layout', 'oci-layout'),
+            (blob_name.replace('blobs/', 'blobs//', 1), blob_name),
+        )
+        for alias, source in aliases:
+            with self.subTest(alias=alias):
+                files = {**original, alias: original[source]}
+                with self.assertRaisesRegex(ValueError, 'Noncanonical image archive path'):
+                    self.verify_saved_archive(files)
+
+    def test_saved_archive_rejects_a_link_in_place_of_an_outer_directory(self):
+        files = docker_save(with_oci=True)
+        with self.assertRaisesRegex(ValueError, 'Unexpected image archive entry type'):
+            self.verify_saved_archive(files, link=('blobs/sha256', 'fixture-directory'))
