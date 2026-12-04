@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"math/big"
@@ -19,11 +20,14 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 )
 
+//go:embed local_trial_expected_bootstrap.sql
+var localTrialExpectedBootstrapSchema string
+
 // LocalTrialAdmissionOwnerDefinitions is an explicit owner upgrade. The first
 // definition preserves the already approved exact trial ACL incarnation source.
 // No startup path invokes this installer or creates an ACL.
 func LocalTrialAdmissionOwnerDefinitions() []string {
-	return []string{localTrialConfigRetentionSchema, localtrial.AdmissionSchema, localTrialClockSchema}
+	return []string{localTrialConfigRetentionSchema, localtrial.AdmissionSchema, localTrialClockSchema, localTrialExpectedBootstrapSchema}
 }
 
 // LocalTrialAdmissionControl has no candidate/decryption/signing capability.
