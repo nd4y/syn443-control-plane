@@ -32,6 +32,7 @@ REQUIRED = (
     'TestSQLBrokerRuntimeRolesAndImmutableScopeCannotBeBorrowed',
     'TestSQLBrokerStartupRejectsAccidentallyBroadenedApiAndWorkerPrivileges',
     'TestTelemetryAggregateWorkerProcessCommitsStopsAndResumes',
+    'TestTelemetryManualPruneProcessUsesDatabaseAuthorityAndWorkerLock',
     TLS, TLS+'/trusted_name', TLS+'/wrong_name', TLS+'/unknown_ca',
     'TestStandaloneTelemetryProcessReceivesBoundEvents',
     'TestStandaloneTelemetryProcessReceivesBoundEvents/unread_receipt_survives_restart_and_newer_batch',
