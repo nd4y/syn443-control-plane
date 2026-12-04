@@ -27,11 +27,11 @@ type LocalTrialBaselineEvidence struct {
 func (LocalTrialBaselineEvidence) String() string     { return "LocalTrialBaselineEvidence([redacted])" }
 func (v LocalTrialBaselineEvidence) GoString() string { return v.String() }
 
-// The result proves only the exact signed/acknowledged publication snapshot.
-// It neither authenticates a CONFIG/admin session nor proves present engine
-// health. Final same-transaction CONFIG LockExact remains mandatory.
+// The result binds the exact signed and acknowledged publication snapshot.
+// The ciphertext hash lets CONFIG match the same snapshot under its own locks.
 type LocalTrialBaselineResult struct {
-	UntilMs int64 `json:"-"`
+	UntilMs                   int64  `json:"-"`
+	PublicationCiphertextHash string `json:"-"`
 }
 
 func (LocalTrialBaselineResult) String() string     { return "LocalTrialBaselineResult([redacted])" }
@@ -106,6 +106,7 @@ func (v *LocalTrialBaselineVerifier) VerifyLocalTrialBaseline(ctx context.Contex
 		p.OfflineUntilMs != e.OfflineUntilMs/1000*1000 {
 		return zero, ErrDenied
 	}
+	ciphertextHash := identity.Hash(p.Ciphertext)
 	plain, err := v.open(ctx, ref, p.Ciphertext)
 	defer clear(plain)
 	if err != nil || !validTime() {
@@ -126,5 +127,5 @@ func (v *LocalTrialBaselineVerifier) VerifyLocalTrialBaseline(ctx context.Contex
 	if !validTime() || until <= e.RestoreUntilMs {
 		return zero, ErrDenied
 	}
-	return LocalTrialBaselineResult{UntilMs: until}, nil
+	return LocalTrialBaselineResult{UntilMs: until, PublicationCiphertextHash: ciphertextHash}, nil
 }
