@@ -27,10 +27,11 @@ func TestLocalTrialAdmissionOwnerUpgradeIsAtomicRepeatableAndNarrow(t *testing.T
 	defs := deviceprovisioning.LocalTrialAdmissionOwnerDefinitions()
 	check := func(want bool) {
 		t.Helper()
-		var witnesses, proofs, metadata bool
+		var witnesses, proofs, metadata, clocks bool
 		if err := db.QueryRow(`SELECT to_regclass('public.managed_local_trial_witnesses') IS NOT NULL,
  to_regclass('public.managed_local_trial_admission_proofs') IS NOT NULL,
- to_regprocedure('public.managed_local_trial_admission_metadata(text,bigint,bigint)') IS NOT NULL`).Scan(&witnesses, &proofs, &metadata); err != nil || witnesses != want || proofs != want || metadata != want {
+ to_regprocedure('public.managed_local_trial_admission_metadata(text,bigint,bigint)') IS NOT NULL,
+ to_regclass('public.managed_local_trial_clocks') IS NOT NULL`).Scan(&witnesses, &proofs, &metadata, &clocks); err != nil || witnesses != want || proofs != want || metadata != want || clocks != want {
 			t.Fatal("owner atomicity", err)
 		}
 	}

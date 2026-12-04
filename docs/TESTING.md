@@ -456,3 +456,7 @@ and backend response branches. This diagnostic extension keeps every scheduled
 outcome and all success/latency targets unchanged; it does not retry a failed
 request or establish its root cause. See the [capacity evidence contract](capacity-reference-evidence.md)
 for exact response recognition, privacy bounds and older-artifact limits.
+
+## Immutable local-trial CONFIG clock plan
+
+The source-only private storage port requires three ordinary and seven actual-role PostgreSQL roots through `tools/check_local_trial_clock.py`. Its four checker tests preserve the exact inventory and fail closed on missing, foreign, skipped, duplicate or incomplete outcomes. No local Go/PG execution is acceptance. See [scope and invariants](local-trial-clock.md); independent signed baseline and final CONFIG authority remain separate prerequisites.
