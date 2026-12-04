@@ -125,9 +125,6 @@ func TestTelemetrySummaryUsesScopedRolesAndKeepsLastCompleteHour(t *testing.T) {
 	if err := telemetry.CheckAnalysisRole(ctx, fixtureAnalysis); err != nil || telemetry.CheckAnalysisRole(ctx, fixtureOwner) == nil {
 		t.Fatal("incorrect analysis privilege boundary", err)
 	}
-	if err := telemetry.CheckRetentionRole(ctx, fixtureTelemetryRetention); err != nil || telemetry.CheckRetentionRole(ctx, fixtureAnalysis) == nil {
-		t.Fatal("retention role is not separate", err)
-	}
 	if err := telemetry.CheckReportRole(ctx, fixtureTelemetryReader); err != nil || telemetry.CheckReportRole(ctx, fixtureAnalysis) == nil {
 		t.Fatal("report role has broader permissions than intended", err)
 	}
@@ -192,11 +189,12 @@ func TestTelemetrySummaryUsesScopedRolesAndKeepsLastCompleteHour(t *testing.T) {
 		t.Fatal("over-budget summary was accepted", err)
 	}
 	verify()
-	if _, err := fixtureOwner.Exec(`INSERT INTO identity_telemetry_hourly(hour_start_ms,kind,code,mode,events,timed,duration_total_ms) VALUES($1,'probe','ok','wifi',1,0,0)`,
-		period.Add(-telemetry.SummaryRetention-time.Hour).UnixMilli()); err != nil {
+	if _, err := fixtureOwner.Exec(`INSERT INTO identity_telemetry_hourly(hour_start_ms,kind,code,mode,events,timed,duration_total_ms)
+ VALUES(floor(extract(epoch FROM statement_timestamp())/3600)::bigint*3600000-$1,'probe','ok','wifi',1,0,0)`,
+		(telemetry.SummaryRetention + time.Hour).Milliseconds()); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := telemetry.Prune(ctx, fixtureTelemetryRetention, now); err != nil || got.Summaries != 1 {
+	if _, got, err := telemetry.PruneExpired(ctx, fixtureTelemetryRetention, time.Time{}); err != nil || got.Summaries != 1 {
 		t.Fatal("aggregate retention did not remove only expired hours", err, got)
 	}
 	verify()
@@ -289,10 +287,12 @@ func TestDeviceTelemetryIsBoundedDeduplicatedAndScopedToItsSession(t *testing.T)
 	if limited.Header().Get("Retry-After") != "3600" {
 		t.Fatal("full UTC hour must be observed before retry", limited.Header().Get("Retry-After"))
 	}
-	if _, err := fixtureOwner.Exec(`UPDATE identity_telemetry_events SET received_at_ms=$2 WHERE device=$1`, first.DeviceID, f.now.Add(-telemetry.DetailRetention-time.Second).UnixMilli()); err != nil {
+	if _, err := fixtureOwner.Exec(`UPDATE identity_telemetry_events
+ SET received_at_ms=floor(extract(epoch FROM statement_timestamp())*1000)::bigint-$2 WHERE device=$1`,
+		first.DeviceID, (telemetry.DetailRetention + time.Second).Milliseconds()); err != nil {
 		t.Fatal(err)
 	}
-	out, err := telemetry.Prune(ctx, fixtureOwner, f.now)
+	_, out, err := telemetry.PruneExpired(ctx, fixtureTelemetryRetention, time.Time{})
 	if err != nil || out.Events != 1 {
 		t.Fatal("retention did not remove only expired evidence", err, out)
 	}

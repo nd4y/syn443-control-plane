@@ -216,7 +216,7 @@ func runTelemetryPruneWorkerContext(ctx context.Context, getenv func(string) str
 	db.SetMaxIdleConns(1)
 	defer db.Close()
 	return runTelemetryPruneLoop(ctx, func(step context.Context, previous time.Time) (time.Time, telemetry.Pruned, error) {
-		return telemetry.PruneScheduled(step, db, previous)
+		return telemetry.PruneExpired(step, db, previous)
 	}, output, waitTelemetryTick)
 }
 

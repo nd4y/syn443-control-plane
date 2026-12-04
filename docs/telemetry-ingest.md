@@ -131,15 +131,15 @@ allowed to read only keys and timestamps and delete expired telemetry. Run
 `enrollment-admin telemetry-prune` with its DSN in
 `SYN443_TELEMETRY_RETENTION_DSN_FILE`. One invocation removes at most 1,024
 detailed events past 14 days, 1,024 budget rows past 48 hours, and summaries
-for four hours past 180 days.
+for four hours past 180 days. Manual and periodic cleanup use PostgreSQL time
+and the same dedicated login, privilege check and nonblocking transaction
+lock. A manual run during a worker transaction exits without deleting rows.
 
 For periodic cleanup, run `enrollment-admin telemetry-prune-worker` as a
 separate process with just that retention DSN file. The worker attempts one
 transaction immediately and waits a minute after it finishes before trying
-again. Each transaction gets 15 seconds, uses the database clock, checks
-the dedicated login and its column privileges, and takes a nonblocking
-database lock to avoid overlapping scheduled deletion. A failed attempt
-emits a fixed diagnostic. Successful deletion reports only counts. Stop the
+again. Each transaction gets 15 seconds. A failed attempt emits a fixed
+diagnostic. Successful deletion reports only counts. Stop the
 process to revert to manual pruning. Already expired rows removed in a
 successful transaction are not restored by stopping the worker.
 

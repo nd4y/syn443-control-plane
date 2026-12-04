@@ -10,43 +10,10 @@ const DetailRetention = 14 * 24 * time.Hour
 
 type Pruned struct{ Events, Windows, Summaries int64 }
 
-func CheckRetentionRole(ctx context.Context, db *sql.DB) error {
-	var scoped bool
-	err := db.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,'public.identity_telemetry_events','DELETE')
- AND has_column_privilege(current_user,'public.identity_telemetry_events','received_at_ms','SELECT')
- AND NOT has_column_privilege(current_user,'public.identity_telemetry_events','code','SELECT')
- AND NOT has_table_privilege(current_user,'public.identity_telemetry_events','INSERT')
- AND has_table_privilege(current_user,'public.identity_telemetry_windows','DELETE')
- AND has_table_privilege(current_user,'public.identity_telemetry_hourly','DELETE')
- AND has_column_privilege(current_user,'public.identity_telemetry_hourly','hour_start_ms','SELECT')
- AND NOT has_column_privilege(current_user,'public.identity_telemetry_hourly','events','SELECT')
- AND NOT has_table_privilege(current_user,'public.identity_telemetry_hourly','INSERT')
- AND NOT has_any_column_privilege(current_user,'public.identity_devices','SELECT')`).Scan(&scoped)
-	if err != nil || !scoped {
-		return ErrUnavailable
-	}
-	return nil
-}
-
-// Prune removes one bounded batch of expired data. New events and other
-// application tables are not affected.
-func Prune(ctx context.Context, db *sql.DB, now time.Time) (Pruned, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return Pruned{}, ErrUnavailable
-	}
-	defer tx.Rollback()
-	out, err := pruneRows(ctx, tx, now)
-	if err != nil || tx.Commit() != nil {
-		return Pruned{}, ErrUnavailable
-	}
-	return out, nil
-}
-
-// PruneScheduled checks authority and the DB clock in the same transaction
-// that owns the three bounded deletes. The returned clock is authoritative
-// for the worker's next step only after commit succeeds.
-func PruneScheduled(ctx context.Context, db *sql.DB, previous time.Time) (time.Time, Pruned, error) {
+// PruneExpired uses the same database clock, authority check and lock for
+// manual and scheduled pruning. A worker can pass its last committed clock;
+// the first invocation uses a zero previous value.
+func PruneExpired(ctx context.Context, db *sql.DB, previous time.Time) (time.Time, Pruned, error) {
 	if ctx == nil || ctx.Err() != nil || db == nil {
 		return time.Time{}, Pruned{}, ErrUnavailable
 	}
@@ -60,7 +27,7 @@ func PruneScheduled(ctx context.Context, db *sql.DB, previous time.Time) (time.T
 	}
 	var now time.Time
 	var scoped bool
-	err = tx.QueryRowContext(ctx, scheduledAuthority).Scan(&scoped, &now)
+	err = tx.QueryRowContext(ctx, retentionAuthority).Scan(&scoped, &now)
 	if err != nil || !scoped || now.Year() < 2020 || now.Year() >= 3000 || now.Before(previous) {
 		return time.Time{}, Pruned{}, ErrUnavailable
 	}
@@ -76,7 +43,7 @@ func PruneScheduled(ctx context.Context, db *sql.DB, previous time.Time) (time.T
 	return now.UTC(), out, nil
 }
 
-const scheduledAuthority = `WITH allowed(relation, keys) AS (
+const retentionAuthority = `WITH allowed(relation, keys) AS (
  VALUES ('public.identity_telemetry_events'::regclass, ARRAY['device','event_id','received_at_ms']),
         ('public.identity_telemetry_windows'::regclass, ARRAY['device','period']),
         ('public.identity_telemetry_hourly'::regclass, ARRAY['hour_start_ms'])

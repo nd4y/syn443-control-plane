@@ -22,10 +22,7 @@ func runTelemetryPrune() error {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err = telemetry.CheckRetentionRole(ctx, db); err != nil {
-		return err
-	}
-	result, err := telemetry.Prune(ctx, db, time.Now())
+	_, result, err := telemetry.PruneExpired(ctx, db, time.Time{})
 	if err != nil {
 		return err
 	}
