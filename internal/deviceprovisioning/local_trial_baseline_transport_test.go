@@ -78,19 +78,33 @@ func TestLocalTrialBaselineTransportRoundTripOnlyReturnsCutoff(t *testing.T) {
 		if e != got || !now.Equal(at) {
 			return enrollment.LocalTrialBaselineResult{}, enrollment.ErrDenied
 		}
-		return enrollment.LocalTrialBaselineResult{UntilMs: e.AuthorityUntilMs}, nil
+		return enrollment.LocalTrialBaselineResult{UntilMs: e.AuthorityUntilMs, PublicationCiphertextHash: identity.Hash([]byte("synthetic sealed baseline"))}, nil
 	}))
 	client, err := NewLocalTrialBaselineClient(origin, pki.roots, pki.client, pki.serverPin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := client.VerifyLocalTrialBaseline(t.Context(), e, at)
-	if err != nil || got.UntilMs != e.AuthorityUntilMs || calls.Load() != 1 {
+	if err != nil || got.UntilMs != e.AuthorityUntilMs || got.PublicationCiphertextHash != identity.Hash([]byte("synthetic sealed baseline")) || calls.Load() != 1 {
 		t.Fatal("pinned caller did not receive its exact bounded result", err)
 	}
-	raw, err := json.Marshal(localTrialBaselineReply{UntilMs: got.UntilMs})
-	if err != nil || string(raw) != "{\"untilMs\":1900000090000}" {
-		t.Fatal("response contained more than the bounded cutoff", err)
+	body, err := json.Marshal(localTrialBaselineRequest{Version: 1, Evidence: localTrialBaselineWire(e)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, client.endpoint, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || string(raw) != "{\"untilMs\":1900000090000}" || calls.Load() != 2 {
+		t.Fatal("legacy response must contain only the bounded cutoff", err)
 	}
 }
 
@@ -100,7 +114,7 @@ func TestLocalTrialBaselineTransportRejectsWrongPeerAndPurpose(t *testing.T) {
 	var calls atomic.Int64
 	origin := serveLocalTrialBaseline(t, pki, at, localTrialBaselineVerifyFunc(func(context.Context, enrollment.LocalTrialBaselineEvidence, time.Time) (enrollment.LocalTrialBaselineResult, error) {
 		calls.Add(1)
-		return enrollment.LocalTrialBaselineResult{UntilMs: e.AuthorityUntilMs}, nil
+		return enrollment.LocalTrialBaselineResult{UntilMs: e.AuthorityUntilMs, PublicationCiphertextHash: identity.Hash([]byte("synthetic sealed baseline"))}, nil
 	}))
 	caller, err := NewLocalTrialBaselineClient(origin, pki.roots, pki.unrelated, pki.serverPin)
 	if err != nil {
@@ -170,7 +184,7 @@ func TestLocalTrialBaselineTransportRejectsNoncanonicalEvidenceAndExpiredCutoff(
 	t.Run("valid_response_after_restore_deadline", func(t *testing.T) {
 		nearExpiry := e
 		nearExpiry.RestoreUntilMs = at.Add(25 * time.Millisecond).UnixMilli()
-		payload, err := json.Marshal(localTrialBaselineReply{UntilMs: nearExpiry.AuthorityUntilMs})
+		payload, err := json.Marshal(localTrialBaselineSnapshotReply{UntilMs: nearExpiry.AuthorityUntilMs, PublicationCiphertextHash: identity.Hash([]byte("synthetic sealed baseline"))})
 		if err != nil || !validLocalTrialBaselineReply(nearExpiry, nearExpiry.AuthorityUntilMs, at) {
 			t.Fatal("fixture response must be valid at dispatch", err)
 		}
@@ -187,4 +201,28 @@ func TestLocalTrialBaselineTransportRejectsNoncanonicalEvidenceAndExpiredCutoff(
 			t.Fatal("expired local restore deadline accepted a successful wire reply", err)
 		}
 	})
+}
+
+func TestLocalTrialBaselineTransportRequiresCanonicalSnapshotHash(t *testing.T) {
+	e, at := testLocalTrialBaselineInput(t)
+	for _, raw := range []string{
+		`{"untilMs":1900000090000}`,
+		`{"untilMs":1900000090000,"publicationCiphertextHash":"malformed"}`,
+		`{"untilMs":1900000090000,"publicationCiphertextHash":null}`,
+	} {
+		client := &LocalTrialBaselineClient{
+			endpoint: "https://baseline.example.invalid" + localTrialBaselinePath,
+			client: &http.Client{Transport: baselineReplyTransport(func(req *http.Request) (*http.Response, error) {
+				wire, valid := readRouteActivationWire[localTrialBaselineRequest](req.Body)
+				if !valid || wire.Version != 2 {
+					t.Fatal("requested a cutoff-only response")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}, "Cache-Control": {"no-store"}},
+					ContentLength: int64(len(raw)), Body: io.NopCloser(strings.NewReader(raw))}, nil
+			})},
+		}
+		if got, err := client.VerifyLocalTrialBaseline(t.Context(), e, at); !errors.Is(err, enrollment.ErrUnavailable) || got != (enrollment.LocalTrialBaselineResult{}) {
+			t.Fatal("invalid snapshot became authority", err)
+		}
+	}
 }

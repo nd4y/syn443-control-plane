@@ -137,7 +137,7 @@ func TestLocalTrialBaselineVerifiesSignedMinimalPolicyWithoutRouteSemantics(t *t
 	for _, outcome := range []string{"committed", "degraded"} {
 		f.p.Outcome = outcome
 		got, err := v.VerifyLocalTrialBaseline(t.Context(), f.e, f.now)
-		if err != nil || got.UntilMs != f.e.AuthorityUntilMs || f.e != before {
+		if err != nil || got.UntilMs != f.e.AuthorityUntilMs || got.PublicationCiphertextHash != identity.Hash(f.p.Ciphertext) || f.e != before {
 			t.Fatal("exact baseline rejected or changed", err)
 		}
 		f.cleared(t)
@@ -339,7 +339,7 @@ func TestLocalTrialBaselineRejectsMissingRootsInputAndRedactsMetadata(t *testing
 			}
 		}
 	}
-	for _, value := range []any{f.e, LocalTrialBaselineResult{UntilMs: f.e.AuthorityUntilMs}} {
+	for _, value := range []any{f.e, LocalTrialBaselineResult{UntilMs: f.e.AuthorityUntilMs, PublicationCiphertextHash: identity.Hash(f.p.Ciphertext)}} {
 		raw, err := json.Marshal(value)
 		if err != nil || string(raw) != "{}" {
 			t.Fatal("baseline became wire authority")

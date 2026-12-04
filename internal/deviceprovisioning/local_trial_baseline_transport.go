@@ -44,6 +44,11 @@ type localTrialBaselineReply struct {
 	UntilMs int64 `json:"untilMs"`
 }
 
+type localTrialBaselineSnapshotReply struct {
+	UntilMs                   int64  `json:"untilMs"`
+	PublicationCiphertextHash string `json:"publicationCiphertextHash"`
+}
+
 type LocalTrialBaselineVerification interface {
 	VerifyLocalTrialBaseline(context.Context, enrollment.LocalTrialBaselineEvidence, time.Time) (enrollment.LocalTrialBaselineResult, error)
 }
@@ -80,7 +85,7 @@ func NewLocalTrialBaselineServer(verifier LocalTrialBaselineVerification, clock 
 				return
 			}
 			wire, valid := readRouteActivationWire[localTrialBaselineRequest](r.Body)
-			if !valid || wire.Version != 1 {
+			if !valid || (wire.Version != 1 && wire.Version != 2) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -113,7 +118,15 @@ func NewLocalTrialBaselineServer(verifier LocalTrialBaselineVerification, clock 
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			raw, err := json.Marshal(localTrialBaselineReply{UntilMs: result.UntilMs})
+			var reply any = localTrialBaselineReply{UntilMs: result.UntilMs}
+			if wire.Version == 2 {
+				if !archiveAdmissionDigest(result.PublicationCiphertextHash) {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				reply = localTrialBaselineSnapshotReply{UntilMs: result.UntilMs, PublicationCiphertextHash: result.PublicationCiphertextHash}
+			}
+			raw, err := json.Marshal(reply)
 			if err != nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
@@ -155,7 +168,7 @@ func (c *LocalTrialBaselineClient) VerifyLocalTrialBaseline(ctx context.Context,
 		return zero, enrollment.ErrDenied
 	}
 	start := time.Now()
-	body, err := json.Marshal(localTrialBaselineRequest{Version: 1, Evidence: localTrialBaselineWire(e)})
+	body, err := json.Marshal(localTrialBaselineRequest{Version: 2, Evidence: localTrialBaselineWire(e)})
 	if err != nil || len(body) > routeActivationLimit {
 		return zero, enrollment.ErrDenied
 	}
@@ -173,9 +186,10 @@ func (c *LocalTrialBaselineClient) VerifyLocalTrialBaseline(ctx context.Context,
 		resp.Header.Get("Cache-Control") != "no-store" {
 		return zero, enrollment.ErrUnavailable
 	}
-	result, valid := readRouteActivationWire[localTrialBaselineReply](resp.Body)
-	if !valid || ctx.Err() != nil || !validLocalTrialBaselineReply(e, result.UntilMs, at.Add(time.Since(start))) {
+	result, valid := readRouteActivationWire[localTrialBaselineSnapshotReply](resp.Body)
+	if !valid || !archiveAdmissionDigest(result.PublicationCiphertextHash) || ctx.Err() != nil ||
+		!validLocalTrialBaselineReply(e, result.UntilMs, at.Add(time.Since(start))) {
 		return zero, enrollment.ErrUnavailable
 	}
-	return enrollment.LocalTrialBaselineResult{UntilMs: result.UntilMs}, nil
+	return enrollment.LocalTrialBaselineResult{UntilMs: result.UntilMs, PublicationCiphertextHash: result.PublicationCiphertextHash}, nil
 }
