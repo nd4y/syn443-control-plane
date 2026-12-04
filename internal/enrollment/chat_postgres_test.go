@@ -219,6 +219,49 @@ func TestChatUploadLimitsExpiryQuotaAndMediaSignature(t *testing.T) {
 	chatCall(t, f, c, "download", map[string]any{"attachment": chatID("0"), "part": 0}, 403)
 	chatCall(t, f, c, "download", map[string]any{"attachment": chatID("0"), "part": 100}, 400)
 }
+func TestChatResumeAfterUnlinkedUploadExpires(t *testing.T) {
+	f, client := chatSetup(t)
+	conversation := chatSelf(t, f, client)
+	data := []byte("synthetic draft attachment")
+	begin := func() string {
+		return chatBegin(t, f, client, conversation, chatID("a"), data, "text/plain", "file")
+	}
+	setExpiryBoundary := func(upload string) {
+		t.Helper()
+		if _, err := fixtureOwner.ExecContext(t.Context(), `UPDATE chat_uploads SET expires_at=$1 WHERE id=$2`, f.now.Unix(), upload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put := func(upload string) {
+		t.Helper()
+		chatCall(t, f, client, "uploads/part", map[string]any{"upload": upload, "part": 0, "data": data, "sha256": supportchat.Hash(data)}, http.StatusOK)
+	}
+
+	old := begin()
+	put(old)
+	setExpiryBoundary(old)
+	chatCall(t, f, client, "uploads/status", map[string]string{"upload": old}, http.StatusForbidden)
+
+	replacement := begin()
+	if replacement == old {
+		t.Fatal("expired upload was reused")
+	}
+	chatCall(t, f, client, "uploads/complete", map[string]string{"upload": replacement}, http.StatusConflict)
+	put(replacement)
+	chatCall(t, f, client, "uploads/complete", map[string]string{"upload": replacement}, http.StatusOK)
+	message := supportchat.SendRequest{Conversation: conversation, ClientID: chatID("b"), Attachments: []string{replacement}}
+	receipt := chatCall(t, f, client, "send", message, http.StatusOK)
+
+	setExpiryBoundary(replacement)
+	if got := begin(); got != replacement {
+		t.Fatal("published attachment identity changed")
+	}
+	retried := chatCall(t, f, client, "send", message, http.StatusOK)
+	if !bytes.Equal(receipt.Body.Bytes(), retried.Body.Bytes()) {
+		t.Fatal("message replay changed the published receipt")
+	}
+}
+
 func TestChatWebAdminRequiresSeparateVerifierLiveAuthorityAndNonce(t *testing.T) {
 	f, user := chatSetup(t)
 	id := chatSelf(t, f, user)
