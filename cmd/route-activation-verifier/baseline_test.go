@@ -64,7 +64,7 @@ func baselineEvidence(at time.Time) enrollment.LocalTrialBaselineEvidence {
 		AuthorityUntilMs: at.Add(40 * time.Second).UnixMilli(), RestoreUntilMs: at.Add(20 * time.Second).UnixMilli()}
 }
 func baselineReply(_ context.Context, e enrollment.LocalTrialBaselineEvidence, _ time.Time) (enrollment.LocalTrialBaselineResult, error) {
-	return enrollment.LocalTrialBaselineResult{UntilMs: e.AuthorityUntilMs}, nil
+	return enrollment.LocalTrialBaselineResult{UntilMs: e.AuthorityUntilMs, PublicationCiphertextHash: identity.Hash([]byte("synthetic baseline publication"))}, nil
 }
 
 func TestLocalTrialBaselineStartupRequiresClosedPurposeAndOneIndependentPin(t *testing.T) {

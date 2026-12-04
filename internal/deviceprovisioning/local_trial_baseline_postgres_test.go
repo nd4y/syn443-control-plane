@@ -61,7 +61,11 @@ func TestLocalTrialBaselineSQLUsesExistingRestrictedEnrollmentOwner(t *testing.T
 	f, e := localTrialBaselineSQLFixture(t)
 	v := localTrialBaselineSQLOwner(t, f)
 	got, err := v.VerifyLocalTrialBaseline(t.Context(), e, f.current())
-	if err != nil || got.UntilMs != e.AuthorityUntilMs {
+	var fingerprint string
+	if readErr := fixtureOwner.QueryRow(`SELECT translate(encode(sha256(publication),'base64'),'+/=','-_') FROM identity_devices WHERE id=$1`, e.Device).Scan(&fingerprint); readErr != nil {
+		t.Fatal("read verified snapshot hash", readErr)
+	}
+	if err != nil || got.UntilMs != e.AuthorityUntilMs || got.PublicationCiphertextHash != fingerprint {
 		t.Fatal("exact signed baseline", err)
 	}
 	// Existing layer and enrollment stores have independent keys; no sharing.
@@ -200,4 +204,132 @@ func TestLocalTrialBaselineSQLRechecksClockEpochCancellationAndRole(t *testing.T
 		t.Fatal("absent stored owner accepted")
 	}
 	f.unchanged(t, 1, 0, 0)
+}
+
+func baselineFenceClock(t *testing.T, f *trialAdmissionFixture, m localTrialAdmissionMetadata) localTrialClockPlan {
+	t.Helper()
+	p, err := trialClockCommit(t.Context(), fixtureSigner, m, trialClockPolicyForTest(1, 30000, 10000), f.now())
+	if err != nil {
+		t.Fatal("retain original clock", err)
+	}
+	return p
+}
+
+func TestLocalTrialBaselineSQLFencesVerifiedCiphertextInCallerTransaction(t *testing.T) {
+	f, m := newTrialClockFixture(t)
+	p := baselineFenceClock(t, f, m)
+	var original []byte
+	if err := fixtureOwner.QueryRow(`SELECT publication FROM identity_devices WHERE id=$1`, m.device).Scan(&original); err != nil {
+		t.Fatal("read ordinary encrypted fixture", err)
+	}
+	defer clear(original)
+	aad := "publication/v1/" + m.device + "/" + strconv.FormatInt(m.baselineRevision, 10)
+	compact, err := f.n.deviceStore.Open(original, aad)
+	if err != nil {
+		t.Fatal("open ordinary enrollment fixture", err)
+	}
+	defer clear(compact)
+	signed, err := policy.VerifyBound(string(compact), f.device.Roots, m.device, m.key, f.now())
+	if err != nil || identity.Hash(compact) != m.envelopeHash || signed.ContentHash != m.contentHash {
+		t.Fatal("fixture must bind its independently verified original baseline", err)
+	}
+	verified := enrollment.LocalTrialBaselineResult{UntilMs: min(p.accountUntil, p.offlineUntil/1000*1000), PublicationCiphertextHash: identity.Hash(original)}
+
+	ctx := t.Context()
+	tx, err := fixtureSigner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	at := f.now()
+	if err = lockLocalTrialBaselineSnapshot(ctx, tx, m, p, verified, at); err != nil {
+		t.Fatal("same verified publication was denied", err)
+	}
+
+	resealed := f.n.deviceStore.Seal(compact, aad)
+	defer clear(resealed)
+	if bytes.Equal(resealed, original) {
+		t.Fatal("fixture must use distinct publication ciphertext")
+	}
+	writer, err := fixtureOwner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if _, err = writer.Exec(`SET LOCAL lock_timeout='120ms'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = writer.Exec(`UPDATE identity_devices SET publication=$2 WHERE id=$1`, m.device, resealed)
+	var state interface{ SQLState() string }
+	if !errors.As(err, &state) || state.SQLState() != "55P03" {
+		t.Fatal("caller transaction did not hold the ordinary publication against a concurrent writer", err)
+	}
+	if err = writer.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err = lockLocalTrialBaselineSnapshot(ctx, tx, m, p, verified, at); err != nil {
+		t.Fatal("caller transaction did not keep its exact holder", err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fixtureOwner.Exec(`UPDATE identity_devices SET publication=$2 WHERE id=$1`, m.device, resealed); err != nil {
+		t.Fatal(err)
+	}
+	again, err := fixtureSigner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Rollback()
+	againAt := f.now()
+	if err = lockLocalTrialBaselineSnapshot(ctx, again, m, p, verified, againAt); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("resealed bytes reused a previous verified snapshot at the same revision", err)
+	}
+	verified.PublicationCiphertextHash = identity.Hash(resealed)
+	if err = lockLocalTrialBaselineSnapshot(ctx, again, m, p, verified, againAt); err != nil {
+		t.Fatal("current independently scoped fingerprint must still be eligible", err)
+	}
+}
+
+func TestLocalTrialBaselineSQLFenceRejectsChangedClockAndRestoreAuthority(t *testing.T) {
+	f, m := newTrialClockFixture(t)
+	p := baselineFenceClock(t, f, m)
+	verified := enrollment.LocalTrialBaselineResult{UntilMs: min(p.accountUntil, p.offlineUntil/1000*1000)}
+	if err := fixtureOwner.QueryRow(`SELECT translate(encode(sha256(publication),'base64'),'+/=','-_') FROM identity_devices WHERE id=$1`, m.device).Scan(&verified.PublicationCiphertextHash); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	tx, err := fixtureSigner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	anchor := f.now()
+	short := verified
+	short.UntilMs = p.restoreUntil
+	if err = lockLocalTrialBaselineSnapshot(ctx, tx, m, p, short, anchor); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("equal restore cutoff admitted", err)
+	}
+	foreign := p
+	foreign.snapshotHash = identity.Hash([]byte("foreign original trial clock"))
+	if err = lockLocalTrialBaselineSnapshot(ctx, tx, m, foreign, verified, anchor); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("foreign original clock admitted", err)
+	}
+	if err = lockLocalTrialBaselineSnapshot(ctx, tx, m, p, verified, time.UnixMilli(p.trialUntil)); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("equal trial cutoff admitted", err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fixtureOwner.Exec(`UPDATE identity_devices SET offline_until=offline_until+1 WHERE id=$1`, m.device); err != nil {
+		t.Fatal(err)
+	}
+	again, err := fixtureSigner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Rollback()
+	if err = lockLocalTrialBaselineSnapshot(ctx, again, m, p, verified, f.now()); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("changed ordinary offline cutoff admitted", err)
+	}
 }

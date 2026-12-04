@@ -18,6 +18,7 @@ REQUIRED = {
         'TestLocalTrialBaselineTransportRoundTripOnlyReturnsCutoff',
         'TestLocalTrialBaselineTransportRejectsWrongPeerAndPurpose',
         'TestLocalTrialBaselineTransportRejectsNoncanonicalEvidenceAndExpiredCutoff',
+        'TestLocalTrialBaselineTransportRequiresCanonicalSnapshotHash',
     )),
     'startup': ('github.com/nd4y/syn443-control-plane/cmd/route-activation-verifier', 'cmd/route-activation-verifier/baseline_test.go', (
         'TestLocalTrialBaselineStartupRequiresClosedPurposeAndOneIndependentPin',
@@ -34,6 +35,8 @@ REQUIRED = {
         'TestLocalTrialBaselineSQLRejectsChangedActivationFloorAndHolder',
         'TestLocalTrialBaselineSQLUsesUnlockedSnapshotAndLeavesFinalConfigFenceSeparate',
         'TestLocalTrialBaselineSQLRechecksClockEpochCancellationAndRole',
+        'TestLocalTrialBaselineSQLFencesVerifiedCiphertextInCallerTransaction',
+        'TestLocalTrialBaselineSQLFenceRejectsChangedClockAndRestoreAuthority',
     )),
 }
 
@@ -91,4 +94,4 @@ if __name__ == '__main__':
     verify_source(Path(__file__).resolve().parent.parent)
     if args.outcomes:
         assert args.stage and args.outcomes.is_file() and 0 < args.outcomes.stat().st_size <= 64 * 1024 * 1024
-        print(f'{verify(args.outcomes.read_text(encoding="utf-8").splitlines(), args.stage)} exact {args.stage} baseline roots passed; final CONFIG fence remains separate')
+        print(f'{verify(args.outcomes.read_text(encoding="utf-8").splitlines(), args.stage)} exact {args.stage} baseline roots passed; installing the CONFIG authority remains separate')
