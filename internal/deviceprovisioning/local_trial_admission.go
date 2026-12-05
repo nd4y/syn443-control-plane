@@ -23,11 +23,14 @@ import (
 //go:embed local_trial_expected_bootstrap.sql
 var localTrialExpectedBootstrapSchema string
 
+//go:embed local_trial_bootstrap_witness.sql
+var localTrialBootstrapWitnessSchema string
+
 // LocalTrialAdmissionOwnerDefinitions is an explicit owner upgrade. The first
 // definition preserves the already approved exact trial ACL incarnation source.
 // No startup path invokes this installer or creates an ACL.
 func LocalTrialAdmissionOwnerDefinitions() []string {
-	return []string{localTrialConfigRetentionSchema, localtrial.AdmissionSchema, localTrialClockSchema, localTrialExpectedBootstrapSchema}
+	return []string{localTrialConfigRetentionSchema, localtrial.AdmissionSchema, localTrialClockSchema, localTrialExpectedBootstrapSchema, localTrialBootstrapWitnessSchema}
 }
 
 // LocalTrialAdmissionControl has no candidate/decryption/signing capability.

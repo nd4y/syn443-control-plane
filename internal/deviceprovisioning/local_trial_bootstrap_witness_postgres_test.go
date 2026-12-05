@@ -1,0 +1,216 @@
+//go:build postgres
+
+package deviceprovisioning
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/nd4y/syn443-control-plane/internal/bootstrap"
+	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/policy"
+)
+
+type trialBootstrapWitnessReply struct {
+	Version     int    `json:"schemaVersion"`
+	WitnessID   string `json:"witnessId"`
+	ExpiresAtMs int64  `json:"expiresAtMs"`
+}
+
+func seedTrialBootstrapWitnessProfile(t *testing.T, f *trialAdmissionFixture, at time.Time) (map[string]any, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodeKey := func(k *ecdsa.PublicKey) string {
+		t.Helper()
+		raw, err := x509.MarshalPKIXPublicKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base64.StdEncoding.EncodeToString(raw)
+	}
+	anchor := bootstrap.Anchor{ID: "synthetic-installation", SPKI: encodeKey(&key.PublicKey), Epoch: 1}
+	rawAnchor, err := json.Marshal(anchor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawAnchor, err = policy.Canonical(rawAnchor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := bootstrap.Descriptor{SchemaVersion: 1, Audience: "syn443-client-bootstrap", RootEpoch: 1, Revision: 7,
+		ServiceID: "synthetic-witness-service", Issuer: f.n.f.v.p.Issuer, ClientID: "syn443-android", APIOrigin: f.device.Origin,
+		Roots: map[string]string{"synthetic-policy": encodeKey(&f.n.f.key.PublicKey)}, IssuedAt: at.Unix(), NotBefore: at.Unix(), Expires: at.Add(time.Minute).Unix()}
+	signed, err := bootstrap.SignDescriptor(descriptor, anchor, key, at)
+	if err != nil {
+		t.Fatal("sign synthetic trust material", err)
+	}
+	_, floor, err := bootstrap.VerifyDescriptor(signed, anchor, bootstrap.Floor{}, at)
+	if err != nil {
+		t.Fatal("read synthetic expected floor", err)
+	}
+	authority, err := bootstrap.VerifyDeviceBootstrapAuthority(signed, anchor, floor, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchorHash := identity.Hash(rawAnchor)
+	profileHash := identity.Hash([]byte("synthetic expected profile " + authority))
+	if _, err := fixtureOwner.Exec(`INSERT INTO managed_local_trial_expected_bootstraps
+ (device,owner,key_thumbprint,registry_revision,service_id,descriptor_revision,descriptor_hash,descriptor,anchor,anchor_hash,service_authority,profile_hash)
+ VALUES($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11)`, f.n.target.Device, f.n.target.Owner, f.n.target.Thumbprint,
+		floor.ServiceID, floor.Revision, floor.Hash, signed, rawAnchor, anchorHash, authority, profileHash); err != nil {
+		t.Fatal("seed only a disposable expected registry", err)
+	}
+	return map[string]any{"serviceId": floor.ServiceID, "descriptorRevision": floor.Revision, "descriptorHash": floor.Hash,
+		"anchorHash": anchorHash, "serviceAuthority": authority}, profileHash
+}
+
+func trialBootstrapWitnessBody(t *testing.T, f *trialAdmissionFixture, profile map[string]any) []byte {
+	t.Helper()
+	var request map[string]json.RawMessage
+	if json.Unmarshal(f.witnessBody(t, f.request, f.requestID), &request) != nil {
+		t.Fatal("read fixture's ordinary witness fields")
+	}
+	raw, err := json.Marshal(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request["schemaVersion"], request["installedBootstrap"] = json.RawMessage("2"), raw
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err = policy.Canonical(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func readTrialBootstrapWitnessReply(t *testing.T, response *httptest.ResponseRecorder, version int) trialBootstrapWitnessReply {
+	t.Helper()
+	var reply trialBootstrapWitnessReply
+	if response.Code != http.StatusOK || identity.DecodeConfiguration(response.Body.Bytes(), &reply) != nil ||
+		reply.Version != version || reply.WitnessID == "" || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("missing closed witness response", version, response.Code)
+	}
+	return reply
+}
+
+func TestLocalTrialBootstrapWitnessJoinsExactDPoPAndFirstRegistryVersion(t *testing.T) {
+	f := newTrialAdmissionFixture(t)
+	now := f.now()
+	profile, profileHash := seedTrialBootstrapWitnessProfile(t, f, now)
+	if err := f.device.InstallLocalTrialBootstrapWitness(t.Context(), f.epoch); err != nil {
+		t.Fatal("private witness v2 opt-in", err)
+	}
+	body := trialBootstrapWitnessBody(t, f, profile)
+	first := readTrialBootstrapWitnessReply(t, f.deviceCall(t, http.MethodPost, trialWitnessPath, body, f.n.f.phone, true), 2)
+	if first.ExpiresAtMs <= f.now().UnixMilli() || first.ExpiresAtMs > now.Add(time.Minute).Unix()*1000 {
+		t.Fatal("installed profile cutoff was not enforced")
+	}
+	f.offset.Add(int64(time.Second))
+	again := readTrialBootstrapWitnessReply(t, f.deviceCall(t, http.MethodPost, trialWitnessPath, body, f.n.f.phone, true), 2)
+	if first != again {
+		t.Fatal("exact v2 retry renewed the witness")
+	}
+	var recordedRev, count int
+	var hash, bodyHash string
+	if err := fixtureOwner.QueryRow(`SELECT registry_revision,profile_hash,body_hash,
+ (SELECT count(*) FROM managed_local_trial_bootstrap_witnesses) FROM managed_local_trial_bootstrap_witnesses WHERE witness_id=$1`, first.WitnessID).
+		Scan(&recordedRev, &hash, &bodyHash, &count); err != nil || recordedRev != 1 || hash != profileHash || bodyHash != identity.Hash(body) || count != 1 {
+		t.Fatal("missing immutable first v2 link", err)
+	}
+
+	// Advance only the synthetic owner revision to isolate the final fence
+	// from body comparison. The old first proof cannot survive a registry switch.
+	if _, err := fixtureOwner.Exec(`UPDATE managed_local_trial_expected_bootstraps SET registry_revision=2 WHERE device=$1`, f.n.target.Device); err != nil {
+		t.Fatal(err)
+	}
+	var confirmed bool
+	err := fixtureDevice.QueryRow(`SELECT public.managed_local_trial_bootstrap_witness($1,1,$2,$3,$4,false)`,
+		first.WitnessID, profileHash, f.head.Load(), f.now().UnixMilli()).Scan(&confirmed)
+	if err == nil || confirmed {
+		t.Fatal("final readback accepted a replaced registry revision")
+	}
+	if got := f.deviceCall(t, http.MethodPost, trialWitnessPath, body, f.n.f.phone, true); got.Code != http.StatusForbidden {
+		t.Fatal("v2 retry silently rebound to a newer registry", got.Code)
+	}
+}
+
+func TestLocalTrialBootstrapWitnessDeniesForeignOrUnsignedInstalledEvidence(t *testing.T) {
+	f := newTrialAdmissionFixture(t)
+	profile, _ := seedTrialBootstrapWitnessProfile(t, f, f.now())
+	if err := f.device.InstallLocalTrialBootstrapWitness(t.Context(), f.epoch); err != nil {
+		t.Fatal(err)
+	}
+	good := trialBootstrapWitnessBody(t, f, profile)
+
+	// Keep the proof of the original body but substitute the installed profile.
+	req := f.deviceRequest(t, http.MethodPost, trialWitnessPath, good, f.n.f.phone)
+	originalHash := profile["anchorHash"]
+	profile["anchorHash"] = identity.Hash([]byte("same epoch foreign trust anchor"))
+	changed := trialBootstrapWitnessBody(t, f, profile)
+	req.Body = io.NopCloser(bytes.NewReader(changed))
+	req.ContentLength = int64(len(changed))
+	res := httptest.NewRecorder()
+	f.device.ServeHTTP(&trialDeadlineRecorder{ResponseRecorder: res}, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatal("substituted bootstrap body survived DPoP binding", res.Code)
+	}
+	if res = f.deviceCall(t, http.MethodPost, trialWitnessPath, changed, f.n.f.phone, true); res.Code != http.StatusForbidden {
+		t.Fatal("DPoP did not require the owner-approved anchor", res.Code)
+	}
+	profile["anchorHash"] = originalHash
+	profile["descriptorRevision"] = int64(6)
+	if res = f.deviceCall(t, http.MethodPost, trialWitnessPath, trialBootstrapWitnessBody(t, f, profile), f.n.f.phone, true); res.Code != http.StatusForbidden {
+		t.Fatal("DPoP did not require the exact owner floor", res.Code)
+	}
+	f.offset.Add(int64(61 * time.Second))
+	if res = f.deviceCall(t, http.MethodPost, trialWitnessPath, good, f.n.f.phone, true); res.Code != http.StatusForbidden {
+		t.Fatal("expired expected descriptor accepted", res.Code)
+	}
+	var n int
+	if err := fixtureOwner.QueryRow(`SELECT count(*) FROM managed_local_trial_bootstrap_witnesses`).Scan(&n); err != nil || n != 0 {
+		t.Fatal("denied evidence created a bootstrap receipt", err)
+	}
+}
+
+func TestLocalTrialBootstrapWitnessKeepsV1AndDeniesBackfill(t *testing.T) {
+	f := newTrialAdmissionFixture(t)
+	profile, profileHash := seedTrialBootstrapWitnessProfile(t, f, f.now())
+	legacyRuntime := f.n.f.invitationAPI(t, f.n.deviceStore)
+	legacyRuntime.Clock = f.now
+	if err := legacyRuntime.InstallLocalTrialWitness(t.Context(), f.epoch); err != nil {
+		t.Fatal(err)
+	}
+	legacyReply := httptest.NewRecorder()
+	legacyRuntime.ServeHTTP(&trialDeadlineRecorder{ResponseRecorder: legacyReply},
+		f.deviceRequest(t, http.MethodPost, trialWitnessPath, trialBootstrapWitnessBody(t, f, profile), f.n.f.phone))
+	if legacyReply.Code != http.StatusForbidden {
+		t.Fatal("v1-only runtime admitted v2", legacyReply.Code)
+	}
+	if err := f.device.InstallLocalTrialBootstrapWitness(t.Context(), f.epoch); err != nil {
+		t.Fatal(err)
+	}
+	reply := readTrialBootstrapWitnessReply(t, f.deviceCall(t, http.MethodPost, trialWitnessPath,
+		f.witnessBody(t, f.request, f.requestID), f.n.f.phone, true), 1)
+	var linked bool
+	err := fixtureDevice.QueryRow(`SELECT public.managed_local_trial_bootstrap_witness($1,1,$2,$3,$4,true)`,
+		reply.WitnessID, profileHash, f.head.Load(), f.now().UnixMilli()).Scan(&linked)
+	if err == nil || linked {
+		t.Fatal("v1 receipt could be promoted to a bootstrap witness")
+	}
+}

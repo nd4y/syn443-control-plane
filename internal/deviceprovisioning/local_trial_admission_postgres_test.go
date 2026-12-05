@@ -726,7 +726,7 @@ func TestLocalTrialAdmissionExposesOnlyExactRoleCalls(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := map[string]string{
-				"identity":  "managed_local_trial_witness_fence,managed_local_trial_witness_record",
+				"identity":  "managed_local_trial_bootstrap_read,managed_local_trial_bootstrap_witness,managed_local_trial_witness_fence,managed_local_trial_witness_record",
 				"control":   "managed_local_trial_admission_fence,managed_local_trial_admission_record,managed_local_trial_admission_record_custodied",
 				"publisher": "managed_local_trial_admission_metadata,managed_local_trial_admission_proof,managed_local_trial_clock_first",
 				"source":    "",
@@ -734,7 +734,7 @@ func TestLocalTrialAdmissionExposesOnlyExactRoleCalls(t *testing.T) {
 			if calls != want {
 				t.Fatal("unexpected runtime function set")
 			}
-			for _, table := range []string{"managed_local_trial_witnesses", "managed_local_trial_admissions", "managed_local_trial_admission_proofs", "managed_local_trial_clocks"} {
+			for _, table := range []string{"managed_local_trial_witnesses", "managed_local_trial_admissions", "managed_local_trial_admission_proofs", "managed_local_trial_clocks", "managed_local_trial_expected_bootstraps", "managed_local_trial_bootstrap_witnesses"} {
 				if _, err := db.Exec("SELECT * FROM " + table); err == nil {
 					t.Fatal("raw table read")
 				}
