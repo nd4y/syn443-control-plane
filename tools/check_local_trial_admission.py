@@ -7,6 +7,9 @@ import re
 PREFIX = 'github.com/nd4y/syn443-control-plane/'
 REQUIRED = {
     'ordinary': {
+        'internal/enrollment/local_trial_bootstrap_witness_test.go': (
+            'TestLocalTrialBootstrapWitnessV2SharedCanonicalWire',
+        ),
         'internal/localtrial/admission_test.go': (
             'TestLocalTrialAdmissionUsesOneCanonicalReplayClassification',
             'TestLocalTrialAdmissionIntentBindsAdminOriginAndExactReview',
@@ -26,6 +29,11 @@ REQUIRED = {
         ),
     },
     'postgres': {
+        'internal/deviceprovisioning/local_trial_bootstrap_witness_postgres_test.go': (
+            'TestLocalTrialBootstrapWitnessJoinsExactDPoPAndFirstRegistryVersion',
+            'TestLocalTrialBootstrapWitnessDeniesForeignOrUnsignedInstalledEvidence',
+            'TestLocalTrialBootstrapWitnessKeepsV1AndDeniesBackfill',
+        ),
         'internal/deviceprovisioning/local_trial_admission_postgres_test.go': (
             'TestLocalTrialAdmissionJoinsRealDeviceAndExactAdminHTTP',
             'TestLocalTrialAdmissionRejectsForeignIntentRecipientAndFreshMFAGaps',
@@ -89,7 +97,7 @@ def verify_source(root):
         for path in (root / folder).rglob('*.go'):
             if path.name.endswith('_test.go') or path.name in {'local_trial_device_admission.go', 'local_trial_admission.go'}:
                 continue
-            assert not re.search(r'\b(?:InstallLocalTrialWitness|NewLocalTrialAdmissionControl)\s*\(', path.read_text(encoding='utf-8')), 'Unexpected runtime installation'
+            assert not re.search(r'\b(?:InstallLocalTrialWitness|InstallLocalTrialBootstrapWitness|NewLocalTrialAdmissionControl)\s*\(', path.read_text(encoding='utf-8')), 'Unexpected runtime installation'
 
 
 def pairs(items):

@@ -1,0 +1,24 @@
+{
+  "bodyHash": "IXlI1hJYKlD5PqvgViSAx6szeB0CMEPDGZ8YVEi2uHY",
+  "request": {
+    "adminIntentHash": "AGRHHcwsTi8cRV2kE069WG3iB0S_-7lu9T1ItAcDMxE",
+    "baselineActivationGeneration": 4,
+    "baselineEnvelopeHash": "wib0noaysbWyff-quz-KH6gZXeMs1xGrqQBioBauZrs",
+    "baselinePolicyRevision": 11,
+    "installedBootstrap": {
+      "anchorHash": "TlRTSptjWmyJ7g4QK7AaIbr5bjANg7IGzfrOaJXPNw0",
+      "descriptorHash": "MeXX7Y-mvGh0QZqS3bd_G7pl_TcM7bgLVyUx3ArhmyU",
+      "descriptorRevision": 7,
+      "serviceAuthority": "aFSG6sxM87EJ3UVaXId9jBt6tC3Qs2in4GRBZzgmWwE",
+      "serviceId": "synthetic-service"
+    },
+    "schemaVersion": 2,
+    "targetDevice": "synthetic-enrolled-device",
+    "trialId": "zAux3aDsdoPkEhZfOAbfObXh8DL8XORwn1-JeH3j14A"
+  },
+  "response": {
+    "expiresAtMs": 1900000090000,
+    "schemaVersion": 2,
+    "witnessId": "hUuBUu2qh265alt2UFu8SLmCZl1Z9kINQJuQLjuObWk"
+  }
+}
