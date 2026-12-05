@@ -62,8 +62,11 @@ expires by the original device, account, baseline and signed descriptor
 deadlines. PostgreSQL reconstructs the canonical body and v2 ID before it
 retains the exact registry revision with the fresh witness. The current
 holder and registry are checked again before responding. A retry returns
-the first record while it is still valid. A replacement requires a new
-witness.
+the first record while it is still valid. Replacing the approved registry
+invalidates the old v2 proof immediately. The existing per-device capacity
+rule can keep its slot occupied until the original witness expires, which
+takes at most three minutes from the first request. After expiry a new
+trial can request a fresh witness against the new registry.
 
 The existing explicit owner upgrade installs the restricted functions and
 immutable link table atomically. Ordinary startup does not enable the v2
