@@ -59,6 +59,21 @@ Physical garbage collection, retained tombstones, bounded storage quotas and
 the production authority/consumer remain open release requirements. This slice
 does not claim completed retention cleanup or an end-to-end M3 trial.
 
+## Installed-bootstrap requirement
+
+`enrollment-admin upgrade-local-trial-config-bootstrap-fence` installs the
+optional CONFIG fence after `upgrade-local-trial-admission`. The existing
+CONFIG approver can wrap its independent authority with
+`NewLocalTrialConfigBootstrapAuthority`. Capture remains with that authority.
+Every `LockExact` then requires the admission's original v2 device witness to
+match the current owner-approved bootstrap profile for the same device, key and
+service authority. The v2 link and registry row remain locked until the caller
+finishes the transaction. A v1 witness, a changed profile or an expired cutoff
+denies the operation before retention, commit or readback.
+
+The publisher receives one Boolean check. Raw witnesses, descriptors and
+anchors remain private. The optional installer adds no runtime consumer.
+
 `tools/check_local_trial_retention.py` requires three ordinary roots and nine
 real PostgreSQL roots, including actual restricted LOGINs, first-byte/no-resign,
 collisions, revoke/regrant, exclusive deadlines, audit rollback/corruption,

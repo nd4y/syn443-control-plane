@@ -20,8 +20,9 @@ import (
 var localTrialPolicyKeyID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 type localTrialWitnessRuntime struct {
-	head  supportstatusauthority.EpochHead
-	roots map[string]*ecdsa.PublicKey
+	head      supportstatusauthority.EpochHead
+	roots     map[string]*ecdsa.PublicKey
+	bootstrap bool
 }
 type localTrialWitnessView struct {
 	SchemaVersion int    `json:"schemaVersion"`
@@ -36,6 +37,16 @@ func (v localTrialWitnessView) GoString() string { return v.String() }
 // restricted enrollment Store. It adds no CONFIG/POLICY consumer or delivery.
 // No startup caller is supplied. The external head must be independently owned.
 func (a *API) InstallLocalTrialWitness(ctx context.Context, head supportstatusauthority.EpochHead) error {
+	return a.installLocalTrialWitness(ctx, head, false)
+}
+
+// InstallLocalTrialBootstrapWitness additionally admits signed v2 assertions against
+// the explicitly upgraded registry. Neither installer is called at startup.
+func (a *API) InstallLocalTrialBootstrapWitness(ctx context.Context, head supportstatusauthority.EpochHead) error {
+	return a.installLocalTrialWitness(ctx, head, true)
+}
+
+func (a *API) installLocalTrialWitness(ctx context.Context, head supportstatusauthority.EpochHead, bootstrap bool) error {
 	if a == nil || a.Store == nil || a.Store.telemetryOnly || a.Clock == nil || a.localTrialWitness != nil || head == nil || len(a.Roots) < 1 || len(a.Roots) > 8 {
 		return ErrDenied
 	}
@@ -52,13 +63,20 @@ func (a *API) InstallLocalTrialWitness(ctx context.Context, head supportstatusau
 	if _, err := localtrial.AdmissionEpoch(ctx, head); err != nil {
 		return ErrDenied
 	}
-	a.localTrialWitness = &localTrialWitnessRuntime{head: head, roots: roots}
+	if bootstrap && localTrialBootstrapWitnessPreflight(ctx, a.Store.DB) != nil {
+		return ErrDenied
+	}
+	a.localTrialWitness = &localTrialWitnessRuntime{head: head, roots: roots, bootstrap: bootstrap}
 	return nil
 }
 
 func (d *localTrialWitnessRuntime) record(ctx context.Context, tx *sql.Tx, a DeviceAuthority, w localTrialDeviceWitness,
 	proof identity.Proof, epoch int64, now time.Time) (localTrialWitnessView, error) {
-	id := identity.Hash([]byte("syn443.local-trial-witness/v1\x00" + w.bodyHash + "\x00" + a.Binding.Session))
+	domain := "syn443.local-trial-witness/v1"
+	if w.input.SchemaVersion == 2 {
+		domain = "syn443.local-trial-witness/v2"
+	}
+	id := identity.Hash([]byte(domain + "\x00" + w.bodyHash + "\x00" + a.Binding.Session))
 	q := map[string]any{"id": id, "trialId": w.input.TrialID, "device": w.input.TargetDevice, "owner": w.owner, "key": w.keyThumbprint,
 		"grant": w.grantHash, "session": w.session, "generation": w.sessionGeneration, "bodyHash": w.bodyHash, "intentHash": w.input.AdminIntentHash,
 		"revision": w.input.BaselinePolicyRevision, "envelopeHash": w.input.BaselineEnvelopeHash, "activationGeneration": w.input.BaselineActivationGeneration,
@@ -69,13 +87,18 @@ func (d *localTrialWitnessRuntime) record(ctx context.Context, tx *sql.Tx, a Dev
 		return localTrialWitnessView{}, ErrDenied
 	}
 	defer clear(raw)
-	v := localTrialWitnessView{SchemaVersion: 1}
+	v := localTrialWitnessView{SchemaVersion: w.input.SchemaVersion}
 	err = tx.QueryRowContext(ctx, `SELECT * FROM public.managed_local_trial_witness_record($1,$2,$3)`, raw, proof.Claims.Jti, a.transactionAnchor.UnixMilli()).Scan(&v.WitnessID, &v.ExpiresAtMs)
 	if err != nil {
 		return localTrialWitnessView{}, localTrialAdmissionError(err)
 	}
 	if v.WitnessID != id || v.ExpiresAtMs <= now.UnixMilli() || v.ExpiresAtMs > w.untilMs {
 		return localTrialWitnessView{}, ErrDenied
+	}
+	if w.input.SchemaVersion == 2 {
+		if err := checkLocalTrialBootstrapWitness(ctx, tx, w.bootstrap, id, epoch, a.transactionAnchor, true); err != nil {
+			return localTrialWitnessView{}, err
+		}
 	}
 	return v, nil
 }
@@ -101,6 +124,9 @@ func (a *API) serveLocalTrialWitness(ctx context.Context, w http.ResponseWriter,
 	var until int64
 	err = tx.QueryRowContext(ctx, `SELECT public.managed_local_trial_witness_fence($1,$2,$3,$4,$5)`,
 		witness.view.WitnessID, witness.input.TargetDevice, witness.session, witness.securityEpoch, anchor.UnixMilli()).Scan(&until)
+	if err == nil && witness.input.SchemaVersion == 2 {
+		err = checkLocalTrialBootstrapWitness(ctx, tx, witness.bootstrap, witness.view.WitnessID, witness.securityEpoch, anchor, false)
+	}
 	if err != nil || until <= current().UnixMilli() || witness.view.ExpiresAtMs <= current().UnixMilli() || tx.Commit() != nil {
 		failure(w, ErrUnavailable)
 		return
