@@ -235,6 +235,25 @@ CREATE TABLE IF NOT EXISTS identity_telemetry_events (
 );
 CREATE INDEX IF NOT EXISTS identity_telemetry_event_age ON identity_telemetry_events(received_at_ms);
 REVOKE ALL ON identity_telemetry_windows,identity_telemetry_events FROM PUBLIC;
+-- Owner-only receipts bind one bounded device erasure without storing its
+-- identifiers or any telemetry content. Replays cannot rewrite the counts.
+CREATE TABLE IF NOT EXISTS identity_telemetry_erasures (
+ operation uuid PRIMARY KEY,
+ binding_hash text NOT NULL CHECK(binding_hash ~ '^[A-Za-z0-9_-]{43}$'),
+ erased_events bigint NOT NULL CHECK(erased_events BETWEEN 0 AND 1024),
+ erased_windows bigint NOT NULL CHECK(erased_windows BETWEEN 0 AND 1024),
+ erased_observations bigint NOT NULL CHECK(erased_observations BETWEEN 0 AND 1),
+ remaining boolean NOT NULL,
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+REVOKE ALL ON identity_telemetry_erasures FROM PUBLIC;
+CREATE OR REPLACE FUNCTION identity_telemetry_erasure_invariants() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'immutable telemetry erasure receipt'; END; $$;
+REVOKE ALL ON FUNCTION identity_telemetry_erasure_invariants() FROM PUBLIC;
+DROP TRIGGER IF EXISTS identity_telemetry_erasure_guard ON identity_telemetry_erasures;
+CREATE TRIGGER identity_telemetry_erasure_guard BEFORE UPDATE OR DELETE ON identity_telemetry_erasures
+ FOR EACH ROW EXECUTE FUNCTION identity_telemetry_erasure_invariants();
+
 CREATE TABLE IF NOT EXISTS identity_telemetry_hourly (
  hour_start_ms bigint NOT NULL CHECK(hour_start_ms>0 AND hour_start_ms%3600000=0),
  kind text NOT NULL CHECK(kind IN ('network','vpn','probe','route','policy','engine','overlay')),

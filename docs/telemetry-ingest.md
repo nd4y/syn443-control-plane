@@ -152,6 +152,35 @@ lifetime. Keep database time synchronized and monitor backlog before enabling
 intake. Live deployment, retention of backup copies and scheduling for other
 data categories each require their own acceptance.
 
+### Erasing detailed telemetry for a revoked device
+
+Use the bundled owner schema and the `erase-device-telemetry` command only
+after the target device and all its sessions have been revoked. The command
+takes the exact database name and a new lowercase UUIDv4 for each batch.
+Set `SYN443_TELEMETRY_ERASURE_DSN_FILE` to an owner-only PostgreSQL URL file
+using the database owner. Use an explicit user, host, port and database, and
+`sslmode=verify-full&sslrootcert=system` for a remote database. Set
+`SYN443_TELEMETRY_ERASURE_TARGET_FILE` to an owner-only JSON file containing
+exactly `deviceId`, `owner` and `keyThumbprint` from the reviewed binding.
+
+```sh
+enrollment-admin erase-device-telemetry "$database" "$batch_uuid"
+```
+
+Each invocation commits at most 1,024 detail events, 1,024 quota rows, and
+one latest runtime observation for the exact inactive binding. It returns
+counts and a `remaining` flag. The same UUID and binding replay the original
+receipt. Use a new UUID only after reading a successful receipt with
+`remaining: true`. A different binding for the same UUID is rejected.
+An active device, a mismatched binding, an active session or a non-owner
+connection prevents erasure.
+
+The immutable receipt stores a binding digest, counts and database time.
+The command preserves identities, revocation and activation audit, support
+records, stored aggregates and other devices' data. Future aggregate jobs
+can count only retained detail. Retention of backups, existing aggregates
+and support records follows their separate policies.
+
 The separate `syn443_telemetry_analysis` role can summarize one settled
 UTC hour with `enrollment-admin telemetry-aggregate <UTC-hour>` using
 the format `YYYY-MM-DDTHH:00Z`.
