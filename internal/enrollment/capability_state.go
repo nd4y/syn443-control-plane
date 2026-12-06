@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
 var capabilityName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -85,4 +86,28 @@ func EffectiveCapabilities(ctx context.Context, query CapabilityQuery, device st
 	}
 	result.Capabilities = approved
 	return result, nil
+}
+
+// A rolled-back APK may create a new session with its last approved capability
+// declaration. This keeps the approved head and independent policy-read guard.
+func matchesLegacyXMuxEnrollment(ctx context.Context, query CapabilityQuery, device string, approved CapabilityState, declared []string, canonical []byte) (bool, error) {
+	const legacyCapabilityCount = 16
+	if approved.Version < 1 || len(declared) != legacyCapabilityCount || len(approved.Capabilities) != legacyCapabilityCount+1 {
+		return false, nil
+	}
+	marker, found := slices.BinarySearch(approved.Capabilities, policy.RouteXHTTPXMux)
+	if !found || !slices.Equal(approved.Capabilities[:marker], declared[:marker]) ||
+		!slices.Equal(approved.Capabilities[marker+1:], declared[marker:]) {
+		return false, nil
+	}
+	var matched bool
+	err := query.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM identity_capability_versions
+			WHERE device=$1 AND revision=$2 AND body_hash=$3 AND previous_hash=$4
+		)`, device, approved.Version, approved.Hash, identity.Hash(canonical)).Scan(&matched)
+	if err != nil {
+		return false, ErrUnavailable
+	}
+	return matched, nil
 }
