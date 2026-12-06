@@ -37,6 +37,9 @@ REQUIRED = {
             'TestLocalTrialBootstrapWitnessDeniesForeignOrUnsignedInstalledEvidence',
             'TestLocalTrialBootstrapWitnessKeepsV1AndDeniesBackfill',
         ),
+        'internal/deviceprovisioning/local_trial_witness_clock_diagnostic_postgres_test.go': (
+            'TestLocalTrialWitnessClockDiagnosticPostgres',
+        ),
         'internal/deviceprovisioning/local_trial_admission_postgres_test.go': (
             'TestLocalTrialAdmissionJoinsRealDeviceAndExactAdminHTTP',
             'TestLocalTrialAdmissionRejectsForeignIntentRecipientAndFreshMFAGaps',
