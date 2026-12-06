@@ -257,7 +257,10 @@ func TestCapabilitySchemaUpgradeAdmitsSeventeenthAtFourteenthRevision(t *testing
 		}
 	}
 	after := c.snapshot(t)
-	c.call(t, "POST", capabilityBody(t, "rejected overflow", after, "extra.feature.v1"), 400)
+	overflow := c.call(t, "POST", capabilityBody(t, "rejected overflow", after, "extra.feature.v1"), 401)
+	if overflow.Body.String() != "{\"code\":\"identity_invalid\"}\n" {
+		t.Fatal("overflow was not rejected as a bounded invalid request")
+	}
 	var original []byte
 	if err := fixtureOwner.QueryRow(`SELECT request_body FROM identity_devices WHERE id=$1`, c.session.DeviceID).Scan(&original); err != nil ||
 		!bytes.Equal(original, c.original) || c.snapshot(t).Hash != after.Hash {
