@@ -7,6 +7,7 @@ import (
 )
 
 const DetailRetention = 14 * 24 * time.Hour
+const retentionLock = "SELECT pg_try_advisory_xact_lock(hashtextextended('telemetry/retention/v1',0))"
 
 type Pruned struct{ Events, Windows, Summaries int64 }
 
@@ -32,7 +33,7 @@ func PruneExpired(ctx context.Context, db *sql.DB, previous time.Time) (time.Tim
 		return time.Time{}, Pruned{}, ErrUnavailable
 	}
 	var locked bool
-	err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended('telemetry/retention/v1',0))").Scan(&locked)
+	err = tx.QueryRowContext(ctx, retentionLock).Scan(&locked)
 	if err != nil || !locked {
 		return time.Time{}, Pruned{}, ErrUnavailable
 	}
