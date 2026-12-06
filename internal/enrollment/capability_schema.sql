@@ -1,13 +1,15 @@
 -- Separate approved availability history. The original enrollment receipt/body
 -- remains immutable. Only the independent publisher can approve capabilities.
 CREATE TABLE IF NOT EXISTS identity_capability_versions(
- device text NOT NULL REFERENCES identity_devices(id),revision bigint NOT NULL CHECK(revision BETWEEN 1 AND 13),
+ device text NOT NULL REFERENCES identity_devices(id),revision bigint NOT NULL CHECK(revision BETWEEN 1 AND 14),
  previous_hash text NOT NULL CHECK(length(previous_hash)=43),body_hash text NOT NULL CHECK(length(body_hash)=43),
  capabilities bytea NOT NULL CHECK(octet_length(capabilities) BETWEEN 1 AND 4096),
  original_request_hash text NOT NULL CHECK(length(original_request_hash)=43),
  request_hash text NOT NULL CHECK(length(request_hash)=43),proof_hash text NOT NULL CHECK(length(proof_hash)=43),
  approved_ms bigint NOT NULL CHECK(approved_ms>0),PRIMARY KEY(device,revision),UNIQUE(device,revision,body_hash)
 );
+ALTER TABLE identity_capability_versions DROP CONSTRAINT IF EXISTS identity_capability_versions_revision_check,
+ ADD CONSTRAINT identity_capability_versions_revision_check CHECK(revision BETWEEN 1 AND 14);
 CREATE TABLE IF NOT EXISTS identity_capability_heads(
  device text PRIMARY KEY REFERENCES identity_devices(id),revision bigint NOT NULL,body_hash text NOT NULL,
  FOREIGN KEY(device,revision,body_hash) REFERENCES identity_capability_versions(device,revision,body_hash)

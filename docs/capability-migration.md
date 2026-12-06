@@ -13,7 +13,7 @@ original approved request. Neither endpoint accepts a target device/owner URL.
 
 POST to the same endpoint submits closed `requestId`, `previousHash` and
 `capabilities`. The set must retain all currently approved features, contain the
-three base capabilities, and have at most16 distinct bounded names. Reordering
+three base capabilities, and have at most 17 distinct bounded names. Reordering
 and an already aligned set do not create another version. A changed request
 under the same ID conflicts; a lost acknowledgement returns the original result
 after authentication/live scope is checked again. Only API request columns are
@@ -40,12 +40,23 @@ and roles before starting the updated binaries; runtime never self-migrates.
 Pending requests are limited to4 and retained request receipts to64 per device.
 Expired queued requests are rejected and credentials erased; terminal metadata
 is cleaned after24hours in bounded batches. Strict capability additions imply at
-most13 approved versions. Historical availability is non-secret and immutable.
+most 14 approved versions. Historical availability is non-secret and immutable.
 Current head/version/hash/canonical-body corruption fails closed. Original
 enrollment evidence, local device keys, sessions and native VPN intent are not
 rewritten by an upgrade. Ordinary renewal and actual configuration previews use
 the approved availability set, while all existing grant/source/activation gates
 still apply. A capability approval is not a device activation acknowledgement.
+
+An adaptive graph containing an XHTTP outbound with explicit XMux requires
+`route.xhttp.xmux.v1`. The signer checks both the private catalogue and the
+outer outbounds. If the device lacks that approved capability, the candidate
+publication is declined and the previous authorized policy retains its existing
+lease. Classic static policies remain compatible.
+
+Apply the owner schema migration and deploy the updated Control Plane API and
+publisher before enabling the 17-capability Android build. Once the expanded
+set has been approved, roll forward on a server that understands it. Earlier
+servers cannot read the expanded capability state.
 
 New tests cover 3->4->5, equivalent ordering, lost replies, stale CAS/downgrade,
 concurrent workers, independent OIDC and proof substitution, current key/account/

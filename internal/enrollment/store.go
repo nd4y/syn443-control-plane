@@ -232,7 +232,7 @@ func (s *Store) cache(ctx context.Context, tx *sql.Tx, owner, jkt, kind, id, has
 func (s *Store) Register(ctx context.Context, principal identity.Principal, proof identity.Proof, raw []byte, receipt Receipt, now time.Time) (Session, error) {
 	var result Session
 	var req Request
-	if identity.Decode(raw, &req, true) != nil || !idPattern.MatchString(req.RequestID) || len(req.Capabilities) < 3 || len(req.Capabilities) > 16 {
+	if identity.Decode(raw, &req, true) != nil || !idPattern.MatchString(req.RequestID) {
 		return result, identity.ErrInvalid
 	}
 	if _, _, e := canonicalCapabilities(req.Capabilities); e != nil {

@@ -76,7 +76,7 @@ func (g Grant) Validate(now time.Time) error {
 	if hasCapability(g.Template.RequiredCapabilities, policy.ReserveProbeCooldown) || hasCapability(g.Template.RequiredCapabilities, policy.RouteExitIP) ||
 		g.Template.DecisionBundle != "" || hasCapability(g.Template.RequiredCapabilities, policy.DecisionBundleCapability) ||
 		hasCapability(g.Template.RequiredCapabilities, policy.RouteExitCountry) || hasCapability(g.Template.RequiredCapabilities, policy.RouteDecision) ||
-		hasCapability(g.Template.RequiredCapabilities, policy.RouteAdaptiveTCP) || hasCapability(g.Template.RequiredCapabilities, policy.RouteCheckPlanV2) ||
+		hasCapability(g.Template.RequiredCapabilities, policy.RouteAdaptiveTCP) || hasCapability(g.Template.RequiredCapabilities, policy.RouteXHTTPXMux) || hasCapability(g.Template.RequiredCapabilities, policy.RouteCheckPlanV2) ||
 		hasCapability(g.Template.RequiredCapabilities, policy.RouteHTTPSStatus) || hasCapability(g.Template.RequiredCapabilities, policy.HomeWiFiProof) || hasCapability(g.Template.RequiredCapabilities, policy.NetworkModeSelection) {
 		return identity.ErrInvalid
 	}
