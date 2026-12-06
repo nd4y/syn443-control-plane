@@ -84,8 +84,10 @@ ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS publication_view jsonb;
 ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS publication_measurement_scope bytea
  CHECK (octet_length(publication_measurement_scope) BETWEEN 29 AND 2076);
 ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS managed_configuration_required boolean NOT NULL DEFAULT false;
--- The API can insert an unapproved enrollment and revoke it, never revive it or change identity.
-CREATE OR REPLACE FUNCTION identity_device_invariants() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Separate from the identity trigger so rerunning a preceding release's
+-- identity DDL cannot remove the managed publication guard.
+CREATE OR REPLACE FUNCTION identity_managed_configuration_invariants() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF NEW.managed_configuration_required IS DISTINCT FROM OLD.managed_configuration_required
     AND (OLD.managed_configuration_required OR NOT OLD.active OR NOT OLD.approved
@@ -101,6 +103,16 @@ BEGIN
          OR NEW.publication_source_revision=0) THEN
    RAISE EXCEPTION 'managed configuration publication required' USING ERRCODE='42501';
  END IF;
+ RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION identity_managed_configuration_invariants() FROM PUBLIC;
+DROP TRIGGER IF EXISTS identity_managed_configuration_guard ON identity_devices;
+CREATE TRIGGER identity_managed_configuration_guard BEFORE UPDATE ON identity_devices
+ FOR EACH ROW EXECUTE FUNCTION identity_managed_configuration_invariants();
+-- The API can insert an unapproved enrollment and revoke it, never revive it or change identity.
+CREATE OR REPLACE FUNCTION identity_device_invariants() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
  IF NEW.id<>OLD.id OR NEW.owner<>OLD.owner OR NEW.jkt<>OLD.jkt
     OR (NOT OLD.active AND NEW.active) OR (OLD.approved AND NOT NEW.approved)
     OR (OLD.approved AND (NEW.request_body,NEW.receipt) IS DISTINCT FROM (OLD.request_body,OLD.receipt))

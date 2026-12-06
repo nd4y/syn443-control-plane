@@ -3,8 +3,10 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -143,6 +145,37 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 			}
 		})
 	}
+	t.Run("historical_identity_ddl_retains_managed_guard", func(t *testing.T) {
+		if _, err := db.Exec(`UPDATE identity_devices SET managed_configuration_required=true WHERE id='fixture-device'`); err != nil {
+			t.Fatal("promote disposable device", err)
+		}
+		const definition = "CREATE OR REPLACE FUNCTION identity_device_invariants()"
+		const next = "CREATE INDEX IF NOT EXISTS identity_device_search_prefix"
+		_, old, found := strings.Cut(baseline, definition)
+		body, _, ended := strings.Cut(old, next)
+		if !found || !ended || !strings.Contains(body, "CREATE TRIGGER identity_device_guard") {
+			t.Fatal("missing preceding identity trigger DDL in the historical fixture")
+		}
+		if _, err := db.Exec(definition + body); err != nil {
+			t.Fatal("reinstall historical identity trigger", err)
+		}
+		_, err := db.Exec(`UPDATE identity_devices SET publication='fixture-old-writer',revision=revision+1
+		 WHERE id='fixture-device'`)
+		var state interface{ SQLState() string }
+		if !errors.As(err, &state) || state.SQLState() != "42501" ||
+			!strings.Contains(err.Error(), "managed configuration publication required") {
+			t.Fatal("historical identity DDL allowed a flat publication", err)
+		}
+		if _, err := db.Exec(`UPDATE identity_devices SET active=false WHERE id='fixture-device'`); err != nil {
+			t.Fatal("revoke the promoted device", err)
+		}
+		var promoted, active bool
+		var revision int
+		if err := db.QueryRow(`SELECT managed_configuration_required,active,revision FROM identity_devices
+		 WHERE id='fixture-device'`).Scan(&promoted, &active, &revision); err != nil || !promoted || active || revision != 7 {
+			t.Fatal("revocation did not preserve the managed latch and last publication", err)
+		}
+	})
 }
 
 func loadOwnerUpgradeBaseline(t *testing.T, variable string) string {

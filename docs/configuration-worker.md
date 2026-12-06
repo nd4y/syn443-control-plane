@@ -74,8 +74,9 @@ never authorize another classic publication. The existing signed lease remains
 subject to its own expiry and revocation floors. To return to known working
 settings, publish them as a new reviewed managed head for that device.
 
-Keep the upgraded SQL guard when rolling back the binary. It rejects classic
-publication writes from older workers against promoted identities. Older
+Keep the upgraded SQL guard when rolling back the binary. Its dedicated trigger
+survives reinstallation of the preceding release's ordinary identity trigger
+and rejects classic publication writes by older workers on promoted identities. Older
 workers cannot run a mixed classic and managed rollout. Roll back to a
 canary-capable worker or accept that promoted renewal pauses until recovery.
 Leave the marker and existing state in place.
