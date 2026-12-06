@@ -533,3 +533,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"invitation-openapi[.]json": "c7c0a9ec07dc89aa23bc99829904fa63ce4aa0730bec6d80109427b24f1d35c5",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public adaptive XMux policy delivery contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"enrollment-openapi[.]json": "e832d7e2ae99797438bcb63d4bd46937caa2830f4bdd97992a9b067732d9b42b",?\s*$''']
