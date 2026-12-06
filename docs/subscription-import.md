@@ -18,13 +18,24 @@ This component still needs its persistent worker integration.
 
 | Format | Profiles | Preserved transport/security fields |
 | --- | --- | --- |
-| URI and standard/raw base64 URI lines | HTTP/HTTPS CONNECT, SOCKS4/4a/5, VLESS, SSH | credentials, VLESS UUID/flow/encryption/packet encoding, TLS SNI/ALPN/uTLS/Reality, WS path/Host, gRPC service, XHTTP host/path/mode |
+| URI and standard/raw base64 URI lines | HTTP/HTTPS CONNECT, SOCKS4/4a/5, VLESS, SSH | credentials, VLESS UUID/flow/encryption/packet encoding, TLS SNI/ALPN/uTLS/Reality, WS path/Host, gRPC service, XHTTP host/path/mode and XMux |
 | sing-box JSON `outbounds` | HTTP, SOCKS, VLESS, SSH | explicit bounded outbound allowlist; inline SSH key/passphrase/host keys, TLS inline trust certificates and versions |
-| Xray JSON `outbounds` | HTTP, SOCKS, VLESS | exactly one server/user per outbound; explicit TLS/Reality and WS/gRPC/XHTTP mappings |
-| Mihomo YAML `proxies` | HTTP, SOCKS5, VLESS, SSH | explicit field mapping including TLS/Reality and WS/gRPC/XHTTP |
+| Xray JSON `outbounds` | HTTP, SOCKS, VLESS | exactly one server/user per outbound; explicit TLS/Reality and WS/gRPC/XHTTP mappings including XMux |
+| Mihomo YAML `proxies` | HTTP, SOCKS5, VLESS, SSH | explicit field mapping including TLS/Reality and WS/gRPC/XHTTP with XMux |
+
+XHTTP connection reuse is imported from sing-box `transport.xmux`, Xray
+`xhttpSettings.xmux` or `xhttpSettings.extra.xmux`, VLESS share-link
+`extra.xmux`, and Mihomo `xhttp-opts.reuse-settings`. The normalized
+`transport.xmux` uses native snake-case keys. Each of the five range fields
+accepts nonnegative 32-bit integers and inclusive ranges. The canonical
+profile represents each range as an integer or an object with `from` and `to`.
+`h_keep_alive_period` is a signed 32-bit integer in seconds. Negative values
+disable keepalive. Positive concurrency and connection ceilings are mutually
+exclusive. Xray `extra` can also carry XHTTP headers. The importer rejects
+conflicting placements of XMux and headers.
 
 Unsupported protocols, unknown outbound/transport/security parameters, external
-key/certificate paths, arbitrary dialer options, mux and XHTTP extension/download
+key/certificate paths, arbitrary dialer options, outbound mux and other XHTTP extension/download
 settings fail explicitly. No partially imported source is returned. Insecure TLS
 is rejected. SSH requires an explicit host key and password or inline private key.
 The complete protocol/transport matrix still needs separate native acceptance.

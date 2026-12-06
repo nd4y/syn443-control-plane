@@ -78,6 +78,7 @@ const RouteHTTPSStatus = "route.https-status.v1"
 const RouteCheckPlanV2 = "route.check-plan.v2"
 const RouteDecision = "route.decision.v1"
 const RouteAdaptiveTCP = "route.adaptive-tcp.v1"
+const RouteXHTTPXMux = "route.xhttp.xmux.v1"
 const BaselineAlgorithm = "m1-local-v1"
 const ConfirmedFailoverAlgorithm = "m4-confirmed-v1"
 const AdaptiveTCPAlgorithm = "m4-graph-tcp-v1"
@@ -99,7 +100,7 @@ func (p Payload) Validate(now time.Time) error {
 		return bad
 	}
 	caps := map[string]bool{}
-	allowed := map[string]bool{"engine-config.v1": true, "policy.es256.v1": true, "policy.keybound.v2": true, "tun.lease.v1": true, "netbird.direct": true, "netbird.vless": true, "overlay.credentials.v1": true, "route.health.v1": true, "route.failover.v1": true, ReserveProbeCooldown: true, RouteExitIP: true, RouteExitCountry: true, RouteDecision: true, DecisionBundleCapability: true, RouteAdaptiveTCP: true, RouteCheckPlanV2: true, RouteHTTPSStatus: true, HomeWiFiProof: true, NetworkModeSelection: true}
+	allowed := map[string]bool{"engine-config.v1": true, "policy.es256.v1": true, "policy.keybound.v2": true, "tun.lease.v1": true, "netbird.direct": true, "netbird.vless": true, "overlay.credentials.v1": true, "route.health.v1": true, "route.failover.v1": true, ReserveProbeCooldown: true, RouteExitIP: true, RouteExitCountry: true, RouteDecision: true, DecisionBundleCapability: true, RouteAdaptiveTCP: true, RouteXHTTPXMux: true, RouteCheckPlanV2: true, RouteHTTPSStatus: true, HomeWiFiProof: true, NetworkModeSelection: true}
 	if len(p.RequiredCapabilities) < 1 || len(p.RequiredCapabilities) > 16 ||
 		p.AlgorithmRevision != BaselineAlgorithm && p.AlgorithmRevision != ConfirmedFailoverAlgorithm && p.AlgorithmRevision != AdaptiveTCPAlgorithm {
 		return bad
@@ -181,6 +182,9 @@ func (p Payload) Validate(now time.Time) error {
 	}
 	if hasAdaptive && (p.SchemaVersion != 2 || p.Operation != "configure" || !caps["route.health.v1"] ||
 		caps["route.failover.v1"] || caps[ReserveProbeCooldown] || legacyFailover || len(adaptive) == 0 || strings.TrimSpace(string(adaptive)) == "null") {
+		return bad
+	}
+	if requiresXMux, err := adaptiveUsesXMux(extensions); err != nil || requiresXMux != caps[RouteXHTTPXMux] {
 		return bad
 	}
 	if caps[ReserveProbeCooldown] || p.AlgorithmRevision == ConfirmedFailoverAlgorithm {

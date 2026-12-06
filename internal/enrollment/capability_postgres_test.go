@@ -229,6 +229,64 @@ func newCapabilityFixture(t *testing.T) capabilityFixture {
 	return capabilityFixture{f, k, session, original, publisher}
 }
 
+func TestCapabilitySchemaUpgradeAdmitsSeventeenthAtFourteenthRevision(t *testing.T) {
+	c := newCapabilityFixture(t)
+	ctx := context.Background()
+	if _, err := fixtureOwner.Exec(`ALTER TABLE identity_capability_versions
+		DROP CONSTRAINT identity_capability_versions_revision_check,
+		ADD CONSTRAINT identity_capability_versions_revision_check CHECK(revision BETWEEN 1 AND 13)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := fixtureOwner.Exec(capabilitySchema); err != nil {
+			t.Fatal("idempotent owner schema update", err)
+		}
+	}
+	for i := 1; i <= 14; i++ {
+		before := c.snapshot(t)
+		feature := fmt.Sprintf("synthetic.feature-%d.v1", i)
+		if i == 14 {
+			feature = "route.xhttp.xmux.v1"
+		}
+		c.call(t, "POST", capabilityBody(t, feature, before, feature), 200)
+		if err := c.publisher.ApproveCapabilitiesOnce(ctx, c.f.now); err != nil {
+			t.Fatal("normal device capability approval", err)
+		}
+		if got := c.snapshot(t); got.Version != int64(i) || len(got.Capabilities) != i+3 {
+			t.Fatalf("approved capability history at revision %d", i)
+		}
+	}
+	after := c.snapshot(t)
+	overflow := c.call(t, "POST", capabilityBody(t, "rejected overflow", after, "extra.feature.v1"), 401)
+	if overflow.Body.String() != "{\"code\":\"identity_invalid\"}\n" {
+		t.Fatal("overflow was not rejected as a bounded invalid request")
+	}
+	var original []byte
+	if err := fixtureOwner.QueryRow(`SELECT request_body FROM identity_devices WHERE id=$1`, c.session.DeviceID).Scan(&original); err != nil ||
+		!bytes.Equal(original, c.original) || c.snapshot(t).Hash != after.Hash {
+		t.Fatal("overflow changed original enrollment or approved head", err)
+	}
+}
+
+func TestCapabilityFreshOIDCEnrollmentAcceptsSeventeen(t *testing.T) {
+	f := newFixture(t, 2)
+	caps := []string{"engine-config.v1", "tun.lease.v1", "policy.keybound.v2", "route.xhttp.xmux.v1"}
+	for i := 0; i < 13; i++ {
+		caps = append(caps, fmt.Sprintf("synthetic.feature-%d.v1", i))
+	}
+	deviceKey := key(t)
+	session, raw, _ := f.registerWithCapabilities(t, deviceKey, caps)
+	if err := f.publisher().RunOnce(context.Background(), f.now); err != nil {
+		t.Fatal(err)
+	}
+	c := capabilityFixture{f: f, key: deviceKey, session: session}
+	before := c.snapshot(t)
+	if before.Version != 0 || len(before.Capabilities) != 17 ||
+		!bytes.Contains(raw, []byte(`"route.xhttp.xmux.v1"`)) {
+		t.Fatal("fresh enrollment did not retain all 17 declared capabilities")
+	}
+}
+
 func TestCapabilityConcurrentApprovalAndStrictDowngradeCAS(t *testing.T) {
 	c := newCapabilityFixture(t)
 	before := c.snapshot(t)

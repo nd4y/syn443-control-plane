@@ -29,11 +29,14 @@ func TestCapabilityCanonicalSetHasStableHashBoundsAndNoCallerMutation(t *testing
 			t.Fatal("invalid capability set")
 		}
 	}
-	tooMany := append([]string(nil), base...)
+	full := append([]string(nil), base...)
 	for i := 0; i < 14; i++ {
-		tooMany = append(tooMany, fmt.Sprint("feature", i))
+		full = append(full, fmt.Sprint("feature", i))
 	}
-	if _, _, e := canonicalCapabilities(tooMany); e == nil {
+	if got, _, e := canonicalCapabilities(full); e != nil || len(got) != 17 {
+		t.Fatal("17 valid capabilities rejected", e)
+	}
+	if _, _, e := canonicalCapabilities(append(full, "overflow")); e == nil {
 		t.Fatal("unbounded set")
 	}
 }

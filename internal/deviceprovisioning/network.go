@@ -229,6 +229,16 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 	required := []string{"engine-config.v1", "tun.lease.v1", "policy.keybound.v2"}
 	if plan.Adaptive != nil {
 		required = append(required, adaptiveNetworkCapability)
+		usesXMux, err := policy.AdaptiveUsesXMux(compiled.EngineConfig)
+		if err != nil {
+			return nil, err
+		}
+		if usesXMux {
+			if !slices.Contains(target.Capabilities, policy.RouteXHTTPXMux) {
+				return nil, enrollment.ErrDenied
+			}
+			required = append(required, policy.RouteXHTTPXMux)
+		}
 		if plan.Network.ModeSelection != nil {
 			required = append(required, policy.NetworkModeSelection)
 		}

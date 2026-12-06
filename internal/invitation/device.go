@@ -45,7 +45,7 @@ type DeviceRequest struct {
 }
 
 func (c Claim) validate() error {
-	if !requestID.MatchString(c.RequestID) || !opaque.MatchString(c.Code) || len(c.Capabilities) < 3 || len(c.Capabilities) > 16 {
+	if !requestID.MatchString(c.RequestID) || !opaque.MatchString(c.Code) || len(c.Capabilities) < 3 || len(c.Capabilities) > identity.MaxDeviceCapabilities {
 		return ErrDenied
 	}
 	if _, e := c.Key.Thumbprint(); e != nil {

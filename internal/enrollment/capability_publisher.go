@@ -170,7 +170,7 @@ func (p *Publisher) approveCapability(ctx context.Context, w capabilityWork, cur
 		return ErrConflict
 	}
 	caps, canonical, e := canonicalCapabilities(input.Capabilities)
-	if e != nil || len(caps) <= len(before.Capabilities) || before.Version >= 13 {
+	if e != nil || len(caps) <= len(before.Capabilities) || before.Version >= maximumCapabilityRevision {
 		return ErrDenied
 	}
 	for _, original := range before.Capabilities {

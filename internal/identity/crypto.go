@@ -50,6 +50,10 @@ func DecodeSourceUpload(raw []byte, dst any) error {
 // callers must authenticate first and enforce their narrower operation budget.
 func DecodeConfiguration(raw []byte, dst any) error { return decode(raw, dst, true, 524288, 350000) }
 
+// MaxDeviceCapabilities bounds the capability set declared at enrollment or
+// through an approved additive upgrade. Individual signed policies use a subset.
+const MaxDeviceCapabilities = 17
+
 // DecodeOperatorDocument is the owner-file entry point, not an identity request.
 func DecodeOperatorDocument(raw []byte, dst any) error { return DecodeConfiguration(raw, dst) }
 func decode(raw []byte, dst any, closed bool, limit, maxString int) error {

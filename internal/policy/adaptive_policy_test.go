@@ -88,6 +88,42 @@ func TestAdaptivePolicyBindsActualCompilerAlgorithmCapabilityAndDeviceKey(t *tes
 	}
 }
 
+func TestAdaptiveXMuxPolicyRequiresExactCapabilityForEitherOutboundLocation(t *testing.T) {
+	for _, location := range []string{"catalogue", "outer"} {
+		t.Run(location, func(t *testing.T) {
+			p, now := adaptivePolicyFixture(t)
+			p.RequiredCapabilities = append(p.RequiredCapabilities, policy.RouteXHTTPXMux)
+			if p.Validate(now) == nil {
+				t.Fatal("capability without an XMux outbound was accepted")
+			}
+			replaceAdaptivePolicyEngine(t, &p, func(root map[string]any) {
+				node := map[string]any{
+					"type": "vless", "tag": "hop", "server": "proxy.example.invalid", "server_port": 443,
+					"uuid":      "11111111-2222-4333-8444-555555555555",
+					"transport": map[string]any{"type": "xhttp", "xmux": map[string]any{}},
+				}
+				if location == "outer" {
+					root["outbounds"] = append(root["outbounds"].([]any), node)
+				} else {
+					wire := root["adaptive_routes"].(map[string]any)
+					catalogue, err := json.Marshal(map[string]any{"hop": node})
+					if err != nil {
+						t.Fatal(err)
+					}
+					wire["catalogueB64"] = base64.RawURLEncoding.EncodeToString(catalogue)
+				}
+			})
+			if p.Validate(now) != nil {
+				t.Fatal("matching capability rejected")
+			}
+			p.RequiredCapabilities = p.RequiredCapabilities[:len(p.RequiredCapabilities)-1]
+			if p.Validate(now) == nil {
+				t.Fatal("unmarked adaptive XMux accepted")
+			}
+		})
+	}
+}
+
 func TestAdaptivePolicyRequiresExactEnvelopeCapabilitySchemaAndConfigureScope(t *testing.T) {
 	for _, change := range []func(*policy.Payload){
 		func(p *policy.Payload) { p.Operation = "release" },

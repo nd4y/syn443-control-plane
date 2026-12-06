@@ -13,6 +13,8 @@ import (
 var capabilityName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var capabilityDeviceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+const maximumCapabilityRevision = identity.MaxDeviceCapabilities - 3
+
 // CapabilityState is availability, never an account grant or permission to
 // publish. Version0 comes from the immutable independently approved enrollment.
 type CapabilityState struct {
@@ -25,7 +27,7 @@ func (CapabilityState) String() string   { return "CapabilityState([redacted])" 
 func (CapabilityState) GoString() string { return "CapabilityState([redacted])" }
 
 func canonicalCapabilities(input []string) ([]string, []byte, error) {
-	if len(input) < 3 || len(input) > 16 {
+	if len(input) < 3 || len(input) > identity.MaxDeviceCapabilities {
 		return nil, nil, identity.ErrInvalid
 	}
 	caps := append([]string(nil), input...)
@@ -73,7 +75,7 @@ func EffectiveCapabilities(ctx context.Context, query CapabilityQuery, device st
 		return CapabilityState{}, ErrUnavailable
 	}
 	approved, canonical, e := canonicalCapabilities(approved)
-	if e != nil || result.Version < 1 || result.Version > 13 || identity.Hash(body) != result.Hash || identity.Hash(canonical) != result.Hash || len(approved) < len(caps)+int(result.Version) {
+	if e != nil || result.Version < 1 || result.Version > maximumCapabilityRevision || identity.Hash(body) != result.Hash || identity.Hash(canonical) != result.Hash || len(approved) < len(caps)+int(result.Version) {
 		return CapabilityState{}, ErrUnavailable
 	}
 	for _, original := range caps {
