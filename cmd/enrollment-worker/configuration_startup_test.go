@@ -103,6 +103,8 @@ func TestConfigurationQueueRuntimeUsesTheRealOwnedClosedConfigurationReader(t *t
 			return "external"
 		case "SYN443_CONFIGURATION_CONFIG":
 			return path
+		case "SYN443_CONFIGURATION_DEVICE_MODE":
+			return ""
 		}
 		t.Fatal("unrelated environment input read during mode preflight")
 		return ""
@@ -131,6 +133,41 @@ func TestConfigurationQueueRuntimeUsesTheRealOwnedClosedConfigurationReader(t *t
 	}
 	if plan, err := readConfigurationStartup(env, deviceprovisioning.ReadConfigurationRuntime); err == nil || plan != nil {
 		t.Fatal("unknown configuration member gained a fallback")
+	}
+}
+
+func TestConfigurationQueueDeviceModeIsStrictUnlessCanaryIsExplicit(t *testing.T) {
+	for _, mode := range []string{"", "strict", "canary", "CANARY", " canary", "legacy"} {
+		for _, path := range []string{"", "synthetic-owner-path"} {
+			read := false
+			plan, err := readConfigurationStartup(func(name string) string {
+				switch name {
+				case "SYN443_CONFIGURATION_CONFIG":
+					return path
+				case "SYN443_CONFIGURATION_DEVICE_MODE":
+					return mode
+				}
+				return ""
+			}, func(string) (deviceprovisioning.ConfigurationRuntimeConfig, error) {
+				read = true
+				return deviceprovisioning.ConfigurationRuntimeConfig{}, nil
+			})
+			if path == "" && mode == "" {
+				if plan != nil || err != nil || read {
+					t.Fatal("ordinary classic startup changed", err)
+				}
+				continue
+			}
+			if path == "" || (mode != "" && mode != "strict" && mode != "canary") {
+				if plan != nil || err == nil || read {
+					t.Fatal("unsupported device mode did not fail before a config read", mode, err)
+				}
+				continue
+			}
+			if err != nil || plan == nil || !read || plan.deviceCanary != (mode == "canary") {
+				t.Fatal("unexpected device policy mode", mode, err)
+			}
+		}
 	}
 }
 
@@ -264,10 +301,13 @@ func TestConfigurationQueueDefaultAndExplicitEmbeddedRetainPublisherAndKeyValida
 	for _, mode := range []string{"", "embedded"} {
 		c, preview := configurationQueueFixture(t)
 		plan, err := readConfigurationStartup(func(name string) string {
-			if name == "SYN443_CONFIGURATION_QUEUE_MODE" {
+			switch name {
+			case "SYN443_CONFIGURATION_QUEUE_MODE":
 				return mode
+			case "SYN443_CONFIGURATION_CONFIG":
+				return "synthetic-config"
 			}
-			return "synthetic-config"
+			return ""
 		},
 			func(string) (deviceprovisioning.ConfigurationRuntimeConfig, error) { return c, nil })
 		if err != nil || plan == nil || plan.mode != configurationQueueEmbedded {

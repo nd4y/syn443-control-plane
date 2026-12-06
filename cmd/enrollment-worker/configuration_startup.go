@@ -20,8 +20,9 @@ const (
 )
 
 type configurationStartup struct {
-	mode   configurationQueueMode
-	config deviceprovisioning.ConfigurationRuntimeConfig
+	mode         configurationQueueMode
+	deviceCanary bool
+	config       deviceprovisioning.ConfigurationRuntimeConfig
 }
 
 func (*configurationStartup) String() string     { return "ConfigurationStartup([redacted])" }
@@ -40,10 +41,14 @@ func readConfigurationStartup(getenv func(string) string, read func(string) (dev
 		return nil, identity.ErrInvalid
 	}
 	path := getenv("SYN443_CONFIGURATION_CONFIG")
+	if path == "" && mode != "" {
+		return nil, identity.ErrInvalid
+	}
+	deviceMode := getenv("SYN443_CONFIGURATION_DEVICE_MODE")
+	if deviceMode != "" && deviceMode != "strict" && deviceMode != "canary" || path == "" && deviceMode != "" {
+		return nil, identity.ErrInvalid
+	}
 	if path == "" {
-		if mode != "" {
-			return nil, identity.ErrInvalid
-		}
 		return nil, nil
 	}
 	if read == nil {
@@ -56,7 +61,7 @@ func readConfigurationStartup(getenv func(string) string, read func(string) (dev
 	if mode == "" {
 		mode = configurationQueueEmbedded
 	}
-	return &configurationStartup{mode: mode, config: config}, nil
+	return &configurationStartup{mode: mode, deviceCanary: deviceMode == "canary", config: config}, nil
 }
 
 // Narrow dependency seams cover startup ownership/order, not SQL, provider or
@@ -100,6 +105,7 @@ func (s *configurationStartup) install(ctx context.Context, publisher *enrollmen
 		return nil, err
 	}
 	publisher.Configurations = authority
+	publisher.DeviceCanary = s.deviceCanary
 	return queue, nil
 }
 

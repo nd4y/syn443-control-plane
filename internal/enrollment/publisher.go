@@ -123,6 +123,7 @@ type Publisher struct {
 	Origin             string
 	InvitationApproval ExternalApproval
 	Configurations     ConfigurationAuthority
+	DeviceCanary       bool
 }
 
 type ApprovalInput struct {
@@ -140,6 +141,7 @@ type snapshot struct {
 	Raw, Receipt              []byte
 	Approved                  bool
 	Revision                  int64
+	ManagedRequired           bool
 }
 
 func (p *Publisher) RunOnce(ctx context.Context, now time.Time) error {
@@ -196,7 +198,9 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 	s.Device = id
 	var active, enabled bool
 	var until int64
-	e := p.Store.DB.QueryRowContext(ctx, `SELECT d.owner,d.jkt,d.request_body,d.receipt,d.approved,d.revision,d.active,a.grant_hash,a.enabled,a.valid_until FROM identity_devices d JOIN identity_accounts a ON a.owner=d.owner WHERE d.id=$1`, id).Scan(&s.Owner, &s.Jkt, &s.Raw, &s.Receipt, &s.Approved, &s.Revision, &active, &s.Grant, &enabled, &until)
+	e := p.Store.DB.QueryRowContext(ctx, `SELECT d.owner,d.jkt,d.request_body,d.receipt,d.approved,d.revision,d.active,a.grant_hash,a.enabled,a.valid_until,
+ d.managed_configuration_required OR d.publication_source_revision>0 FROM identity_devices d JOIN identity_accounts a ON a.owner=d.owner WHERE d.id=$1`, id).
+		Scan(&s.Owner, &s.Jkt, &s.Raw, &s.Receipt, &s.Approved, &s.Revision, &active, &s.Grant, &enabled, &until, &s.ManagedRequired)
 	if e != nil {
 		return e
 	}
@@ -285,7 +289,10 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 	var configurationSource ConfigurationSource
 	var decisionProgram *policy.FailoverProgram
 	var measurementContext string
-	if p.Configurations != nil {
+	if s.ManagedRequired && p.Configurations == nil {
+		return ErrConfigurationUnassigned
+	}
+	if p.Configurations != nil && (!p.DeviceCanary || s.ManagedRequired) {
 		prepared, prepareErr := p.Configurations.Prepare(ctx, ConfigurationTarget{Device: id, Owner: s.Owner, Thumbprint: s.Jkt, GrantHash: s.Grant, CurrentRevision: s.Revision, Capabilities: append([]string(nil), request.Capabilities...)}, now)
 		if prepareErr != nil {
 			if !s.Approved && errors.Is(prepareErr, ErrConfigurationUnassigned) {
@@ -294,6 +301,9 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 			return prepareErr
 		}
 		if prepared != nil && hasCapability(prepared.RequiredCapabilities, "overlay.credentials.v1") && p.Brokers == nil {
+			return ErrDenied
+		}
+		if s.ManagedRequired && (prepared == nil || prepared.Source.Revision == 0) {
 			return ErrDenied
 		}
 		if err := applyPreparedConfiguration(&payload, prepared, request.Capabilities, now); err != nil {
@@ -377,11 +387,13 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 	var current int64
 	var owner, jkt string
 	var body []byte
-	e = tx.QueryRowContext(ctx, `SELECT revision,owner,jkt,request_body,active FROM identity_devices WHERE id=$1 FOR UPDATE`, id).Scan(&current, &owner, &jkt, &body, &active)
+	var managedRequired bool
+	e = tx.QueryRowContext(ctx, `SELECT revision,owner,jkt,request_body,active,managed_configuration_required OR publication_source_revision>0
+ FROM identity_devices WHERE id=$1 FOR UPDATE`, id).Scan(&current, &owner, &jkt, &body, &active, &managedRequired)
 	if e != nil {
 		return e
 	}
-	if !active || current != s.Revision || owner != s.Owner || jkt != s.Jkt || identity.Hash(body) != identity.Hash(s.Raw) {
+	if !active || current != s.Revision || owner != s.Owner || jkt != s.Jkt || identity.Hash(body) != identity.Hash(s.Raw) || managedRequired != s.ManagedRequired {
 		return ErrConflict
 	}
 	if brokerFence != nil {

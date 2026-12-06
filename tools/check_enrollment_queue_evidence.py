@@ -6,6 +6,7 @@ import sys
 PACKAGE = 'github.com/nd4y/syn443-control-plane/cmd/enrollment-worker'
 REQUIRED = {
     'TestConfigurationQueueModePreflightIsExactAndRejectsBeforeUnrelatedInputs',
+    'TestConfigurationQueueDeviceModeIsStrictUnlessCanaryIsExplicit',
     'TestConfigurationQueueRuntimeUsesTheRealOwnedClosedConfigurationReader',
     'TestConfigurationQueueExternalInstallsActualAuthorityWithoutAdminOrPreviewKeyReads',
     'TestConfigurationQueueDefaultAndExplicitEmbeddedRetainPublisherAndKeyValidation',
