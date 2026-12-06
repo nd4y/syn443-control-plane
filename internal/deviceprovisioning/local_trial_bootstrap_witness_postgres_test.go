@@ -42,7 +42,7 @@ type trialWitnessTrace struct {
 	stages []string
 }
 
-var trialWitnessSQLLine = regexp.MustCompile(`PL/pgSQL function managed_local_trial_[a-z_]+\([a-z, ]*\) line ([0-9]+)`)
+var trialWitnessSQLLine = regexp.MustCompile(`PL/pgSQL function managed_local_trial_(admission_clock|admission_holder|admission_role|bootstrap_read|bootstrap_witness|witness_current|witness_record)\([a-z, ]*\) line ([0-9]+)`)
 
 func (*trialWitnessTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	stage := "transaction"
@@ -79,8 +79,8 @@ func (trace *trialWitnessTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, 
 			case "42501", "23505", "57014", "25P02", "40001", "40P01", "23514":
 				outcome = pg.Code
 			}
-			if line := trialWitnessSQLLine.FindStringSubmatch(pg.Where); len(line) == 2 {
-				outcome += "/line-" + line[1]
+			if line := trialWitnessSQLLine.FindStringSubmatch(pg.Where); len(line) == 3 {
+				outcome += "/" + line[1] + "/line-" + line[2]
 			}
 		}
 	}
@@ -89,7 +89,7 @@ func (trace *trialWitnessTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, 
 	trace.mu.Unlock()
 }
 
-func traceTrialWitnessExpiry(t *testing.T, f *trialAdmissionFixture, body []byte) *httptest.ResponseRecorder {
+func traceTrialWitnessExpiry(t *testing.T, f *trialAdmissionFixture, body []byte, wall time.Time) *httptest.ResponseRecorder {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -110,9 +110,15 @@ func traceTrialWitnessExpiry(t *testing.T, f *trialAdmissionFixture, body []byte
 	config.Tracer = trace
 	traced := stdlib.OpenDB(*config)
 	defer traced.Close()
-	original := f.device.Store.DB
+	if traced.PingContext(ctx) != nil {
+		t.Fatal("prepare the synthetic traced identity connection")
+	}
+	original, originalClock := f.device.Store.DB, f.device.Clock
 	f.device.Store.DB = traced
-	defer func() { f.device.Store.DB = original }()
+	if !wall.IsZero() {
+		f.device.Clock = func() time.Time { return wall }
+	}
+	defer func() { f.device.Store.DB, f.device.Clock = original, originalClock }()
 	reply := f.deviceCall(t, http.MethodPost, trialWitnessPath, body, f.n.f.phone, true)
 	if reply.Code != http.StatusOK {
 		trace.mu.Lock()
@@ -222,6 +228,27 @@ func readTrialBootstrapWitnessReply(t *testing.T, response *httptest.ResponseRec
 }
 
 func TestLocalTrialBootstrapWitnessJoinsExactDPoPAndFirstRegistryVersion(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) {
+		checkTrialBootstrapWitnessExpiry(t, -1)
+	})
+	for _, phase := range []struct {
+		name   string
+		offset time.Duration
+	}{
+		{"aligned", 0},
+		{"split_250us", 250 * time.Microsecond},
+		{"split_500us", 500 * time.Microsecond},
+		{"split_750us", 750 * time.Microsecond},
+		{"split_999us", 999 * time.Microsecond},
+	} {
+		t.Run(phase.name, func(t *testing.T) {
+			checkTrialBootstrapWitnessExpiry(t, phase.offset)
+		})
+	}
+}
+
+func checkTrialBootstrapWitnessExpiry(t *testing.T, phase time.Duration) {
+	t.Helper()
 	f := newTrialAdmissionFixture(t)
 	now := f.now()
 	profile, profileHash, renew := seedRenewableTrialBootstrapWitnessProfile(t, f, now)
@@ -274,7 +301,11 @@ func TestLocalTrialBootstrapWitnessJoinsExactDPoPAndFirstRegistryVersion(t *test
 		t.Fatal("fixture must isolate the original bounded witness expiry")
 	}
 	f.offset.Add(int64(time.Duration(wait+10) * time.Millisecond))
-	replacement := readTrialBootstrapWitnessReply(t, traceTrialWitnessExpiry(t, f, next), 2)
+	var wall time.Time
+	if phase >= 0 {
+		wall = time.UnixMilli(first.ExpiresAtMs + 10).Add(phase)
+	}
+	replacement := readTrialBootstrapWitnessReply(t, traceTrialWitnessExpiry(t, f, next, wall), 2)
 	if replacement.WitnessID == first.WitnessID || replacement.ExpiresAtMs <= first.ExpiresAtMs {
 		t.Fatal("the expired witness continued to consume capacity")
 	}
