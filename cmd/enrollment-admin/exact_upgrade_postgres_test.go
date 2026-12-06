@@ -3,8 +3,10 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -45,6 +47,7 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 
 	const newColumns = `FROM information_schema.columns WHERE table_schema='public' AND
 		(table_name,column_name) IN (('identity_devices','publication_measurement_scope'),
+		('identity_devices','managed_configuration_required'),
 		('identity_runtime_observations','selected_route'),('managed_configuration_previews','review'),
 		('managed_invitations','pair_failure_requests'))`
 	var originalSchema bool
@@ -58,7 +61,7 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 	snapshot := func(t *testing.T) string {
 		t.Helper()
 		var rows string
-		err := db.QueryRow(`SELECT jsonb_build_array(to_jsonb(a),to_jsonb(d)-'publication_measurement_scope',
+		err := db.QueryRow(`SELECT jsonb_build_array(to_jsonb(a),to_jsonb(d)-'publication_measurement_scope'-'managed_configuration_required',
 			to_jsonb(s),to_jsonb(o)-'selected_route',to_jsonb(p)-'review',
 			to_jsonb(i)-'pair_failure_requests',to_jsonb(g))::text
 			FROM identity_accounts a, identity_devices d, identity_sessions s,
@@ -85,8 +88,10 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 			var shape, missingValues, grantScope, ownerOnly bool
 			err := db.QueryRow(`SELECT (SELECT count(*) `+newColumns+` AND
 					(column_name,data_type,is_nullable) IN (('publication_measurement_scope','bytea','YES'),
-					('selected_route','jsonb','YES'),('review','bytea','YES'),('pair_failure_requests','ARRAY','NO')))=4,
-				(SELECT publication_measurement_scope IS NULL FROM identity_devices WHERE id='fixture-device')
+					('managed_configuration_required','boolean','NO'),('selected_route','jsonb','YES'),
+					('review','bytea','YES'),('pair_failure_requests','ARRAY','NO')))=5,
+				(SELECT publication_measurement_scope IS NULL AND NOT managed_configuration_required
+				 FROM identity_devices WHERE id='fixture-device')
 					AND (SELECT selected_route IS NULL FROM identity_runtime_observations WHERE device='fixture-device')
 					AND (SELECT review IS NULL FROM managed_configuration_previews WHERE id='fixture-preview')
 					AND (SELECT pair_failure_requests='{}'::text[] FROM managed_invitations WHERE id='fixture-invitation')
@@ -111,6 +116,9 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 				{"syn443_identity_api", "identity_devices", "publication_measurement_scope", "UPDATE", false},
 				{"syn443_control_api", "identity_devices", "publication_measurement_scope", "UPDATE", false},
 				{"syn443_source_worker", "identity_devices", "publication_measurement_scope", "SELECT", false},
+				{"syn443_identity_publisher", "identity_devices", "managed_configuration_required", "UPDATE", false},
+				{"syn443_identity_api", "identity_devices", "managed_configuration_required", "UPDATE", false},
+				{"syn443_control_api", "identity_devices", "managed_configuration_required", "UPDATE", false},
 				{"syn443_identity_api", "identity_runtime_observations", "selected_route", "SELECT", true},
 				{"syn443_identity_api", "identity_runtime_observations", "selected_route", "INSERT", true},
 				{"syn443_identity_api", "identity_runtime_observations", "selected_route", "UPDATE", true},
@@ -137,6 +145,37 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 			}
 		})
 	}
+	t.Run("historical_identity_ddl_retains_managed_guard", func(t *testing.T) {
+		if _, err := db.Exec(`UPDATE identity_devices SET managed_configuration_required=true WHERE id='fixture-device'`); err != nil {
+			t.Fatal("promote disposable device", err)
+		}
+		const definition = "CREATE OR REPLACE FUNCTION identity_device_invariants()"
+		const next = "CREATE INDEX IF NOT EXISTS identity_device_search_prefix"
+		_, old, found := strings.Cut(baseline, definition)
+		body, _, ended := strings.Cut(old, next)
+		if !found || !ended || !strings.Contains(body, "CREATE TRIGGER identity_device_guard") {
+			t.Fatal("missing preceding identity trigger DDL in the historical fixture")
+		}
+		if _, err := db.Exec(definition + body); err != nil {
+			t.Fatal("reinstall historical identity trigger", err)
+		}
+		_, err := db.Exec(`UPDATE identity_devices SET publication='fixture-old-writer',revision=revision+1
+		 WHERE id='fixture-device'`)
+		var state interface{ SQLState() string }
+		if !errors.As(err, &state) || state.SQLState() != "42501" ||
+			!strings.Contains(err.Error(), "managed configuration publication required") {
+			t.Fatal("historical identity DDL allowed a flat publication", err)
+		}
+		if _, err := db.Exec(`UPDATE identity_devices SET active=false WHERE id='fixture-device'`); err != nil {
+			t.Fatal("revoke the promoted device", err)
+		}
+		var promoted, active bool
+		var revision int
+		if err := db.QueryRow(`SELECT managed_configuration_required,active,revision FROM identity_devices
+		 WHERE id='fixture-device'`).Scan(&promoted, &active, &revision); err != nil || !promoted || active || revision != 7 {
+			t.Fatal("revocation did not preserve the managed latch and last publication", err)
+		}
+	})
 }
 
 func loadOwnerUpgradeBaseline(t *testing.T, variable string) string {

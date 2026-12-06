@@ -44,6 +44,43 @@ Running embedded and standalone administrative consumers together is unsupported
 use external mode on the enrollment processes. This slice does not repair the
 embedded clock or enforce ownership across independently configured processes.
 
+## Per-device migration from classic publishing
+
+`SYN443_CONFIGURATION_DEVICE_MODE` is independent of queue ownership. With a
+configuration file, omission or `strict` requires a managed head for every
+device as before. `canary` lets devices that have never been promoted or issued
+a managed configuration continue using their classic grant. Explicit values
+require the configuration file. Deploy the owner schema upgrade before the
+new enrollment worker. Keep the existing grants and signing roots in place.
+
+1. Use the standalone configuration worker and the existing signed review to
+   publish a desired head for one exact device. Review the complete recipient
+   list and verify that it contains only the intended identity. Staging a head
+   does not select it for ordinary issuance in `canary` mode.
+2. Run the owner-only `enrollment-admin configuration-promote-device` with
+   `SYN443_CONFIGURATION_PROMOTION` pointing to one private JSON document.
+   Supply exactly `device`, `owner`, `keyThumbprint`, `grantHash`,
+   `headRevision` and `headHash` from the reviewed state. The command holds
+   the account, device, head and current approval rights while comparing this
+   binding. It requires an actual published review for this device and queues
+   renewal by marking it due. An exact retry does not schedule another renewal.
+3. Verify the higher issued policy with managed source provenance, then the
+   device acknowledgement of that exact envelope. Keep physical connectivity
+   acceptance separate. Other devices on the same account keep their choice.
+
+Promotion is permanent for the enrolled identity. Revocation, lost authority,
+missing or malformed heads, expired approvals and unavailable configuration
+never authorize another classic publication. The existing signed lease remains
+subject to its own expiry and revocation floors. To return to known working
+settings, publish them as a new reviewed managed head for that device.
+
+Keep the upgraded SQL guard when rolling back the binary. Its dedicated trigger
+survives reinstallation of the preceding release's ordinary identity trigger
+and rejects classic publication writes by older workers on promoted identities. Older
+workers cannot run a mixed classic and managed rollout. Roll back to a
+canary-capable worker or accept that promoted renewal pauses until recovery.
+Leave the marker and existing state in place.
+
 ## Inputs
 
 The process reads exactly these environment variables:
@@ -131,6 +168,6 @@ ownership. Metadata-driver unit tests do not establish real PostgreSQL role,
 queue publication, device delivery or physical acceptance; existing PostgreSQL
 publisher tests and explicit deployment checks remain necessary.
 The enrollment queue-mode gate consumes the existing complete race-suite JSON;
-all eight package-bound startup/factory cases must run and pass without skips.
+all nine package-bound startup/factory cases must run and pass without skips.
 These cases prove configuration wiring and excluded dependencies, not real SQL
 publication, deployment queue ownership or restored-device acceptance.

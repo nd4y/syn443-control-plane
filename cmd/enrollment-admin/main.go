@@ -181,6 +181,17 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	case "configuration-migrate":
 		_, e = store.DB.ExecContext(ctx, deviceprovisioning.ConfigurationSchema)
 		return e
+	case "configuration-promote-device":
+		raw, e := enrollment.PrivateFile(os.Getenv("SYN443_CONFIGURATION_PROMOTION"), 8192)
+		if e != nil {
+			return e
+		}
+		defer clear(raw)
+		var promotion deviceprovisioning.ConfigurationPromotion
+		if identity.DecodeOperatorDocument(raw, &promotion) != nil {
+			return identity.ErrInvalid
+		}
+		return deviceprovisioning.PromoteDeviceConfiguration(ctx, store.DB, promotion)
 	case "configuration-roles":
 		_, e = store.DB.ExecContext(ctx, deviceprovisioning.ConfigurationRoles)
 		return e

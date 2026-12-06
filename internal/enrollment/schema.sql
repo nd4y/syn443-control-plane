@@ -83,6 +83,33 @@ ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS publication_view jsonb;
 -- Optional encrypted diagnostic scope bound to the exact signed publication.
 ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS publication_measurement_scope bytea
  CHECK (octet_length(publication_measurement_scope) BETWEEN 29 AND 2076);
+ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS managed_configuration_required boolean NOT NULL DEFAULT false;
+-- Separate from the identity trigger so rerunning a preceding release's
+-- identity DDL cannot remove the managed publication guard.
+CREATE OR REPLACE FUNCTION identity_managed_configuration_invariants() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF NEW.managed_configuration_required IS DISTINCT FROM OLD.managed_configuration_required
+    AND (OLD.managed_configuration_required OR NOT OLD.active OR NOT OLD.approved
+         OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname=current_database()
+                       AND pg_get_userbyid(d.datdba)=current_user AND session_user=current_user)) THEN
+   RAISE EXCEPTION 'managed configuration promotion denied' USING ERRCODE='42501';
+ END IF;
+ -- An old worker might write a newer flat revision with absent or stale provenance.
+ IF NEW.managed_configuration_required
+    AND NEW.publication IS NOT NULL
+    AND (NEW.publication,NEW.revision) IS DISTINCT FROM (OLD.publication,OLD.revision)
+    AND (NEW.revision<=OLD.revision OR NEW.publication_source_policy_revision<>NEW.revision
+         OR NEW.publication_source_revision=0) THEN
+   RAISE EXCEPTION 'managed configuration publication required' USING ERRCODE='42501';
+ END IF;
+ RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION identity_managed_configuration_invariants() FROM PUBLIC;
+DROP TRIGGER IF EXISTS identity_managed_configuration_guard ON identity_devices;
+CREATE TRIGGER identity_managed_configuration_guard BEFORE UPDATE ON identity_devices
+ FOR EACH ROW EXECUTE FUNCTION identity_managed_configuration_invariants();
 -- The API can insert an unapproved enrollment and revoke it, never revive it or change identity.
 CREATE OR REPLACE FUNCTION identity_device_invariants() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
