@@ -4,7 +4,6 @@ package deviceprovisioning
 
 import (
 	"bytes"
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -15,15 +14,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/nd4y/syn443-control-plane/internal/bootstrap"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
@@ -33,99 +26,6 @@ type trialBootstrapWitnessReply struct {
 	Version     int    `json:"schemaVersion"`
 	WitnessID   string `json:"witnessId"`
 	ExpiresAtMs int64  `json:"expiresAtMs"`
-}
-
-type trialWitnessStageKey struct{}
-
-type trialWitnessTrace struct {
-	mu     sync.Mutex
-	stages []string
-}
-
-var trialWitnessSQLLine = regexp.MustCompile(`PL/pgSQL function managed_local_trial_(admission_clock|admission_holder|admission_role|bootstrap_read|bootstrap_witness|witness_current|witness_record)\([a-z, ]*\) line ([0-9]+)`)
-
-func (*trialWitnessTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	stage := "transaction"
-	switch {
-	case strings.Contains(data.SQL, "managed_local_trial_bootstrap_read("):
-		stage = "registry"
-	case strings.Contains(data.SQL, "managed_local_trial_witness_record("):
-		stage = "record"
-	case strings.Contains(data.SQL, "managed_local_trial_bootstrap_witness("):
-		stage = "bootstrap-link"
-	case strings.Contains(data.SQL, "managed_local_trial_witness_fence("):
-		stage = "readback"
-	case strings.Contains(data.SQL, "identity_policy_activation"):
-		stage = "active-policy"
-	case strings.Contains(data.SQL, "identity_replays"):
-		stage = "replay"
-	case strings.Contains(data.SQL, "identity_sessions"):
-		stage = "session"
-	case strings.Contains(data.SQL, "identity_devices"):
-		stage = "device"
-	case strings.Contains(data.SQL, "identity_accounts"):
-		stage = "account"
-	}
-	return context.WithValue(ctx, trialWitnessStageKey{}, stage)
-}
-
-func (trace *trialWitnessTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	stage, _ := ctx.Value(trialWitnessStageKey{}).(string)
-	outcome := "ok"
-	if data.Err != nil {
-		outcome = "error"
-		if pg, ok := data.Err.(*pgconn.PgError); ok {
-			switch pg.Code {
-			case "42501", "23505", "57014", "25P02", "40001", "40P01", "23514":
-				outcome = pg.Code
-			}
-			if line := trialWitnessSQLLine.FindStringSubmatch(pg.Where); len(line) == 3 {
-				outcome += "/" + line[1] + "/line-" + line[2]
-			}
-		}
-	}
-	trace.mu.Lock()
-	trace.stages = append(trace.stages, stage+":"+outcome)
-	trace.mu.Unlock()
-}
-
-func traceTrialWitnessExpiry(t *testing.T, f *trialAdmissionFixture, body []byte, wall time.Time) *httptest.ResponseRecorder {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	conn, err := f.device.Store.DB.Conn(ctx)
-	if err != nil {
-		t.Fatal("open the disposable identity fixture for tracing")
-	}
-	defer conn.Close()
-	var config *pgx.ConnConfig
-	err = conn.Raw(func(driver any) error {
-		config = driver.(*stdlib.Conn).Conn().Config()
-		return nil
-	})
-	if err != nil {
-		t.Fatal("read the disposable identity fixture configuration")
-	}
-	trace := new(trialWitnessTrace)
-	config.Tracer = trace
-	traced := stdlib.OpenDB(*config)
-	defer traced.Close()
-	if traced.PingContext(ctx) != nil {
-		t.Fatal("prepare the synthetic traced identity connection")
-	}
-	original, originalClock := f.device.Store.DB, f.device.Clock
-	f.device.Store.DB = traced
-	if !wall.IsZero() {
-		f.device.Clock = func() time.Time { return wall }
-	}
-	defer func() { f.device.Store.DB, f.device.Clock = original, originalClock }()
-	reply := f.deviceCall(t, http.MethodPost, trialWitnessPath, body, f.n.f.phone, true)
-	if reply.Code != http.StatusOK {
-		trace.mu.Lock()
-		t.Log("synthetic witness expiry database stages", trace.stages)
-		trace.mu.Unlock()
-	}
-	return reply
 }
 
 func seedTrialBootstrapWitnessProfile(t *testing.T, f *trialAdmissionFixture, at time.Time) (map[string]any, string) {
@@ -228,13 +128,11 @@ func readTrialBootstrapWitnessReply(t *testing.T, response *httptest.ResponseRec
 }
 
 func TestLocalTrialBootstrapWitnessJoinsExactDPoPAndFirstRegistryVersion(t *testing.T) {
-	t.Run("ordinary", func(t *testing.T) {
-		checkTrialBootstrapWitnessExpiry(t, -1)
-	})
 	for _, phase := range []struct {
-		name   string
-		offset time.Duration
+		name       string
+		wallOffset time.Duration
 	}{
+		{"ordinary", -1},
 		{"aligned", 0},
 		{"split_250us", 250 * time.Microsecond},
 		{"split_500us", 500 * time.Microsecond},
@@ -242,7 +140,7 @@ func TestLocalTrialBootstrapWitnessJoinsExactDPoPAndFirstRegistryVersion(t *test
 		{"split_999us", 999 * time.Microsecond},
 	} {
 		t.Run(phase.name, func(t *testing.T) {
-			checkTrialBootstrapWitnessExpiry(t, phase.offset)
+			checkTrialBootstrapWitnessExpiry(t, phase.wallOffset)
 		})
 	}
 }
@@ -301,11 +199,13 @@ func checkTrialBootstrapWitnessExpiry(t *testing.T, phase time.Duration) {
 		t.Fatal("fixture must isolate the original bounded witness expiry")
 	}
 	f.offset.Add(int64(time.Duration(wait+10) * time.Millisecond))
-	var wall time.Time
+	// Exercise ordinary scheduling and fixed HTTP wall samples straddling
+	// fractional-millisecond phases beyond the same persisted deadline.
 	if phase >= 0 {
-		wall = time.UnixMilli(first.ExpiresAtMs + 10).Add(phase)
+		sample := time.UnixMilli(first.ExpiresAtMs + 10).Add(phase)
+		f.device.Clock = func() time.Time { return sample }
 	}
-	replacement := readTrialBootstrapWitnessReply(t, traceTrialWitnessExpiry(t, f, next, wall), 2)
+	replacement := readTrialBootstrapWitnessReply(t, f.deviceCall(t, http.MethodPost, trialWitnessPath, next, f.n.f.phone, true), 2)
 	if replacement.WitnessID == first.WitnessID || replacement.ExpiresAtMs <= first.ExpiresAtMs {
 		t.Fatal("the expired witness continued to consume capacity")
 	}
