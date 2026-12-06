@@ -227,6 +227,14 @@ func Import(source string, salt []byte, format string, raw []byte) ([]Profile, e
 				if kind == "direct" || kind == "block" || kind == "dns" || kind == "selector" || kind == "urltest" {
 					continue
 				}
+				if transport, ok := m["transport"].(map[string]any); ok && transport["type"] == "xhttp" {
+					if value, exists := transport["xmux"]; exists {
+						transport["xmux"], e = normalizeXMux(value, xmuxSingBox)
+						if e != nil {
+							return nil, e
+						}
+					}
+				}
 			} else {
 				return nil, ErrUnsupported
 			}
@@ -442,7 +450,7 @@ func validateTransport(m map[string]any) error {
 	case "grpc":
 		fields += " service_name"
 	case "xhttp":
-		fields += " host path mode headers"
+		fields += " host path mode headers xmux"
 	default:
 		return ErrUnsupported
 	}
@@ -486,6 +494,11 @@ func validateTransport(m map[string]any) error {
 		mode, _ := m["mode"].(string)
 		if mode != "" && mode != "auto" && mode != "packet-up" && mode != "stream-up" && mode != "stream-one" {
 			return ErrUnsupported
+		}
+		if value, exists := m["xmux"]; exists {
+			if _, err := normalizeXMux(value, xmuxCanonical); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -541,7 +554,7 @@ func parseURI(raw string) (map[string]any, error) {
 	allowed := ""
 	switch kind {
 	case "vless":
-		allowed = "security sni alpn fp pbk sid type host path serviceName mode flow encryption packetEncoding"
+		allowed = "security sni alpn fp pbk sid type host path serviceName mode flow encryption packetEncoding extra"
 	case "ssh":
 		allowed = "hostKey privateKey privateKeyPassphrase"
 	}
@@ -641,7 +654,7 @@ func parseURI(raw string) (map[string]any, error) {
 			}
 		}
 		transport := q.Get("type")
-		for _, key := range []string{"host", "path", "serviceName", "mode"} {
+		for _, key := range []string{"host", "path", "serviceName", "mode", "extra"} {
 			if _, ok := q[key]; !ok {
 				continue
 			}
@@ -651,7 +664,7 @@ func parseURI(raw string) (map[string]any, error) {
 			if key == "serviceName" && transport == "grpc" {
 				continue
 			}
-			if key == "mode" && transport == "xhttp" {
+			if (key == "mode" || key == "extra") && transport == "xhttp" {
 				continue
 			}
 			return nil, ErrUnsupported
@@ -672,6 +685,15 @@ func parseURI(raw string) (map[string]any, error) {
 				for _, k := range []string{"host", "path", "mode"} {
 					if s := q.Get(k); s != "" {
 						tr[k] = s
+					}
+				}
+				if extra, exists := q["extra"]; exists {
+					decoded, err := DecodeJSON([]byte(extra[0]))
+					if err != nil {
+						return nil, err
+					}
+					if err = applyXrayXMux(tr, map[string]any{"extra": decoded}); err != nil {
+						return nil, err
 					}
 				}
 			default:

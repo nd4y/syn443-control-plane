@@ -1,7 +1,7 @@
 package subscriptions
 
 // Conversion is deliberately explicit. Xray routing, local inbounds, DNS,
-// sockopts, mux and external files cannot acquire authority through import.
+// sockopts, outbound mux and external files cannot acquire authority through import.
 func fromXray(m map[string]any) (map[string]any, error) {
 	protocol, e := text(m, "protocol", 32, true)
 	if e != nil {
@@ -154,7 +154,7 @@ func fromXray(m map[string]any) (map[string]any, error) {
 				fields = "serviceName"
 			case "xhttp":
 				key = "xhttpSettings"
-				fields = "host path mode headers"
+				fields = "host path mode headers xmux extra"
 			default:
 				return nil, ErrUnsupported
 			}
@@ -165,7 +165,15 @@ func fromXray(m map[string]any) (map[string]any, error) {
 			if e = only(v, fields); e != nil {
 				return nil, e
 			}
+			if network == "xhttp" {
+				if e = applyXrayXMux(tr, v); e != nil {
+					return nil, e
+				}
+			}
 			for k, x := range v {
+				if k == "xmux" || k == "extra" {
+					continue
+				}
 				if k == "serviceName" {
 					k = "service_name"
 				}
