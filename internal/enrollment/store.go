@@ -235,7 +235,8 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 	if identity.Decode(raw, &req, true) != nil || !idPattern.MatchString(req.RequestID) {
 		return result, identity.ErrInvalid
 	}
-	if _, _, e := canonicalCapabilities(req.Capabilities); e != nil {
+	declared, canonical, e := canonicalCapabilities(req.Capabilities)
+	if e != nil {
 		return result, e
 	}
 	thumb, e := req.Key.Thumbprint()
@@ -313,10 +314,14 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 			if err != nil {
 				return result, err
 			}
-			before, after := available.Capabilities, append([]string(nil), req.Capabilities...)
-			slices.Sort(after)
-			if !slices.Equal(before, after) {
-				return result, ErrCapabilitiesUpdate
+			if !slices.Equal(available.Capabilities, declared) {
+				matched, err := matchesLegacyXMuxEnrollment(ctx, tx, device, available, declared, canonical)
+				if err != nil {
+					return result, err
+				}
+				if !matched {
+					return result, ErrCapabilitiesUpdate
+				}
 			}
 			_, e = tx.ExecContext(ctx, `UPDATE identity_devices SET retry_after=0 WHERE id=$1`, device)
 		} else {

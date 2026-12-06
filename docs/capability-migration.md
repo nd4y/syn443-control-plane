@@ -58,6 +58,12 @@ publisher before enabling the 17-capability Android build. Once the expanded
 set has been approved, roll forward on a server that understands it. Earlier
 servers cannot read the expanded capability state.
 
+An APK rollback may use a new Keycloak session for the same enrolled key
+with the exact historical 16-capability declaration if the immediately
+following approved change added only adaptive XMux. This leaves the approved
+head intact. Restore a classic compatible assignment before downgrading the
+APK. A marked adaptive XMux policy still requires explicit read compatibility.
+
 New tests cover 3->4->5, equivalent ordering, lost replies, stale CAS/downgrade,
 concurrent workers, independent OIDC and proof substitution, current key/account/
 grant/session/generation withdrawal, lock-wait expiry, wrong cipher recovery,
