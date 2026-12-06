@@ -20,8 +20,7 @@ Keycloak receipt and exact trial ACL, an atomic join against the witnessed
 activation and the retained preview, and a fresh check before issuance.
 The enrollment service and the Control Plane may use distinct Keycloak
 realms and distinct DPoP keys. Their proofs can meet at the exact admin intent
-digest; a matching name or subject alone conveys no enrollment authority.
-Transport registration and durable witness association are pending.
+digest. Enrollment authority still comes from the current authenticated holder.
 
 Four named PostgreSQL roots exercise the real enrollment role and signed
 publication. They cover exact acknowledged state and replay, foreign purpose,
@@ -68,9 +67,23 @@ rule can keep its slot occupied until the original witness expires, which
 takes at most three minutes from the first request. After expiry a new
 trial can request a fresh witness against the new registry.
 
-The existing explicit owner upgrade installs the restricted functions and
-immutable link table atomically. Ordinary startup does not enable the v2
-runtime. The device assertion proves that the current enrolled key signed
-the installed-profile claim and that the claim matches the approved registry.
-Physical installation, CONFIG signing, delivery and VPN execution require
-their own acceptance.
+## Enrollment startup
+
+The database owner runs `upgrade-local-trial-admission` separately to install
+the restricted functions and immutable link table. The operator aligns the
+database epoch with the trusted deployment epoch through the existing
+[epoch alignment command](support-status-authority.md#restores).
+
+With `SYN443_LOCAL_TRIAL_WITNESS_EPOCH_FILE` unset or empty, the path returns
+HTTP 404. To enable v1 and v2 together, set it to the absolute path of the
+operator-managed epoch file, mounted read-only for Enrollment. The shared
+epoch reader requires a regular file with canonical decimal content and
+rejects group- or world-writable files. Startup aborts on invalid epoch input
+or missing or excessive privileges. Every witness request still requires the
+independent file and database epochs to agree. Startup only checks existing
+privileges and does not run migrations or issue grants.
+
+The assertion proves that the current enrolled key signed the installed-profile
+claim and that the claim matches the approved registry. Physical installation,
+the administrative admission entry point, CONFIG signing, delivery and VPN
+execution have separate acceptance gates.

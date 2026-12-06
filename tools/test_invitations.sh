@@ -100,7 +100,7 @@ export SYN443_RESTORE_FIXTURE_CONTAINER="$container_id"
 # Startup owns fresh fixture roles only, before other suites provision theirs.
 # It removes its database/roles; it never resets another suite's credentials.
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=2m \
-  -run '^TestEnrollment(Archive|RouteDiagnostic)Startup.*Postgres$' ./cmd/enrollment-api
+  -run '^TestEnrollment(Archive|RouteDiagnostic|LocalTrialWitness)Startup.*Postgres$' ./cmd/enrollment-api
 
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 2 -tags postgres -race -count=1 -timeout=3m \
   -coverpkg=./internal/invitation -coverprofile=invitation-coverage.out ./internal/invitation

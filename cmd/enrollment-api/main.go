@@ -92,6 +92,9 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	if e != nil {
 		return e
 	}
+	if e = installEnrollmentLocalTrialWitness(ctx, api, os.Getenv(localTrialWitnessEpochEnvironment)); e != nil {
+		return e
+	}
 	if e = installEnrollmentSupportStatus(ctx, api, statusHead); e != nil {
 		return e
 	}
