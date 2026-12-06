@@ -93,6 +93,7 @@
           "network.home-proof.v1",
           "network.mode-selection.v1",
           "route.adaptive-tcp.v1",
+          "route.xhttp.xmux.v1",
           "route.check-plan.v2"
         ]
       },
@@ -235,6 +236,14 @@
     {
       "if": {"properties": {"requiredCapabilities": {"contains": {"const": "route.adaptive-tcp.v1"}}}},
       "then": {"properties": {"algorithmRevision": {"const": "m4-graph-tcp-v1"}}}
+    },
+    {
+      "if": {"properties": {"requiredCapabilities": {"contains": {"const": "route.xhttp.xmux.v1"}}}},
+      "then": {"properties": {
+        "schemaVersion": {"const": 2},
+        "operation": {"const": "configure"},
+        "requiredCapabilities": {"contains": {"const": "route.adaptive-tcp.v1"}}
+      }}
     },
     {
       "if": {"properties": {"requiredCapabilities": {"contains": {"const": "route.exit-ip.v1"}}}},

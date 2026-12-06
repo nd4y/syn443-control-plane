@@ -519,3 +519,24 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"control-openapi[.]json": "76ea9ae648a1c8d9f4447832ff1d484992409bbb41b2cf438816a1a9a4a7df5d",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public enrollment-openapi.json adaptive XMux capability contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"enrollment-openapi[.]json": "f312e7b391cc3c623d7e6c07b6e5f3fe2d38fea3dbef6eccb32f9a97df193816",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public invitation-openapi.json adaptive XMux capability contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"invitation-openapi[.]json": "c7c0a9ec07dc89aa23bc99829904fa63ce4aa0730bec6d80109427b24f1d35c5",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public policy-payload.schema.json adaptive XMux capability contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"policy-payload[.]schema[.]json": "990f998a98cbffc476f75c774449800e1079ff2dd0881e70045e2c0d05602e7c",?\s*$''']
