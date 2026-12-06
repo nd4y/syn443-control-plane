@@ -435,6 +435,13 @@
             "description": "A single value of 1 requests an already issued diagnostic window permit for this device. The read performs no enrollment, policy publication, collection or upload."
           },
           {
+            "name": "X-SYN443-Accept-Adaptive-XMux",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "Required as a single value of 1 when the current signed policy requires route.xhttp.xmux.v1. This opt-in does not grant capabilities or change the device's active publication."
+          },
+          {
             "name": "DPoP",
             "in": "header",
             "required": true,
@@ -468,7 +475,10 @@
             }
           },
           "409": {
-            "description": "Idempotency conflict or fresh authentication required.",
+            "description": "Idempotency conflict, fresh authentication or client capability required. A missing or invalid adaptive XMux opt-in returns client_capability_required with no policy, ETag or diagnostic data.",
+            "headers": {
+              "Cache-Control": {"schema": {"const": "no-store"}}
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1605,7 +1615,8 @@
               "reauthentication_required",
               "use_dpop_nonce",
               "temporarily_unavailable",
-              "capabilities_update_required"
+              "capabilities_update_required",
+              "client_capability_required"
             ]
           }
         }

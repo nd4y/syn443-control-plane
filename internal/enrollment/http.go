@@ -18,6 +18,10 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
+const acceptAdaptiveXMux = "X-SYN443-Accept-Adaptive-XMux"
+
+var errClientCapabilityRequired = errors.New("client capability required")
+
 type Verifier interface {
 	Verify(context.Context, string, time.Time) (identity.Principal, error)
 }
@@ -156,6 +160,8 @@ func failure(w http.ResponseWriter, err error) {
 		code, status = "access_denied", 403
 	case errors.Is(err, ErrCapabilitiesUpdate):
 		code, status = "capabilities_update_required", 409
+	case errors.Is(err, errClientCapabilityRequired):
+		code, status = "client_capability_required", 409
 	case errors.Is(err, ErrConflict):
 		code, status = "idempotency_conflict", 409
 	case errors.Is(err, ErrReplay):
@@ -605,6 +611,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		failure(w, ErrUnavailable)
 		return
+	}
+	if hasCapability(assigned.RequiredCapabilities, policy.RouteXHTTPXMux) {
+		accepted := r.Header.Values(acceptAdaptiveXMux)
+		if len(accepted) != 1 || accepted[0] != "1" {
+			failure(w, errClientCapabilityRequired)
+			return
+		}
 	}
 	if witness != "" {
 		if _, err := policy.VerifyMeasurementScope(witness, bundle, assigned, a.Roots, now); err == nil {
