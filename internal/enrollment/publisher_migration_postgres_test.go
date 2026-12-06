@@ -11,15 +11,10 @@ import (
 )
 
 func TestConfigurationCanaryIsolatesLegacyDevicesAndFencesStalePublishers(t *testing.T) {
-	f := newFixture(t, 2)
+	f, worker, a, _ := admissionFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	a, _, _ := f.register(t, key(t))
 	b, _, _ := f.register(t, key(t))
-	worker := f.publisher()
-	worker.Configurations = fixtureConfigurationAuthority(func(context.Context, ConfigurationTarget, time.Time) (*PreparedConfiguration, error) {
-		return nil, ErrConfigurationUnassigned
-	})
 	if err := worker.publish(ctx, a.DeviceID, f.now); err != nil {
 		t.Fatal("strict mode should admit the identity pending a head", err)
 	}
