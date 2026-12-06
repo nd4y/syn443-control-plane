@@ -40,7 +40,7 @@ func TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess(t *testing.T) {
 	snapshot := func(t *testing.T) string {
 		t.Helper()
 		var rows string
-		err := db.QueryRow(`SELECT jsonb_build_array(to_jsonb(a),to_jsonb(d),to_jsonb(s),to_jsonb(g))::text
+		err := db.QueryRow(`SELECT jsonb_build_array(to_jsonb(a),to_jsonb(d)-'managed_configuration_required',to_jsonb(s),to_jsonb(g))::text
 			FROM identity_accounts a JOIN identity_devices d USING(owner) JOIN identity_sessions s ON s.device=d.id,
 				catalog_acl g
 			WHERE a.owner='fixture-owner' AND d.id='fixture-device' AND s.id='fixture-session'
@@ -71,6 +71,10 @@ func TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess(t *testing.T) {
 			}
 			if snapshot(t) != before {
 				t.Fatal("historical identity, publication, session or grant changed")
+			}
+			var promoted bool
+			if err := db.QueryRow(`SELECT managed_configuration_required FROM identity_devices WHERE id='fixture-device'`).Scan(&promoted); err != nil || promoted {
+				t.Fatal("owner upgrade promoted a historical device", err)
 			}
 			checkPriorUpgradeRoles(t, runtime)
 			var installed, isolated bool
