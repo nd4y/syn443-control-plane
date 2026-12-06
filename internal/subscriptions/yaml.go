@@ -90,7 +90,7 @@ func yamlJSON(raw []byte) (any, error) {
 				if e != nil || math.IsInf(v, 0) || math.IsNaN(v) {
 					return nil, ErrInvalid
 				}
-				return json.Number(strconv.FormatFloat(v, 'g', -1, 64)), nil
+				return v, nil
 			default:
 				return nil, ErrUnsupported
 			}
@@ -208,7 +208,7 @@ func fromMihomo(raw []byte) ([]byte, error) {
 			case "grpc":
 				fields = "grpc-service-name"
 			case "xhttp":
-				fields = "path host mode headers"
+				fields = "path host mode headers reuse-settings"
 			default:
 				return nil, ErrUnsupported
 			}
@@ -216,6 +216,13 @@ func fromMihomo(raw []byte) ([]byte, error) {
 				return nil, e
 			}
 			for k, v := range v {
+				if k == "reuse-settings" {
+					tr["xmux"], e = normalizeXMux(v, xmuxMihomo)
+					if e != nil {
+						return nil, e
+					}
+					continue
+				}
 				if k == "grpc-service-name" {
 					k = "service_name"
 				}
