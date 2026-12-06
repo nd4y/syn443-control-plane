@@ -25,9 +25,21 @@ func TestClaimBoundsAndProtectedDataDomains(t *testing.T) {
 	if base.validate() != nil {
 		t.Fatal("valid claim")
 	}
+	full := base
+	full.Capabilities = append(append([]string(nil), base.Capabilities...), "route.xhttp.xmux.v1")
+	for i := 0; i < 13; i++ {
+		full.Capabilities = append(full.Capabilities, fmt.Sprintf("synthetic.feature-%d.v1", i))
+	}
+	if full.validate() != nil {
+		t.Fatal("valid 17-capability claim")
+	}
+	full.Capabilities = append(full.Capabilities, "overflow.feature.v1")
+	if full.validate() == nil {
+		t.Fatal("overflow claim accepted")
+	}
 	for _, change := range []func(*Claim){func(c *Claim) { c.Code = "short" }, func(c *Claim) { c.RequestID = "short" }, func(c *Claim) { c.Key.X = "invalid" }, func(c *Claim) {
 		c.Capabilities = []string{"engine-config.v1", "engine-config.v1", "policy.keybound.v2"}
-	}, func(c *Claim) { c.Capabilities = []string{"one", "two", "three"} }, func(c *Claim) { c.Capabilities = make([]string, 17) }} {
+	}, func(c *Claim) { c.Capabilities = []string{"one", "two", "three"} }} {
 		bad := base
 		change(&bad)
 		if bad.validate() == nil {

@@ -170,6 +170,102 @@ func TestSQLAdaptiveAuthoritySignsActualDeviceWithIndependentAvailabilityAndBoth
 	}
 }
 
+func TestSQLAdaptiveXMuxKeepsPreviousPublicationUntilCapabilityApproved(t *testing.T) {
+	n := newAdaptiveNetworkFixture(t)
+	ctx := context.Background()
+	if err := n.publisher.RunOnce(ctx, n.f.now); err != nil {
+		t.Fatal(err)
+	}
+	previous := verifyAdaptivePublication(t, n, 2)
+	var previousCipher []byte
+	if err := fixtureOwner.QueryRow(`SELECT publication FROM identity_devices WHERE id=$1 AND revision=2`, n.target.Device).Scan(&previousCipher); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(previous.RequiredCapabilities, policy.RouteXHTTPXMux) {
+		t.Fatal("ordinary adaptive route required XMux")
+	}
+	worker, err := catalog.NewStore(fixtureSourceWorker, bytes.Repeat([]byte{81}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := []byte("http://proxy.example.invalid:443\nvless://11111111-2222-4333-8444-555555555555@mux.example.invalid:443?type=xhttp&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A2%7D%7D")
+	job, err := n.api.Queue(ctx, n.actor, n.source.ID, n.source.Revision, "import-adaptive-xmux", links, n.f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := worker.Claim(ctx, n.f.now)
+	if err != nil || claimed.ID != job.ID {
+		t.Fatal("source job", err)
+	}
+	input, salt, _, raw, err := worker.JobInput(ctx, claimed, n.f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := subscriptions.Import(input.ID, salt, input.Format, raw)
+	if err != nil || len(profiles) != 2 || profiles[1].Kind != "vless" {
+		t.Fatal("provider XHTTP fixture import", err)
+	}
+	if snapshot, err := worker.Complete(ctx, claimed, profiles, subscriptions.Quota{}, subscriptions.Cache{}, n.f.now); err != nil || snapshot.State != "active" {
+		t.Fatal("provider XHTTP fixture publication", err)
+	}
+	ref := configuration.ProfileReference{SourceID: n.source.ID, ProfileID: profiles[1].ID}
+	configureAdaptiveNetworkFixture(t, &n, adaptiveAuthorityPlan(t, []configuration.ProfileReference{ref}))
+	n.target.CurrentRevision = 2
+	now := n.f.now.Add(time.Second)
+	if proposed, err := n.authority.Prepare(ctx, n.target, now); proposed != nil || !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("XMux reached preparation for the older client", err)
+	}
+	if _, err := fixtureOwner.Exec(`UPDATE identity_devices SET refresh_after=0,retry_after=0 WHERE id=$1`, n.target.Device); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.publisher.RunOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	var revision int64
+	var currentCipher []byte
+	if err := fixtureOwner.QueryRow(`SELECT revision,publication FROM identity_devices WHERE id=$1`, n.target.Device).Scan(&revision, &currentCipher); err != nil ||
+		revision != 2 || !bytes.Equal(currentCipher, previousCipher) {
+		t.Fatal("incompatible candidate replaced the authorized publication", err)
+	}
+	caps := append(append([]string(nil), n.target.Capabilities...), policy.RouteXHTTPXMux)
+	slices.Sort(caps)
+	body, err := json.Marshal(caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := fixtureSigner.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO identity_capability_versions(device,revision,previous_hash,body_hash,capabilities,original_request_hash,request_hash,proof_hash,approved_ms)
+		SELECT device,2,body_hash,$2,$3,original_request_hash,$4,$5,$6 FROM identity_capability_versions WHERE device=$1 AND revision=1`,
+		n.target.Device, identity.Hash(body), body, identity.Hash([]byte("synthetic XMux approval")), identity.Hash([]byte("synthetic XMux proof")), now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE identity_capability_heads SET revision=2,body_hash=$2 WHERE device=$1 AND revision=1`, n.target.Device, identity.Hash(body)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE identity_devices SET refresh_after=0,retry_after=0 WHERE id=$1`, n.target.Device); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.publisher.RunOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	approved := verifyAdaptivePublication(t, n, 3)
+	engine, err := base64.RawURLEncoding.Strict().DecodeString(approved.EngineConfigB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usesXMux, err := policy.AdaptiveUsesXMux(engine); err != nil || !usesXMux ||
+		!slices.Contains(approved.RequiredCapabilities, policy.RouteXHTTPXMux) {
+		t.Fatal("compatible publication lost the approved XHTTP feature", err)
+	}
+}
+
 func TestSQLAdaptiveAuthoritySelectsTheEntire500Plus32UnionWithoutFallback(t *testing.T) {
 	n := newAdaptiveNetworkFixture(t)
 	ctx := context.Background()
