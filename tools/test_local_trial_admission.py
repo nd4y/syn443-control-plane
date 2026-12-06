@@ -1,8 +1,9 @@
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from check_local_trial_admission import PREFIX, REQUIRED, verify, verify_source
+from check_local_trial_admission import ENROLLMENT_MAIN, ENROLLMENT_STARTUP, PREFIX, REQUIRED, verify, verify_source, verify_startup
 
 
 def rows(stage):
@@ -43,6 +44,35 @@ class TrialAdmissionEvidenceTest(unittest.TestCase):
 
     def test_source_and_existing_roots_are_preserved(self):
         verify_source(Path(__file__).resolve().parent.parent)
+
+    def test_source_rejects_ambient_or_duplicate_startup(self):
+        source = Path(__file__).resolve().parent.parent
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            main = root / ENROLLMENT_MAIN
+            main.parent.mkdir(parents=True)
+            entry = (source / ENROLLMENT_MAIN).read_text(encoding='utf-8')
+            main.write_text(entry, encoding='utf-8')
+            startup = root / ENROLLMENT_STARTUP
+            explicit = (source / ENROLLMENT_STARTUP).read_text(encoding='utf-8')
+            startup.write_text(explicit, encoding='utf-8')
+            verify_startup(root)
+            for expected, substitute in (
+                ('if epochPath == ""', 'if epochPath == "automatic"'),
+                ('FileEpochHead(epochPath)', 'FileEpochHead("ambient")'),
+                ('api.InstallLocalTrialBootstrapWitness(check, head)', 'api.InstallLocalTrialWitness(check, head)'),
+            ):
+                with self.subTest(expected=expected), self.assertRaises(AssertionError):
+                    startup.write_text(explicit.replace(expected, substitute), encoding='utf-8')
+                    verify_startup(root)
+            startup.write_text(explicit, encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                main.write_text(entry.replace('os.Getenv(localTrialWitnessEpochEnvironment)', '""'), encoding='utf-8')
+                verify_startup(root)
+            main.write_text(entry, encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                (main.parent / 'additional.go').write_text('api.InstallLocalTrialBootstrapWitness(ctx, head)', encoding='utf-8')
+                verify_startup(root)
 
 
 if __name__ == '__main__':
