@@ -25,6 +25,14 @@ func TestSQLRestoreReplaysRevokedDeviceTelemetryErasureBeforeReadmission(t *test
 	if err := f.publisher().RunOnce(t.Context(), f.now); err != nil {
 		t.Fatal("publish fixture policies", err)
 	}
+	observation := runtimeBody(RuntimeObservation{
+		Version: 1, Sequence: 1, Build: 51, Phase: "online", PolicyRevision: 1,
+		EngineKnown: true, EngineActive: true, Network: "wifi", SampledAtMs: f.now.UnixMilli(),
+	})
+	expect(t, f.call(t, targetKey, http.MethodPost, runtimeObservationPath, target.AccessToken, target.Nonce, observation), http.StatusNoContent)
+	expect(t, f.call(t, siblingKey, http.MethodPost, runtimeObservationPath, sibling.AccessToken, sibling.Nonce, observation), http.StatusNoContent)
+	assertErasureCounts(t, target.DeviceID, 1, 1, 1)
+	assertErasureCounts(t, sibling.DeviceID, 1, 1, 1)
 	const policyPath = "/v1/device/policy"
 	siblingPolicy := f.call(t, siblingKey, http.MethodGet, policyPath, sibling.AccessToken, sibling.Nonce, nil)
 	expect(t, siblingPolicy, http.StatusOK)
@@ -35,7 +43,7 @@ func TestSQLRestoreReplaysRevokedDeviceTelemetryErasureBeforeReadmission(t *test
 	sourceOperation := erasureUUID(t)
 	receipt, err := telemetry.EraseRevokedDevice(t.Context(), fixtureOwner, erasureDatabase(t), sourceOperation, binding)
 	if err != nil || receipt != (telemetry.ErasureReceipt{Events: 1, Windows: 1, Observations: 1}) {
-		t.Fatal("post-snapshot erasure did not commit at source", err)
+		t.Fatalf("unexpected source erasure receipt %+v: %v", receipt, err)
 	}
 	assertErasureCounts(t, target.DeviceID, 0, 0, 0)
 	assertErasureCounts(t, sibling.DeviceID, 1, 1, 1)
