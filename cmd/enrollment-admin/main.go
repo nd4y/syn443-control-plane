@@ -33,6 +33,11 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	command := args[0]
 	var archiveBatch int
 	switch command {
+	case "erase-device-telemetry":
+		if len(args) != 3 {
+			return identity.ErrInvalid
+		}
+		return runTelemetryErasure(args[1], args[2])
 	case "support-status-align-epoch":
 		return runSupportStatusEpochAlignment(args[1:])
 	case "support-status-maintain":

@@ -1867,11 +1867,11 @@
       "text": "Серверная политика хранения для согласования: детальные события 14 суток, очищенные crash/бандлы 30 суток, агрегаты 180 суток, аудит административных действий 365 суток. Предусматриваются удаление данных устройства, контроль доступа к support материалам и журнал скачиваний. TTL распространяется на копии и резервное хранение по документированной процедуре.",
       "status": "partial",
       "evidence": [
-        "docs/telemetry-ingest.md",
+        "docs/telemetry-ingest.md#erasing-detailed-telemetry-for-a-revoked-device",
         "docs/implementation-status.md#observability-source-and-integration---2026-11-18"
       ],
-      "implementationScope": "Separate analysis, retention and summary roles. Dedicated periodic pruning of 14-day detail and 180-day summaries. The analysis worker recovers missing nonempty hours from retained detail and resumes from committed SQL summaries. Access to identifier-free aggregates is explicit and audited.",
-      "remainingScope": "Live retention and aggregate-worker deployment, full dashboards, support and audit retention, backup retention and per-device erasure."
+      "implementationScope": "Separate analysis, retention and summary roles. Periodic pruning covers 14-day detail and 180-day summaries. The analysis worker recovers missing nonempty hours from retained detail and resumes from committed SQL summaries. Access to identifier-free aggregates is audited. The database owner can erase one revoked device's detailed telemetry in bounded, repeatable batches with count-only receipts.",
+      "remainingScope": "Live acceptance of device erasure and retention; aggregate-worker deployment and full dashboards; support, audit and backup retention."
     },
     {
       "id": "LOG-01",

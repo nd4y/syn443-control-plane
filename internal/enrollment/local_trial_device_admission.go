@@ -70,18 +70,32 @@ func (a *API) installLocalTrialWitness(ctx context.Context, head supportstatusau
 	return nil
 }
 
+// witnessRequestedAtMs uses the same anchor precision as the database clock.
+// Quantizing the absolute observation independently can carry an extra
+// millisecond from the fractional anchor into requestedAtMs.
+func witnessRequestedAtMs(anchor, observed time.Time) (int64, error) {
+	if observed.Before(anchor) {
+		return 0, ErrDenied
+	}
+	return anchor.UnixMilli() + observed.Sub(anchor).Milliseconds(), nil
+}
+
 func (d *localTrialWitnessRuntime) record(ctx context.Context, tx *sql.Tx, a DeviceAuthority, w localTrialDeviceWitness,
 	proof identity.Proof, epoch int64, now time.Time) (localTrialWitnessView, error) {
 	domain := "syn443.local-trial-witness/v1"
 	if w.input.SchemaVersion == 2 {
 		domain = "syn443.local-trial-witness/v2"
 	}
+	requestedAtMs, err := witnessRequestedAtMs(a.transactionAnchor, now)
+	if err != nil {
+		return localTrialWitnessView{}, err
+	}
 	id := identity.Hash([]byte(domain + "\x00" + w.bodyHash + "\x00" + a.Binding.Session))
 	q := map[string]any{"id": id, "trialId": w.input.TrialID, "device": w.input.TargetDevice, "owner": w.owner, "key": w.keyThumbprint,
 		"grant": w.grantHash, "session": w.session, "generation": w.sessionGeneration, "bodyHash": w.bodyHash, "intentHash": w.input.AdminIntentHash,
 		"revision": w.input.BaselinePolicyRevision, "envelopeHash": w.input.BaselineEnvelopeHash, "activationGeneration": w.input.BaselineActivationGeneration,
 		"contentHash": w.baselineContentHash, "baselineNotBeforeMs": w.baselineNotBeforeMs, "baselineOfflineUntilMs": w.baselineOfflineUntilMs,
-		"securityEpoch": epoch, "policyEpoch": w.policyEpoch, "revocationFloor": w.policyFloor, "requestedAtMs": now.UnixMilli(), "untilMs": w.untilMs}
+		"securityEpoch": epoch, "policyEpoch": w.policyEpoch, "revocationFloor": w.policyFloor, "requestedAtMs": requestedAtMs, "untilMs": w.untilMs}
 	raw, err := json.Marshal(q)
 	if err != nil || len(raw) > 4096 {
 		return localTrialWitnessView{}, ErrDenied
