@@ -11,33 +11,43 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/localtrial"
+	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
 const localTrialDeviceWitnessPath = "/v1/device/local-trial/witness"
 const maxLocalTrialDeviceWitnessBody = 1024
 
 type localTrialDeviceWitnessInput struct {
-	SchemaVersion                int    `json:"schemaVersion"`
-	TrialID                      string `json:"trialId"`
-	TargetDevice                 string `json:"targetDevice"`
-	AdminIntentHash              string `json:"adminIntentHash"`
-	BaselinePolicyRevision       int64  `json:"baselinePolicyRevision"`
-	BaselineEnvelopeHash         string `json:"baselineEnvelopeHash"`
-	BaselineActivationGeneration int64  `json:"baselineActivationGeneration"`
+	SchemaVersion                int                           `json:"schemaVersion"`
+	TrialID                      string                        `json:"trialId"`
+	TargetDevice                 string                        `json:"targetDevice"`
+	AdminIntentHash              string                        `json:"adminIntentHash"`
+	BaselinePolicyRevision       int64                         `json:"baselinePolicyRevision"`
+	BaselineEnvelopeHash         string                        `json:"baselineEnvelopeHash"`
+	BaselineActivationGeneration int64                         `json:"baselineActivationGeneration"`
+	InstalledBootstrap           *localTrialInstalledBootstrap `json:"installedBootstrap,omitempty"`
 }
 
 func decodeLocalTrialDeviceWitness(raw []byte) (localTrialDeviceWitnessInput, error) {
 	var input localTrialDeviceWitnessInput
 	if len(raw) == 0 || len(raw) > maxLocalTrialDeviceWitnessBody ||
-		identity.Decode(raw, &input, true) != nil || input.SchemaVersion != 1 ||
+		identity.Decode(raw, &input, true) != nil || (input.SchemaVersion != 1 && input.SchemaVersion != 2) ||
 		!overlayDigest(input.TrialID) || !idPattern.MatchString(input.TargetDevice) ||
 		!overlayDigest(input.AdminIntentHash) || !overlayDigest(input.BaselineEnvelopeHash) ||
 		input.BaselinePolicyRevision < 1 || input.BaselinePolicyRevision > localtrial.MaxInteger ||
 		input.BaselineActivationGeneration < 1 || input.BaselineActivationGeneration > localtrial.MaxInteger {
 		return localTrialDeviceWitnessInput{}, identity.ErrInvalid
 	}
+	fieldCount := 7
+	if input.SchemaVersion == 2 {
+		fieldCount++
+		canonical, err := policy.Canonical(raw)
+		if err != nil || !bytes.Equal(canonical, raw) || input.InstalledBootstrap == nil || !input.InstalledBootstrap.valid() || len(input.TargetDevice) > 64 {
+			return localTrialDeviceWitnessInput{}, identity.ErrInvalid
+		}
+	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || len(fields) != 7 {
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != fieldCount {
 		return localTrialDeviceWitnessInput{}, identity.ErrInvalid
 	}
 	for _, name := range []string{"schemaVersion", "trialId", "targetDevice", "adminIntentHash", "baselinePolicyRevision", "baselineEnvelopeHash", "baselineActivationGeneration"} {
@@ -60,6 +70,7 @@ type localTrialDeviceWitness struct {
 	untilMs                                     int64
 	securityEpoch, policyEpoch, policyFloor     int64
 	view                                        localTrialWitnessView
+	bootstrap                                   localTrialBootstrapRegistryRef
 }
 
 func (localTrialDeviceWitness) String() string     { return "LocalTrialDeviceWitness([redacted])" }
@@ -96,6 +107,9 @@ func (s *Store) captureLocalTrialDeviceWitnessRecorded(ctx context.Context,
 	input, err := decodeLocalTrialDeviceWitness(body)
 	if err != nil {
 		return zero, err
+	}
+	if input.SchemaVersion == 2 && (runtime == nil || !runtime.bootstrap) {
+		return zero, ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -146,6 +160,14 @@ func (s *Store) captureLocalTrialDeviceWitnessRecorded(ctx context.Context,
 			}
 			if runtime != nil {
 				result.securityEpoch = epoch
+				if input.InstalledBootstrap != nil {
+					ref, err := readLocalTrialBootstrap(ctx, tx, auth, epoch, origin, *input.InstalledBootstrap, current())
+					if err != nil {
+						return DeviceResult{}, err
+					}
+					result.bootstrap = ref
+					result.untilMs = min(result.untilMs, ref.untilMs)
+				}
 				view, err := runtime.record(ctx, tx, auth, result, proof, epoch, current())
 				if err != nil {
 					return DeviceResult{}, err

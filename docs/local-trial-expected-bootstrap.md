@@ -38,6 +38,7 @@ stay in the private owner file and database and do not enter the receipt.
 
 The PostgreSQL CI fixture exercises the normal owner command, rollback on
 failed audit, concurrent differing profiles, same-epoch foreign roots, stale
-revisions, wrong enrolled keys and expiry while waiting on registry or audit locks. The next step is to
-check an authenticated installed-profile assertion against this registry and
-lock the exact registry revision through the CONFIG fence.
+revisions, wrong enrolled keys and expiry while waiting on registry or audit
+locks. The [Enrollment device witness](local-trial-device-witness.md) can
+compare a v2 assertion with this registry under its explicit opt-in. CONFIG
+still needs to lock the retained registry revision during approval.
