@@ -17,26 +17,42 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
+type policyOptIn struct{ capability, header string }
+
+var xmuxOptIn = policyOptIn{policy.RouteXHTTPXMux, acceptAdaptiveXMux}
+var detectorOptIn = policyOptIn{policy.CellularDetectionCapability, acceptCellularDetection}
+
 func TestSQLAdaptiveXMuxDeliveryRequiresExactOptInWithoutChangingPublication(t *testing.T) {
-	testPolicyDeliveryOptIn(t, policy.RouteXHTTPXMux, acceptAdaptiveXMux, func(_ map[string]any, wire map[string]any) {
-		catalogue := `{"hop":{"server":"proxy.example.invalid","server_port":443,"tag":"hop","transport":{"type":"xhttp","xmux":{}},"type":"vless","uuid":"11111111-2222-4333-8444-555555555555"}}`
-		wire["catalogueB64"] = base64.RawURLEncoding.EncodeToString([]byte(catalogue))
-	})
+	testPolicyDeliveryOptIn(t, []policyOptIn{xmuxOptIn}, addXMuxFixture)
 }
 
 func TestSQLCellularDetectionDeliveryRequiresExactOptIn(t *testing.T) {
-	testPolicyDeliveryOptIn(t, policy.CellularDetectionCapability, acceptCellularDetection, func(root, _ map[string]any) {
-		root["cellular_detection"] = policy.CellularDetectionGrant{
-			Control: policy.CellularProbeEndpoint{Address: "8.8.8.8", Hostname: "control.example.invalid", Port: 443, Path: "/probe"},
-			Comparisons: []policy.CellularProbeEndpoint{
-				{Address: "1.1.1.1", Hostname: "one.example.invalid", Port: 443, Path: "/probe"},
-				{Address: "9.9.9.9", Hostname: "two.example.invalid", Port: 443, Path: "/probe"},
-			},
-		}
+	testPolicyDeliveryOptIn(t, []policyOptIn{detectorOptIn}, addDetectorFixture)
+}
+
+func TestSQLCellularDetectionAndXMuxRequireIndependentPolicyOptIns(t *testing.T) {
+	testPolicyDeliveryOptIn(t, []policyOptIn{xmuxOptIn, detectorOptIn}, func(root, wire map[string]any) {
+		addXMuxFixture(root, wire)
+		addDetectorFixture(root, wire)
 	})
 }
 
-func testPolicyDeliveryOptIn(t *testing.T, capability, header string, modify func(map[string]any, map[string]any)) {
+func addXMuxFixture(_, wire map[string]any) {
+	catalogue := `{"hop":{"server":"proxy.example.invalid","server_port":443,"tag":"hop","transport":{"type":"xhttp","xmux":{}},"type":"vless","uuid":"11111111-2222-4333-8444-555555555555"}}`
+	wire["catalogueB64"] = base64.RawURLEncoding.EncodeToString([]byte(catalogue))
+}
+
+func addDetectorFixture(root, _ map[string]any) {
+	root["cellular_detection"] = policy.CellularDetectionGrant{
+		Control: policy.CellularProbeEndpoint{Address: "8.8.8.8", Hostname: "control.example.invalid", Port: 443, Path: "/probe"},
+		Comparisons: []policy.CellularProbeEndpoint{
+			{Address: "1.1.1.1", Hostname: "one.example.invalid", Port: 443, Path: "/probe"},
+			{Address: "9.9.9.9", Hostname: "two.example.invalid", Port: 443, Path: "/probe"},
+		},
+	}
+}
+
+func testPolicyDeliveryOptIn(t *testing.T, markers []policyOptIn, modify func(map[string]any, map[string]any)) {
 	t.Helper()
 	f := newFixture(t, 2)
 	markedKey, legacyKey := key(t), key(t)
@@ -44,7 +60,10 @@ func testPolicyDeliveryOptIn(t *testing.T, capability, header string, modify fun
 	legacy.UntilMs = f.now.Add(time.Minute).UnixMilli()
 	withMarker := *legacy
 	mutateAdaptivePreparedEngine(t, &withMarker, modify)
-	withMarker.RequiredCapabilities = append(slices.Clone(legacy.RequiredCapabilities), capability)
+	withMarker.RequiredCapabilities = slices.Clone(legacy.RequiredCapabilities)
+	for _, marker := range markers {
+		withMarker.RequiredCapabilities = append(withMarker.RequiredCapabilities, marker.capability)
+	}
 	device, _, _ := f.registerWithCapabilities(t, markedKey, withMarker.RequiredCapabilities)
 	older, _, _ := f.registerWithCapabilities(t, legacyKey, legacy.RequiredCapabilities)
 	publisher := f.publisher()
@@ -64,15 +83,21 @@ func testPolicyDeliveryOptIn(t *testing.T, capability, header string, modify fun
 	revision, sealed, envelope := publishedConfiguration(t, f, device.DeviceID)
 	_, _, legacyEnvelope := publishedConfiguration(t, f, older.DeviceID)
 	const path = "/v1/device/policy"
-	fetch := func(s Session, signer *ecdsa.PrivateKey, etag string, values ...string) *httptest.ResponseRecorder {
+	fetch := func(s Session, signer *ecdsa.PrivateKey, etag, variedHeader string, values ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, f.origin+path, nil)
 		r.RemoteAddr = "127.0.0.1:12345"
 		r.Header.Set("Authorization", "DPoP "+s.AccessToken)
 		r.Header.Set("DPoP", signed(t, signer, http.MethodGet, f.origin+path, s.AccessToken, s.Nonce, nil, f.now))
 		r.Header.Set("If-None-Match", etag)
-		for _, value := range values {
-			r.Header.Add(header, value)
+		for _, marker := range markers {
+			if marker.header == variedHeader {
+				for _, value := range values {
+					r.Header.Add(marker.header, value)
+				}
+			} else {
+				r.Header.Set(marker.header, "1")
+			}
 		}
 		response := httptest.NewRecorder()
 		f.api.ServeHTTP(response, r)
@@ -87,7 +112,7 @@ func testPolicyDeliveryOptIn(t *testing.T, capability, header string, modify fun
 		}
 	}
 	etag := `"` + identity.Hash([]byte(envelope)) + `"`
-	for _, tc := range []struct {
+	invalidValues := []struct {
 		name   string
 		values []string
 	}{
@@ -96,21 +121,28 @@ func testPolicyDeliveryOptIn(t *testing.T, capability, header string, modify fun
 		{"unsupported", []string{"2"}},
 		{"duplicate", []string{"1", "1"}},
 		{"combined", []string{"1, 1"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := fetch(device, markedKey, etag, tc.values...)
-			expect(t, r, http.StatusConflict)
-			if r.Body.String() != "{\"code\":\"client_capability_required\"}\n" ||
-				r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Content-Type") != "application/json" ||
-				r.Header().Get("ETag") != "" || r.Header().Get(policy.DiagnosticWindowHeader) != "" ||
-				r.Header().Get(measurementScopeHeader) != "" {
-				t.Fatal("incompatible request gained policy metadata")
-			}
-			assertEnvelope(fetch(older, legacyKey, `"`+identity.Hash([]byte(legacyEnvelope))+`"`, tc.values...), legacyEnvelope)
-		})
 	}
-	assertEnvelope(fetch(device, markedKey, etag, "1"), envelope)
-	unauthorized := fetch(device, legacyKey, etag, "1")
+	for _, marker := range markers {
+		for _, tc := range invalidValues {
+			name := tc.name
+			if len(markers) > 1 {
+				name = marker.capability + "/" + name
+			}
+			t.Run(name, func(t *testing.T) {
+				r := fetch(device, markedKey, etag, marker.header, tc.values...)
+				expect(t, r, http.StatusConflict)
+				if r.Body.String() != "{\"code\":\"client_capability_required\"}\n" ||
+					r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Content-Type") != "application/json" ||
+					r.Header().Get("ETag") != "" || r.Header().Get(policy.DiagnosticWindowHeader) != "" ||
+					r.Header().Get(measurementScopeHeader) != "" {
+					t.Fatal("incompatible request gained policy metadata")
+				}
+				assertEnvelope(fetch(older, legacyKey, `"`+identity.Hash([]byte(legacyEnvelope))+`"`, marker.header, tc.values...), legacyEnvelope)
+			})
+		}
+	}
+	assertEnvelope(fetch(device, markedKey, etag, ""), envelope)
+	unauthorized := fetch(device, legacyKey, etag, "")
 	expect(t, unauthorized, http.StatusForbidden)
 	if r, after, current := publishedConfiguration(t, f, device.DeviceID); r != revision ||
 		!bytes.Equal(after, sealed) || envelope != current {
