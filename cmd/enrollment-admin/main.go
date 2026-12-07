@@ -33,6 +33,14 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	command := args[0]
 	var archiveBatch int
 	switch command {
+	case "telemetry-retention-status", "telemetry-retention-status-migrate":
+		if len(args) != 2 || !validRestoreDatabase(args[1]) {
+			return identity.ErrInvalid
+		}
+		if command == "telemetry-retention-status-migrate" {
+			return installTelemetryRetentionStatus(args[1])
+		}
+		return runTelemetryRetentionStatus(args[1])
 	case "erase-device-telemetry":
 		if len(args) != 3 {
 			return identity.ErrInvalid

@@ -1370,7 +1370,8 @@ jobs:
             TestLocalTrialDeviceWitnessRejectsUnreportedAndChangedBaseline \
             TestLocalTrialDeviceWitnessRejectsExpiredOrDisabledEnrollment \
             TestSQLTelemetryErasureIsBoundedAtomicAndExact \
-            TestSQLPackagedTelemetryErasureRequiresPrivateExactFiles; do
+            TestSQLPackagedTelemetryErasureRequiresPrivateExactFiles \
+            TestSQLPackagedTelemetryRetentionStatusUsesOnlyClosedReadAuthority; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           done
           test -s "$RUNNER_TEMP/measurement-scope-interop.json"
