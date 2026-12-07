@@ -21,7 +21,7 @@ import (
 //go:embed testdata/local_trial_split_baseline_reader.sql
 var testSplitBaselineReaderDDL string
 
-const testSplitBaselineReaderQuery = `SELECT * FROM public.syn443_test_read_split_trial_baseline($1,$2,$3,$4,$5)`
+const testSplitBaselineReaderQuery = `SELECT * FROM syn443_test_trial_baseline.read_exact($1,$2,$3,$4,$5)`
 
 func newTestSplitBaselineReader(t *testing.T) *sql.DB {
 	t.Helper()
@@ -59,7 +59,8 @@ func newTestSplitBaselineReader(t *testing.T) *sql.DB {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := fixtureOwner.ExecContext(ctx, `DROP FUNCTION public.syn443_test_read_split_trial_baseline(text,text,bigint,bigint,bigint);
+		if _, err := fixtureOwner.ExecContext(ctx, `DROP FUNCTION syn443_test_trial_baseline.read_exact(text,text,bigint,bigint,bigint);
+ DROP SCHEMA syn443_test_trial_baseline;
  DROP ROLE syn443_test_trial_baseline_reader;`); err != nil {
 			t.Error("remove disposable reader and role", err)
 		}

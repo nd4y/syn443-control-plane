@@ -1,5 +1,9 @@
 -- Installed only by the disposable PostgreSQL test. This is not owner DDL.
-CREATE FUNCTION public.syn443_test_read_split_trial_baseline(
+CREATE SCHEMA syn443_test_trial_baseline;
+REVOKE ALL ON SCHEMA syn443_test_trial_baseline FROM PUBLIC;
+GRANT USAGE ON SCHEMA syn443_test_trial_baseline TO syn443_test_trial_baseline_reader;
+
+CREATE FUNCTION syn443_test_trial_baseline.read_exact(
  p_device text,p_key text,p_revision bigint,p_epoch bigint,p_at bigint)
 RETURNS TABLE(support_epoch bigint,account_floor bigint,device_floor bigint,
  grant_hash text,envelope_hash text,generation bigint,ciphertext bytea)
@@ -39,6 +43,6 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'test baseline reader denied' USING ERRCODE='42501'; END IF;
 END$$;
 
-REVOKE ALL ON FUNCTION public.syn443_test_read_split_trial_baseline(text,text,bigint,bigint,bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.syn443_test_read_split_trial_baseline(text,text,bigint,bigint,bigint)
+REVOKE ALL ON FUNCTION syn443_test_trial_baseline.read_exact(text,text,bigint,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION syn443_test_trial_baseline.read_exact(text,text,bigint,bigint,bigint)
  TO syn443_test_trial_baseline_reader;
