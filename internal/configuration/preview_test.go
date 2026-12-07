@@ -192,12 +192,12 @@ func TestPreviewBoundsRecipientManifestAndCapabilitySet(t *testing.T) {
 	if e != nil || a != b || input[0] != "policy.keybound.v2" || !previewDigest.MatchString(a) {
 		t.Fatal("capability hash unstable or input mutated")
 	}
-	full := make([]string, 17)
+	full := make([]string, identity.MaxDeviceCapabilities)
 	for i := range full {
 		full[i] = strings.Repeat("x", i+1)
 	}
 	if _, e := PreviewCapabilitiesHash(full); e != nil {
-		t.Fatal("17 approved capabilities could not be bound to a preview", e)
+		t.Fatalf("%d approved capabilities could not be bound to a preview: %v", len(full), e)
 	}
 	for _, input := range [][]string{nil, {}, {"duplicate", "duplicate"}, {"unknown/path"}, {strings.Repeat("x", 65)}, append(full, "overflow")} {
 		if _, e := PreviewCapabilitiesHash(input); e == nil {

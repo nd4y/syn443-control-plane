@@ -26,12 +26,12 @@ func TestClaimBoundsAndProtectedDataDomains(t *testing.T) {
 		t.Fatal("valid claim")
 	}
 	full := base
-	full.Capabilities = append(append([]string(nil), base.Capabilities...), "route.xhttp.xmux.v1")
-	for i := 0; i < 13; i++ {
+	full.Capabilities = append(append([]string(nil), base.Capabilities...), "route.xhttp.xmux.v1", "network.cellular-detection.v1")
+	for i := 0; len(full.Capabilities) < identity.MaxDeviceCapabilities; i++ {
 		full.Capabilities = append(full.Capabilities, fmt.Sprintf("synthetic.feature-%d.v1", i))
 	}
-	if full.validate() != nil {
-		t.Fatal("valid 17-capability claim")
+	if e := full.validate(); e != nil {
+		t.Fatalf("valid %d-capability claim: %v", len(full.Capabilities), e)
 	}
 	full.Capabilities = append(full.Capabilities, "overflow.feature.v1")
 	if full.validate() == nil {
