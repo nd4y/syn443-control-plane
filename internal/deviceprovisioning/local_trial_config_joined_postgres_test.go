@@ -138,6 +138,76 @@ func replaceJoinedTrialRegistry(t *testing.T, device string) {
 	}
 }
 
+func checkJoinedTrialBaselineDomains(t *testing.T, base *joinedTrialAuthority, now func() time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	m := base.metadata
+	lock := func(expected localTrialAdmissionMetadata, plan localTrialClockPlan) error {
+		t.Helper()
+		tx, err := fixtureSigner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal("begin restricted CONFIG baseline transaction", err)
+		}
+		defer tx.Rollback()
+		return lockLocalTrialBaselineSnapshot(ctx, tx, expected, plan, base.verified, now())
+	}
+	if err := lock(m, base.plan); err != nil {
+		t.Fatal("authentic signed and support bounds did not pass the caller transaction fence", err)
+	}
+
+	for _, change := range []struct {
+		name   string
+		change func(*localTrialAdmissionMetadata)
+	}{
+		{"signed revision", func(x *localTrialAdmissionMetadata) { x.baselineRevision++ }},
+		{"signed epoch", func(x *localTrialAdmissionMetadata) { x.policyEpoch++ }},
+		{"signed policy floor", func(x *localTrialAdmissionMetadata) { x.policyFloor-- }},
+	} {
+		substitute := m
+		change.change(&substitute)
+		if !substitute.valid(m.admission, m.epoch, now()) {
+			t.Fatal("signed substitution must meet the independent private snapshot shape", change.name)
+		}
+		// Keep the caller's clock digest internally consistent, so rejection
+		// requires comparing its expected tuple with the locked original.
+		plan := base.plan
+		raw := localTrialClockSnapshot(substitute)
+		plan.snapshotHash = identity.Hash(raw)
+		clear(raw)
+		if err := lock(substitute, plan); !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal("substituted signed policy value passed the original holder fence", change.name, err)
+		}
+	}
+
+	account, device := m.accountFloor, m.deviceFloor
+	if account == device {
+		t.Fatal("the disposable holder must have separately allocated live floors")
+	}
+	advance := `UPDATE managed_support_status_account_floors SET floor=$2 WHERE owner=$1`
+	holder, floor := m.owner, account+1
+	wantAccount, wantDevice := floor, device
+	if device < account {
+		advance = `UPDATE managed_support_status_device_floors SET floor=$2 WHERE device=$1`
+		holder, floor = m.device, device+1
+		wantAccount, wantDevice = account, floor
+	}
+	if _, err := fixtureOwner.ExecContext(ctx, advance, holder, floor); err != nil {
+		t.Fatal("advance only the smaller support floor in the disposable database", err)
+	}
+	var newAccount, newDevice int64
+	err := fixtureOwner.QueryRowContext(ctx, `SELECT a.floor,d.floor FROM managed_support_status_account_floors a,
+ managed_support_status_device_floors d WHERE a.owner=$1 AND d.device=$2`, m.owner, m.device).Scan(&newAccount, &newDevice)
+	if err != nil || newAccount != wantAccount || newDevice != wantDevice || max(newAccount, newDevice) != max(account, device) {
+		t.Fatal("the individual support floor must advance without changing the effective maximum", err)
+	}
+	if stillVerified, err := base.baseline.VerifyLocalTrialBaseline(ctx, base.expect, now()); err != nil || stillVerified != base.verified {
+		t.Fatal("unchanged effective floor must preserve the legacy verified baseline", err)
+	}
+	if err := lock(m, base.plan); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("stale independent support floor passed the original holder fence", err)
+	}
+}
+
 func checkJoinedTrialConfigSigning(t *testing.T, approver *LocalTrialConfigApprover, retention *SQLLocalTrialConfigRetention,
 	base *joinedTrialAuthority, now func() time.Time) {
 	t.Helper()
@@ -216,7 +286,7 @@ func checkJoinedTrialConfigSigning(t *testing.T, approver *LocalTrialConfigAppro
 }
 
 func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *testing.T) {
-	for _, name := range []string{"exact", "registry-replaced-after-capture", "signed-first-retry-and-registry-withdrawal"} {
+	for _, name := range []string{"exact", "registry-replaced-after-capture", "signed-first-retry-and-registry-withdrawal", "independent-policy-and-support-bounds"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			f := newTrialAdmissionFixtureWithBaseline(t, func(n networkFixture) { seedJoinedTrialBaseline(t, n) })
@@ -319,6 +389,8 @@ func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *te
 			}
 			before := joinedTrialOrdinarySnapshot(t, m.device)
 			switch name {
+			case "independent-policy-and-support-bounds":
+				checkJoinedTrialBaselineDomains(t, base, f.now)
 			case "signed-first-retry-and-registry-withdrawal":
 				checkJoinedTrialConfigSigning(t, approver, retention, base, f.now)
 			case "registry-replaced-after-capture":
