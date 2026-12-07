@@ -977,8 +977,15 @@
     {
       "id": "MODE-01",
       "text": "Вид транспортной сети и её пригодность - отдельные признаки. LTE/5G не означает наличие белых списков. Ошибка одного сайта не является достаточным основанием для смены режима.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/policy/cellular_detection.go",
+        "internal/configuration/network.go",
+        "internal/enrollment/adaptive_xmux_delivery_postgres_test.go",
+        "docs/managed-adaptive-runtime.md#automatic-cellular-mode-detection"
+      ],
+      "implementationScope": "The Control Plane validates and signs a detector grant with a control and two independent HTTPS checks. Publication requires the approved device capability. Delivery requires explicit client negotiation.",
+      "remainingScope": "Qualify the Android detector and identity transition together. Verify ordinary and restricted cellular on a physical device, including repeated evidence, network changes, proof expiry and policy rollback."
     },
     {
       "id": "MODE-02",
