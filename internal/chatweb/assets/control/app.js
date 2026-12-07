@@ -220,7 +220,7 @@ function routeDraft(){
  return {value,network,tags,checks};
 }
 const homeFields = ['address','hostname','port','pin'];
-let homeDocument, homeSubject;
+let networkDocument, networkSubject;
 function showHomeProof(current, changed) {
  const form=$('home-proof'), enabled=!!current?.value.adaptive;
  form.hidden=!enabled;
@@ -255,7 +255,7 @@ function showModeSelection(current,changed) {
 }
 for(const mode of supportedModes)$('mode-allow-'+mode).onchange=updateDurationControl;
 function changeModeSelection(remove) {
- if(!authenticated||busy||pending||homeDocument!==$('plan').value||homeSubject!==profileSubject())return;
+ if(!authenticated||busy||pending||networkDocument!==$('plan').value||networkSubject!==profileSubject())return;
  const state=routeDraft();
  if(!state.value.adaptive)return;
  const notice=$('mode-feedback');
@@ -289,10 +289,18 @@ function privateHomeAddress(raw) {
  const [first,second,...rest]=raw.split('.').map(Number);
  return [first,second,...rest].every(n=>n<=255)&&(first===10||first===172&&second>=16&&second<=31||first===192&&second===168);
 }
+function certificateDNSName(value) {
+ const labels=value.split('.');
+ return value.length<=253&&labels.length>=2&&!value.endsWith('.localhost')&&!/^\d+$/.test(labels.at(-1))&&
+  labels.every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
+function certificateKeyPin(value) {
+ return /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value);
+}
 function updateHomeProof(remove) {
  if(!authenticated||busy||pending)return;
  const state=routeDraft();
- if(!state.value.adaptive||homeDocument!==$('plan').value||homeSubject!==profileSubject())return;
+ if(!state.value.adaptive||networkDocument!==$('plan').value||networkSubject!==profileSubject())return;
  const notice=$('home-feedback');
  if(remove) {
   const mode=state.network.modeSelection;
@@ -303,13 +311,11 @@ function updateHomeProof(remove) {
  }
  else {
   const [address,hostname,port,pin]=homeFields.map(key=>$('home-'+key).value.trim());
-  const labels=hostname.split('.');
   let field,message;
   if(!privateHomeAddress(address)){field='address';message='Введите частный IPv4-адрес или IPv6 ULA.';}
-  else if(hostname.length>253||labels.length<2||labels.some(label=>!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))||
-    /^\d+$/.test(labels.at(-1))||hostname.endsWith('.localhost')){field='hostname';message='Введите DNS-имя из сертификата в нижнем регистре.';}
+  else if(!certificateDNSName(hostname)){field='hostname';message='Введите DNS-имя из сертификата в нижнем регистре.';}
   else if(!/^[1-9]\d{0,4}$/.test(port)||Number(port)>65535){field='port';message='Укажите порт от 1 до 65535.';}
-  else if(!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(pin)){field='pin';message='Нужен SHA-256 от открытого ключа в формате base64url без дополнения.';}
+  else if(!certificateKeyPin(pin)){field='pin';message='Нужен SHA-256 от открытого ключа в формате base64url без дополнения.';}
   if(field){notice.textContent=message;$('home-'+field).focus();return;}
   state.network.homeProof={hostname,address,port:Number(port),spkiSha256:pin};
  }
@@ -321,6 +327,75 @@ function updateHomeProof(remove) {
 }
 $('home-apply').onclick=()=>updateHomeProof(false);
 $('home-remove').onclick=()=>updateHomeProof(true);
+const cellularRows=['control','comparison-1','comparison-2'];
+const cellularFields=['address','hostname','port','path','pin'];
+function cellularInput(row,field){
+ return $('cellular-'+row+'-'+field);
+}
+function showCellularDetection(current,changed) {
+ const form=$('cellular-detection'),enabled=!!current?.value.adaptive;
+ form.hidden=!enabled;
+ form.disabled=!enabled||busy||!!pending;
+ $('cellular-remove').disabled=!enabled||!Object.hasOwn(current.network,'cellularDetection');
+ if(!enabled)$('cellular-endpoints').open=false;
+ if(!changed)return;
+ const grant=current?.network.cellularDetection;
+ const rows=[grant?.control,grant?.comparisons?.[0],grant?.comparisons?.[1]];
+ for(const [index,row] of cellularRows.entries())for(const field of cellularFields){
+  const value=rows[index]?.[field==='pin'?'spkiSha256':field];
+  cellularInput(row,field).value=enabled&&(typeof value==='string'||field==='port'&&Number.isInteger(value))?String(value):'';
+ }
+ $('cellular-feedback').textContent='';
+}
+function numericCellularAddress(value) {
+ if(/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(value))
+  return value.split('.').every(o=>Number(o)<=255)?value:null;
+ if(value.length>45||!value.includes(':')||!/^[0-9a-f:.]+$/i.test(value))return null;
+ try{
+  const host=new URL('https://['+value+']/').hostname;
+  return host.startsWith('[::ffff:')?null:host;
+ }catch{return null;}
+}
+function updateCellularDetection(remove) {
+ if(!authenticated||busy||pending||networkDocument!==$('plan').value||networkSubject!==profileSubject())return;
+ const form=$('cellular-detection');
+ if(form.hidden||form.disabled)return;
+ const state=routeDraft(),notice=$('cellular-feedback');
+ if(remove)delete state.network.cellularDetection;
+ else{
+  const addresses=new Set(),hostnames=new Set(),endpoints=[];
+  for(const row of cellularRows){
+   const [address,hostname,port,path,pin]=cellularFields.map(field=>cellularInput(row,field).value.trim());
+   // Server draft validation owns address ranges and the publication capability.
+   const parsedAddress=numericCellularAddress(address);
+   let field,message;
+   if(!parsedAddress){field='address';message='Введите числовой IPv4- или IPv6-адрес без зоны.';}
+   else if(addresses.has(parsedAddress)){field='address';message='Укажите разные IP-адреса для трёх узлов.';}
+   else if(!certificateDNSName(hostname)){field='hostname';message='Введите DNS-имя из сертификата в нижнем регистре.';}
+   else if(hostnames.has(hostname)){field='hostname';message='Укажите разные TLS-имена для трёх узлов.';}
+   else if(!/^[1-9]\d{0,4}$/.test(port)||Number(port)>65535){field='port';message='Укажите порт от 1 до 65535.';}
+   else if(path.length>128||!/^\/[a-z0-9._~/-]*$/i.test(path)||path.includes('//')||path.split('/').some(p=>p==='.'||p==='..')){
+    field='path';message='Введите путь HTTPS без параметров, фрагмента и переходов между каталогами.';
+   }else if(pin&&!certificateKeyPin(pin)){field='pin';message='Введите SHA-256 ключа в формате base64url без дополнения.';}
+   if(field){notice.textContent=message;cellularInput(row,field).focus();return;}
+   addresses.add(parsedAddress);hostnames.add(hostname);
+   const endpoint={address,hostname,port:Number(port),path};
+   if(pin)endpoint.spkiSha256=pin;
+   endpoints.push(endpoint);
+  }
+  const [control,...comparisons]=endpoints;
+  state.network.cellularDetection={control,comparisons};
+ }
+ const next=JSON.stringify(state.value,null,2);
+ if(new TextEncoder().encode(next).length>262144){notice.textContent='План превышает допустимый размер.';return;}
+ $('plan').value=next;drawRouteChecks();
+ notice.textContent=remove?'Проверки мобильной сети удалены из черновика.':'Проверки мобильной сети записаны в черновик.';
+}
+$('cellular-apply').onclick=()=>updateCellularDetection(false);
+$('cellular-remove').onclick=()=>updateCellularDetection(true);
+$('cellular-detection').onkeydown=event=>{
+ if(event.key==='Enter'&&event.target.tagName==='INPUT'){event.preventDefault();updateCellularDetection(false);}
+};
 // Unsubmitted parameters belong to one route in the current private draft.
 const probeEntryDefaults={
  'route-check-method':'tcp','route-check-target':'','route-check-ip':'',
@@ -347,8 +422,8 @@ function selectProbeEntry(subject,path,tags){
 function drawRouteChecks(){
  updateReferenceForm();
  const draft=authenticated?$('plan').value:null;
- const subject=profileSubject(), changed=homeDocument!==draft||homeSubject!==subject;
- homeDocument=draft;homeSubject=subject;
+ const subject=profileSubject(), changed=networkDocument!==draft||networkSubject!==subject;
+ networkDocument=draft;networkSubject=subject;
  const context=JSON.stringify([authenticated,$('draft-id').value,$('target-kind').value,$('target-id').value]);
  if(explanationContext!==context)$('cohort-device').value='';
  if(explanationContext!==context||boundsDraft!==draft){explanationContext=context;resetExplanation(true);clearCohortPreview();}
@@ -372,6 +447,7 @@ function drawRouteChecks(){
  if(authenticated){try{state=routeDraft();}catch{ /* An incomplete raw draft has no editable fields. */ }}
  showHomeProof(state,changed);
  showModeSelection(state,changed);
+ showCellularDetection(state,changed);
  if(!state){selectProbeEntry(null,'',null);return;}
  $('route-explanation').hidden=false;
  const addressContext=$('explain-address-context');

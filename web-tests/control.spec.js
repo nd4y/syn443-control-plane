@@ -1288,8 +1288,8 @@ test('phone keeps a historical NetBird summary unknown and ignores another overl
  }
 });
 
-async function editHomeProof(page,request){
- await reset(request);await page.setViewportSize({width:393,height:852});
+async function openAdaptiveNetworkDraft(page,request,viewport={width:393,height:852}){
+ await reset(request);await page.setViewportSize(viewport);
  await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);
  const adaptive={metadataB64:'synthetic',bindingsB64:'synthetic',groups:{work:'adaptive-work'}};
  const document={...structuredClone(plan),adaptive};
@@ -1298,7 +1298,7 @@ async function editHomeProof(page,request){
  return document;
 }
 test('phone changes only the home TLS endpoint in an unpublished adaptive draft',async({page,request})=>{
- const original=await editHomeProof(page,request);
+ const original=await openAdaptiveNetworkDraft(page,request);
  const address=['10','61','1','4'].join('.'),hostname='proof.example.invalid',pin='A'.repeat(43);
  await page.getByLabel('Локальный IP-адрес').fill(address);
  await page.getByLabel('Имя узла в сертификате').fill(hostname);
@@ -1314,7 +1314,7 @@ test('phone changes only the home TLS endpoint in an unpublished adaptive draft'
  expect((await(await request.post(origin+'/fixture/state',{data:{}})).json()).operations).toBe(0);
 });
 test('phone rejects invalid home credentials and clears unsaved fields on a target change',async({page,request})=>{
- const original=await editHomeProof(page,request),raw=await page.locator('#plan').inputValue();
+ const original=await openAdaptiveNetworkDraft(page,request),raw=await page.locator('#plan').inputValue();
  const address=page.getByLabel('Локальный IP-адрес'),hostname=page.getByLabel('Имя узла в сертификате');
  const port=page.getByLabel('Порт TLS'),pin=page.getByLabel('Отпечаток ключа сертификата');
  const apply=page.getByRole('button',{name:'Записать узел в черновик'});
@@ -1332,7 +1332,7 @@ test('phone rejects invalid home credentials and clears unsaved fields on a targ
 });
 
 test('phone assigns a preferred mode and bounded temporary permission in the local draft',async({page,request})=>{
- const original=await editHomeProof(page,request);
+ const original=await openAdaptiveNetworkDraft(page,request);
  await page.getByLabel('Режим по умолчанию').selectOption('WIFI');
  await page.locator('#mode-allow-WIFI').check();
  await page.getByLabel('Максимальный срок выбора в минутах').fill('45');
@@ -1350,7 +1350,7 @@ test('phone assigns a preferred mode and bounded temporary permission in the loc
  expect((await(await request.post(origin+'/fixture/state',{data:{}})).json()).operations).toBe(0);
 });
 test('phone rejects unverified home selection and drops stale mode edits when the recipient changes',async({page,request})=>{
- await editHomeProof(page,request);
+ await openAdaptiveNetworkDraft(page,request);
  const raw=await page.locator('#plan').inputValue();
  await page.locator('#mode-allow-HOME_WIFI').check();
  await page.locator('#mode-apply').click();
@@ -1363,5 +1363,89 @@ test('phone rejects unverified home selection and drops stale mode edits when th
  await page.locator('#target-id').fill('other-synthetic-device');
  await expect(page.locator('#mode-allow-WIFI')).not.toBeChecked();
  await expect(page.locator('#mode-minutes')).toBeDisabled();
+ expect((await(await request.post(origin+'/fixture/state',{data:{}})).json()).operations).toBe(0);
+});
+
+const cellularDraftEndpoints=[
+ {address:'2001:4860::8844',hostname:'control.example.invalid',port:443,path:'/generate_204',spkiSha256:'A'.repeat(43)},
+ {address:'1.1.1.1',hostname:'comparison-1.example.invalid',port:8443,path:'/ready'},
+ {address:'9.9.9.9',hostname:'comparison-2.example.invalid',port:443,path:'/v1/ready'},
+];
+async function cellularDraftControls(page){
+ const panel=page.getByRole('group',{name:'Определение режима мобильной сети'});
+ await expect(panel).toBeVisible();
+ await panel.getByText('Узлы проверки мобильной сети',{exact:true}).click();
+ const rows=['Контрольный узел','Узел сравнения 1','Узел сравнения 2'].map(name=>{
+  const row=panel.getByRole('group',{name,exact:true});
+  return {
+   address:row.getByLabel('Публичный IP-адрес'),
+   hostname:row.getByLabel('Имя сервера для TLS'),
+   port:row.getByLabel('TLS-порт'),
+   path:row.getByLabel('Путь HTTPS'),
+   pin:row.getByLabel('SHA-256 ключа сертификата (base64url, необязательно)',{exact:true}),
+  };
+ });
+ return {panel,rows};
+}
+async function fillCellularDraft(rows){
+ for(const [index,row] of rows.entries()){
+  const endpoint=cellularDraftEndpoints[index];
+  for(const [field,input] of Object.entries(row))
+   await input.fill(String(endpoint[field==='pin'?'spkiSha256':field]??''));
+ }
+}
+test('mobile edits and clears exactly the cellular detection grant without saving or publishing',async({page,request})=>{
+ const original=await openAdaptiveNetworkDraft(page,request);
+ original.network.modeSelection={preferredMode:'WIFI',userModes:['CELLULAR'],maxOverrideMinutes:60};
+ const raw=page.locator('#plan');
+ await raw.fill(JSON.stringify(original));
+ const {panel,rows}=await cellularDraftControls(page);
+ await fillCellularDraft(rows);
+ const feedback=panel.getByRole('status');
+ await rows[2].path.press('Enter');
+ await expect(feedback).toHaveText('Проверки мобильной сети записаны в черновик.');
+ const expected=structuredClone(original);
+ const [control,...comparisons]=cellularDraftEndpoints;
+ expected.network.cellularDetection={control,comparisons};
+ expect(JSON.parse(await raw.inputValue())).toEqual(expected);
+ await raw.fill(JSON.stringify(expected));
+ await expect(rows[0].pin).toHaveValue(control.spkiSha256);
+ await expect(rows[1].pin).toHaveValue('');
+ await expect(rows[1].port).toHaveValue('8443');
+ const clear=panel.getByRole('button',{name:'Удалить проверки мобильной сети'});
+ await clear.click();
+ await expect(feedback).toHaveText('Проверки мобильной сети удалены из черновика.');
+ expect(JSON.parse(await raw.inputValue())).toEqual(original);
+ await expect(rows[0].address).toHaveValue('');
+ await expect(clear).toBeDisabled();
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.operations).toBe(0);
+ expect(state.calls).not.toContain('configuration.publish');
+});
+
+test('desktop rejects invalid cellular fields and discards unsubmitted inputs on recipient change',async({page,request})=>{
+ const original=await openAdaptiveNetworkDraft(page,request,{width:1280,height:900});
+ const raw=page.locator('#plan'),before=await raw.inputValue();
+ const {panel,rows}=await cellularDraftControls(page);
+ await fillCellularDraft(rows);
+ const apply=panel.getByRole('button',{name:'Записать проверки в черновик'});
+ for(const [field,invalid] of [
+  ['address','2001:4860:0:0:0:0:0:8844'],['address','name.example.invalid'],
+  ['hostname',cellularDraftEndpoints[0].hostname],['port','65536'],['path','/ready?source=probe'],
+  ['pin','A'.repeat(42)+'B'],
+ ]){
+  await rows[1][field].fill(invalid);
+  await apply.click();
+  await expect(rows[1][field]).toBeFocused();
+  await expect(raw).toHaveValue(before);
+  const key=field==='pin'?'spkiSha256':field;
+  await rows[1][field].fill(String(cellularDraftEndpoints[1][key]??''));
+ }
+ await page.locator('#target-id').fill('other-synthetic-device');
+ await expect(rows[0].address).toHaveValue('');
+ await expect(rows[2].hostname).toHaveValue('');
+ const ordinary=structuredClone(original);delete ordinary.adaptive;
+ await raw.fill(JSON.stringify(ordinary));
+ await expect(panel).toBeHidden();
  expect((await(await request.post(origin+'/fixture/state',{data:{}})).json()).operations).toBe(0);
 });
