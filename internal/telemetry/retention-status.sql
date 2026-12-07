@@ -19,11 +19,14 @@ BEGIN
         AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid)
     )
     OR has_schema_privilege(session_user, 'public', 'CREATE')
+    -- PUBLIC uses grantee OID zero. Inspect grants without enumerating privilege names.
     OR EXISTS (
       SELECT 1 FROM pg_class c
       WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p','v','m','f')
-        AND (has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
-          OR has_table_privilege(session_user,c.oid,'DELETE,TRUNCATE,TRIGGER'))
+        AND (c.relowner=session_user::text::regrole::oid
+          OR has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+          OR EXISTS (SELECT 1 FROM aclexplode(c.relacl) a
+                     WHERE a.grantee IN (0::oid,session_user::text::regrole::oid)))
     ) THEN
    RAISE EXCEPTION 'telemetry retention status denied' USING ERRCODE='42501';
  END IF;

@@ -48,6 +48,8 @@ func TestSQLPackagedTelemetryRetentionStatusUsesOnlyClosedReadAuthority(t *testi
 		_, err := fixtureOwner.Exec(`DROP FUNCTION IF EXISTS public.telemetry_retention_status(text);
 			REVOKE USAGE ON SCHEMA public FROM syn443_telemetry_retention_status;
 			REVOKE SELECT (received_at_ms) ON public.identity_telemetry_events FROM syn443_telemetry_retention_status;
+			REVOKE ALL ON public.identity_telemetry_events FROM syn443_telemetry_retention_status;
+			REVOKE DELETE ON public.identity_telemetry_windows FROM PUBLIC;
 			DROP ROLE syn443_telemetry_retention_status`)
 		if err != nil {
 			t.Error("clean synthetic retention status authorization", err)
@@ -136,6 +138,19 @@ func TestSQLPackagedTelemetryRetentionStatusUsesOnlyClosedReadAuthority(t *testi
 	execSQL(`GRANT SELECT (received_at_ms) ON public.identity_telemetry_events TO syn443_telemetry_retention_status`)
 	run("telemetry-retention-status", database, statusEnv, false)
 	execSQL(`REVOKE SELECT (received_at_ms) ON public.identity_telemetry_events FROM syn443_telemetry_retention_status`)
+	execSQL(`GRANT DELETE ON public.identity_telemetry_windows TO PUBLIC`)
+	run("telemetry-retention-status", database, statusEnv, false)
+	execSQL(`REVOKE DELETE ON public.identity_telemetry_windows FROM PUBLIC`)
+	var serverVersion int
+	if err := fixtureOwner.QueryRow(`SELECT current_setting('server_version_num')::integer`).Scan(&serverVersion); err != nil {
+		t.Fatal("read test PostgreSQL version", err)
+	}
+	if serverVersion >= 170000 {
+		execSQL(`GRANT MAINTAIN ON public.identity_telemetry_events TO syn443_telemetry_retention_status`)
+		run("telemetry-retention-status", database, statusEnv, false)
+		execSQL(`REVOKE MAINTAIN ON public.identity_telemetry_events FROM syn443_telemetry_retention_status`)
+		t.Log("retention status rejected a PostgreSQL MAINTAIN grant")
+	}
 	requireStatus(true, true, true)
 	_, pruned, err := telemetry.PruneExpired(t.Context(), fixtureTelemetryRetention, time.Time{})
 	if err != nil || pruned != (telemetry.Pruned{Events: 1, Windows: 1, Summaries: 1}) {

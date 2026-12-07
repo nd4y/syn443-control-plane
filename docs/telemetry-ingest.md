@@ -162,7 +162,8 @@ row. The JSON contains `observedAt` and three flags, `detailExpired`,
 
 For installations that want this check, provision the separate PostgreSQL
 `syn443_telemetry_retention_status` login with `NOINHERIT`, `NOBYPASSRLS`, no
-role memberships and no table grants. Point the existing private owner
+role memberships and no table grants, including `MAINTAIN` on PostgreSQL 17
+or later. Point the existing private owner
 configuration at the intended database and install the read function:
 
 ```sh
