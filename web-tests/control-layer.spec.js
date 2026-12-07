@@ -366,6 +366,131 @@ test('unassigned device can stage its first layer draft from an explicit plan',a
  expect(saved.calls).not.toContain('configuration.publish');
 });
 
+const detectorGrant={
+ control:{address:'8.8.8.8',hostname:'control.example.invalid',port:443,path:'/generate_204'},
+ comparisons:[
+  {address:'1.1.1.1',hostname:'one.example.invalid',port:443,path:'/generate_204'},
+  {address:'9.9.9.9',hostname:'two.example.invalid',port:443,path:'/generate_204'},
+ ],
+};
+async function openBridgeDevice(page,id){
+ await page.getByRole('link',{name:'Устройства',exact:true}).click();
+ await page.locator('#inventory-device').fill(id);
+ await page.locator('#load-inventory').click();
+ await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
+}
+async function savePersonalDetectorPlan(page,revision=8,hash='d'.repeat(64)){
+ await page.getByRole('link',{name:'Черновики',exact:true}).click();
+ await page.locator('#draft-id').fill('detector-plan-a');
+ await page.locator('#target-id').fill('device-a');
+ await page.locator('#base-revision').fill(String(revision));
+ await page.locator('#base-hash').fill(hash);
+ await page.locator('#plan').fill(JSON.stringify({
+  schemaVersion:1,
+  graph:{profiles:{},chains:{},balancers:{},final:'direct'},
+  network:{schemaVersion:1,requiredNetworks:['tcp'],dnsFinal:'system',dnsStrategy:'prefer_ipv4',cellularDetection:detectorGrant},
+  adaptive:{metadataB64:'synthetic',bindingsB64:'synthetic',groups:{work:'adaptive-work'}},
+  activation:{timeoutSeconds:60,allowDegraded:false,checks:[{id:'internet',type:'https_204',target:'https://health.example.invalid/generate_204',required:true}]},
+ }));
+ await page.locator('#save-draft').click();
+ await expect(page.locator('#draft-version')).toHaveText('Версия черновика: 1');
+ await page.getByRole('link',{name:'Публикация',exact:true}).click();
+}
+async function startDetectorBridge(page,request,options={remoteChanged:true}){
+ await request.post(origin+'/fixture/reset',{data:options});
+ await page.goto(origin);
+ await expect(page.locator('#load-inventory')).toBeEnabled();
+ await openBridgeDevice(page,'device-a');
+ await savePersonalDetectorPlan(page,options.remoteChanged?8:7,(options.remoteChanged?'d':'a').repeat(64));
+ return page.locator('#layer-from-cellular-plan');
+}
+for(const whole of [false,true]){
+ test(`saved cellular plan stages only the exact device layer ${whole?'with a whole network change':'with separate fields'}`,async({page,request})=>{
+  const existingNetwork={schemaVersion:1,dnsStrategy:'prefer_ipv4',modeSelection:{preferredMode:'WIFI',userModes:[],maxOverrideMinutes:0}};
+  if(whole)await page.route('**/control/action',async route=>{
+   if(route.request().postDataJSON()?.action!=='configuration.inventory.get')return route.continue();
+   const original=await route.fetch(),result=await original.json();
+   result.layers.find(layer=>layer.kind==='device').changes=[{path:'/network',operation:'set',value:existingNetwork}];
+   await route.fulfill({response:original,json:result});
+  });
+  const bridge=await startDetectorBridge(page,request);
+  await expect(bridge).toBeEnabled();
+  await bridge.click();
+  const proposal=JSON.parse(await page.locator('#layer-proposal').inputValue());
+  expect(proposal).toMatchObject({targetKind:'device',targetId:'device-a',draftRevision:1,mode:'wifi',approvalUntilMs:1800003600000});
+  expect(proposal.bundles).toHaveLength(1);
+  const [bundle]=proposal.bundles;
+  expect(bundle).toMatchObject({device:'device-a',baseRevision:8,baseHash:'d'.repeat(64)});
+  expect(bundle.layers).toEqual([
+   {id:'template-a',kind:'template',priority:0,revision:2,changes:[],permissions:null},
+   {id:'device-a',kind:'device',priority:0,revision:2,permissions:[],changes:whole
+    ?[{path:'/network',operation:'set',value:{...existingNetwork,cellularDetection:detectorGrant}}]
+    :[{path:'/network/dnsStrategy',operation:'set',value:'ipv6_only'},
+      {path:'/network/cellularDetection',operation:'set',value:detectorGrant}]},
+  ]);
+  expect((await state(request)).operations).toBe(1);
+  await expect(page.locator('#layer-preview')).toBeDisabled();
+  await save(page);
+  await preview(page);
+  await expect(page.locator('#layer-review')).toBeVisible();
+  await expect(page.locator('#layer-publish')).toBeDisabled();
+  await page.locator('#layer-confirm').check();
+  await expect(page.locator('#layer-publish')).toBeEnabled();
+  expect((await state(request)).calls).not.toContain('configuration.publish');
+ });
+}
+test('cellular plan bridge requires an existing device layer rather than creating one',async({page,request})=>{
+ const bridge=await startDetectorBridge(page,request,{});
+ await expect(bridge).toBeDisabled();
+ await page.evaluate(()=>document.getElementById('layer-from-cellular-plan').onclick());
+ await expect(page.locator('#layer-proposal')).toHaveValue('');
+ expect((await state(request)).operations).toBe(1);
+});
+test('cellular plan bridge refuses stale plans and a different selected device',async({page,request})=>{
+ const bridge=await startDetectorBridge(page,request,{remoteChanged:true,runtimeSecondDevice:true});
+ await expect(bridge).toBeEnabled();
+ await page.getByRole('link',{name:'Черновики',exact:true}).click();
+ const raw=page.locator('#plan');
+ await raw.fill((await raw.inputValue())+' ');
+ await page.getByRole('link',{name:'Публикация',exact:true}).click();
+ await expect(bridge).toBeDisabled();
+ await page.getByRole('link',{name:'Черновики',exact:true}).click();
+ await page.locator('#open-draft').click();
+ await expect(page.locator('#status')).toContainText('Личный черновик загружен.');
+ await page.locator('#base-revision').fill('7');
+ await page.getByRole('link',{name:'Публикация',exact:true}).click();
+ await expect(bridge).toBeDisabled();
+ await page.getByRole('link',{name:'Черновики',exact:true}).click();
+ await page.locator('#base-revision').fill('8');
+ await page.getByRole('link',{name:'Публикация',exact:true}).click();
+ await expect(bridge).toBeEnabled();
+ await openBridgeDevice(page,'device-b');
+ await page.getByRole('link',{name:'Открыть публикацию',exact:true}).click();
+ await expect(bridge).toBeDisabled();
+ await page.evaluate(()=>document.getElementById('layer-from-cellular-plan').onclick());
+ await expect(page.locator('#layer-proposal')).toHaveValue('');
+ expect((await state(request)).operations).toBe(1);
+});
+test('cellular plan bridge cannot bypass a denied device-layer save',async({page,request})=>{
+ const bridge=await startDetectorBridge(page,request);
+ await bridge.click();
+ const proposal=page.locator('#layer-proposal');
+ expect(JSON.parse(await proposal.inputValue()).targetId).toBe('device-a');
+ await page.route('**/control/action',async route=>{
+  if(route.request().postDataJSON()?.action==='configuration.layers.draft.put')return route.fulfill({status:403,json:{}});
+  await route.continue();
+ });
+ await page.locator('#layer-save').click();
+ await expect(page.locator('#status')).toContainText('Доступ отозван или недостаточно прав.');
+ await expect(proposal).toHaveValue('');
+ await expect(page.locator('#layer-preview')).toBeDisabled();
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ const server=await state(request);
+ expect(server.operations).toBe(1);
+ expect(server.layerDrafts).toHaveLength(0);
+ expect(server.calls).not.toContain('configuration.publish');
+});
+
 async function openPublishedHistory(page,request,firstPublication=false){
  await request.post(origin+'/fixture/reset',{data:{runtimeSecondDevice:true}});
  if(firstPublication){
