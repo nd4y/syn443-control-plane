@@ -1,3 +1,5 @@
+import {decodeVideoPoster,readVideoPoster} from './support-video.js';
+
 const PREVIEW_BYTES=1024*1024,PREVIEW_CANVAS_EDGE=1024,PREVIEW_SEGMENTS=128,JPEG_SOURCE_EDGE=1600;
 
 function staticPngPreview(bytes){
@@ -121,9 +123,10 @@ previewRegion.setAttribute('role','region');
 previewRegion.setAttribute('aria-label','Предпросмотр вложения');
 previewRegion.hidden=true;
 $('download-ready').after(previewRegion);
-let previewGeneration=0;
+let previewGeneration=0,previewAbort=null;
 function releasePreview(){
  previewGeneration++;
+ previewAbort?.abort();previewAbort=null;
  const canvas=previewRegion.querySelector('canvas');
  if(canvas){canvas.width=0;canvas.height=0;}
  previewRegion.replaceChildren();previewRegion.hidden=true;
@@ -230,8 +233,9 @@ function attachmentButton(label){
  return button;
 }
 function canPreview(file){
- return typeof createImageBitmap==='function'&&(file.mime==='image/png'||file.mime==='image/jpeg')&&
-  Number.isSafeInteger(file.size)&&file.size>=45&&file.size<=PREVIEW_BYTES;
+ if(!Number.isSafeInteger(file.size)||file.size<45||file.size>PREVIEW_BYTES)return false;
+ if(file.mime==='video/mp4')return typeof VideoDecoder==='function'&&typeof EncodedVideoChunk==='function';
+ return typeof createImageBitmap==='function'&&(file.mime==='image/png'||file.mime==='image/jpeg');
 }
 function renderMessages(peerRead){
  const list=$('messages'),nearEnd=list.scrollHeight-list.scrollTop-list.clientHeight<80;
@@ -247,7 +251,8 @@ function renderMessages(peerRead){
    downloadButton.onclick=()=>work(()=>download(file));
    li.append(downloadButton);
    if(canPreview(file)){
-    const previewButton=attachmentButton('Предпросмотр: '+file.name);
+    const label=file.mime==='video/mp4'?'Показать первый кадр: ':'Предпросмотр: ';
+    const previewButton=attachmentButton(label+file.name);
     previewButton.onclick=()=>work(()=>preview(file,previewButton));
     li.append(previewButton);
    }
@@ -387,8 +392,8 @@ async function download(file){
  requireAttachmentContext(started,conversation);
  releasePrepared();preparedURL=URL.createObjectURL(new Blob([all],{type:'application/octet-stream'}));const a=document.createElement('a');a.href=preparedURL;a.download=file.name;a.rel='noopener';a.textContent='Сохранить файл: '+file.name;$('download-ready').append(a);preparedTimer=setTimeout(releasePrepared,120000);status('Файл проверен. Нажмите ссылку для сохранения.');}
 async function preview(file,trigger){
- const jpeg=file.mime==='image/jpeg';
- const unavailable=()=>status('Предпросмотр '+(jpeg?'JPEG':'PNG')+' недоступен. Файл можно скачать.');
+ const jpeg=file.mime==='image/jpeg',video=file.mime==='video/mp4';
+ const unavailable=()=>status('Предпросмотр '+(video?'MP4':jpeg?'JPEG':'PNG')+' недоступен. Файл можно скачать.');
  if(!canPreview(file)){unavailable();return;}
  releasePreview();
  const started=epoch,conversation=thread,generation=previewGeneration;
@@ -399,24 +404,35 @@ async function preview(file,trigger){
  const bytes=await readVerifiedAttachment(file,PREVIEW_BYTES,current);
  current();
  let previewSource,image;
+ const abort=video?new AbortController():null;
+ previewAbort=abort;
  try{
-  previewSource=jpeg?baselineJpegPreview(bytes):staticPngPreview(bytes);
-  image=await createImageBitmap(previewSource.blob);
+  if(video){
+   previewSource=readVideoPoster(bytes);
+   image=await decodeVideoPoster(previewSource,abort.signal);
+  }else{
+   previewSource=jpeg?baselineJpegPreview(bytes):staticPngPreview(bytes);
+   image=await createImageBitmap(previewSource.blob);
+  }
  }catch{
   current();unavailable();return;
+ }finally{
+  if(previewAbort===abort)previewAbort=null;
  }
  try{
   current();
-  if(image.width!==previewSource.width||image.height!==previewSource.height){unavailable();return;}
+  const width=video?image.displayWidth:image.width,height=video?image.displayHeight:image.height;
+  if(width!==previewSource.width||height!==previewSource.height){unavailable();return;}
   const scale=Math.min(1,PREVIEW_CANVAS_EDGE/Math.max(previewSource.width,previewSource.height));
   const canvas=document.createElement('canvas');
   canvas.width=Math.max(1,Math.floor(previewSource.width*scale));
   canvas.height=Math.max(1,Math.floor(previewSource.height*scale));
   canvas.setAttribute('role','img');
-  canvas.setAttribute('aria-label','Предпросмотр: '+file.name);
+  canvas.setAttribute('aria-label',(video?'Первый кадр: ':'Предпросмотр: ')+file.name);
   const context=canvas.getContext('2d');
   if(!context){unavailable();return;}
-  context.drawImage(image,0,0,canvas.width,canvas.height);
+  try{context.drawImage(image,0,0,canvas.width,canvas.height);}
+  catch{unavailable();return;}
   const close=attachmentButton('Закрыть предпросмотр');
   close.onclick=()=>{releasePreview();if(trigger.isConnected)trigger.focus();};
   previewRegion.append(canvas,close);previewRegion.hidden=false;close.focus();

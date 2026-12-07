@@ -2518,12 +2518,14 @@
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "internal/chatweb/assets/support-controller.js",
+        "internal/chatweb/assets/support-video.js",
         "web-tests/control-chat.spec.js",
+        "web-tests/chat-video.spec.js",
         "web-tests/chat.spec.js",
         "docs/implementation-status.md#evidence-index-and-register-semantics"
       ],
       "text": "Вложения считаются недоверенными: безопасные basename, Content-Disposition attachment, nosniff, ограниченный preview изображений/видео; HTML/SVG/скрипты и исполняемые файлы не выполняются внутри панели. Никакой автоматической распаковки, URL-fetch или обработки команд из сообщения. Доступ к байтам всегда авторизуется, публичных постоянных ссылок нет. Контент переписки/файлов и токены исключены из общих логов, телеметрии и CI artifacts.",
-      "implementationScope": "Both web surfaces offer an explicit preview of verified static PNG and baseline JPEG files within 1 MiB. PNG is bounded to 1024 pixels per side and JPEG to the Android photo encoder's 1600 pixels per side. The preview is rendered at up to 1024 pixels per side without embedding attachment metadata or changing CSP. Other images and videos use the verified download path."
+      "implementationScope": "Both web surfaces offer an explicit preview of verified static PNG, baseline JPEG and supported H.264 MP4 files within 1 MiB. Images are shown at up to 1024 pixels per side. The video preview uses only the first decodable frame when the browser supports its AVC profile. Hosted browser coverage uses labelled synthetic AVC/AAC proxies. Other images and video playback use the verified download path."
     },
     {
       "id": "CHAT-13",

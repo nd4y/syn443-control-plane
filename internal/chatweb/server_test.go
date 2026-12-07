@@ -142,11 +142,14 @@ func TestOAuthPKCEBoundKeyNonceProxyRefreshAndLogout(t *testing.T) {
 }
 func TestWebRejectsCSRFQuerySessionCapacityOversizeAndStaticInjection(t *testing.T) {
 	s, _, _ := webFixture(t)
-	for _, path := range []string{"/", "/app.js", "/style.css"} {
+	for _, path := range []string{"/", "/app.js", "/style.css", "/support-controller.js", "/support-video.js"} {
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 200 || w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Fatal("asset security")
+		}
+		if strings.HasSuffix(path, ".js") && w.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+			t.Fatal("script media type", path)
 		}
 	}
 	script, _ := assets.ReadFile("assets/app.js")

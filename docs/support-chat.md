@@ -39,6 +39,12 @@ administrator changes the conversation or leaves the chat, and when the chat
 loses its session or network. Other attachments remain available through the
 authenticated download action.
 
+On a browser with a compatible AVC decoder, an MP4 up to 1 MiB can also show
+one still frame. The preview requires a conventional H.264 MP4 with a single
+video track, a bounded frame and a first sample containing one IDR NAL unit.
+The browser decodes that frame alone after verifying the full file. Sound and
+the remaining frames stay in the downloadable original.
+
 `contracts/v1/chat-openapi.json` defines device and administrator routes. The
 device routes use existing DPoP-bound device sessions. Administrator routes use
 a separate Keycloak client/audience plus `chat_admins.enabled`; API runtime roles
