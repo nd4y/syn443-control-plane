@@ -219,6 +219,62 @@ func TestChatUploadLimitsExpiryQuotaAndMediaSignature(t *testing.T) {
 	chatCall(t, f, c, "download", map[string]any{"attachment": chatID("0"), "part": 0}, 403)
 	chatCall(t, f, c, "download", map[string]any{"attachment": chatID("0"), "part": 100}, 400)
 }
+
+func TestChatValidatesPlainTextAcrossAllUploadParts(t *testing.T) {
+	f, client := chatSetup(t)
+	conversation := chatSelf(t, f, client)
+	text := append(bytes.Repeat([]byte{'x'}, supportchat.ChunkBytes), []byte("last line")...)
+	opaque := bytes.Clone(text)
+	opaque[supportchat.ChunkBytes+1] = 0
+	for index, fixture := range []struct {
+		name, mime string
+		data       []byte
+		status     int
+	}{
+		{"plain text with later zero byte", "text/plain", opaque, http.StatusConflict},
+		{"plain text with clean parts", "text/plain", text, http.StatusOK},
+		{"opaque file with a zero byte", "application/octet-stream", opaque, http.StatusOK},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			upload := chatBegin(t, f, client, conversation, fmt.Sprintf("%032x", index+1), fixture.data, fixture.mime, "file")
+			for part, data := range [][]byte{fixture.data[:supportchat.ChunkBytes], fixture.data[supportchat.ChunkBytes:]} {
+				chatCall(t, f, client, "uploads/part", map[string]any{
+					"upload": upload, "part": part, "data": data, "sha256": supportchat.Hash(data),
+				}, http.StatusOK)
+			}
+			chatCall(t, f, client, "uploads/complete", map[string]string{"upload": upload}, fixture.status)
+			message := supportchat.SendRequest{
+				Conversation: conversation,
+				ClientID:     fmt.Sprintf("%032x", index+10),
+				Attachments:  []string{upload},
+			}
+			chatCall(t, f, client, "send", message, fixture.status)
+			part := map[string]any{"attachment": upload, "part": 1}
+			if fixture.status != http.StatusOK {
+				chatCall(t, f, client, "download", part, http.StatusForbidden)
+				reply := chatCall(t, f, client, "messages", map[string]string{"conversation": conversation}, http.StatusOK)
+				var history struct {
+					Messages []supportchat.Message `json:"messages"`
+					PeerRead int64                 `json:"peerRead"`
+				}
+				if err := identity.Decode(reply.Body.Bytes(), &history, true); err != nil || len(history.Messages) != 0 {
+					t.Fatal("rejected attachment appeared in conversation")
+				}
+				return
+			}
+			reply := chatCall(t, f, client, "download", part, http.StatusOK)
+			var chunk struct {
+				Data   []byte `json:"data"`
+				SHA256 string `json:"sha256"`
+			}
+			want := fixture.data[supportchat.ChunkBytes:]
+			if err := identity.DecodeAttachmentChunk(reply.Body.Bytes(), &chunk); err != nil || !bytes.Equal(chunk.Data, want) || chunk.SHA256 != supportchat.Hash(want) {
+				t.Fatal("published attachment bytes did not verify")
+			}
+		})
+	}
+}
+
 func TestChatResumeAfterUnlinkedUploadExpires(t *testing.T) {
 	f, client := chatSetup(t)
 	conversation := chatSelf(t, f, client)
