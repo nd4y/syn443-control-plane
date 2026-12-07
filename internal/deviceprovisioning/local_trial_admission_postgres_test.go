@@ -53,8 +53,16 @@ type trialAdmissionFixture struct {
 
 func newTrialAdmissionFixture(t *testing.T) *trialAdmissionFixture {
 	t.Helper()
+	return newTrialAdmissionFixtureWithBaseline(t, nil)
+}
+
+func newTrialAdmissionFixtureWithBaseline(t *testing.T, prepareBaseline func(networkFixture)) *trialAdmissionFixture {
+	t.Helper()
 	started := time.Now()
 	n, c, p, publisher := layerPublisherFixture(t)
+	if prepareBaseline != nil {
+		prepareBaseline(n)
+	}
 	preview := prepareLayerPreview(t, n, c, p, publisher, "synthetic real trial preview")
 	for _, definition := range LocalTrialAdmissionOwnerDefinitions() {
 		if _, err := fixtureOwner.Exec(definition); err != nil {
