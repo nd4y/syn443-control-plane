@@ -381,8 +381,8 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 		}
 		kind, id = input.Proposal.TargetKind, input.Proposal.TargetID
 	} else {
-		var input configurationPublishInput
-		if identity.DecodeConfiguration(envelope.Payload, &input) != nil || !configurationRequestID.MatchString(input.PreviewID) || len(input.Ticket) > 90000 {
+		input, _, decodeErr := decodeConfigurationPublish(envelope.Payload)
+		if decodeErr != nil {
 			return nil, enrollment.ErrDenied
 		}
 		var protected []byte

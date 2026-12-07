@@ -2120,8 +2120,8 @@
         "internal/deviceprovisioning/layer_inventory.go",
         "web-tests/control-layer.spec.js"
       ],
-      "implementationScope": "The device card can compare two immutable published configurations using the verified predecessor for that recipient and independent current authorization for both historical reads. Changes include field origins, restrictions, network mode and approval deadline.",
-      "remainingScope": "Author, initiating-device and publication-comment display for the complete audit trail."
+      "implementationScope": "The device card can compare two immutable published configurations using the verified predecessor for that recipient and independent current authorization for both historical reads. Changes include field origins, restrictions, network mode and approval deadline. The authorized history displays the recorded opaque author, publication time and optional immutable publication comment. The browser can include the comment with its authenticated publication request.",
+      "remainingScope": "Authenticate and display the actual initiating device, support comments in the native administration flow, and verify the complete audit trail on a provisioned device."
     },
     {
       "id": "EDIT-09",

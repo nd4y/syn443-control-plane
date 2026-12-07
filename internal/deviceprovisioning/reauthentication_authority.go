@@ -32,8 +32,8 @@ func (c *ConfigurationControl) reauthenticationAuthority(ctx context.Context, ac
 		}
 		permission, kind, target = "configuration.preview", input.Proposal.TargetKind, input.Proposal.TargetID
 	case "configuration.publish":
-		var input configurationPublishInput
-		if identity.DecodeConfiguration(envelope.Payload, &input) != nil || !configurationRequestID.MatchString(input.PreviewID) {
+		input, _, e := decodeConfigurationPublish(envelope.Payload)
+		if e != nil {
 			return enrollment.ErrDenied
 		}
 		var protected []byte

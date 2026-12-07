@@ -2549,6 +2549,10 @@ document.addEventListener('visibilitychange',expireDiagnosticWindow);
 document.addEventListener('visibilitychange',expireDiagnosticResult);
 window.addEventListener('pageshow',expireDiagnosticWindow);
 window.addEventListener('pageshow',expireDiagnosticResult);
+function validPublicationComment(text){
+ return typeof text==='string'&&text.length>0&&new TextEncoder().encode(text).byteLength<=256&&text===text.trim()&&
+  !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u.test(text);
+}
 function showHistoryPublications(list, versions){
  for(const {revision,publication} of versions){
   const author=publication?.authorRef, publishedAt=publication?.publishedAtMs;
@@ -2559,6 +2563,9 @@ function showHistoryPublications(list, versions){
   time.dateTime=inventoryDate(publishedAt);
   time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'medium',timeStyle:'short'}).format(publishedAt);
   item.append(time,' · ID автора '+author);
+  if(validPublicationComment(publication.comment)){
+   const comment=document.createElement('p');comment.textContent='Комментарий · '+publication.comment;item.append(comment);
+  }
  }
  list.hidden=list.children.length===0;
 }
@@ -3614,6 +3621,18 @@ $('source-review-confirm').onchange=controls;
 $('source-review-approve').onclick=()=>work(()=>decideSourceReview(true));
 $('source-review-reject').onclick=()=>work(()=>decideSourceReview(false));
 $('source-shares-save').onclick=()=>work(saveSourceShares);
+{
+ const label=document.createElement('label'),field=document.createElement('input'),control=document.createElement('span');
+ const group=document.createElement('div');
+ group.className='pf-v6-c-form__group';
+ label.className='pf-v6-c-form__label';
+ label.htmlFor=field.id='layer-publish-comment';label.textContent='Комментарий к публикации (необязательно)';
+ control.className='pf-v6-c-form-control';
+ field.type='text';field.maxLength=256;field.autocomplete='off';field.disabled=true;
+ field.oninput=()=>field.setCustomValidity('');
+ control.append(field);group.append(label,control);
+ $('layer-publish').before(group);
+}
 updateSectionNav();
 controls();
 void work(async()=>{
@@ -3627,6 +3646,8 @@ function clearLayerReview(){
  const confirmation=$('layer-confirm');
  confirmation.checked=false;
  confirmation.removeAttribute('aria-describedby');
+ $('layer-publish-comment').value='';
+ $('layer-publish-comment').setCustomValidity('');
  $('layer-review').hidden=true;
  $('layer-impact').textContent='';
 }
@@ -3790,7 +3811,7 @@ function layerControls(){
  const historyRollback=$('inventory-history-decision-rollback');
  historyRollback.hidden=!historyDecisionRollback;
  historyRollback.disabled=disabled||!!layerJob||!!historyRequest||unsaved||!historyDecisionRollback||historyDecisionRollback.selected!==layerInventory;
- for(const id of ['layer-id','layer-proposal','layer-load','layer-save','layer-confirm'])$(id).disabled=disabled||!!layerJob;
+ for(const id of ['layer-id','layer-proposal','layer-load','layer-save','layer-confirm','layer-publish-comment'])$(id).disabled=disabled||!!layerJob;
  $('layer-from-device').disabled=disabled||!!layerJob||!layerInventory||layerInventory.state==='unassigned'||unsaved;
  $('layer-cellular-plan').hidden=!layerInventory||layerInventory.state==='unassigned';
  $('layer-from-cellular-plan').disabled=disabled||!!layerJob||unsaved||!cellularLayerSource();
@@ -4177,14 +4198,22 @@ $('layer-discard').onclick=()=>work(async()=>{
 });
 $('layer-preview').onclick=()=>work(async()=>{if(pending||layerJob||!layerUnchanged())throw Error('invalid');clearLayerReview();pendingKind='layer-preview';pending=envelope('configuration.preview.request',{proposal:layerSaved.proposal});await retry();});
 $('layer-poll').onclick=()=>work(pollLayerJob);
-$('layer-publish').onclick=()=>work(async()=>{
- if(pending||layerJob||!layerUnchanged()||!$('layer-confirm').checked)throw Error('invalid');
- const result=checkedLayerPreview(layerPreview),context=groupPublicationContext(result);
- clearGroupPublication();
- pendingKind='layer-publish';pending=envelope('configuration.publish',{previewId:result.previewId,ticket:result.ticket});
- if(context)pendingGroupPublication={request:pending,context};
- await retry();
-});
+$('layer-publish').onclick=()=>{
+ const field=$('layer-publish-comment'),comment=field.value.trim();
+ if(comment&&!validPublicationComment(comment)){
+  field.setCustomValidity('Введите до 256 байт текста в одной строке.');field.reportValidity();return;
+ }
+ return work(async()=>{
+  if(pending||layerJob||!layerUnchanged()||!$('layer-confirm').checked)throw Error('invalid');
+  const result=checkedLayerPreview(layerPreview),context=groupPublicationContext(result);
+  clearGroupPublication();
+  const payload={previewId:result.previewId,ticket:result.ticket};
+  if(comment)payload.comment=comment;
+  pendingKind='layer-publish';pending=envelope('configuration.publish',payload);
+  if(context)pendingGroupPublication={request:pending,context};
+  await retry();
+ });
+};
 
 function renderLayerComparison(){
  const s=layerComparison;s.result=mergeDeviceProposal(s.base,s.current,s['local'],s.choices);

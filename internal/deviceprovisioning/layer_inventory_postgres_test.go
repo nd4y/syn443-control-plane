@@ -295,7 +295,21 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 	p.Bundles[0].BaseHash = first.Preview.DraftHash
 	p.Bundles[0].Layers = append(p.Bundles[0].Layers, configuration.Layer{Kind: "device", ID: n.target.Device, Revision: 1, Changes: []configuration.Change{{Path: "/network/dnsStrategy", Operation: "set", Value: json.RawMessage(`"ipv4_only"`)}}})
 	second := prepareLayerPreview(t, n, c, p, publisher, "history second preview")
-	queueLayerPublish(t, n, c, second, "history second publish")
+	const comment = "Synthetic change: <b>literal</b>"
+	submit := func(text string) (ConfigurationRequestView, error) {
+		t.Helper()
+		input := map[string]string{"previewId": second.PreviewID, "ticket": second.Ticket, "comment": text}
+		body, token, proof := configurationCall(t, n, c, "configuration.publish", identity.Hash([]byte("history second publish")), input)
+		v, err := c.Dispatch(t.Context(), token, proof, body, n.f.now)
+		if err != nil {
+			return ConfigurationRequestView{}, err
+		}
+		return v.(ConfigurationRequestView), nil
+	}
+	queued, err := submit(comment)
+	if err != nil || queued.State != "queued" {
+		t.Fatal("commented publication not queued", err)
+	}
 	if e := publisher.RunOnce(context.Background(), n.f.now.Add(time.Second)); e != nil {
 		t.Fatal(e)
 	}
@@ -335,6 +349,29 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 			}
 		}
 	})
+	t.Run("publication retry preserves the encrypted comment bound to an immutable revision", func(t *testing.T) {
+		retried, err := submit(comment)
+		if err != nil || retried.ID != queued.ID || retried.State != "published" {
+			t.Fatal("exact publication retry did not return its original result", err)
+		}
+		if _, err := submit("Different comment"); !errors.Is(err, enrollment.ErrConflict) {
+			t.Fatal("reused request ID accepted a changed comment", err)
+		}
+		var earlier, protected []byte
+		if err := fixtureOwner.QueryRow(`SELECT publication_comment FROM managed_configuration_versions WHERE device=$1 AND revision=1`, n.target.Device).Scan(&earlier); err != nil || earlier != nil {
+			t.Fatal("original no-comment revision changed", err)
+		}
+		if err := fixtureOwner.QueryRow(`SELECT publication_comment FROM managed_configuration_versions WHERE device=$1 AND revision=2`, n.target.Device).Scan(&protected); err != nil ||
+			len(protected) <= len(comment) || bytes.Contains(protected, []byte(comment)) {
+			t.Fatal("comment absent or readable in database field", err)
+		}
+		if _, err := c.Store.Open(protected, publicationCommentAAD(n.target.Device, 1, first.Preview.DraftHash)); err == nil {
+			t.Fatal("encrypted comment could be moved to an older revision")
+		}
+		if _, err := fixtureOwner.Exec(`UPDATE managed_configuration_versions SET publication_comment=NULL WHERE device=$1 AND revision=2`, n.target.Device); err == nil {
+			t.Fatal("immutable comment could be removed")
+		}
+	})
 	t.Run("opted-in publication facts come from both immutable versions", func(t *testing.T) {
 		var previousTime int64
 		for index, hash := range []string{first.Preview.DraftHash, second.Preview.DraftHash} {
@@ -344,8 +381,12 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 			if e := fixtureOwner.QueryRow(`SELECT approved_at_ms FROM managed_configuration_versions WHERE device=$1 AND revision=$2`, n.target.Device, revision).Scan(&recorded); e != nil {
 				t.Fatal(e)
 			}
+			wantComment := ""
+			if revision == 2 {
+				wantComment = comment
+			}
 			if err != nil || view.Publication == nil || view.Publication.AuthorRef != n.actor.ID ||
-				view.Publication.PublishedAtMs != recorded || recorded <= previousTime {
+				view.Publication.Comment != wantComment || view.Publication.PublishedAtMs != recorded || recorded <= previousTime {
 				t.Fatal("publication facts do not match immutable record", revision, err)
 			}
 			previousTime = recorded
@@ -375,5 +416,12 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 	}
 	if _, e = call(2, second.Preview.DraftHash, map[string]any{"includePrevious": true, "includePublication": true}); !errors.Is(e, enrollment.ErrDenied) {
 		t.Fatal("publication details survived withdrawal", e)
+	}
+	if _, e = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires)
+		VALUES ($1,'configuration.drafts.read','device',$2,$3)`, n.actor.ID, n.target.Device, n.f.now.Add(time.Hour).Unix()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = call(2, second.Preview.DraftHash, map[string]any{"includePublication": true}); !errors.Is(e, enrollment.ErrDenied) {
+		t.Fatal("device-only authorization exposed a comment for inaccessible layers", e)
 	}
 }

@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS managed_configuration_versions(
 );
 ALTER TABLE managed_configuration_versions DROP CONSTRAINT IF EXISTS managed_configuration_versions_approval_receipt_check;
 ALTER TABLE managed_configuration_versions ADD CONSTRAINT managed_configuration_versions_approval_receipt_check CHECK(octet_length(approval_receipt) BETWEEN 29 AND 524316);
+ALTER TABLE managed_configuration_versions ADD COLUMN IF NOT EXISTS publication_comment bytea
+ CONSTRAINT managed_configuration_versions_comment_check CHECK(octet_length(publication_comment) BETWEEN 29 AND 284);
 CREATE TABLE IF NOT EXISTS managed_configuration_heads(
  device text PRIMARY KEY,revision bigint NOT NULL,body_hash text NOT NULL,
  guard integer NOT NULL DEFAULT 0,
