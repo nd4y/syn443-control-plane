@@ -28,6 +28,11 @@ Missing scanners fail closed. Hooks are a local safeguard, not a server-side acc
 CI tests that each exact digest exception accepts its reviewed value and rejects changed
 values or the same value at another path.
 
+CI scans all reachable refs with the scanner configuration from the current checkout.
+For parallel contract changes, land the independently recomputed digest rule before
+publishing the contract change when feasible. This keeps the same exact field, path
+and value available to main while other branches complete their checks.
+
 The credential URL check recognizes finite exact Go read-only data layouts in the
 Linux ELF runtime. Their adjacent eight-byte literals come from Go 1.27.4
 (`regexp/backtrack.go:168`, `net/textproto/reader.go:838`,
