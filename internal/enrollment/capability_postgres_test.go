@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
 type capabilityFixture struct {
@@ -229,12 +230,12 @@ func newCapabilityFixture(t *testing.T) capabilityFixture {
 	return capabilityFixture{f, k, session, original, publisher}
 }
 
-func TestCapabilitySchemaUpgradeAdmitsSeventeenthAtFourteenthRevision(t *testing.T) {
+func TestCapabilitySchemaUpgradeAdmitsOptionalFeaturesThroughFifteenthRevision(t *testing.T) {
 	c := newCapabilityFixture(t)
 	ctx := context.Background()
 	if _, err := fixtureOwner.Exec(`ALTER TABLE identity_capability_versions
 		DROP CONSTRAINT identity_capability_versions_revision_check,
-		ADD CONSTRAINT identity_capability_versions_revision_check CHECK(revision BETWEEN 1 AND 13)`); err != nil {
+		ADD CONSTRAINT identity_capability_versions_revision_check CHECK(revision BETWEEN 1 AND 14)`); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
@@ -242,11 +243,13 @@ func TestCapabilitySchemaUpgradeAdmitsSeventeenthAtFourteenthRevision(t *testing
 			t.Fatal("idempotent owner schema update", err)
 		}
 	}
-	for i := 1; i <= 14; i++ {
+	for i := 1; i <= 15; i++ {
 		before := c.snapshot(t)
 		feature := fmt.Sprintf("synthetic.feature-%d.v1", i)
 		if i == 14 {
-			feature = "route.xhttp.xmux.v1"
+			feature = policy.RouteXHTTPXMux
+		} else if i == 15 {
+			feature = policy.CellularDetectionCapability
 		}
 		c.call(t, "POST", capabilityBody(t, feature, before, feature), 200)
 		if err := c.publisher.ApproveCapabilitiesOnce(ctx, c.f.now); err != nil {

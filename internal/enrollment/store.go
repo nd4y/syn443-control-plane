@@ -315,7 +315,7 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 				return result, err
 			}
 			if !slices.Equal(available.Capabilities, declared) {
-				matched, err := matchesLegacyXMuxEnrollment(ctx, tx, device, available, declared, canonical)
+				matched, err := matchesLegacyCapabilityEnrollment(ctx, tx, device, available, declared, canonical)
 				if err != nil {
 					return result, err
 				}

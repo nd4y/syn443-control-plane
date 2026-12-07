@@ -1389,6 +1389,8 @@ jobs:
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestRestoredDeviceRevocationMatchesBindingAndFencesSameKeyEnrollment" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSQLRestoreReplaysRevokedDeviceTelemetryErasureBeforeReadmission" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSQLCellularDetectionDeliveryRequiresExactOptIn" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestCellularCapabilityReauthenticationRequiresRealApprovedAncestors" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestCapabilitySchemaUpgradeAdmitsOptionalFeaturesThroughFifteenthRevision" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment"
               and .Test == "TestRefreshRotationReuseAndRevoke"
