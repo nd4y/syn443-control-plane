@@ -482,9 +482,13 @@
             }
           },
           "409": {
-            "description": "Idempotency conflict, fresh authentication or client capability required. A missing or invalid adaptive XMux opt-in returns client_capability_required with no policy, ETag or diagnostic data.",
+            "description": "Idempotency conflict, fresh authentication or client capability required. A missing or invalid required read opt-in returns client_capability_required with no policy, ETag or diagnostic data. Only an authenticated, verified detector-marked policy can add the fixed recovery schema hint to that denial.",
             "headers": {
-              "Cache-Control": {"schema": {"const": "no-store"}}
+              "Cache-Control": {"schema": {"const": "no-store"}},
+              "X-SYN443-Device-Capability-Schema": {
+                "description": "Optional only for client_capability_required after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1. Literal API-generation maxima: 18 capabilities and 15 approved history revisions. It is not a per-device row, approval, enrollment permission or classic rollout hint. All unrelated failures omit it.",
+                "schema": {"type": "string", "const": "18/15"}
+              }
             },
             "content": {
               "application/json": {
@@ -510,6 +514,10 @@
           "200": {
             "description": "Device/key-scoped payload version2: ES256/JCS policy binds targetDevice and keyThumbprint to the client-owned P-256 key. A registration response device ID alone is insufficient.",
             "headers": {
+              "X-SYN443-Device-Capability-Schema": {
+                "description": "Optional only after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1. Literal API-generation maxima: 18 capabilities and 15 approved history revisions. It is not a per-device row, approval, enrollment permission or classic rollout hint. Classic and XMUX-only policies omit it; signed body and ETag are unchanged.",
+                "schema": {"type": "string", "const": "18/15"}
+              },
               "X-SYN443-Measurement-Scope": {
                 "description": "Optional compact ES256 JWS of type syn443-measurement-scope+jws issued by the same policy signer. Binds an opaque diagnostic scope to the SHA-256 of these exact response body bytes, target device, key thumbprint, revision and validity interval. Absence or a failed verification leaves historical measurements unavailable for reuse.",
                 "schema": {

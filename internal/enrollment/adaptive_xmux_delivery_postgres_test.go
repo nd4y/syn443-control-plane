@@ -52,6 +52,63 @@ func addDetectorFixture(root, _ map[string]any) {
 	}
 }
 
+func TestSQLCellularRecoveryHintRequiresCurrentVerifiedPublication(t *testing.T) {
+	f := newFixture(t, 1)
+	prepared, _, _ := compiledAdaptivePreparation(t)
+	prepared.UntilMs = f.now.Add(time.Minute).UnixMilli()
+	mutateAdaptivePreparedEngine(t, prepared, addDetectorFixture)
+	prepared.RequiredCapabilities = append(slices.Clone(prepared.RequiredCapabilities), policy.CellularDetectionCapability)
+	deviceKey := key(t)
+	device, _, _ := f.registerWithCapabilities(t, deviceKey, prepared.RequiredCapabilities)
+	current := f.now
+	const path = "/v1/device/policy"
+	fetch := func() *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, f.origin+path, nil)
+		r.Header.Set("Authorization", "DPoP "+device.AccessToken)
+		r.Header.Set("DPoP", signed(t, deviceKey, http.MethodGet, f.origin+path, device.AccessToken, device.Nonce, nil, current))
+		r.Header.Set(acceptCellularDetection, "1")
+		response := httptest.NewRecorder()
+		f.api.ServeHTTP(response, r)
+		return response
+	}
+	assertNoHint := func(r *httptest.ResponseRecorder, status int, code string) {
+		t.Helper()
+		expect(t, r, status)
+		if r.Body.String() != "{\"code\":\""+code+"\"}\n" || len(r.Header().Values(deviceCapabilitySchemaHeader)) != 0 ||
+			r.Header().Get("ETag") != "" || r.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("unrelated delivery outcome exposed recovery metadata")
+		}
+	}
+	assertNoHint(fetch(), http.StatusAccepted, "provisioning_pending")
+	if _, err := fixtureOwner.Exec(`UPDATE identity_devices SET publication_error='reauthentication_required' WHERE id=$1`, device.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	assertNoHint(fetch(), http.StatusConflict, "reauthentication_required")
+	publisher := f.publisher()
+	publisher.Configurations = fixtureConfigurationAuthority(func(_ context.Context, _ ConfigurationTarget, _ time.Time) (*PreparedConfiguration, error) {
+		value := *prepared
+		value.Fence = &fixtureConfigurationFence{}
+		return &value, nil
+	})
+	if err := publisher.publish(t.Context(), device.DeviceID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	r := fetch()
+	expect(t, r, http.StatusOK)
+	if values := r.Header().Values(deviceCapabilitySchemaHeader); len(values) != 1 || values[0] != "18/15" ||
+		identity.MaxDeviceCapabilities != 18 || maximumCapabilityRevision != 15 {
+		t.Fatal("verified delivery did not match the fixed API schema generation")
+	}
+	revision, sealed, envelope := publishedConfiguration(t, f, device.DeviceID)
+	current = f.now.Add(time.Minute)
+	f.api.Clock = func() time.Time { return current }
+	assertNoHint(fetch(), http.StatusServiceUnavailable, "temporarily_unavailable")
+	if r, after, body := publishedConfiguration(t, f, device.DeviceID); r != revision || !bytes.Equal(sealed, after) || body != envelope {
+		t.Fatal("recovery hint read changed publication or expiry")
+	}
+}
+
 func testPolicyDeliveryOptIn(t *testing.T, markers []policyOptIn, modify func(map[string]any, map[string]any)) {
 	t.Helper()
 	f := newFixture(t, 2)
@@ -61,8 +118,12 @@ func testPolicyDeliveryOptIn(t *testing.T, markers []policyOptIn, modify func(ma
 	withMarker := *legacy
 	mutateAdaptivePreparedEngine(t, &withMarker, modify)
 	withMarker.RequiredCapabilities = slices.Clone(legacy.RequiredCapabilities)
+	recoveryHint := ""
 	for _, marker := range markers {
 		withMarker.RequiredCapabilities = append(withMarker.RequiredCapabilities, marker.capability)
+		if marker.capability == policy.CellularDetectionCapability {
+			recoveryHint = "18/15"
+		}
 	}
 	device, _, _ := f.registerWithCapabilities(t, markedKey, withMarker.RequiredCapabilities)
 	older, _, _ := f.registerWithCapabilities(t, legacyKey, legacy.RequiredCapabilities)
@@ -103,11 +164,24 @@ func testPolicyDeliveryOptIn(t *testing.T, markers []policyOptIn, modify func(ma
 		f.api.ServeHTTP(response, r)
 		return response
 	}
-	assertEnvelope := func(r *httptest.ResponseRecorder, expected string) {
+	assertHint := func(r *httptest.ResponseRecorder, expected string) {
+		t.Helper()
+		values := r.Header().Values(deviceCapabilitySchemaHeader)
+		if expected == "" {
+			if len(values) != 0 {
+				t.Fatal("unmarked or unverified response exposed recovery metadata")
+			}
+		} else if len(values) != 1 || values[0] != expected {
+			t.Fatal("verified marked response omitted the exact recovery schema")
+		}
+	}
+	assertEnvelope := func(r *httptest.ResponseRecorder, expected, hint string) {
 		t.Helper()
 		expect(t, r, http.StatusOK)
+		assertHint(r, hint)
 		if r.Body.String() != expected || r.Header().Get("ETag") != `"`+identity.Hash([]byte(expected))+`"` ||
-			r.Header().Get("Content-Type") != "application/jose" || r.Header().Get("Cache-Control") != "no-store" {
+			r.Header().Get("Content-Type") != "application/jose" || r.Header().Get("Cache-Control") != "no-store" ||
+			r.Header().Get("Date") != f.now.Format(http.TimeFormat) {
 			t.Fatal("policy body, MIME type, immutability validator or no-store changed")
 		}
 	}
@@ -131,19 +205,60 @@ func testPolicyDeliveryOptIn(t *testing.T, markers []policyOptIn, modify func(ma
 			t.Run(name, func(t *testing.T) {
 				r := fetch(device, markedKey, etag, marker.header, tc.values...)
 				expect(t, r, http.StatusConflict)
+				assertHint(r, recoveryHint)
 				if r.Body.String() != "{\"code\":\"client_capability_required\"}\n" ||
 					r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Content-Type") != "application/json" ||
+					r.Header().Get("Date") != f.now.Format(http.TimeFormat) ||
 					r.Header().Get("ETag") != "" || r.Header().Get(policy.DiagnosticWindowHeader) != "" ||
 					r.Header().Get(measurementScopeHeader) != "" {
 					t.Fatal("incompatible request gained policy metadata")
 				}
-				assertEnvelope(fetch(older, legacyKey, `"`+identity.Hash([]byte(legacyEnvelope))+`"`, marker.header, tc.values...), legacyEnvelope)
+				assertEnvelope(fetch(older, legacyKey, `"`+identity.Hash([]byte(legacyEnvelope))+`"`, marker.header, tc.values...), legacyEnvelope, "")
 			})
 		}
 	}
-	assertEnvelope(fetch(device, markedKey, etag, ""), envelope)
+	assertEnvelope(fetch(device, markedKey, etag, ""), envelope, recoveryHint)
 	unauthorized := fetch(device, legacyKey, etag, "")
 	expect(t, unauthorized, http.StatusForbidden)
+	assertHint(unauthorized, "")
+	for _, tc := range []struct {
+		name, method string
+		status       int
+	}{
+		{"missing_authorization", http.MethodGet, http.StatusUnauthorized},
+		{"invalid_proof", http.MethodGet, http.StatusUnauthorized},
+		{"wrong_method", http.MethodPost, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, f.origin+path, nil)
+			r.Header.Set("Authorization", "DPoP "+device.AccessToken)
+			r.Header.Set("DPoP", signed(t, markedKey, tc.method, f.origin+path, device.AccessToken, device.Nonce, nil, f.now))
+			for _, marker := range markers {
+				r.Header.Set(marker.header, "1")
+			}
+			if tc.name == "missing_authorization" {
+				r.Header.Del("Authorization")
+			} else if tc.name == "invalid_proof" {
+				r.Header.Set("DPoP", "invalid")
+			}
+			response := httptest.NewRecorder()
+			f.api.ServeHTTP(response, r)
+			expect(t, response, tc.status)
+			assertHint(response, "")
+		})
+	}
+	t.Run("unverified_policy", func(t *testing.T) {
+		roots := f.api.Roots
+		f.api.Roots = map[string]*ecdsa.PublicKey{"fixture-root": &legacyKey.PublicKey}
+		defer func() { f.api.Roots = roots }()
+		r := fetch(device, markedKey, etag, "")
+		expect(t, r, http.StatusServiceUnavailable)
+		assertHint(r, "")
+		if r.Header().Get("ETag") != "" || r.Header().Get(policy.DiagnosticWindowHeader) != "" ||
+			r.Header().Get(measurementScopeHeader) != "" {
+			t.Fatal("unverified policy exposed delivery metadata")
+		}
+	})
 	if r, after, current := publishedConfiguration(t, f, device.DeviceID); r != revision ||
 		!bytes.Equal(after, sealed) || envelope != current {
 		t.Fatal("a read mutated the signed publication")
