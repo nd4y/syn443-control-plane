@@ -251,7 +251,8 @@ function renderMessages(peerRead){
    downloadButton.onclick=()=>work(()=>download(file));
    li.append(downloadButton);
    if(canPreview(file)){
-    const previewButton=attachmentButton('Предпросмотр: '+file.name);
+    const label=file.mime==='video/mp4'?'Показать первый кадр: ':'Предпросмотр: ';
+    const previewButton=attachmentButton(label+file.name);
     previewButton.onclick=()=>work(()=>preview(file,previewButton));
     li.append(previewButton);
    }
@@ -427,7 +428,7 @@ async function preview(file,trigger){
   canvas.width=Math.max(1,Math.floor(previewSource.width*scale));
   canvas.height=Math.max(1,Math.floor(previewSource.height*scale));
   canvas.setAttribute('role','img');
-  canvas.setAttribute('aria-label','Предпросмотр: '+file.name);
+  canvas.setAttribute('aria-label',(video?'Первый кадр: ':'Предпросмотр: ')+file.name);
   const context=canvas.getContext('2d');
   if(!context){unavailable();return;}
   try{context.drawImage(image,0,0,canvas.width,canvas.height);}
