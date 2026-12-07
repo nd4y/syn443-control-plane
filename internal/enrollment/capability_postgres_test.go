@@ -460,7 +460,11 @@ func TestCapabilityHttpRejectsMalformedAndForeignRequestsWithoutApproval(t *test
 	for _, bad := range [][]byte{nil, []byte(`{}`), append(append([]byte(nil), raw[:len(raw)-1]...), []byte(`,"approved":true}`)...), append(append([]byte(nil), raw[:len(raw)-1]...), []byte(`,"requestId":"duplicate"}`)...)} {
 		c.call(t, "POST", bad, 401)
 	}
-	expect(t, c.f.call(t, key(t), "GET", "/v1/device/capabilities", c.session.AccessToken, c.session.Nonce, nil), 403)
+	foreign := c.f.call(t, key(t), "GET", "/v1/device/capabilities", c.session.AccessToken, c.session.Nonce, nil)
+	expect(t, foreign, 403)
+	if len(foreign.Header().Values(deviceCapabilitySchemaHeader)) != 0 {
+		t.Fatal("foreign request received the schema hint")
+	}
 	expect(t, c.f.call(t, c.key, "PUT", "/v1/device/capabilities", c.session.AccessToken, c.session.Nonce, nil), 404)
 	c.assertNoHead(t)
 	var count int
@@ -490,6 +494,14 @@ func (c capabilityFixture) call(t *testing.T, method string, raw []byte, want in
 	t.Helper()
 	r := c.f.call(t, c.key, method, "/v1/device/capabilities", c.session.AccessToken, c.session.Nonce, raw)
 	expect(t, r, want)
+	hints := r.Header().Values(deviceCapabilitySchemaHeader)
+	if method == "GET" && want == 200 {
+		if len(hints) != 1 || hints[0] != "18/15" {
+			t.Fatal("authorized snapshot did not advertise its exact API schema")
+		}
+	} else if len(hints) != 0 {
+		t.Fatal("only the authorized snapshot can advertise its API schema")
+	}
 	return r
 }
 func (c capabilityFixture) snapshot(t *testing.T) CapabilitySnapshot {

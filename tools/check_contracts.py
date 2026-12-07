@@ -20,8 +20,8 @@ for case in data["cases"]:
     assert {r["pathId"] for r in result["rejected"]}==ids-set(order)
 print(f'Contract {lock["version"]}: hashes, {len(data["cases"])} valid and {len(data["invalidCases"])} invalid fixtures verified')
 
-# Recovery metadata belongs only to the authenticated enrollment GET and its
-# marked-policy success/read-opt-in denial, not global errors or enrollment.
+# Restrict schema metadata to the authorized capability snapshot and the
+# two documented responses in the marked policy read.
 enrollment_api = json.loads((root / "contracts/v1/enrollment-openapi.json").read_text())
 hint = "X-SYN443-Device-Capability-Schema"
 for path, methods in enrollment_api["paths"].items():
@@ -30,7 +30,10 @@ for path, methods in enrollment_api["paths"].items():
             continue
         for status, response in action.get("responses", {}).items():
             header = response.get("headers", {}).get(hint)
-            expected = path == "/v1/device/policy" and method == "get" and status in {"200", "409"}
+            expected = method == "get" and (
+                (path == "/v1/device/policy" and status in {"200", "409"})
+                or (path == "/v1/device/capabilities" and status == "200")
+            )
             assert (header is not None) == expected
             if expected:
                 assert header["schema"] == {"type": "string", "const": "18/15"}

@@ -550,6 +550,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failure(w, e)
 			return
 		}
+		if r.Method == http.MethodGet {
+			w.Header().Set(deviceCapabilitySchemaHeader, deviceCapabilitySchema)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(value)
 		return

@@ -1496,9 +1496,11 @@
         "docs/control-catalog.md#signed-failover-thresholds",
         "contracts/v1/decision-program.schema.json",
         "internal/policy/decision_bundle_test.go",
-        "internal/enrollment/configuration_authority_postgres_test.go"
+        "internal/enrollment/configuration_authority_postgres_test.go",
+        "internal/enrollment/capability_postgres_test.go",
+        "docs/capability-migration.md"
       ],
-      "implementationScope": "The issuer pairs an independently signed failover program with an exact device configuration hash and expiry. An incompatible client receives the baseline in a percentage rollout or a denial for explicit assignment.",
+      "implementationScope": "The issuer pairs an independently signed failover program with an exact device configuration hash and expiry. An incompatible client receives the baseline in a percentage rollout or a denial for explicit assignment. An authenticated capability snapshot describes the server schema so clients can defer unsupported proposals.",
       "remainingScope": "Device-side acceptance, operator experiments and rollout compatibility across additional decision primitives remain open."
     },
     {
