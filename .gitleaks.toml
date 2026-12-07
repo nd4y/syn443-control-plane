@@ -554,3 +554,24 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"enrollment-openapi[.]json": "947bd12f28a7a4f55eab57f8c061ce82298b663e29e27beb76fcb5b9a727fc35",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public policy-payload.schema.json cellular detection contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"policy-payload[.]schema[.]json": "ff666dd2d9a45ddc3a8faf27fe64017cf32b42eb774cd0bc56865cdb69af3077",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public enrollment-openapi.json capability compatibility contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"enrollment-openapi[.]json": "a31396846d4eb70023a9b51a924d1c6a699214c275c561aa2fa75c38d23c0658",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public invitation-openapi.json capability compatibility contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"invitation-openapi[.]json": "5433732022abb9b6840856e68dc1940ff8ef97abea056aa1e937143a4c0dc2f1",?\s*$''']

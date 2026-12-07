@@ -18,23 +18,40 @@ import (
 )
 
 func TestSQLAdaptiveXMuxDeliveryRequiresExactOptInWithoutChangingPublication(t *testing.T) {
-	f := newFixture(t, 2)
-	xmuxKey, legacyKey := key(t), key(t)
-	legacy, _, _ := compiledAdaptivePreparation(t)
-	legacy.UntilMs = f.now.Add(time.Minute).UnixMilli()
-	withXMux := *legacy
-	mutateAdaptivePreparedEngine(t, &withXMux, func(_ map[string]any, wire map[string]any) {
+	testPolicyDeliveryOptIn(t, policy.RouteXHTTPXMux, acceptAdaptiveXMux, func(_ map[string]any, wire map[string]any) {
 		catalogue := `{"hop":{"server":"proxy.example.invalid","server_port":443,"tag":"hop","transport":{"type":"xhttp","xmux":{}},"type":"vless","uuid":"11111111-2222-4333-8444-555555555555"}}`
 		wire["catalogueB64"] = base64.RawURLEncoding.EncodeToString([]byte(catalogue))
 	})
-	withXMux.RequiredCapabilities = append(slices.Clone(legacy.RequiredCapabilities), policy.RouteXHTTPXMux)
-	device, _, _ := f.registerWithCapabilities(t, xmuxKey, withXMux.RequiredCapabilities)
+}
+
+func TestSQLCellularDetectionDeliveryRequiresExactOptIn(t *testing.T) {
+	testPolicyDeliveryOptIn(t, policy.CellularDetectionCapability, acceptCellularDetection, func(root, _ map[string]any) {
+		root["cellular_detection"] = policy.CellularDetectionGrant{
+			Control: policy.CellularProbeEndpoint{Address: "8.8.8.8", Hostname: "control.example.invalid", Port: 443, Path: "/probe"},
+			Comparisons: []policy.CellularProbeEndpoint{
+				{Address: "1.1.1.1", Hostname: "one.example.invalid", Port: 443, Path: "/probe"},
+				{Address: "9.9.9.9", Hostname: "two.example.invalid", Port: 443, Path: "/probe"},
+			},
+		}
+	})
+}
+
+func testPolicyDeliveryOptIn(t *testing.T, capability, header string, modify func(map[string]any, map[string]any)) {
+	t.Helper()
+	f := newFixture(t, 2)
+	markedKey, legacyKey := key(t), key(t)
+	legacy, _, _ := compiledAdaptivePreparation(t)
+	legacy.UntilMs = f.now.Add(time.Minute).UnixMilli()
+	withMarker := *legacy
+	mutateAdaptivePreparedEngine(t, &withMarker, modify)
+	withMarker.RequiredCapabilities = append(slices.Clone(legacy.RequiredCapabilities), capability)
+	device, _, _ := f.registerWithCapabilities(t, markedKey, withMarker.RequiredCapabilities)
 	older, _, _ := f.registerWithCapabilities(t, legacyKey, legacy.RequiredCapabilities)
 	publisher := f.publisher()
 	publisher.Configurations = fixtureConfigurationAuthority(func(_ context.Context, target ConfigurationTarget, _ time.Time) (*PreparedConfiguration, error) {
 		prepared := *legacy
 		if target.Device == device.DeviceID {
-			prepared = withXMux
+			prepared = withMarker
 		}
 		prepared.Fence = &fixtureConfigurationFence{}
 		return &prepared, nil
@@ -55,7 +72,7 @@ func TestSQLAdaptiveXMuxDeliveryRequiresExactOptInWithoutChangingPublication(t *
 		r.Header.Set("DPoP", signed(t, signer, http.MethodGet, f.origin+path, s.AccessToken, s.Nonce, nil, f.now))
 		r.Header.Set("If-None-Match", etag)
 		for _, value := range values {
-			r.Header.Add(acceptAdaptiveXMux, value)
+			r.Header.Add(header, value)
 		}
 		response := httptest.NewRecorder()
 		f.api.ServeHTTP(response, r)
@@ -81,7 +98,7 @@ func TestSQLAdaptiveXMuxDeliveryRequiresExactOptInWithoutChangingPublication(t *
 		{"combined", []string{"1, 1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := fetch(device, xmuxKey, etag, tc.values...)
+			r := fetch(device, markedKey, etag, tc.values...)
 			expect(t, r, http.StatusConflict)
 			if r.Body.String() != "{\"code\":\"client_capability_required\"}\n" ||
 				r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Content-Type") != "application/json" ||
@@ -92,7 +109,7 @@ func TestSQLAdaptiveXMuxDeliveryRequiresExactOptInWithoutChangingPublication(t *
 			assertEnvelope(fetch(older, legacyKey, `"`+identity.Hash([]byte(legacyEnvelope))+`"`, tc.values...), legacyEnvelope)
 		})
 	}
-	assertEnvelope(fetch(device, xmuxKey, etag, "1"), envelope)
+	assertEnvelope(fetch(device, markedKey, etag, "1"), envelope)
 	unauthorized := fetch(device, legacyKey, etag, "1")
 	expect(t, unauthorized, http.StatusForbidden)
 	if r, after, current := publishedConfiguration(t, f, device.DeviceID); r != revision ||

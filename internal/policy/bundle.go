@@ -100,7 +100,7 @@ func (p Payload) Validate(now time.Time) error {
 		return bad
 	}
 	caps := map[string]bool{}
-	allowed := map[string]bool{"engine-config.v1": true, "policy.es256.v1": true, "policy.keybound.v2": true, "tun.lease.v1": true, "netbird.direct": true, "netbird.vless": true, "overlay.credentials.v1": true, "route.health.v1": true, "route.failover.v1": true, ReserveProbeCooldown: true, RouteExitIP: true, RouteExitCountry: true, RouteDecision: true, DecisionBundleCapability: true, RouteAdaptiveTCP: true, RouteXHTTPXMux: true, RouteCheckPlanV2: true, RouteHTTPSStatus: true, HomeWiFiProof: true, NetworkModeSelection: true}
+	allowed := map[string]bool{"engine-config.v1": true, "policy.es256.v1": true, "policy.keybound.v2": true, "tun.lease.v1": true, "netbird.direct": true, "netbird.vless": true, "overlay.credentials.v1": true, "route.health.v1": true, "route.failover.v1": true, ReserveProbeCooldown: true, RouteExitIP: true, RouteExitCountry: true, RouteDecision: true, DecisionBundleCapability: true, RouteAdaptiveTCP: true, RouteXHTTPXMux: true, RouteCheckPlanV2: true, RouteHTTPSStatus: true, HomeWiFiProof: true, NetworkModeSelection: true, CellularDetectionCapability: true}
 	if len(p.RequiredCapabilities) < 1 || len(p.RequiredCapabilities) > 16 ||
 		p.AlgorithmRevision != BaselineAlgorithm && p.AlgorithmRevision != ConfirmedFailoverAlgorithm && p.AlgorithmRevision != AdaptiveTCPAlgorithm {
 		return bad
@@ -136,6 +136,11 @@ func (p Payload) Validate(now time.Time) error {
 	}
 	mode, hasMode := extensions["network_mode"]
 	if hasMode != caps[NetworkModeSelection] || hasMode && (p.SchemaVersion != 2 || p.Operation != "configure" || !caps[RouteAdaptiveTCP] || !ValidNetworkModeJSON(mode, hasProof)) {
+		return bad
+	}
+	detection, hasDetection := extensions["cellular_detection"]
+	if hasDetection != caps[CellularDetectionCapability] || hasDetection &&
+		(p.SchemaVersion != 2 || p.Operation != "configure" || !caps[RouteAdaptiveTCP] || !ValidCellularDetectionJSON(detection)) {
 		return bad
 	}
 	var routePlans []routecheck.Plan

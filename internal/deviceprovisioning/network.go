@@ -49,6 +49,14 @@ const adaptiveNetworkCapability = "route.adaptive-tcp.v1"
 // These are availability claims from the actual independently bound device,
 // never from a grant, draft or metadata declaration. Policy checks remain local.
 func adaptiveNetworkAvailable(plan configuration.NetworkPlan, target enrollment.ConfigurationTarget) error {
+	if plan.Network.CellularDetection != nil {
+		if plan.Adaptive == nil || !plan.Network.CellularDetection.Valid() {
+			return configuration.ErrInvalid
+		}
+		if !slices.Contains(target.Capabilities, policy.CellularDetectionCapability) {
+			return enrollment.ErrDenied
+		}
+	}
 	if plan.Network.ModeSelection != nil {
 		if plan.Adaptive == nil || !plan.Network.ModeSelection.Valid(plan.Network.HomeProof != nil) {
 			return configuration.ErrInvalid
@@ -244,6 +252,9 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 		}
 		if plan.Network.HomeProof != nil {
 			required = append(required, policy.HomeWiFiProof)
+		}
+		if plan.Network.CellularDetection != nil {
+			required = append(required, policy.CellularDetectionCapability)
 		}
 	}
 	if len(plan.Network.RouteChecks) > 0 {
