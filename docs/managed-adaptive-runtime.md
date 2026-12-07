@@ -118,8 +118,11 @@ the active route. Preserve the existing order of user choice, administrator
 preference and automatic mode. Classification informs route eligibility.
 The selected route still needs its own appropriate checks to report Online.
 
-Run the detector through the existing probe admission budget. While a
-worker finishes cancellation, it still occupies its slot. Check the
+Admit the detector on a selected cellular network with a usable address
+and route and no captive portal. This allows the assigned checks to run
+when Android's internet validation is pending or unavailable. Run the
+detector through the existing probe admission budget. While a worker
+finishes cancellation, it still occupies its slot. Check the
 authorized policy and its lease, VPN intent, selected network and epoch,
 physical path continuity, and engine owner at dispatch and result delivery.
 Invalidate previous evidence when any of those facts changes. Limit the
@@ -132,8 +135,9 @@ object stays readable by older clients. A new capability needs coordinated
 publisher and Android support, an additive capability registry, and an
 installed old-to-new-to-old check that preserves the device key and signed
 classic policies. Use synthetic Actions cases to check no traffic without
-authorization, the bound TLS path, ambiguous failures, expiry, Stop and
-network changes, and manual or assigned mode precedence. Accept the detector
+authorization, the bound TLS path on a cellular network without Android
+validation, ambiguous failures, expiry, Stop and network changes, and
+manual or assigned mode precedence. Accept the detector
 on physical cellular networks with both ordinary and restricted access.
 
 ## Probe pacing and recovery reserve
