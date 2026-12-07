@@ -1387,6 +1387,7 @@ jobs:
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSessionRefreshTraceBlockedSinkDoesNotDelayRotation" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestRestoredDeviceSessionsRequireFreshLoginAndReplayRetainsNewFamily" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestRestoredDeviceRevocationMatchesBindingAndFencesSameKeyEnrollment" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSQLRestoreReplaysRevokedDeviceTelemetryErasureBeforeReadmission" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment"
               and .Test == "TestRefreshRotationReuseAndRevoke"

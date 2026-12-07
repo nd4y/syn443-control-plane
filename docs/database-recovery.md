@@ -36,18 +36,19 @@ encryption, signing and identity provider material through their approved
 paths; these values do not belong in the dump, repository or CI.
 
 1. Record the source backup timestamp, application/schema version, backup
-   checksum, and which authorizations changed after the snapshot. Keep the
-   running service and its rollback point intact.
+   checksum, and which authorizations and data erasures changed after the
+   snapshot. Keep the running service and its rollback point intact.
 2. Prepare an isolated target with the matching PostgreSQL major version,
    expected owners and roles. Leave device API traffic, provisioning,
    scheduled jobs and external workers disabled. Restore to an empty database
    with `pg_restore --single-transaction --exit-on-error`, preserving object
    ownership and ACLs. Do not restore in place over a running database.
-3. Start the matching service version against the isolated database. Check
-   migration/readiness, least privilege, a device's signed assignment and
-   chat message/file integrity. Reconcile post-snapshot account, session,
-   grant and overlay withdrawals before reopening access. Reconcile external
-   operations with uncertain results before enabling workers.
+3. Apply any required owner migrations in isolation. With the APIs and
+   workers stopped, reconcile post-snapshot account, session, grant and
+   overlay withdrawals and device telemetry erasures. Reconcile external
+   operations with uncertain results before enabling workers. Start the
+   matching service version in isolation and check readiness, least
+   privilege, a device's signed assignment and chat message/file integrity.
 4. Record actual data loss, elapsed recovery time and the rollback route.
    Switch traffic only after the security and application checks pass. Keep
    the original environment available for rollback until the restored
@@ -145,3 +146,41 @@ and leave the database unchanged. Investigate either outcome before opening
 access. This step covers one confirmed device withdrawal. Reconcile account
 and console grants, invitations and external peer or proxy credentials
 separately.
+
+### Replaying a confirmed device telemetry erasure
+
+Keep a protected record of completed device erasures independently of the
+SQL snapshots. It needs the exact device binding, the time and the count-only
+receipts. Protect the binding like the owner-only withdrawal input and keep
+telemetry, credentials and keys out of the recovery record. A backup from
+before the erasure can contain both active sessions and technical telemetry.
+Its own receipt table cannot identify an erasure that happened later.
+
+Keep the restored database isolated with the APIs, scheduled jobs and workers
+stopped. Apply the current owner schema first, then replay the confirmed
+device withdrawal as above. Only continue on `revoked` or `already_revoked`
+for the exact recorded binding. A missing or mismatched binding needs
+reconciliation before traffic is admitted.
+
+Use the same protected three-field binding as
+`SYN443_TELEMETRY_ERASURE_TARGET_FILE` and the restored database's private
+owner connection file as `SYN443_TELEMETRY_ERASURE_DSN_FILE`. Start a fresh
+operation for the restored database and record its UUID before invoking the
+packaged command.
+
+```sh
+enrollment-admin erase-device-telemetry "$restore_database" "$recovery_erasure_operation_id"
+```
+
+Use the same operation ID after a lost response. When the receipt has
+`remaining: true`, run another batch with a fresh UUID. Keep traffic closed
+until each recorded erasure has been replayed and its final receipt reports
+`remaining: false`. A command error, incomplete record or uncertain
+post-snapshot scope requires reconciliation before readmission. The commands
+do not edit historical backups. Handle retention of those copies separately.
+
+The enrollment CI drill takes a synthetic backup before withdrawal and
+erasure, then runs both packaged commands against a separate restored
+database. It checks that the restored active or mismatched binding cannot
+erase data, that an exact replay removes only the retired device's details,
+and that the sibling's telemetry and signed policy still work after admission.
