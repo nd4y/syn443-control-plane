@@ -1,5 +1,14 @@
 # Testing and release gates
 
+The detector-marked recovery hint extends the three real PostgreSQL policy
+delivery roots for detector, XMUX and combined markings. They require the
+exact single `18/15` header on verified marked 200/409 responses, its absence
+on classic/XMUX-only or invalid-auth/method/signature outcomes, and unchanged
+body, validators, trusted date and publication. The additional mandatory
+`TestSQLCellularRecoveryHintRequiresCurrentVerifiedPublication` checks pending
+and unrelated reauthentication denials and exact signed expiry. These hosted
+route tests do not approve capabilities, deploy the API or activate a client.
+
 The [dedicated baseline startup](local-trial-baseline.md#dedicated-owner-startup)
 adds eight exact executable-package roots through the existing baseline checker
 (`--stage startup`). Synthetic private files and ephemeral mTLS listeners cover

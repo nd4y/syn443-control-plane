@@ -117,6 +117,19 @@ must already have the approved capability. Policy reads additionally require
 `X-SYN443-Accept-Cellular-Detection: 1` for marked policies. Normal policy
 reads stay available to older clients with a compatible assignment.
 
+Only after authenticating the device and verifying its current key-bound
+policy, a detector-marked policy read also returns the single literal
+`X-SYN443-Device-Capability-Schema: 18/15`. It accompanies marked successful
+reads and the existing `client_capability_required` denial for a missing or
+invalid read marker. The two numbers describe this API generation's maximum
+capability count and approved-history revision. They do not describe the
+device's row, grant approval, or authorize a classic client rollout. Classic
+and XMUX-only policies, bad authentication, unverified or expired policies,
+pending publication and unrelated failures omit this hint. The response
+body, signed publication, `Date`, `ETag` and `no-store` behavior stay intact.
+The hint supports a separate authenticated recovery flow; this read cannot
+perform enrollment, change capabilities, publish or enable detector traffic.
+
 Restricted access requires repeated completed observations of a working
 control and failures at independent comparison targets in the same network
 context. A single failure, a common DNS error, a captive portal, an exhausted

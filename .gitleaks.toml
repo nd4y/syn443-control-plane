@@ -6,6 +6,13 @@ useDefault = true
 id = "generic-api-key"
 
 [[rules.allowlists]]
+description = "Recomputed SHA-256 of the public detector-marked recovery read contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"enrollment-openapi[.]json": "cb1e5078483bc998da5c576afb0dac7d60889986587da5d680cd0d2cea49bdcb",?\s*$''']
+
+[[rules.allowlists]]
 description = "Recomputed SHA-256 of the public closed local trial admission Control contract"
 condition = "AND"
 regexTarget = "line"
@@ -575,10 +582,3 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"invitation-openapi[.]json": "5433732022abb9b6840856e68dc1940ff8ef97abea056aa1e937143a4c0dc2f1",?\s*$''']
-
-[[rules.allowlists]]
-description = "Recomputed SHA-256 of the public detector-marked recovery read contract"
-condition = "AND"
-regexTarget = "line"
-paths = ['''^contracts/lock[.]json$''']
-regexes = ['''^\s*"enrollment-openapi[.]json": "cb1e5078483bc998da5c576afb0dac7d60889986587da5d680cd0d2cea49bdcb",?\s*$''']

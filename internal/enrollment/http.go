@@ -20,6 +20,8 @@ import (
 
 const acceptAdaptiveXMux = "X-SYN443-Accept-Adaptive-XMux"
 const acceptCellularDetection = "X-SYN443-Accept-Cellular-Detection"
+const deviceCapabilitySchemaHeader = "X-SYN443-Device-Capability-Schema"
+const deviceCapabilitySchema = "18/15"
 
 var errClientCapabilityRequired = errors.New("client capability required")
 
@@ -612,6 +614,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		failure(w, ErrUnavailable)
 		return
+	}
+	// Recovery metadata describes this API generation, not the device's row or
+	// an approval. Only the already authenticated and verified marked policy
+	// may expose it, including its existing read-opt-in denial below.
+	if hasCapability(assigned.RequiredCapabilities, policy.CellularDetectionCapability) {
+		w.Header().Set(deviceCapabilitySchemaHeader, deviceCapabilitySchema)
 	}
 	for _, marker := range [...]struct{ capability, header string }{
 		{policy.RouteXHTTPXMux, acceptAdaptiveXMux},
