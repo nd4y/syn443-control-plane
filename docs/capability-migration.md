@@ -11,9 +11,15 @@ for the same already approved key/account. Both return the current capability
 version/hash/set and an opaque authority binding. Version0 is derived from the
 original approved request. Neither endpoint accepts a target device/owner URL.
 
+The authenticated device snapshot returns one `X-SYN443-Device-Capability-Schema`
+header. `18/15` gives the maximum accepted capability count and history revision
+for this API. Device proposals still require independent publisher approval.
+A client with a legacy snapshot and no schema hint can continue reading its
+compatible signed policy using the approved capabilities it already has.
+
 POST to the same endpoint submits closed `requestId`, `previousHash` and
 `capabilities`. The set must retain all currently approved features, contain the
-three base capabilities, and have at most 17 distinct bounded names. Reordering
+three base capabilities, and have at most 18 distinct bounded names. Reordering
 and an already aligned set do not create another version. A changed request
 under the same ID conflicts; a lost acknowledgement returns the original result
 after authentication/live scope is checked again. Only API request columns are
@@ -40,7 +46,7 @@ and roles before starting the updated binaries; runtime never self-migrates.
 Pending requests are limited to4 and retained request receipts to64 per device.
 Expired queued requests are rejected and credentials erased; terminal metadata
 is cleaned after24hours in bounded batches. Strict capability additions imply at
-most 14 approved versions. Historical availability is non-secret and immutable.
+most 15 approved versions. Historical availability is non-secret and immutable.
 Current head/version/hash/canonical-body corruption fails closed. Original
 enrollment evidence, local device keys, sessions and native VPN intent are not
 rewritten by an upgrade. Ordinary renewal and actual configuration previews use

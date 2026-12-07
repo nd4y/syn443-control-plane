@@ -889,7 +889,16 @@
             "description": "Admission budget exceeded. Fixed text response, Retry-After seconds."
           },
           "200": {
-            "description": "Current availability or bounded request receipt; queued is not approved and approved availability is not VPN activation.",
+            "description": "Current approved device availability.",
+            "headers": {
+              "X-SYN443-Device-Capability-Schema": {
+                "description": "Maximum supported capability count and approved-history revision for this authenticated API. Proposals still require independent approval.",
+                "schema": {
+                  "type": "string",
+                  "const": "18/15"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
