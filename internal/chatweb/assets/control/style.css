@@ -378,6 +378,7 @@ pre:not(:empty) {
 .support-compose{display:grid;gap:.5rem}
 .support-compose input{max-width:100%}
 .support-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.chat-attachment-preview canvas{display:block;max-inline-size:min(100%,30rem);block-size:auto;margin-block-end:.5rem}
 .support-notice{margin-block-start:1rem;overflow-wrap:anywhere}
 #invite-qr{display:block;max-width:min(100%,28rem);height:auto;image-rendering:pixelated}
 #invite-qr[hidden]{display:none}

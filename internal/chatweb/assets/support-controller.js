@@ -1,3 +1,49 @@
+const PNG_PREVIEW_BYTES=1024*1024,PNG_PREVIEW_EDGE=1024,PNG_PREVIEW_CHUNKS=128;
+
+function staticPngPreview(bytes){
+ const error=()=>Error('preview');
+ if(bytes.length<45||bytes.length>PNG_PREVIEW_BYTES)throw error();
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
+    view.getUint32(8)!==13||view.getUint32(12)!==0x49484452)throw error();
+ const width=view.getUint32(16),height=view.getUint32(20);
+ if(!width||!height||width>PNG_PREVIEW_EDGE||height>PNG_PREVIEW_EDGE)throw error();
+ const chunks=[bytes.subarray(0,8)];
+ let dataFound=false,count=0;
+ for(let offset=8;offset<bytes.length;){
+  if(bytes.length-offset<12||++count>PNG_PREVIEW_CHUNKS)throw error();
+  const length=view.getUint32(offset),type=view.getUint32(offset+4),next=offset+12+length;
+  if(next>bytes.length)throw error();
+  switch(type){
+   case 0x49484452: // IHDR
+    if(offset!==8||length!==13)throw error();
+    break;
+   case 0x504c5445: // PLTE
+   case 0x74524e53: // tRNS
+    break;
+   case 0x49444154: // IDAT
+    dataFound=true;
+    break;
+   case 0x49454e44: // IEND
+    if(length!==0||next!==bytes.length||!dataFound)throw error();
+    chunks.push(bytes.subarray(offset,next));
+    return {blob:new Blob(chunks,{type:'image/png'}),width,height};
+   case 0x6163544c: // acTL
+   case 0x6663544c: // fcTL
+   case 0x66644154: // fdAT
+    throw error();
+   default:
+    if((bytes[offset+4]&0x20)===0)throw error();
+    // Ancillary metadata is unnecessary for rendering this temporary raster.
+    offset=next;
+    continue;
+  }
+  chunks.push(bytes.subarray(offset,next));
+  offset=next;
+ }
+ throw error();
+}
+
 // One controller for standalone and PatternFly support surfaces. Server checks
 // remain authoritative; visibility and retry state grant no permissions.
 export function mountSupportChat({prefix='',embedded=false,visible=()=>!document.hidden}={}) {
@@ -21,6 +67,20 @@ function confirmsMessage(receipt, draft, uploaded) {
 }
 let preparedURL='',preparedTimer=null;
 function releasePrepared(){if(preparedTimer)clearTimeout(preparedTimer);preparedTimer=null;if(preparedURL)URL.revokeObjectURL(preparedURL);preparedURL='';$('download-ready').replaceChildren();}
+const previewRegion=document.createElement('div');
+previewRegion.id=prefix+'attachment-preview';
+previewRegion.className='chat-attachment-preview';
+previewRegion.setAttribute('role','region');
+previewRegion.setAttribute('aria-label','Предпросмотр вложения');
+previewRegion.hidden=true;
+$('download-ready').after(previewRegion);
+let previewGeneration=0;
+function releasePreview(){
+ previewGeneration++;
+ const canvas=previewRegion.querySelector('canvas');
+ if(canvas){canvas.width=0;canvas.height=0;}
+ previewRegion.replaceChildren();previewRegion.hidden=true;
+}
 let authenticated=false,thread='',messages=[],inbox=[],pending=null,busy=false,epoch=0,nextPoll=0;
 let composing=false;
 let historyPage=null,olderEnd=false,newerEnd=false,inboxPage=null,moreInbox=false,inboxEnd=null;
@@ -48,7 +108,7 @@ function clearLookup(clearField=false){
  $('incident-result').textContent='';
  $('incident-result').hidden=true;
 }
-function forget(){clearLookup(true);if(embedded)$('empty').hidden=true;releasePrepared();epoch++;authenticated=false;thread='';resetHistory();inbox=[];inboxPage=null;inboxEnd=null;moreInbox=false;pending=null;composing=false;$('text').value='';$('file').value='';$('attachment').textContent='';$('messages').replaceChildren();$('inbox').replaceChildren();$('thread-title').textContent='Выберите диалог';}
+function forget(){clearLookup(true);if(embedded)$('empty').hidden=true;releasePrepared();releasePreview();epoch++;authenticated=false;thread='';resetHistory();inbox=[];inboxPage=null;inboxEnd=null;moreInbox=false;pending=null;composing=false;$('text').value='';$('file').value='';$('attachment').textContent='';$('messages').replaceChildren();$('inbox').replaceChildren();$('thread-title').textContent='Выберите диалог';}
 function controls(){
  const offline=!networkAvailable();
  $('incident-find').disabled=offline||!authenticated||busy||!refPattern.test($('incident-ref').value);
@@ -100,6 +160,7 @@ async function openConversation(row){
  if(pending||$('text').value.trim()||$('file').files.length){status('Сначала отправьте или удалите текущий черновик.');return;}
  if(thread!==row.id){
   releasePrepared();
+  releasePreview();
   resetHistory();
   $('messages').replaceChildren();
   $('text').value='';
@@ -114,7 +175,42 @@ async function openConversation(row){
  status('На связи.');
 }
 function renderInbox(){if(embedded)$('empty').hidden=inbox.length>0;const list=$('inbox');list.replaceChildren();for(const row of inbox){const li=document.createElement('li'),button=document.createElement('button');if(embedded)button.className='pf-v6-c-button pf-m-link';button.textContent='Пользователь '+row.owner.slice(0,10)+(row.lastSeq>row.readSeq?' - новые':'');button.onclick=()=>work(()=>openConversation(row));li.append(button);list.append(li);}}
-function renderMessages(peerRead){const list=$('messages');const nearEnd=list.scrollHeight-list.scrollTop-list.clientHeight<80;list.replaceChildren();for(const msg of messages){const li=document.createElement('li');li.className='message'+(msg.senderRole==='admin'?' admin':'');const role=document.createElement('div');role.className='meta';role.textContent=msg.senderRole==='admin'?'Администратор':'Пользователь';const text=document.createElement('div');text.textContent=msg.text;li.append(role,text);for(const file of msg.attachments){const button=document.createElement('button');if(embedded)button.className='pf-v6-c-button pf-m-link';button.textContent='Скачать: '+file.name+' ('+Math.ceil(file.size/1024)+' КБ)';button.onclick=()=>work(()=>download(file));li.append(button);}const date=document.createElement('div');date.className='meta';date.textContent=new Date(msg.createdAt*1000).toLocaleString()+(msg.sequence<=peerRead?' - прочитано':'');li.append(date);list.append(li);}if(nearEnd)list.scrollTop=list.scrollHeight;}
+function attachmentButton(label){
+ const button=document.createElement('button');
+ button.type='button';
+ if(embedded)button.className='pf-v6-c-button pf-m-link';
+ button.textContent=label;
+ return button;
+}
+function canPreview(file){
+ return typeof createImageBitmap==='function'&&file.mime==='image/png'&&Number.isSafeInteger(file.size)&&
+  file.size>=45&&file.size<=PNG_PREVIEW_BYTES;
+}
+function renderMessages(peerRead){
+ const list=$('messages'),nearEnd=list.scrollHeight-list.scrollTop-list.clientHeight<80;
+ list.replaceChildren();
+ for(const msg of messages){
+  const li=document.createElement('li');
+  li.className='message'+(msg.senderRole==='admin'?' admin':'');
+  const role=document.createElement('div');role.className='meta';role.textContent=msg.senderRole==='admin'?'Администратор':'Пользователь';
+  const text=document.createElement('div');text.textContent=msg.text;
+  li.append(role,text);
+  for(const file of msg.attachments){
+   const downloadButton=attachmentButton('Скачать: '+file.name+' ('+Math.ceil(file.size/1024)+' КБ)');
+   downloadButton.onclick=()=>work(()=>download(file));
+   li.append(downloadButton);
+   if(canPreview(file)){
+    const previewButton=attachmentButton('Предпросмотр: '+file.name);
+    previewButton.onclick=()=>work(()=>preview(file,previewButton));
+    li.append(previewButton);
+   }
+  }
+  const date=document.createElement('div');date.className='meta';
+  date.textContent=new Date(msg.createdAt*1000).toLocaleString()+(msg.sequence<=peerRead?' - прочитано':'');
+  li.append(date);list.append(li);
+ }
+ if(nearEnd)list.scrollTop=list.scrollHeight;
+}
 async function refresh(action='poll'){
  if(!thread)return;
  let page=historyPage;
@@ -221,19 +317,71 @@ $('send').onclick=()=>{
  if(!confirmsMessage(reply,pending,uploaded))throw Error('invalid');
  pending=null;$('text').value='';$('file').value='';$('attachment').textContent='';status('Отправлено.');await refresh(historyPage?'latest':'poll');
  });};
-async function download(file){const conversation=thread,started=epoch;if(!Number.isSafeInteger(file.size)||file.size<1||file.size>MAX)throw Error('invalid');const all=new Uint8Array(file.size);$('progress').hidden=false;for(let part=0;part<Math.ceil(file.size/CHUNK);part++){const result=await api('download',{attachment:file.id,part}),data=unbase64(result.data);if(data.length!==Math.min(CHUNK,file.size-part*CHUNK)||await hash(data)!==result.sha256)throw Error('invalid');all.set(data,part*CHUNK);$('progress').value=Math.min(100,(part+1)*CHUNK*100/file.size);}if(await hash(all)!==file.sha256)throw Error('invalid');
+function requireAttachmentContext(started,conversation){
  if(destroyed||!authenticated||!visible()||started!==epoch||thread!==conversation)throw Error('stale');
+}
+async function readVerifiedAttachment(file,limit,current){
+ if(!Number.isSafeInteger(file.size)||file.size<1||file.size>limit)throw Error('invalid');
+ const all=new Uint8Array(file.size);
+ $('progress').hidden=false;
+ for(let part=0;part<Math.ceil(file.size/CHUNK);part++){
+  current();
+  const result=await api('download',{attachment:file.id,part}),data=unbase64(result.data);
+  if(data.length!==Math.min(CHUNK,file.size-part*CHUNK)||await hash(data)!==result.sha256)throw Error('invalid');
+  all.set(data,part*CHUNK);$('progress').value=Math.min(100,(part+1)*CHUNK*100/file.size);
+ }
+ if(await hash(all)!==file.sha256)throw Error('invalid');
+ current();
+ return all;
+}
+async function download(file){
+ const conversation=thread,started=epoch;
+ const all=await readVerifiedAttachment(file,MAX,()=>requireAttachmentContext(started,conversation));
+ requireAttachmentContext(started,conversation);
  releasePrepared();preparedURL=URL.createObjectURL(new Blob([all],{type:'application/octet-stream'}));const a=document.createElement('a');a.href=preparedURL;a.download=file.name;a.rel='noopener';a.textContent='Сохранить файл: '+file.name;$('download-ready').append(a);preparedTimer=setTimeout(releasePrepared,120000);status('Файл проверен. Нажмите ссылку для сохранения.');}
+async function preview(file,trigger){
+ const unavailable=()=>status('Предпросмотр PNG недоступен. Файл можно скачать.');
+ if(!canPreview(file)){unavailable();return;}
+ releasePreview();
+ const started=epoch,conversation=thread,generation=previewGeneration;
+ const current=()=>{
+  requireAttachmentContext(started,conversation);
+  if(generation!==previewGeneration)throw Error('stale');
+ };
+ const bytes=await readVerifiedAttachment(file,PNG_PREVIEW_BYTES,current);
+ current();
+ let png,image;
+ try{
+  png=staticPngPreview(bytes);
+  image=await createImageBitmap(png.blob);
+ }catch{
+  current();unavailable();return;
+ }
+ try{
+  current();
+  if(image.width!==png.width||image.height!==png.height){unavailable();return;}
+  const canvas=document.createElement('canvas');
+  canvas.width=png.width;canvas.height=png.height;
+  canvas.setAttribute('role','img');
+  canvas.setAttribute('aria-label','Предпросмотр: '+file.name);
+  const context=canvas.getContext('2d');
+  if(!context){unavailable();return;}
+  context.drawImage(image,0,0);
+  const close=attachmentButton('Закрыть предпросмотр');
+  close.onclick=()=>{releasePreview();if(trigger.isConnected)trigger.focus();};
+  previewRegion.append(canvas,close);previewRegion.hidden=false;close.focus();
+ }finally{image.close();}
+}
 function resume(){
  if(destroyed||!visible()||busy||authorityRequired||Date.now()<nextPoll)return;
  if(!networkAvailable()){reportOffline();return;}
  void work(async()=>{if(!authenticated)await boot();else await loadInbox();await refresh();status(pending?'Связь восстановлена. Повторите отправку.':thread?'На связи.':'Выберите диалог.');});
 }
 function cancelRequests(){epoch++;for(const request of requests)request.abort();}
-function suspend(){clearLookup(true);cancelRequests();releasePrepared();}
+function suspend(){clearLookup(true);cancelRequests();releasePrepared();releasePreview();}
 function clear(){suspend();forget();authorityRequired=false;failures=0;nextPoll=0;manualAt=0;controls();}
 function visibility(){if(document.hidden)suspend();else resume();}
-function goOffline(){cancelRequests();reportOffline();controls();}
+function goOffline(){cancelRequests();releasePreview();reportOffline();controls();}
 function goOnline(){
  controls();
  if(authorityRequired||!visible())return;
@@ -247,7 +395,7 @@ window.addEventListener('offline',goOffline);
 window.addEventListener('online',goOnline);
 controls();if(!embedded)resume();
 return {resume,suspend,clear,dispose(){
- destroyed=true;suspend();forget();clearInterval(timer);
+ destroyed=true;suspend();forget();previewRegion.remove();clearInterval(timer);
  document.removeEventListener('visibilitychange',visibility);
  window.removeEventListener('offline',goOffline);
  window.removeEventListener('online',goOnline);
