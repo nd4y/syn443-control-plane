@@ -39,9 +39,10 @@ test.describe('Bounded AVC poster with a real browser decoder', () => {
       });
       const element = await upload(page, surface, [['clip.mp4', syntheticVideo]]);
       const messages = element('messages'), region = element('attachment-preview');
-      await messages.getByRole('button', {name: 'Предпросмотр: clip.mp4'}).click();
-      const canvas = region.getByRole('img', {name: 'Предпросмотр: clip.mp4'});
+      await messages.getByRole('button', {name: 'Показать первый кадр: clip.mp4'}).click();
+      const canvas = region.getByRole('img', {name: 'Первый кадр: clip.mp4'});
       await expect(canvas).toBeVisible();
+      await expect(region.locator('video, audio')).toHaveCount(0);
       const result = await canvas.evaluate(node => ({
         width: node.width, height: node.height,
         pixel: Array.from(node.getContext('2d').getImageData(0,0,1,1).data),
@@ -81,11 +82,11 @@ test.describe('Bounded AVC poster with a real browser decoder', () => {
         ['unsupported-codec.mp4', syntheticVideo],
       ]);
       const messages = element('messages'), preview = element('attachment-preview');
-      await expect(messages.getByRole('button', {name: 'Предпросмотр: oversized-bytes.mp4'})).toHaveCount(0);
-      await messages.getByRole('button', {name: 'Предпросмотр: oversized-frame.mp4'}).click();
+      await expect(messages.getByRole('button', {name: 'Показать первый кадр: oversized-bytes.mp4'})).toHaveCount(0);
+      await messages.getByRole('button', {name: 'Показать первый кадр: oversized-frame.mp4'}).click();
       await expect(element('status')).toContainText('Предпросмотр MP4 недоступен');
       expect(await page.evaluate(() => window.posterConfigs)).toBe(0);
-      await messages.getByRole('button', {name: 'Предпросмотр: unsupported-codec.mp4'}).click();
+      await messages.getByRole('button', {name: 'Показать первый кадр: unsupported-codec.mp4'}).click();
       await expect.poll(() => page.evaluate(() => window.posterConfigs)).toBe(1);
       await expect(preview).toBeHidden();
       expect(await page.evaluate(() => window.posterDecodes)).toBe(0);
@@ -118,7 +119,7 @@ test.describe('Bounded AVC poster with a real browser decoder', () => {
         };
       });
       const element = await upload(page, surface, [['pending.mp4', syntheticVideo]]);
-      await element('messages').getByRole('button', {name: 'Предпросмотр: pending.mp4'}).click();
+      await element('messages').getByRole('button', {name: 'Показать первый кадр: pending.mp4'}).click();
       await page.waitForFunction(() => typeof window.releasePosterFixture === 'function');
       if (surface === 'console') {
         await page.getByRole('link', {name: 'Устройства', exact: true}).click();
@@ -136,6 +137,38 @@ test.describe('Bounded AVC poster with a real browser decoder', () => {
       });
       await expect.poll(() => page.evaluate(() => window.posterFrameClosed)).toBe(1);
       await expect(element('attachment-preview').getByRole('img')).toHaveCount(0);
+    });
+
+    test(`AVC MP4 delivered frame closes without drawing when chat becomes hidden on ${surface}`, async ({page}) => {
+      await page.addInitScript(() => {
+        const NativeDecoder = window.VideoDecoder;
+        const nativeFrameClose = VideoFrame.prototype.close;
+        const nativeDraw = CanvasRenderingContext2D.prototype.drawImage;
+        window.deliveredPosterCloses = 0;
+        window.deliveredPosterDraws = 0;
+        VideoFrame.prototype.close = function() {
+          window.deliveredPosterCloses++;
+          nativeFrameClose.call(this);
+        };
+        CanvasRenderingContext2D.prototype.drawImage = function(image, ...args) {
+          if (image instanceof VideoFrame) window.deliveredPosterDraws++;
+          return nativeDraw.call(this, image, ...args);
+        };
+        window.VideoDecoder = class extends NativeDecoder {
+          constructor(options) {
+            super({...options, output: frame => {
+              options.output(frame);
+              Object.defineProperty(document, 'hidden', {configurable: true, value: true});
+              document.dispatchEvent(new Event('visibilitychange'));
+            }});
+          }
+        };
+      });
+      const element = await upload(page, surface, [['delivered.mp4', syntheticVideo]]);
+      await element('messages').getByRole('button', {name: 'Показать первый кадр: delivered.mp4'}).click();
+      await expect.poll(() => page.evaluate(() => window.deliveredPosterCloses)).toBe(1);
+      await expect(element('attachment-preview').getByRole('img')).toHaveCount(0);
+      expect(await page.evaluate(() => window.deliveredPosterDraws)).toBe(0);
     });
   }
 });
