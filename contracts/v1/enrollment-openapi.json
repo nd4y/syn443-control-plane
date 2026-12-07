@@ -1508,7 +1508,7 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 17,
+            "maxItems": 18,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -1736,7 +1736,7 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 17,
+            "maxItems": 18,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -1758,7 +1758,7 @@
           "version": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 14
+            "maximum": 15
           },
           "hash": {
             "type": "string",
@@ -1767,7 +1767,7 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 17,
+            "maxItems": 18,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -1804,7 +1804,7 @@
           "version": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 14
+            "maximum": 15
           },
           "hash": {
             "type": "string",

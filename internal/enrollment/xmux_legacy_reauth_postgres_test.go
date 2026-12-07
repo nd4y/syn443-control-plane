@@ -8,31 +8,61 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
-func TestLegacyXMuxReauthenticationPreservesApprovedHead(t *testing.T) {
+type legacyCapabilityCase struct {
+	name     string
+	initial  []string
+	steps    [][]string
+	declared []string
+	want     int
+}
+
+func makeLegacyCapabilityFixture() []string {
 	legacy := []string{"engine-config.v1", "tun.lease.v1", "policy.keybound.v2"}
 	for i := range 13 {
 		legacy = append(legacy, fmt.Sprintf("synthetic.fixture-%d.v1", i))
 	}
-	for _, tc := range []struct {
-		name     string
-		initial  []string
-		add      []string
-		declared []string
-		want     int
-	}{
-		{"exact-approved-predecessor", legacy, []string{policy.RouteXHTTPXMux}, legacy, http.StatusOK},
-		{"different-declaration", legacy, []string{policy.RouteXHTTPXMux},
+	return legacy
+}
+
+func TestLegacyXMuxReauthenticationPreservesApprovedHead(t *testing.T) {
+	legacy := makeLegacyCapabilityFixture()
+	xmux := [][]string{{policy.RouteXHTTPXMux}}
+	testLegacyCapabilityEnrollment(t, 17, []legacyCapabilityCase{
+		{"exact-approved-predecessor", legacy, xmux, legacy, http.StatusOK},
+		{"different-declaration", legacy, xmux,
 			append(append([]string(nil), legacy[:15]...), "synthetic.different.v1"), http.StatusConflict},
-		{"never-approved-projection", legacy[:15], []string{legacy[15], policy.RouteXHTTPXMux}, legacy, http.StatusConflict},
+		{"never-approved-projection", legacy[:15], [][]string{{legacy[15], policy.RouteXHTTPXMux}}, legacy, http.StatusConflict},
 		{"fresh-seventeen-has-no-predecessor", append(append([]string(nil), legacy...), policy.RouteXHTTPXMux),
 			nil, legacy, http.StatusConflict},
-	} {
+	})
+}
+
+func TestCellularCapabilityReauthenticationRequiresRealApprovedAncestors(t *testing.T) {
+	legacy := makeLegacyCapabilityFixture()
+	xmux := append(slices.Clone(legacy), policy.RouteXHTTPXMux)
+	fresh := append(slices.Clone(xmux), policy.CellularDetectionCapability)
+	staged := [][]string{{policy.RouteXHTTPXMux}, {policy.CellularDetectionCapability}}
+	direct := [][]string{{policy.RouteXHTTPXMux, policy.CellularDetectionCapability}}
+	testLegacyCapabilityEnrollment(t, 18, []legacyCapabilityCase{
+		{"immediate-seventeen", legacy, staged, xmux, http.StatusOK},
+		{"preceding-sixteen", legacy, staged, legacy, http.StatusOK},
+		{"direct-sixteen", legacy, direct, legacy, http.StatusOK},
+		{"direct-has-no-seventeen", legacy, direct, xmux, http.StatusConflict},
+		{"fresh-has-no-seventeen", fresh, nil, xmux, http.StatusConflict},
+		{"fresh-has-no-sixteen", fresh, nil, legacy, http.StatusConflict},
+	})
+}
+
+func testLegacyCapabilityEnrollment(t *testing.T, latestCount int, cases []legacyCapabilityCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, 2)
 			ctx := context.Background()
@@ -46,14 +76,14 @@ func TestLegacyXMuxReauthenticationPreservesApprovedHead(t *testing.T) {
 			current := f.call(t, k, "GET", policyPath, session.AccessToken, session.Nonce, nil)
 			expect(t, current, http.StatusOK)
 
-			if len(tc.add) != 0 {
-				c.call(t, "POST", capabilityBody(t, tc.name, c.snapshot(t), tc.add...), http.StatusOK)
+			for index, added := range tc.steps {
+				c.call(t, "POST", capabilityBody(t, fmt.Sprintf("%s-step-%d", tc.name, index), c.snapshot(t), added...), http.StatusOK)
 				if err := c.publisher.ApproveCapabilitiesOnce(ctx, f.now); err != nil {
 					t.Fatal("approve exact availability", err)
 				}
 			}
 			before := c.snapshot(t)
-			if len(before.Capabilities) != 17 {
+			if len(before.Capabilities) != latestCount {
 				t.Fatal("expanded capability head missing")
 			}
 

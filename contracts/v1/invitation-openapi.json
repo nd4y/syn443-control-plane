@@ -327,7 +327,7 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 17,
+            "maxItems": 18,
             "uniqueItems": true,
             "items": {
               "type": "string",

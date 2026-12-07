@@ -149,6 +149,15 @@ validation, ambiguous failures, expiry, Stop and network changes, and
 manual or assigned mode precedence. Accept the detector
 on physical cellular networks with both ordinary and restricted access.
 
+The availability registry can hold up to eighteen capabilities and fifteen
+approved revisions. A signed policy can require up to sixteen capabilities.
+A rollback login from a seventeen-capability app requires
+the exact prior approved declaration without the detector. A rollback login
+from a sixteen-capability app additionally omits XMUX and proves the actual
+previous approval, either directly or through an approved seventeen-
+capability predecessor. The approved head stays current. A rollback also
+requires a compatible signed policy to have finished activation.
+
 ## Probe pacing and recovery reserve
 
 Routine work reserves starts for recovery. The current budget allows at most
