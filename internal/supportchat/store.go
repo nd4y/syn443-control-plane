@@ -297,7 +297,13 @@ func Dispatch(ctx context.Context, tx *sql.Tx, owner, action string, raw []byte,
 				if e = rows.Scan(&n, &data, &hash); e != nil {
 					break
 				}
-				if n != part || hash != Hash(data) || part == 0 && !mediaType(u.MIME, data) {
+				mediaOK := true
+				if part == 0 {
+					mediaOK = mediaType(u.MIME, data)
+				} else if u.MIME == "text/plain" {
+					mediaOK = !bytes.ContainsRune(data, 0)
+				}
+				if n != part || hash != Hash(data) || !mediaOK {
 					valid = false
 				}
 				part++
