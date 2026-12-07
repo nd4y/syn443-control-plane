@@ -1193,6 +1193,14 @@ function Publication() {
       <Button id="layer-from-device" variant="secondary" isDisabled>
         Править слой выбранного устройства
       </Button>
+      <div id="layer-cellular-plan" hidden>
+        <Button id="layer-from-cellular-plan" variant="secondary" isDisabled aria-describedby="layer-cellular-plan-help">
+          Перенести проверки из сохранённого плана
+        </Button>
+        <p id="layer-cellular-plan-help">
+          Сохраните план с проверками для выбранного устройства и его текущей исходной версией. Для переноса нужен собственный слой устройства.
+        </p>
+      </div>
       <p id="layer-unsaved-hint" hidden>
         Сохраните текущий черновик или очистите поле предложения слоёв перед началом новой правки.
       </p>
