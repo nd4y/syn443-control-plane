@@ -152,6 +152,38 @@ lifetime. Keep database time synchronized and monitor backlog before enabling
 intake. Live deployment, retention of backup copies and scheduling for other
 data categories each require their own acceptance.
 
+### Checking the retention backlog
+
+The retention status command reports whether any detail event, quota row or
+hourly summary is already due for pruning. It uses one database-clock sample
+and the same age limits as the pruner. Each lookup stops at the first expired
+row. The JSON contains `observedAt` and three flags, `detailExpired`,
+`quotaExpired` and `aggregatesExpired`. Treat a failed command as unavailable.
+
+For installations that want this check, provision the separate PostgreSQL
+`syn443_telemetry_retention_status` login with `NOINHERIT`, `NOBYPASSRLS`, no
+role memberships and no table grants, including `MAINTAIN` on PostgreSQL 17
+or later. Point the existing private owner
+configuration at the intended database and install the read function:
+
+```sh
+enrollment-admin telemetry-retention-status-migrate "$database"
+```
+
+For inspection, put the dedicated login's explicit PostgreSQL URL in an
+owner-only file and set `SYN443_TELEMETRY_RETENTION_STATUS_DSN_FILE` to its
+path. Use `sslmode=verify-full&sslrootcert=system` for a remote database.
+
+```sh
+enrollment-admin telemetry-retention-status "$database"
+```
+
+The login can execute the fixed read function without reading telemetry
+tables or borrowing the pruning authority. The response contains no
+per-device details and the check can run while pruning proceeds. Compare
+successive samples to track how long a backlog persists. Check worker
+health separately.
+
 ### Erasing detailed telemetry for a revoked device
 
 Use the bundled owner schema and the `erase-device-telemetry` command only
