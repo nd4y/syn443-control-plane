@@ -90,24 +90,53 @@ func EffectiveCapabilities(ctx context.Context, query CapabilityQuery, device st
 
 // A rolled-back APK may create a new session with its last approved capability
 // declaration. This keeps the approved head and independent policy-read guard.
-func matchesLegacyXMuxEnrollment(ctx context.Context, query CapabilityQuery, device string, approved CapabilityState, declared []string, canonical []byte) (bool, error) {
-	const legacyCapabilityCount = 16
-	if approved.Version < 1 || len(declared) != legacyCapabilityCount || len(approved.Capabilities) != legacyCapabilityCount+1 {
+func matchesLegacyCapabilityEnrollment(ctx context.Context, query CapabilityQuery, device string, approved CapabilityState, declared []string, canonical []byte) (bool, error) {
+	const legacyCount, xmuxCount, detectorCount = 16, 17, 18
+	if approved.Version < 1 || len(declared) != legacyCount && len(declared) != xmuxCount {
 		return false, nil
 	}
-	marker, found := slices.BinarySearch(approved.Capabilities, policy.RouteXHTTPXMux)
-	if !found || !slices.Equal(approved.Capabilities[:marker], declared[:marker]) ||
-		!slices.Equal(approved.Capabilities[marker+1:], declared[marker:]) {
+	var intermediateHash string
+	expected := approved.Capabilities
+	switch len(expected) {
+	case detectorCount:
+		expected = withoutLegacyOptionalCapability(expected, policy.CellularDetectionCapability)
+		if len(declared) == legacyCount && expected != nil {
+			_, bytes, err := canonicalCapabilities(expected)
+			if err != nil {
+				return false, ErrUnavailable
+			}
+			intermediateHash = identity.Hash(bytes)
+			expected = withoutLegacyOptionalCapability(expected, policy.RouteXHTTPXMux)
+		}
+	case xmuxCount:
+		expected = withoutLegacyOptionalCapability(expected, policy.RouteXHTTPXMux)
+	default:
+		return false, nil
+	}
+	if !slices.Equal(expected, declared) {
 		return false, nil
 	}
 	var matched bool
 	err := query.QueryRowContext(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM identity_capability_versions
-			WHERE device=$1 AND revision=$2 AND body_hash=$3 AND previous_hash=$4
-		)`, device, approved.Version, approved.Hash, identity.Hash(canonical)).Scan(&matched)
+			SELECT 1 FROM identity_capability_versions head
+			WHERE head.device=$1 AND head.revision=$2 AND head.body_hash=$3
+			AND (head.previous_hash=$4 OR ($5<>'' AND head.previous_hash=$5 AND EXISTS (
+				SELECT 1 FROM identity_capability_versions predecessor
+				WHERE predecessor.device=head.device AND predecessor.revision=head.revision-1
+				AND predecessor.body_hash=head.previous_hash AND predecessor.previous_hash=$4
+			)))
+		)`, device, approved.Version, approved.Hash, identity.Hash(canonical), intermediateHash).Scan(&matched)
 	if err != nil {
 		return false, ErrUnavailable
 	}
 	return matched, nil
+}
+
+func withoutLegacyOptionalCapability(caps []string, marker string) []string {
+	index, found := slices.BinarySearch(caps, marker)
+	if !found {
+		return nil
+	}
+	return append(slices.Clone(caps[:index]), caps[index+1:]...)
 }
