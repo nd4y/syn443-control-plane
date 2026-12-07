@@ -308,7 +308,8 @@ test('layer publication lost acknowledgment reuses operation even after terminal
  await expect(page.locator('#pending')).toBeVisible();await expect(page.locator('#discard-save')).toBeDisabled();await expect(comment).toBeDisabled();
  await page.locator('#retry-save').click();await expect(page.locator('#pending')).toBeHidden();
  await page.locator('#layer-poll').click();await expect(page.locator('#layer-result')).toContainText('Активация Android ещё не подтверждена');
- await expect(comment).toHaveValue('');
+ const cleared=page.locator('#layer-publish-comment');
+ await expect(cleared).toBeHidden();await expect(cleared).toHaveValue('');
  expect(received).toHaveLength(2);expect(received[0].payload.comment).toBe('Synthetic publication note');
  expect(received[1]).toEqual(received[0]);
  const s=await state(request);expect(s.operations).toBe(3);expect(s.calls.filter(a=>a==='configuration.publish')).toHaveLength(2);

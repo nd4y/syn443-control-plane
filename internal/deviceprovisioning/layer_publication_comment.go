@@ -24,22 +24,18 @@ func validPublicationComment(comment string) bool {
 
 func decodeConfigurationPublish(raw json.RawMessage) (configurationPublishInput, string, error) {
 	var input struct {
-		configurationPublishInput
-		Comment json.RawMessage `json:"comment,omitempty"`
+		PreviewID string          `json:"previewId"`
+		Ticket    string          `json:"ticket"`
+		Comment   json.RawMessage `json:"comment,omitempty"`
 	}
 	if identity.DecodeConfiguration(raw, &input) != nil || !configurationRequestID.MatchString(input.PreviewID) || len(input.Ticket) > 90000 {
 		return configurationPublishInput{}, "", enrollment.ErrDenied
 	}
 	var comment string
-	if input.Comment != nil {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(raw, &fields) != nil || len(fields) != 3 ||
-			fields["previewId"] == nil || fields["ticket"] == nil || fields["comment"] == nil ||
-			json.Unmarshal(input.Comment, &comment) != nil || !validPublicationComment(comment) {
-			return configurationPublishInput{}, "", enrollment.ErrDenied
-		}
+	if input.Comment != nil && (input.Ticket == "" || json.Unmarshal(input.Comment, &comment) != nil || !validPublicationComment(comment)) {
+		return configurationPublishInput{}, "", enrollment.ErrDenied
 	}
-	return input.configurationPublishInput, comment, nil
+	return configurationPublishInput{PreviewID: input.PreviewID, Ticket: input.Ticket}, comment, nil
 }
 
 func publicationCommentAAD(device string, revision int64, hash string) string {
