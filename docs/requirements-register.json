@@ -2521,7 +2521,7 @@
         "docs/implementation-status.md#evidence-index-and-register-semantics"
       ],
       "text": "Вложения считаются недоверенными: безопасные basename, Content-Disposition attachment, nosniff, ограниченный preview изображений/видео; HTML/SVG/скрипты и исполняемые файлы не выполняются внутри панели. Никакой автоматической распаковки, URL-fetch или обработки команд из сообщения. Доступ к байтам всегда авторизуется, публичных постоянных ссылок нет. Контент переписки/файлов и токены исключены из общих логов, телеметрии и CI artifacts.",
-      "implementationScope": "Both web surfaces offer an explicit preview of a verified static PNG within 1 MiB and 1024 pixels per side. The browser decodes the bounded raster without embedding the attachment or changing CSP. Other images and videos use the verified download path."
+      "implementationScope": "Both web surfaces offer an explicit preview of verified static PNG and baseline JPEG files within 1 MiB. PNG is bounded to 1024 pixels per side and JPEG to the Android photo encoder's 1600 pixels per side. The preview is rendered at up to 1024 pixels per side without embedding attachment metadata or changing CSP. Other images and videos use the verified download path."
     },
     {
       "id": "CHAT-13",

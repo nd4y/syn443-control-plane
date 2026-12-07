@@ -1,17 +1,17 @@
-const PNG_PREVIEW_BYTES=1024*1024,PNG_PREVIEW_EDGE=1024,PNG_PREVIEW_CHUNKS=128;
+const PREVIEW_BYTES=1024*1024,PREVIEW_CANVAS_EDGE=1024,PREVIEW_SEGMENTS=128,JPEG_SOURCE_EDGE=1600;
 
 function staticPngPreview(bytes){
  const error=()=>Error('preview');
- if(bytes.length<45||bytes.length>PNG_PREVIEW_BYTES)throw error();
+ if(bytes.length<45||bytes.length>PREVIEW_BYTES)throw error();
  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
  if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
     view.getUint32(8)!==13||view.getUint32(12)!==0x49484452)throw error();
  const width=view.getUint32(16),height=view.getUint32(20);
- if(!width||!height||width>PNG_PREVIEW_EDGE||height>PNG_PREVIEW_EDGE)throw error();
+ if(!width||!height||width>PREVIEW_CANVAS_EDGE||height>PREVIEW_CANVAS_EDGE)throw error();
  const chunks=[bytes.subarray(0,8)];
  let dataFound=false,count=0;
  for(let offset=8;offset<bytes.length;){
-  if(bytes.length-offset<12||++count>PNG_PREVIEW_CHUNKS)throw error();
+  if(bytes.length-offset<12||++count>PREVIEW_SEGMENTS)throw error();
   const length=view.getUint32(offset),type=view.getUint32(offset+4),next=offset+12+length;
   if(next>bytes.length)throw error();
   switch(type){
@@ -40,6 +40,53 @@ function staticPngPreview(bytes){
   }
   chunks.push(bytes.subarray(offset,next));
   offset=next;
+ }
+ throw error();
+}
+
+function baselineJpegPreview(bytes){
+ const error=()=>Error('preview');
+ if(bytes.length<45||bytes.length>PREVIEW_BYTES||bytes[0]!==0xff||bytes[1]!==0xd8)throw error();
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ const segments=[bytes.subarray(0,2)];
+ let frame,count=0;
+ for(let offset=2;offset<bytes.length;){
+  if(bytes[offset]!==0xff||++count>PREVIEW_SEGMENTS)throw error();
+  const start=offset;
+  while(bytes[offset]===0xff)offset++;
+  const marker=bytes[offset++];
+  if(offset+2>bytes.length)throw error();
+  const length=view.getUint16(offset),end=offset+length;
+  if(length<2||end>bytes.length)throw error();
+  if(marker>=0xe0&&marker<=0xef||marker===0xfe){
+   // Omit application metadata (including EXIF and color profiles) and comments.
+   offset=end;
+   continue;
+  }
+  if(marker===0xc0){ // Baseline sequential frame.
+   if(frame||length<8||bytes[offset+2]!==8)throw error();
+   const height=view.getUint16(offset+3),width=view.getUint16(offset+5),components=bytes[offset+7];
+   if(components!==1&&components!==3||length!==8+3*components||
+      !width||!height||width>JPEG_SOURCE_EDGE||height>JPEG_SOURCE_EDGE)throw error();
+   frame={width,height,components};
+  }else if(marker===0xda){ // One complete interleaved scan.
+   if(!frame||length!==6+2*frame.components||bytes[offset+2]!==frame.components||
+      bytes[end-3]!==0||bytes[end-2]!==63||bytes[end-1]!==0)throw error();
+   for(let position=end;position<bytes.length;position++){
+    if(bytes[position]!==0xff)continue;
+    while(bytes[position+1]===0xff)position++;
+    const scanMarker=bytes[++position];
+    if(scanMarker===0||scanMarker>=0xd0&&scanMarker<=0xd7)continue;
+    if(scanMarker!==0xd9||position!==bytes.length-1)throw error();
+    segments.push(bytes.subarray(start));
+    return {blob:new Blob(segments,{type:'image/jpeg'}),width:frame.width,height:frame.height};
+   }
+   throw error();
+  }else if(marker!==0xdb&&marker!==0xc4&&marker!==0xdd){
+   throw error();
+  }
+  segments.push(bytes.subarray(start,end));
+  offset=end;
  }
  throw error();
 }
@@ -183,8 +230,8 @@ function attachmentButton(label){
  return button;
 }
 function canPreview(file){
- return typeof createImageBitmap==='function'&&file.mime==='image/png'&&Number.isSafeInteger(file.size)&&
-  file.size>=45&&file.size<=PNG_PREVIEW_BYTES;
+ return typeof createImageBitmap==='function'&&(file.mime==='image/png'||file.mime==='image/jpeg')&&
+  Number.isSafeInteger(file.size)&&file.size>=45&&file.size<=PREVIEW_BYTES;
 }
 function renderMessages(peerRead){
  const list=$('messages'),nearEnd=list.scrollHeight-list.scrollTop-list.clientHeight<80;
@@ -340,7 +387,8 @@ async function download(file){
  requireAttachmentContext(started,conversation);
  releasePrepared();preparedURL=URL.createObjectURL(new Blob([all],{type:'application/octet-stream'}));const a=document.createElement('a');a.href=preparedURL;a.download=file.name;a.rel='noopener';a.textContent='Сохранить файл: '+file.name;$('download-ready').append(a);preparedTimer=setTimeout(releasePrepared,120000);status('Файл проверен. Нажмите ссылку для сохранения.');}
 async function preview(file,trigger){
- const unavailable=()=>status('Предпросмотр PNG недоступен. Файл можно скачать.');
+ const jpeg=file.mime==='image/jpeg';
+ const unavailable=()=>status('Предпросмотр '+(jpeg?'JPEG':'PNG')+' недоступен. Файл можно скачать.');
  if(!canPreview(file)){unavailable();return;}
  releasePreview();
  const started=epoch,conversation=thread,generation=previewGeneration;
@@ -348,25 +396,27 @@ async function preview(file,trigger){
   requireAttachmentContext(started,conversation);
   if(generation!==previewGeneration)throw Error('stale');
  };
- const bytes=await readVerifiedAttachment(file,PNG_PREVIEW_BYTES,current);
+ const bytes=await readVerifiedAttachment(file,PREVIEW_BYTES,current);
  current();
- let png,image;
+ let previewSource,image;
  try{
-  png=staticPngPreview(bytes);
-  image=await createImageBitmap(png.blob);
+  previewSource=jpeg?baselineJpegPreview(bytes):staticPngPreview(bytes);
+  image=await createImageBitmap(previewSource.blob);
  }catch{
   current();unavailable();return;
  }
  try{
   current();
-  if(image.width!==png.width||image.height!==png.height){unavailable();return;}
+  if(image.width!==previewSource.width||image.height!==previewSource.height){unavailable();return;}
+  const scale=Math.min(1,PREVIEW_CANVAS_EDGE/Math.max(previewSource.width,previewSource.height));
   const canvas=document.createElement('canvas');
-  canvas.width=png.width;canvas.height=png.height;
+  canvas.width=Math.max(1,Math.floor(previewSource.width*scale));
+  canvas.height=Math.max(1,Math.floor(previewSource.height*scale));
   canvas.setAttribute('role','img');
   canvas.setAttribute('aria-label','Предпросмотр: '+file.name);
   const context=canvas.getContext('2d');
   if(!context){unavailable();return;}
-  context.drawImage(image,0,0);
+  context.drawImage(image,0,0,canvas.width,canvas.height);
   const close=attachmentButton('Закрыть предпросмотр');
   close.onclick=()=>{releasePreview();if(trigger.isConnected)trigger.focus();};
   previewRegion.append(canvas,close);previewRegion.hidden=false;close.focus();
