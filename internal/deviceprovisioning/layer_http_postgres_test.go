@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,8 @@ func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
 	if err != nil || outcome.Outcome != "RECORDED" || outcome.Job == nil || !bytes.Equal(ready.Result, outcome.Job.Result) {
 		t.Fatal("historical reconciliation exposed the web review", err)
 	}
+	call("configuration.publish", "HTTP null publication comment", map[string]any{"previewId": result.PreviewID, "ticket": result.Ticket, "comment": nil}, 400)
+	call("configuration.publish", "HTTP over-budget UTF-8 comment", map[string]any{"previewId": result.PreviewID, "ticket": result.Ticket, "comment": strings.Repeat("é", 129)}, 403)
 	var publish ConfigurationRequestView
 	if json.Unmarshal(call("configuration.publish", "HTTP publish", configurationPublishInput{result.PreviewID, result.Ticket}, 200), &publish) != nil || publish.State != "queued" {
 		t.Fatal("HTTP publish queue")

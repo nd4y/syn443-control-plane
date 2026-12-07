@@ -295,10 +295,34 @@ test('layer save lost acknowledgment replays one private revision and remains re
 });
 
 test('layer publication lost acknowledgment reuses operation even after terminal commit',async({page,request})=>{
- await start(page,request,{failPublish:true});await save(page);await preview(page);await page.locator('#layer-confirm').check();await page.locator('#layer-publish').click();
- await expect(page.locator('#pending')).toBeVisible();await expect(page.locator('#discard-save')).toBeDisabled();await page.locator('#retry-save').click();await expect(page.locator('#pending')).toBeHidden();
+ const received=[];
+ await page.route('**/control/action',route=>{
+  const body=route.request().postDataJSON();
+  if(body.action==='configuration.publish')received.push(body);
+  return route.continue();
+ });
+ await start(page,request,{failPublish:true});await save(page);await preview(page);
+ const comment=page.getByRole('textbox',{name:'Комментарий к публикации (необязательно)'});
+ await comment.fill('  Synthetic publication note  ');
+ await page.locator('#layer-confirm').check();await page.locator('#layer-publish').click();
+ await expect(page.locator('#pending')).toBeVisible();await expect(page.locator('#discard-save')).toBeDisabled();await expect(comment).toBeDisabled();
+ await page.locator('#retry-save').click();await expect(page.locator('#pending')).toBeHidden();
  await page.locator('#layer-poll').click();await expect(page.locator('#layer-result')).toContainText('Активация Android ещё не подтверждена');
+ await expect(comment).toHaveValue('');
+ expect(received).toHaveLength(2);expect(received[0].payload.comment).toBe('Synthetic publication note');
+ expect(received[1]).toEqual(received[0]);
  const s=await state(request);expect(s.operations).toBe(3);expect(s.calls.filter(a=>a==='configuration.publish')).toHaveLength(2);
+});
+test('publication rejects over-budget UTF-8 text without sending a request',async({page,request})=>{
+ await start(page,request);await save(page);await preview(page);await page.locator('#layer-confirm').check();
+ const comment=page.getByRole('textbox',{name:'Комментарий к публикации (необязательно)'});
+ await comment.fill('ё'.repeat(129));await page.locator('#layer-publish').click();
+ await expect(comment).toBeFocused();
+ expect(await comment.evaluate(input=>input.validity.customError)).toBe(true);
+ expect((await state(request)).calls).not.toContain('configuration.publish');
+ await comment.fill('ё'.repeat(128));
+ expect(await comment.evaluate(input=>input.validity.customError)).toBe(false);
+ await page.locator('#layer-publish').click();await expect(page.locator('#layer-poll')).toBeEnabled();
 });
 
 test('layer conflict mismatched preview and expiry never enable publication',async({page,request})=>{
@@ -513,7 +537,8 @@ async function openPublishedHistory(page,request,firstPublication=false){
 function publishedView(revision,includePublication=true){
  const newer=revision===7;
  const layer={kind:'device',layerId:'device-a',revision:2};
- const publication={authorRef:(newer?'a':'b').repeat(42)+'A',publishedAtMs:1800000000000+revision*1000};
+ const publication={authorRef:(newer?'a':'b').repeat(42)+'A',publishedAtMs:1800000000000+revision*1000,
+  ...(newer?{comment:'Literal <b>change</b>'}:{})};
  return {device:'device-a',owner:'synthetic-user',historical:true,state:'assigned',revision,
   hash:(newer?'a':'b').repeat(64),currentRevision:revision===1?1:7,mode:newer?'wifi':'home_wifi',approvalUntilMs:1800003600000,
   ...(includePublication?{publication}:{}),
@@ -541,6 +566,9 @@ test('mobile device card compares two bound publications without saving or publi
   await expect(publications.nth(index)).toContainText('ID автора '+authorRef);
   await expect(publications.nth(index).locator('time')).toHaveAttribute('datetime',new Date(publishedAtMs).toISOString());
  }
+ await expect(publications.first()).not.toContainText('Комментарий');
+ await expect(publications.last()).toContainText('Комментарий · Literal <b>change</b>');
+ await expect(publications.last().locator('b')).toHaveCount(0);
  expect(reads).toEqual([{id:'device-a',revision:7,hash:'a'.repeat(64),includePrevious:true,includePublication:true},{id:'device-a',revision:6,hash:'b'.repeat(64),includePublication:true}]);
  includePublication=false;
  await page.locator('#inventory-history-load').click();

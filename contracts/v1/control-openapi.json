@@ -2165,6 +2165,12 @@
                     "type": "string",
                     "minLength": 128,
                     "maxLength": 90000
+                  },
+                  "comment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "description": "Optional plain-text publication comment. The server requires 1–256 UTF-8 bytes with no edge whitespace, control, format, line/paragraph separator or replacement characters. It is recorded in the immutable publication and omitted when not supplied."
                   }
                 },
                 "required": [
@@ -2430,7 +2436,7 @@
                   },
                   "includePublication": {
                     "const": true,
-                    "description": "Optionally return publication with authorRef (an opaque audit reference) and publishedAtMs (UTC Unix milliseconds) from this immutable revision. The same fresh MFA and live device and layer authorization apply. Omit the option for the original response shape."
+                    "description": "Optionally return publication with authorRef (an opaque audit reference) and publishedAtMs (UTC Unix milliseconds) from this immutable revision, plus comment when present. The same fresh MFA and live device and layer authorization apply. Omit the option for the original response shape."
                   }
                 }
               }

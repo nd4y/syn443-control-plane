@@ -286,8 +286,8 @@ func (p *ConfigurationPublisher) process(ctx context.Context, s *configurationWo
 			return result, nil
 		})
 	}
-	var input configurationPublishInput
-	if identity.DecodeConfiguration(envelope.Payload, &input) != nil || !configurationRequestID.MatchString(input.PreviewID) || len(input.Ticket) > 90000 {
+	input, comment, e := decodeConfigurationPublish(envelope.Payload)
+	if e != nil {
 		return enrollment.ErrDenied
 	}
 	var body []byte
@@ -316,6 +316,6 @@ func (p *ConfigurationPublisher) process(ctx context.Context, s *configurationWo
 		if e := c.lock(ctx, tx, at); e != nil {
 			return nil, e
 		}
-		return c.snapshot.publish(ctx, tx, w, input.PreviewID, hash, at, c.fences)
+		return c.snapshot.publish(ctx, tx, w, input.PreviewID, hash, comment, at, c.fences)
 	})
 }

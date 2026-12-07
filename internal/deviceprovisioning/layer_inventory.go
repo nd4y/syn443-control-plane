@@ -29,6 +29,7 @@ type ReportTiming struct {
 type ConfigurationPublication struct {
 	AuthorRef     string `json:"authorRef"`
 	PublishedAtMs int64  `json:"publishedAtMs"`
+	Comment       string `json:"comment,omitempty"`
 }
 
 func (ConfigurationPublication) String() string { return "ConfigurationPublication([redacted])" }
@@ -134,14 +135,16 @@ func (c *ConfigurationControl) inventorySelected(ctx context.Context, actor, dev
 	var body []byte
 	var preview, owner, thumb, versionGrant string
 	var publication ConfigurationPublication
-	e = tx.QueryRowContext(ctx, `SELECT v.revision,v.body_hash,p.body,v.preview,v.owner,v.jkt,v.grant_hash,h.revision,v.actor,v.approved_at_ms
+	var sealedComment []byte
+	e = tx.QueryRowContext(ctx, `SELECT v.revision,v.body_hash,p.body,v.preview,v.owner,v.jkt,v.grant_hash,h.revision,v.actor,v.approved_at_ms,
+	  CASE WHEN $4::boolean THEN v.publication_comment END
 	  FROM managed_configuration_heads h
 	  JOIN managed_configuration_versions v ON v.device=h.device
 	    AND v.revision=CASE WHEN $2::bigint=0 THEN h.revision ELSE $2::bigint END AND v.revision<=h.revision
 	  JOIN managed_configuration_previews p ON p.id=v.preview AND p.actor=v.actor AND p.body_hash=v.body_hash
-	  WHERE h.device=$1 AND ($2::bigint=0 AND v.body_hash=h.body_hash OR $2::bigint>0 AND v.body_hash=$3)`, device, revision, hash).Scan(
+	  WHERE h.device=$1 AND ($2::bigint=0 AND v.body_hash=h.body_hash OR $2::bigint>0 AND v.body_hash=$3)`, device, revision, hash, includePublication && revision > 0).Scan(
 		&r.Revision, &r.Hash, &body, &preview, &owner, &thumb, &versionGrant, &r.CurrentRevision,
-		&publication.AuthorRef, &publication.PublishedAtMs)
+		&publication.AuthorRef, &publication.PublishedAtMs, &sealedComment)
 	if e == sql.ErrNoRows && revision > 0 {
 		return r, enrollment.ErrDenied
 	}
@@ -250,6 +253,13 @@ func (c *ConfigurationControl) inventorySelected(ctx context.Context, actor, dev
 	}
 	if r.Historical && includePublication && len(publication.AuthorRef) == 43 && configurationObjectID.MatchString(publication.AuthorRef) &&
 		publication.PublishedAtMs > 0 && publication.PublishedAtMs <= 8640000000000000 {
+		if len(sealedComment) > 0 {
+			comment, e := c.Store.Open(sealedComment, publicationCommentAAD(device, r.Revision, r.Hash))
+			if e != nil || !validPublicationComment(string(comment)) {
+				return ConfigurationInventory{}, enrollment.ErrUnavailable
+			}
+			publication.Comment = string(comment)
+		}
 		r.Publication = &publication
 	}
 	if r.Activation != nil && r.Activation.State == "reported" {

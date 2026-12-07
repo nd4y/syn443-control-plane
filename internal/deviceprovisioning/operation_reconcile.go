@@ -105,8 +105,8 @@ func (c *ConfigurationControl) operationTarget(ctx context.Context, tx *sql.Tx, 
 		}
 		return in.Proposal.TargetKind, in.Proposal.TargetID, nil
 	case "configuration.publish":
-		var in configurationPublishInput
-		if identity.DecodeConfiguration(original.Payload, &in) != nil || !configurationRequestID.MatchString(in.PreviewID) || len(in.Ticket) < 128 || len(in.Ticket) > 90000 {
+		in, _, e := decodeConfigurationPublish(original.Payload)
+		if e != nil || len(in.Ticket) < 128 {
 			return "", "", enrollment.ErrDenied
 		}
 		var protected []byte

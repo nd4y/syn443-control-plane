@@ -21,7 +21,7 @@ func (ConfigurationPublishedHead) GoString() string { return "ConfigurationPubli
 
 // Called only after the independent producer repeats all actual authority and
 // source fences in this transaction. No public API accepts a snapshot object.
-func (s *configurationLayerSnapshot) publish(ctx context.Context, tx *sql.Tx, w configurationWork, preview, hash string, at time.Time, fences []*networkFence) (json.RawMessage, error) {
+func (s *configurationLayerSnapshot) publish(ctx context.Context, tx *sql.Tx, w configurationWork, preview, hash, comment string, at time.Time, fences []*networkFence) (json.RawMessage, error) {
 	if len(fences) != len(s.Targets) {
 		return nil, enrollment.ErrDenied
 	}
@@ -54,7 +54,11 @@ func (s *configurationLayerSnapshot) publish(ctx context.Context, tx *sql.Tx, w 
 		if revision > 9007199254740991 {
 			return nil, enrollment.ErrDenied
 		}
-		if _, e := tx.ExecContext(ctx, `INSERT INTO managed_configuration_versions(device,revision,owner,jkt,grant_hash,actor,preview,body_hash,approved_at_ms,approval_receipt) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, target.Device, revision, target.Owner, target.Thumbprint, target.GrantHash, w.actor, preview, hash, at.UnixMilli(), w.receipt); e != nil {
+		var sealedComment []byte
+		if comment != "" {
+			sealedComment = s.store.Seal([]byte(comment), publicationCommentAAD(target.Device, revision, hash))
+		}
+		if _, e := tx.ExecContext(ctx, `INSERT INTO managed_configuration_versions(device,revision,owner,jkt,grant_hash,actor,preview,body_hash,approved_at_ms,approval_receipt,publication_comment) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, target.Device, revision, target.Owner, target.Thumbprint, target.GrantHash, w.actor, preview, hash, at.UnixMilli(), w.receipt, sealedComment); e != nil {
 			return nil, enrollment.ErrUnavailable
 		}
 		var result sql.Result
