@@ -732,6 +732,25 @@ function ReferencePlanInputs() {
   );
 }
 
+function CellularEndpointFields({ name, title }) {
+  const fieldId = (field) => `cellular-${name}-${field}`;
+  return (
+    <fieldset>
+      <legend>{title}</legend>
+      <label htmlFor={fieldId('address')}>Публичный IP-адрес</label>
+      <TextInput id={fieldId('address')} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={45} />
+      <label htmlFor={fieldId('hostname')}>Имя сервера для TLS</label>
+      <TextInput id={fieldId('hostname')} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={253} />
+      <label htmlFor={fieldId('port')}>TLS-порт</label>
+      <TextInput id={fieldId('port')} inputMode="numeric" autoComplete="off" maxLength={5} />
+      <label htmlFor={fieldId('path')}>Путь HTTPS</label>
+      <TextInput id={fieldId('path')} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={128} />
+      <label htmlFor={fieldId('pin')}>SHA-256 ключа сертификата (base64url, необязательно)</label>
+      <TextInput id={fieldId('pin')} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={43} />
+    </fieldset>
+  );
+}
+
 function Drafts() {
   return (
     <PageSection
@@ -832,6 +851,20 @@ function Drafts() {
           <Button id="mode-apply" type="button" variant="secondary">Записать режим в черновик</Button>
           <Button id="mode-remove" type="button" variant="link">Убрать назначение режима</Button>
           <div id="mode-feedback" role="status" aria-live="polite"></div>
+        </fieldset>
+        <fieldset id="cellular-detection" hidden disabled>
+          <legend>Определение режима мобильной сети</legend>
+          <details id="cellular-endpoints">
+            <summary>Узлы проверки мобильной сети</summary>
+            <p>Контрольный узел должен быть доступен и в ограниченной сети. Укажите два независимых узла сравнения. Все три пути HTTPS должны отвечать кодом 204.</p>
+            <p>Сервер проверяет публичные адреса при сохранении черновика.</p>
+            <CellularEndpointFields name="control" title="Контрольный узел" />
+            <CellularEndpointFields name="comparison-1" title="Узел сравнения 1" />
+            <CellularEndpointFields name="comparison-2" title="Узел сравнения 2" />
+            <Button id="cellular-apply" type="button" variant="secondary">Записать проверки в черновик</Button>
+            <Button id="cellular-remove" type="button" variant="link">Удалить проверки мобильной сети</Button>
+            <div id="cellular-feedback" role="status" aria-live="polite"></div>
+          </details>
         </fieldset>
         <div id="route-bounds" hidden>
           <Button id="route-bounds-preview" type="button" variant="secondary">
@@ -1160,6 +1193,14 @@ function Publication() {
       <Button id="layer-from-device" variant="secondary" isDisabled>
         Править слой выбранного устройства
       </Button>
+      <div id="layer-cellular-plan" hidden>
+        <Button id="layer-from-cellular-plan" variant="secondary" isDisabled aria-describedby="layer-cellular-plan-help">
+          Перенести проверки из сохранённого плана
+        </Button>
+        <p id="layer-cellular-plan-help">
+          Сохраните план с проверками для выбранного устройства и его текущей исходной версией. Для переноса нужен собственный слой устройства.
+        </p>
+      </div>
       <p id="layer-unsaved-hint" hidden>
         Сохраните текущий черновик или очистите поле предложения слоёв перед началом новой правки.
       </p>
