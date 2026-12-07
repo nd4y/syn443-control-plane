@@ -92,6 +92,54 @@ and emits the closed `network_mode` object in a key-bound adaptive policy. A
 device without this capability retains its previous policy. Android enforcement
 and pilot acceptance are tracked separately in the device register.
 
+## Automatic cellular mode detection
+
+MODE-01 remains open. Android currently identifies the selected Android
+`Network` as cellular, and an authorized policy or user can select the
+restricted-cellular mode. The physical transport describes the current link.
+A failed proxy check reports the outcome for that proxy path only.
+
+The detector needs a separate signed authorization for a finite set of
+public HTTPS checks. The plan specifies the TLS identity, numeric public
+address, expected result, and how each endpoint contributes evidence.
+Endpoint roles include a reachable control and independent comparison
+targets. A plan can use organization-operated endpoints. The first runtime
+should bind its sockets to the selected physical `Network`, verify TLS and
+reject redirects. It uses the configured addresses directly. An empty or
+expired authorization schedules zero detector traffic.
+
+Restricted access requires repeated completed observations of a working
+control and failures at independent comparison targets in the same network
+context. A single failure, a common DNS error, a captive portal, an exhausted
+budget, a canceled batch, or a control failure leaves the evidence
+inconclusive. Independent fresh success can restore the normal mode. Apply
+hysteresis and an expiry so that a partial outage does not repeatedly change
+the active route. Preserve the existing order of user choice, administrator
+preference and automatic mode. Classification informs route eligibility.
+The selected route still needs its own appropriate checks to report Online.
+
+Admit the detector on a selected cellular network with a usable address
+and route and no captive portal. This allows the assigned checks to run
+when Android's internet validation is pending or unavailable. Run the
+detector through the existing probe admission budget. While a worker
+finishes cancellation, it still occupies its slot. Check the
+authorized policy and its lease, VPN intent, selected network and epoch,
+physical path continuity, and engine owner at dispatch and result delivery.
+Invalidate previous evidence when any of those facts changes. Limit the
+native decision to the evidence expiry and current policy lease. Replacing
+or expiring a decision uses the existing native owner retirement fence.
+
+Deliver the authorization only to clients that have specifically approved
+the detector capability. The existing closed `network_mode` selection
+object stays readable by older clients. A new capability needs coordinated
+publisher and Android support, an additive capability registry, and an
+installed old-to-new-to-old check that preserves the device key and signed
+classic policies. Use synthetic Actions cases to check no traffic without
+authorization, the bound TLS path on a cellular network without Android
+validation, ambiguous failures, expiry, Stop and network changes, and
+manual or assigned mode precedence. Accept the detector
+on physical cellular networks with both ordinary and restricted access.
+
 ## Probe pacing and recovery reserve
 
 Routine work reserves starts for recovery. The current budget allows at most
