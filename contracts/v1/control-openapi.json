@@ -226,13 +226,17 @@
               1,
               2
             ]
+          },
+          "publicationComment": {
+            "const": true,
+            "description": "Returned only after the request explicitly opts in to publication-comment capability discovery."
           }
         },
         "required": [
           "version",
           "configurationRequestVersion"
         ],
-        "description": "Closed reply to version-one configuration.protocol.get with an empty object payload. Current control JWT, exact DPoP and the restricted runtime role remain required. This is nonsecret service eligibility, not object/tenant data, ACL, fresh MFA, a preview, publication or device activation authority. Omitted/zero/one owner configuration advertises one; only an explicit owner declaration after a coordinated schema and all-consumer upgrade advertises two. The declaration does not attest deployment. Existing signed five-field administrative metadata, bootstrap, device/key projection and sessions do not change. Original pending bytes/versions are never rewritten."
+        "description": "Closed reply to version-one configuration.protocol.get. An empty payload receives only version and configurationRequestVersion. The explicit includePublicationComment opt-in also receives publicationComment. Current control JWT, exact DPoP and the restricted runtime role remain required. This is nonsecret service eligibility, not object/tenant data, ACL, fresh MFA, a preview, publication or device activation authority. Omitted/zero/one owner configuration advertises one; only an explicit owner declaration after a coordinated schema and all-consumer upgrade advertises two. The declaration does not attest deployment. Existing signed five-field administrative metadata, bootstrap, device/key projection and sessions do not change. Original pending bytes/versions are never rewritten."
       },
       "ConfigurationOperationReconcile": {
         "type": "object",
@@ -1093,8 +1097,11 @@
               "payload": {
                 "type": "object",
                 "additionalProperties": false,
-                "properties": {},
-                "maxProperties": 0
+                "properties": {
+                  "includePublicationComment": {
+                    "const": true
+                  }
+                }
               }
             },
             "required": [
@@ -1103,7 +1110,7 @@
               "requestId",
               "payload"
             ],
-            "description": "Read-only service eligibility on the existing control action route; reply uses ConfigurationProtocol. Fresh MFA/object ACL are not required for this nonsecret read, but current control token, scope, exact one-use DPoP and runtime role are. The request envelope remains version one; version two is still restricted to the existing four mutations. A known unsupported old server may require conservative version-one creation of a NEW mutation. Authentication/MFA denial, quota, uncertainty or transport failure is not unsupported, and retained pending operations keep their original exact bytes and version."
+            "description": "Read-only service eligibility on the existing control action route; reply uses ConfigurationProtocol. An empty payload selects the original two-field response. An explicit includePublicationComment asks whether this service supports the optional publish comment and authorized comment history. Current control token, scope, exact one-use DPoP and runtime role are required. The request envelope remains version one; version two is still restricted to the existing four mutations. A known unsupported old server may require a legacy probe and conservative version-one creation of a NEW mutation. Authentication/MFA denial, quota, uncertainty or transport failure is not unsupported. Never substitute an uncommented publication or rewrite retained pending bytes or versions."
           },
           {
             "type": "object",
@@ -2436,8 +2443,17 @@
                   },
                   "includePublication": {
                     "const": true,
-                    "description": "Optionally return publication with authorRef (an opaque audit reference) and publishedAtMs (UTC Unix milliseconds) from this immutable revision, plus comment when present. The same fresh MFA and live device and layer authorization apply. Omit the option for the original response shape."
+                    "description": "Return publication with authorRef (an opaque audit reference) and publishedAtMs (UTC Unix milliseconds) from this immutable revision. The same fresh MFA and live device and layer authorization apply."
+                  },
+                  "includePublicationComment": {
+                    "const": true,
+                    "description": "Also return publication.comment when present. Requires includePublication and the same fresh MFA and live device and layer authorization."
                   }
+                },
+                "dependentRequired": {
+                  "includePublicationComment": [
+                    "includePublication"
+                  ]
                 }
               }
             },

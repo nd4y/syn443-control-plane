@@ -32,6 +32,14 @@ type ConfigurationPublication struct {
 	Comment       string `json:"comment,omitempty"`
 }
 
+type publicationProjection int
+
+const (
+	publicationOmitted publicationProjection = iota
+	publicationFacts
+	publicationWithComment
+)
+
 func (ConfigurationPublication) String() string { return "ConfigurationPublication([redacted])" }
 func (ConfigurationPublication) GoString() string {
 	return "ConfigurationPublication([redacted])"
@@ -72,16 +80,16 @@ func (ConfigurationInventory) String() string   { return "ConfigurationInventory
 func (ConfigurationInventory) GoString() string { return "ConfigurationInventory([redacted])" }
 
 func (c *ConfigurationControl) inventory(ctx context.Context, actor, device string, includeReportExpiry bool, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
-	return c.inventoryAt(ctx, actor, device, 0, "", includeReportExpiry, false, authorityUntil, now)
+	return c.inventoryAt(ctx, actor, device, 0, "", includeReportExpiry, publicationOmitted, authorityUntil, now)
 }
 
 // Historical reads have the same live identity, grant and per-layer ACL gates
 // as current reads. A caller must bind the expected immutable revision/hash.
-func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device string, revision int64, hash string, includeReportExpiry, includePublication bool, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
-	return c.inventorySelected(ctx, actor, device, revision, hash, includeReportExpiry, includePublication, false, authorityUntil, now)
+func (c *ConfigurationControl) inventoryAt(ctx context.Context, actor, device string, revision int64, hash string, includeReportExpiry bool, publicationDetails publicationProjection, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
+	return c.inventorySelected(ctx, actor, device, revision, hash, includeReportExpiry, publicationDetails, false, authorityUntil, now)
 }
 
-func (c *ConfigurationControl) inventorySelected(ctx context.Context, actor, device string, revision int64, hash string, includeReportExpiry, includePublication, includeRouteOptions bool, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
+func (c *ConfigurationControl) inventorySelected(ctx context.Context, actor, device string, revision int64, hash string, includeReportExpiry bool, publicationDetails publicationProjection, includeRouteOptions bool, authorityUntil int64, now time.Time) (ConfigurationInventory, error) {
 	r := ConfigurationInventory{Device: device, State: "unassigned", Layers: []configuration.Layer{}, Historical: revision > 0}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -142,7 +150,7 @@ func (c *ConfigurationControl) inventorySelected(ctx context.Context, actor, dev
 	  JOIN managed_configuration_versions v ON v.device=h.device
 	    AND v.revision=CASE WHEN $2::bigint=0 THEN h.revision ELSE $2::bigint END AND v.revision<=h.revision
 	  JOIN managed_configuration_previews p ON p.id=v.preview AND p.actor=v.actor AND p.body_hash=v.body_hash
-	  WHERE h.device=$1 AND ($2::bigint=0 AND v.body_hash=h.body_hash OR $2::bigint>0 AND v.body_hash=$3)`, device, revision, hash, includePublication && revision > 0).Scan(
+	  WHERE h.device=$1 AND ($2::bigint=0 AND v.body_hash=h.body_hash OR $2::bigint>0 AND v.body_hash=$3)`, device, revision, hash, publicationDetails == publicationWithComment && revision > 0).Scan(
 		&r.Revision, &r.Hash, &body, &preview, &owner, &thumb, &versionGrant, &r.CurrentRevision,
 		&publication.AuthorRef, &publication.PublishedAtMs, &sealedComment)
 	if e == sql.ErrNoRows && revision > 0 {
@@ -251,7 +259,7 @@ func (c *ConfigurationControl) inventorySelected(ctx context.Context, actor, dev
 	if observed.Unix() >= min(authorityUntil, accountUntil) {
 		return ConfigurationInventory{}, enrollment.ErrDenied
 	}
-	if r.Historical && includePublication && len(publication.AuthorRef) == 43 && configurationObjectID.MatchString(publication.AuthorRef) &&
+	if r.Historical && publicationDetails != publicationOmitted && len(publication.AuthorRef) == 43 && configurationObjectID.MatchString(publication.AuthorRef) &&
 		publication.PublishedAtMs > 0 && publication.PublishedAtMs <= 8640000000000000 {
 		if len(sealedComment) > 0 {
 			comment, e := c.Store.Open(sealedComment, publicationCommentAAD(device, r.Revision, r.Hash))

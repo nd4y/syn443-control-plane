@@ -484,10 +484,12 @@ grant and all selected-layer read rights are rechecked; historical membership
 does not authorize access. Responses identify `historical` and the current head
 revision. Other device bundles/native credentials remain filtered. This is a
 read-only base for three-way conflict review, never a restore/publication action.
-The console opts in to the publication facts for each requested revision. The
-response contains the immutable server publication time and the publisher's
-opaque audit reference under the same fresh MFA and object scopes. Clients that
-omit `includePublication` retain the original response shape.
+The console uses `includePublication:true` to read the immutable server
+publication time and publisher's opaque audit reference. It also sends
+`includePublicationComment:true` to read the comment when present. Each option
+uses the same fresh MFA and object scopes. The comment option requires the
+publication option. Older clients requesting publication facts continue to
+receive the same two fields.
 Actual SQL/HTTP tests cover two revisions, wrong hashes, future/zero revisions
 and live scope withdrawal. This history component awaits Actions acceptance.
 

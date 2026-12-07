@@ -134,6 +134,15 @@ func TestOperationVersionReplyIsClosedNonsecretRedactedEligibilityWithoutGrantFi
 		if string(fields["configurationRequestVersion"]) != fmt.Sprint(want) {
 			t.Fatal("wrong service eligibility")
 		}
+		optedIn, e := c.protocolInformation(context.Background(), json.RawMessage(`{"includePublicationComment":true}`), now.Unix()+60, func() time.Time { return now })
+		if e != nil || optedIn.Version != 1 || optedIn.ConfigurationRequestVersion != want || !optedIn.PublicationComment {
+			t.Fatal("explicit comment capability missing or changed the request version", e)
+		}
+		extended, e := json.Marshal(optedIn)
+		var extendedFields map[string]json.RawMessage
+		if e != nil || json.Unmarshal(extended, &extendedFields) != nil || len(extendedFields) != 3 || string(extendedFields["publicationComment"]) != "true" {
+			t.Fatal("comment capability response escaped its closed shape", e)
+		}
 		if fmt.Sprintf("%v %#v", got, got) != "ConfigurationProtocol([redacted]) ConfigurationProtocol([redacted])" {
 			t.Fatal("unredacted protocol diagnostics")
 		}
@@ -143,7 +152,9 @@ func TestOperationVersionReplyIsClosedNonsecretRedactedEligibilityWithoutGrantFi
 func TestOperationVersionReadPayloadRemainsEmptyClosedAndVersionOneOnly(t *testing.T) {
 	now := time.Unix(1800000000, 0)
 	c := &ConfigurationControl{ConfigurationRequestVersion: 2}
-	for _, payload := range []string{"null", "[]", "\"{}\"", `{"configurationRequestVersion":2}`, `{"actor":"foreign"}`, `{"x":1,"x":2}`, `{} {}`} {
+	for _, payload := range []string{"null", "[]", "\"{}\"", `{"configurationRequestVersion":2}`, `{"actor":"foreign"}`, `{"x":1,"x":2}`, `{} {}`,
+		`{"includePublicationComment":false}`, `{"includePublicationComment":null}`, `{"includePublicationComment":"true"}`,
+		`{"includePublicationComment":1}`, `{"IncludePublicationComment":true}`, `{"includePublicationComment":true,"includePublicationComment":true}`} {
 		if _, e := c.protocolInformation(context.Background(), json.RawMessage(payload), now.Unix()+60, func() time.Time { return now }); e == nil {
 			t.Fatal("nonempty or malformed payload accepted")
 		}
