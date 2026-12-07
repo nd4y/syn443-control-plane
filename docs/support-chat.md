@@ -30,12 +30,14 @@ attempt. A returned network allows normal reads within the existing backoff.
 An unconfirmed message still needs the administrator's explicit retry. Pending
 web content lives on that page until the session or page ends.
 
-An administrator can open a preview for a static PNG up to 1 MiB and 1024 pixels
-on each side. Both web surfaces verify every part and the full file digest before
-decoding the image into a canvas. The preview closes when the administrator
-changes the conversation or leaves the chat, and when the chat loses its session
-or network. Other attachments remain available through the authenticated
-download action.
+An administrator can preview static PNG and baseline JPEG attachments up to
+1 MiB. PNG is limited to 1024 pixels on each side. JPEG accepts the Android
+photo encoder's 1600-pixel limit and displays at up to 1024 pixels per side.
+Both web surfaces verify every part and the full file digest and omit metadata
+in the preview. Downloads use the original bytes. The preview closes when the
+administrator changes the conversation or leaves the chat, and when the chat
+loses its session or network. Other attachments remain available through the
+authenticated download action.
 
 `contracts/v1/chat-openapi.json` defines device and administrator routes. The
 device routes use existing DPoP-bound device sessions. Administrator routes use

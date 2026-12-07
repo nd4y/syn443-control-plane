@@ -26,7 +26,82 @@ async function openPreviewChat(page,surface,files){
  return el;
 }
 
+async function jpegPhoto(page){
+ return Buffer.from(await page.evaluate(async()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=1600;canvas.height=2;
+  const context=canvas.getContext('2d');
+  context.fillStyle='rgb(208,64,32)';
+  context.fillRect(0,0,canvas.width,canvas.height);
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.85));
+  return Array.from(new Uint8Array(await blob.arrayBuffer()));
+ }));
+}
+
+function jpegSegment(marker,payload){
+ const header=Buffer.from([0xff,marker,0,0]);
+ header.writeUInt16BE(payload.length+2,2);
+ return Buffer.concat([header,payload]);
+}
+
 for (const surface of ['standalone', 'console']) {
+ test(`JPEG photo preview strips metadata and renders a bounded raster on ${surface}`,async({page})=>{
+  await page.addInitScript(()=>{
+   const decode=window.createImageBitmap.bind(window);
+   window.createImageBitmap=async(blob,...args)=>{
+    if(blob.type==='image/jpeg')window.fixtureJpegDecoderBytes=Array.from(new Uint8Array(await blob.arrayBuffer()));
+    return decode(blob,...args);
+   };
+  });
+  const photo=await jpegPhoto(page);
+  const exif=Buffer.from('Exif\0\0synthetic photo metadata');
+  const comment=Buffer.from('synthetic image comment');
+  const upload=Buffer.concat([photo.subarray(0,2),jpegSegment(0xe1,exif),jpegSegment(0xfe,comment),photo.subarray(2)]);
+  const el=await openPreviewChat(page,surface,[{name:'phone-photo.jpg',mimeType:'image/jpeg',buffer:upload}]);
+  await el('messages').getByRole('button',{name:'Предпросмотр: phone-photo.jpg'}).click();
+  const region=el('attachment-preview'),canvas=region.getByRole('img',{name:'Предпросмотр: phone-photo.jpg'});
+  await expect(canvas).toBeVisible();
+  const result=await canvas.evaluate(node=>({
+   width:node.width,height:node.height,pixel:Array.from(node.getContext('2d').getImageData(0,0,1,1).data),
+  }));
+  expect(result).toMatchObject({width:1024,height:1});
+  for(const [index,expected] of [208,64,32,255].entries())expect(Math.abs(result.pixel[index]-expected)).toBeLessThan(6);
+  const sanitized=Buffer.from(await page.evaluate(()=>window.fixtureJpegDecoderBytes));
+  expect(upload.includes(exif)).toBe(true);
+  expect(upload.includes(comment)).toBe(true);
+  expect(sanitized.includes(exif)).toBe(false);
+  expect(sanitized.includes(comment)).toBe(false);
+  await region.getByRole('button',{name:'Закрыть предпросмотр'}).click();
+  await expect(canvas).toHaveCount(0);
+  await el('messages').getByRole('button',{name:/^Скачать: phone-photo/}).click();
+  const download=page.waitForEvent('download');
+  await el('download-ready').getByRole('link',{name:'Сохранить файл: phone-photo.jpg'}).click();
+  expect(await fs.readFile(await (await download).path())).toEqual(upload);
+ });
+
+ test(`JPEG preview refuses oversized and unsupported frame markers before decoding on ${surface}`,async({page})=>{
+  await page.addInitScript(()=>{
+   window.jpegDecodeCalls=0;
+   const decode=window.createImageBitmap.bind(window);
+   window.createImageBitmap=(...args)=>{window.jpegDecodeCalls++;return decode(...args);};
+  });
+  const photo=await jpegPhoto(page),frame=photo.indexOf(Buffer.from([0xff,0xc0]));
+  expect(frame).toBeGreaterThan(1);
+  const tooWide=Buffer.from(photo),progressive=Buffer.from(photo);
+  tooWide.writeUInt16BE(1601,frame+7);
+  progressive[frame+1]=0xc2;
+  const el=await openPreviewChat(page,surface,[
+   {name:'too-wide.jpg',mimeType:'image/jpeg',buffer:tooWide},
+   {name:'unsupported-frame.jpg',mimeType:'image/jpeg',buffer:progressive},
+  ]);
+  for(const name of ['too-wide.jpg','unsupported-frame.jpg']){
+   await el('messages').getByRole('button',{name:'Предпросмотр: '+name}).click();
+   await expect(el('status')).toContainText('Предпросмотр JPEG недоступен');
+   await expect(el('attachment-preview')).toBeHidden();
+   expect(await page.evaluate(()=>window.jpegDecodeCalls)).toBe(0);
+  }
+ });
+
  test(`PNG preview renders verified pixels and preserves download on ${surface}`,async({page})=>{
   const el=await openPreviewChat(page,surface,[{name:'one-pixel.png',mimeType:'image/png',buffer:png}]);
   const preview=el('messages').getByRole('button',{name:'Предпросмотр: one-pixel.png'});
