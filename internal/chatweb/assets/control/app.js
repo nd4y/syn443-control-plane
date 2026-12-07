@@ -2828,10 +2828,12 @@ function openLinkedDevice(){
 }
 function showDraft(draft){
  if(!Number.isSafeInteger(draft.revision)||draft.revision<1)throw Error('invalid');
- referenceRecipient=null;opened={id:draft.id,kind:draft.targetKind,target:draft.targetId};revision=draft.revision;
+ const text=JSON.stringify(draft.plan,null,2);
+ referenceRecipient=null;opened={id:draft.id,kind:draft.targetKind,target:draft.targetId,baseRevision:draft.baseRevision,
+  baseHash:draft.baseHash,text,cellularDetection:draft.plan?.adaptive?draft.plan.network?.cellularDetection:null};revision=draft.revision;
  selectProbeEntry(null,'',null);
  $('draft-id').value=draft.id;$('target-kind').value=draft.targetKind;$('target-id').value=draft.targetId;
- $('base-revision').value=String(draft.baseRevision);$('base-hash').value=draft.baseHash;$('plan').value=JSON.stringify(draft.plan,null,2);$('route-check-target').value='';$('route-check-ip').value='';$('route-check-country-class').value='';
+ $('base-revision').value=String(draft.baseRevision);$('base-hash').value=draft.baseHash;$('plan').value=text;$('route-check-target').value='';$('route-check-ip').value='';$('route-check-country-class').value='';
  $('draft-version').textContent=`Версия черновика: ${draft.revision}`;
 }
 function clearSourceSnapshot(){
@@ -3764,6 +3766,24 @@ function planMatchesFirstDevice(device){
  return device?.state==='unassigned' && (!referenceRecipient||referenceRecipient===device.device) && $('target-kind').value==='device' &&
   $('target-id').value.trim()===device.device && (!opened || opened.kind==='device' && opened.target===device.device);
 }
+function ownDeviceLayer(view){
+ return Array.isArray(view.layers)?view.layers.find(layer=>layer.kind==='device'&&layer.id===view.device):null;
+}
+function cellularLayerSource(){
+ const device=layerInventory;
+ if(!device||device.state!=='assigned'||!opened?.cellularDetection||opened.kind!=='device'||
+   opened.target!==device.device||opened.baseRevision!==device.revision||opened.baseHash!==device.hash||
+   $('draft-id').value.trim()!==opened.id||$('target-kind').value!==opened.kind||$('target-id').value.trim()!==opened.target||
+   $('base-revision').value!==String(opened.baseRevision)||$('base-hash').value.trim()!==opened.baseHash||
+   $('plan').value!==opened.text)return null;
+ const layer=ownDeviceLayer(device);
+ if(!layer||layer.revision>=Number.MAX_SAFE_INTEGER)return null;
+ const changes=layer.changes??[];
+ if(!Array.isArray(changes))return null;
+ const network=changes.find(change=>change.path==='/network');
+ if(network&&(network.operation!=='set'||!network.value||typeof network.value!=='object'||Array.isArray(network.value)))return null;
+ return opened.cellularDetection;
+}
 function layerControls(){
  const disabled=busy||!authenticated||!!pending;
  const unsaved=hasUnsavedLayerProposal();
@@ -3772,6 +3792,8 @@ function layerControls(){
  historyRollback.disabled=disabled||!!layerJob||!!historyRequest||unsaved||!historyDecisionRollback||historyDecisionRollback.selected!==layerInventory;
  for(const id of ['layer-id','layer-proposal','layer-load','layer-save','layer-confirm'])$(id).disabled=disabled||!!layerJob;
  $('layer-from-device').disabled=disabled||!!layerJob||!layerInventory||layerInventory.state==='unassigned'||unsaved;
+ $('layer-cellular-plan').hidden=!layerInventory||layerInventory.state==='unassigned';
+ $('layer-from-cellular-plan').disabled=disabled||!!layerJob||unsaved||!cellularLayerSource();
  $('layer-unsaved-hint').hidden=!layerInventory||!unsaved;
  const first=layerInventory?.state==='unassigned';
  $('layer-first-device').hidden=!first;
@@ -3846,11 +3868,27 @@ $('layer-open-saved').onclick=()=>work(async()=>{
 function editDeviceLayer(){
  if(!layerInventory||layerInventory.state==='unassigned'||hasUnsavedLayerProposal())throw Error('invalid');
  const v=structuredClone(layerInventory),layers=v.layers;
- let own=layers.find(layer=>layer.kind==='device'&&layer.id===v.device);
+ let own=ownDeviceLayer(v);
  if(own){if(own.revision>=Number.MAX_SAFE_INTEGER)throw Error('invalid');own.revision++;}
  else{own={id:v.device,kind:'device',priority:0,revision:1,changes:[],permissions:[]};layers.push(own);}
  setNewLayerDraft(v,v.mode,layers,Math.max(v.approvalUntilMs,Date.now()+3600000));
  status('Наследованные слои сохранены. Внесите изменения в changes слоя device и сохраните черновик.');
+}
+function transferCellularDetection(){
+ const source=cellularLayerSource();
+ if(!authenticated||pending||layerJob||!source||hasUnsavedLayerProposal())throw Error('invalid');
+ const device=structuredClone(layerInventory),own=ownDeviceLayer(device),grant=structuredClone(source);
+ const changes=own.changes??[];
+ const path='/network/cellularDetection';
+ const network=changes.find(change=>change.path==='/network');
+ own.revision++;
+ if(network)network.value.cellularDetection=grant;
+ else{
+  own.changes=changes.filter(change=>change.path!==path&&!change.path.startsWith(path+'/'));
+  own.changes.push({path,operation:'set',value:grant});
+ }
+ setNewLayerDraft(device,device.mode,device.layers,device.approvalUntilMs);
+ status('Проверки перенесены в черновик слоя устройства. Сохраните черновик и запросите проверку.');
 }
 function firstDeviceLayer(){
  const v=layerInventory,mode=$('layer-first-mode').value;
@@ -4120,6 +4158,7 @@ async function pollLayerJob(){
  status(view.error==='configuration_conflict'?'Конфликт исходной версии. Сохранённый черновик сохранён; загрузите актуальную конфигурацию и сравните изменения.':'Задание отклонено или истекло. Изменения не подтверждены; проверьте права, источники и исходные версии.');
 }
 $('layer-from-device').onclick=()=>work(async()=>editDeviceLayer());
+$('layer-from-cellular-plan').onclick=()=>work(async()=>transferCellularDetection());
 $('layer-first-plan').addEventListener('click',()=>{
  if(layerInventory?.state==='unassigned' && !opened && !$('plan').value.trim() &&
     $('target-kind').value==='device' && !$('target-id').value.trim()){
