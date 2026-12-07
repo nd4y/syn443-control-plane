@@ -5,6 +5,7 @@ package deviceprovisioning
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -130,8 +131,92 @@ func joinedTrialOrdinarySnapshot(t *testing.T, device string) string {
 	return digest
 }
 
+func replaceJoinedTrialRegistry(t *testing.T, device string) {
+	t.Helper()
+	if _, err := fixtureOwner.ExecContext(t.Context(), `UPDATE managed_local_trial_expected_bootstraps SET registry_revision=registry_revision+1 WHERE device=$1`, device); err != nil {
+		t.Fatal("replace the disposable owner registry after capture", err)
+	}
+}
+
+func checkJoinedTrialConfigSigning(t *testing.T, approver *LocalTrialConfigApprover, retention *SQLLocalTrialConfigRetention,
+	base *joinedTrialAuthority, now func() time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	a := base.admission
+	key := trialOwnerKey(t)
+	roots := map[string]*ecdsa.PublicKey{"joined-trial-config": &key.PublicKey}
+	signer, err := NewLocalTrialConfigSigner(approver, retention, "joined-trial-config", key, roots)
+	if err != nil {
+		t.Fatal("open the existing distinct CONFIG signer", err)
+	}
+	first, err := signer.Approve(ctx, a.ID, now())
+	if err != nil || first.Compact == "" || first.Trial.TrialID != a.Binding.TrialID || base.locked < 3 {
+		t.Fatal("authenticated v2 admission did not reach first signed CONFIG custody", err)
+	}
+
+	type receipt struct {
+		compact, compactHash, artifactHash, ciphertextHash string
+		previewExpires                                     int64
+		audits                                             int
+	}
+	read := func() receipt {
+		t.Helper()
+		var row receipt
+		var ciphertext []byte
+		err := fixtureOwner.QueryRowContext(ctx, `SELECT s.compact,s.compact_hash,s.artifact_hash,r.ciphertext_hash,p.expires_at_ms,r.ciphertext,
+ (SELECT count(*) FROM catalog_audit q WHERE q.request_id=s.id AND q.action='configuration.local-trial.approve')
+ FROM managed_local_trial_config_approvals s JOIN managed_local_trial_config_retentions r ON r.id=s.id
+ JOIN managed_configuration_previews p ON p.id=$2 AND p.actor=r.actor
+ JOIN catalog_audit q ON q.id=s.audit_id AND q.request_id=s.id AND q.actor=r.actor AND q.target=r.device
+  AND q.action='configuration.local-trial.approve' AND q.outcome='approved' AND q.before_hash=s.artifact_hash AND q.after_hash=s.compact_hash
+ WHERE s.id=$1`, a.ID, a.PreviewID).Scan(&row.compact, &row.compactHash, &row.artifactHash, &row.ciphertextHash,
+			&row.previewExpires, &ciphertext, &row.audits)
+		defer clear(ciphertext)
+		if err != nil || row.audits != 1 || row.compact != first.Compact || row.compactHash != identity.Hash([]byte(first.Compact)) ||
+			row.ciphertextHash != identity.Hash(ciphertext) {
+			t.Fatal("verify first compact, ciphertext and exact audit links", err)
+		}
+		raw, err := approver.compiler.Store.Open(ciphertext, localTrialConfigAAD(a.ID))
+		defer clear(raw)
+		var artifact localTrialConfigArtifact
+		defer func() { clear(artifact.Candidate) }()
+		if err != nil || identity.Hash(raw) != row.artifactHash || identity.DecodeConfiguration(raw, &artifact) != nil ||
+			artifact.AdmissionID != a.ID || artifact.Trial != first.Trial || localtrial.MatchCompiledCandidate(first.Trial, artifact.Candidate) != nil {
+			t.Fatal("bind the compact to the exact retained CONFIG artifact and compiled candidate", err)
+		}
+		return row
+	}
+	retained := read()
+	binding, err := localTrialApprovalBinding(a, first.Trial, retained.artifactHash, min(retained.previewExpires, first.Trial.TrialUntilMs))
+	if err != nil {
+		t.Fatal("reconstruct the signed approval's exact binding", err)
+	}
+	at := now().UnixMilli()
+	window := localtrial.Window{LowerMs: at, UpperMs: at}
+	claims, err := policy.VerifyLocalTrialApproval(first.Compact, first.Trial, binding, window, roots)
+	if err != nil || claims.ArtifactHash != retained.artifactHash {
+		t.Fatal("verify the first signature with its distinct CONFIG root", err)
+	}
+	if _, err := policy.VerifyLocalTrialApproval(first.Compact, first.Trial, binding, window, approver.compiler.Roots); err == nil {
+		t.Fatal("ordinary policy and preview roots verified a CONFIG approval")
+	}
+	// The original compact must be read from custody even without a usable key.
+	signer.key.D.SetInt64(0)
+	if again, err := signer.Approve(ctx, a.ID, now()); err != nil || again != first || read() != retained {
+		t.Fatal("signed retry changed the first compact, ciphertext or audit", err)
+	}
+	locked := base.locked
+	base.afterCapture = func() { replaceJoinedTrialRegistry(t, a.Binding.OwnDevice) }
+	if got, err := signer.Approve(ctx, a.ID, now()); !errors.Is(err, enrollment.ErrUnavailable) || got != (LocalTrialSignedApproval{}) || base.locked != locked+1 {
+		t.Fatal("withdrawn bootstrap authority still released a retained signature", err)
+	}
+	if read() != retained {
+		t.Fatal("the denied re-read changed first-record CONFIG custody")
+	}
+}
+
 func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *testing.T) {
-	for _, name := range []string{"exact", "registry-replaced-after-capture"} {
+	for _, name := range []string{"exact", "registry-replaced-after-capture", "signed-first-retry-and-registry-withdrawal"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			f := newTrialAdmissionFixtureWithBaseline(t, func(n networkFixture) { seedJoinedTrialBaseline(t, n) })
@@ -233,12 +318,11 @@ func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *te
 				t.Fatal("use the actual CONFIG approver with the disposable adapter", err)
 			}
 			before := joinedTrialOrdinarySnapshot(t, m.device)
-			if name == "registry-replaced-after-capture" {
-				base.afterCapture = func() {
-					if _, err := fixtureOwner.ExecContext(ctx, `UPDATE managed_local_trial_expected_bootstraps SET registry_revision=registry_revision+1 WHERE device=$1`, m.device); err != nil {
-						t.Fatal("replace the disposable owner registry after capture", err)
-					}
-				}
+			switch name {
+			case "signed-first-retry-and-registry-withdrawal":
+				checkJoinedTrialConfigSigning(t, approver, retention, base, f.now)
+			case "registry-replaced-after-capture":
+				base.afterCapture = func() { replaceJoinedTrialRegistry(t, m.device) }
 				if got, err := approver.Approve(ctx, m.admission, f.now()); !errors.Is(err, enrollment.ErrDenied) || got != (LocalTrialConfigApproval{}) || base.locked != 1 {
 					t.Fatal("changed registry escaped the same-transaction bootstrap fence", err)
 				}
@@ -246,7 +330,7 @@ func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *te
 				if err := fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM managed_local_trial_config_retentions WHERE id=$1`, m.admission).Scan(&count); err != nil || count != 0 {
 					t.Fatal("stale bootstrap created a retained CONFIG effect", err)
 				}
-			} else {
+			default:
 				approved, err := approver.Approve(ctx, m.admission, f.now())
 				if err != nil || approved.ApprovalHash == "" || approved.Trial.TrialID != m.trial || base.locked < 3 {
 					t.Fatal("first admitted v2 witness did not reach exact CONFIG retention", err)
