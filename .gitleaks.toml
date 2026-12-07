@@ -6,6 +6,13 @@ useDefault = true
 id = "generic-api-key"
 
 [[rules.allowlists]]
+description = "Recomputed SHA-256 of the public opt-in publication comment capability contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "e0c764d263fed92fb6dfe486f815c8f94d616aaef9d33a684b2c193cf1e6a71c",?\s*$''']
+
+[[rules.allowlists]]
 description = "Recomputed SHA-256 of the public configuration publication comment contract"
 condition = "AND"
 regexTarget = "line"
