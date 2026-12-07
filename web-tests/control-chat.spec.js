@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 const origin='http://127.0.0.1:17851',chatOrigin='http://127.0.0.1:17850';
 const state=async request=>(await request.post(origin+'/fixture/state',{data:{}})).json();
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg==','base64');
 test.beforeEach(async({request})=>{
  for(const host of [origin,chatOrigin])expect((await request.post(host+'/fixture/reset',{data:{}})).status()).toBe(200);
 });
@@ -14,7 +15,122 @@ async function open(page){
  await expect(page.locator('#support-send')).toBeDisabled();
 }
 
+async function openPreviewChat(page,surface,files){
+ const el=name=>page.locator('#'+(surface==='console'?'support-':'')+name);
+ await page.goto(surface==='console'?origin+'/#support-title':chatOrigin+'/');
+ await el('inbox').getByRole('button',{name:/Пользователь/}).click();
+ await expect(el('file')).toBeEnabled();
+ await el('file').setInputFiles(files);
+ await el('send').click();
+ await expect(el('messages').getByRole('button',{name:/^Скачать:/})).toHaveCount(files.length);
+ return el;
+}
+
 for (const surface of ['standalone', 'console']) {
+ test(`PNG preview renders verified pixels and preserves download on ${surface}`,async({page})=>{
+  const el=await openPreviewChat(page,surface,[{name:'one-pixel.png',mimeType:'image/png',buffer:png}]);
+  const preview=el('messages').getByRole('button',{name:'Предпросмотр: one-pixel.png'});
+  const region=el('attachment-preview');
+  await expect(region).toBeHidden();
+  await preview.click();
+  const canvas=region.getByRole('img',{name:'Предпросмотр: one-pixel.png'});
+  await expect(canvas).toBeVisible();
+  expect(await canvas.evaluate(image=>Array.from(image.getContext('2d').getImageData(0,0,1,1).data))).toEqual([255,64,0,255]);
+  const close=region.getByRole('button',{name:'Закрыть предпросмотр'});
+  await expect(close).toBeFocused();
+  await close.press('Enter');
+  await expect(region).toBeHidden();
+  await expect(canvas).toHaveCount(0);
+  await el('messages').getByRole('button',{name:/^Скачать: one-pixel/}).click();
+  const download=page.waitForEvent('download');
+  await el('download-ready').getByRole('link',{name:'Сохранить файл: one-pixel.png'}).click();
+  expect(await fs.readFile(await (await download).path())).toEqual(png);
+ });
+
+ test(`PNG preview rejects large bounds and unverified bytes on ${surface}`,async({page})=>{
+  await page.clock.install();
+  await page.addInitScript(()=>{
+   window.previewDecodeCalls=0;
+   const decode=window.createImageBitmap.bind(window);
+   window.createImageBitmap=(...args)=>{window.previewDecodeCalls++;return decode(...args);};
+  });
+  const largeDimensions=Buffer.from(png);
+  largeDimensions.writeUInt32BE(1025,16);
+  const largeFile=Buffer.alloc(1024*1024+1);
+  png.copy(largeFile);
+  const el=await openPreviewChat(page,surface,[
+   {name:'too-many-bytes.png',mimeType:'image/png',buffer:largeFile},
+   {name:'too-wide.png',mimeType:'image/png',buffer:largeDimensions},
+   {name:'wrong-digest.png',mimeType:'image/png',buffer:png},
+   {name:'opaque.bin',mimeType:'application/octet-stream',buffer:png},
+  ]);
+  const messages=el('messages'),region=el('attachment-preview');
+  await expect(messages.getByRole('button',{name:'Предпросмотр: too-many-bytes.png'})).toHaveCount(0);
+  await expect(messages.getByRole('button',{name:'Предпросмотр: opaque.bin'})).toHaveCount(0);
+  await messages.getByRole('button',{name:'Предпросмотр: too-wide.png'}).click();
+  await expect(el('status')).toContainText('Предпросмотр PNG недоступен');
+  await expect(region).toBeHidden();
+  let polls=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/chat/inbox')polls++;});
+  await page.clock.fastForward(25000);
+  await expect.poll(()=>polls).toBeGreaterThan(0);
+  await expect(el('text')).toBeEnabled();
+  await page.route('**/chat/download',async route=>{
+   const upstream=await route.fetch();
+   const reply=await upstream.json();
+   await route.fulfill({response:upstream,json:{...reply,sha256:'0'.repeat(64)}});
+  });
+  await messages.getByRole('button',{name:'Предпросмотр: wrong-digest.png'}).click();
+  await expect(el('status')).toContainText('Не удалось завершить операцию');
+  await expect(region.getByRole('img')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.previewDecodeCalls)).toBe(0);
+ });
+
+ test(`PNG preview discards late decode and clears revoked chat on ${surface}`,async({page})=>{
+  await page.addInitScript(()=>{
+   const decode=window.createImageBitmap.bind(window);
+   const close=ImageBitmap.prototype.close;
+   window.previewBitmapsClosed=0;
+   ImageBitmap.prototype.close=function(){window.previewBitmapsClosed++;close.call(this);};
+   window.createImageBitmap=async(...args)=>{
+    const bitmap=await decode(...args);
+    await new Promise(resolve=>{window.releaseFixtureBitmap=resolve;});
+    return bitmap;
+   };
+  });
+  const el=await openPreviewChat(page,surface,[{name:'stale.png',mimeType:'image/png',buffer:png}]);
+  const preview=el('messages').getByRole('button',{name:'Предпросмотр: stale.png'});
+  await preview.click();
+  await page.waitForFunction(()=>typeof window.releaseFixtureBitmap==='function');
+  if(surface==='console'){
+   await page.getByRole('link',{name:'Устройства',exact:true}).click();
+   await expect(el('title')).toBeHidden();
+  }else{
+   await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+   });
+  }
+  await page.evaluate(()=>window.releaseFixtureBitmap());
+  await expect.poll(()=>page.evaluate(()=>window.previewBitmapsClosed)).toBe(1);
+  await expect(el('attachment-preview').getByRole('img')).toHaveCount(0);
+  if(surface==='console'){
+   await page.getByRole('link',{name:'Чат поддержки',exact:true}).click();
+  }else{
+   await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:false});
+    document.dispatchEvent(new Event('visibilitychange'));
+   });
+  }
+  await expect(el('text')).toBeEnabled();
+  await page.route('**/chat/download',route=>route.fulfill({status:403,json:{}}));
+  await preview.click();
+  await expect(el('status')).toContainText('Доступ к чату не разрешён.');
+  await expect(el('messages').locator('li')).toHaveCount(0);
+  await expect(el('attachment-preview')).toBeHidden();
+  expect(await page.evaluate(()=>window.previewBitmapsClosed)).toBe(1);
+ });
+
  test(`explicit send preserves composition and exact Unicode on ${surface}`, async ({page,request}) => {
   const el=name=>page.locator('#'+(surface==='console'?'support-':'')+name);
   const attempts=[];

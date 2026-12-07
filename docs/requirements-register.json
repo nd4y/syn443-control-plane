@@ -2515,10 +2515,13 @@
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
+        "internal/chatweb/assets/support-controller.js",
+        "web-tests/control-chat.spec.js",
         "web-tests/chat.spec.js",
         "docs/implementation-status.md#evidence-index-and-register-semantics"
       ],
-      "text": "Вложения считаются недоверенными: безопасные basename, Content-Disposition attachment, nosniff, ограниченный preview изображений/видео; HTML/SVG/скрипты и исполняемые файлы не выполняются внутри панели. Никакой автоматической распаковки, URL-fetch или обработки команд из сообщения. Доступ к байтам всегда авторизуется, публичных постоянных ссылок нет. Контент переписки/файлов и токены исключены из общих логов, телеметрии и CI artifacts."
+      "text": "Вложения считаются недоверенными: безопасные basename, Content-Disposition attachment, nosniff, ограниченный preview изображений/видео; HTML/SVG/скрипты и исполняемые файлы не выполняются внутри панели. Никакой автоматической распаковки, URL-fetch или обработки команд из сообщения. Доступ к байтам всегда авторизуется, публичных постоянных ссылок нет. Контент переписки/файлов и токены исключены из общих логов, телеметрии и CI artifacts.",
+      "implementationScope": "Both web surfaces offer an explicit preview of a verified static PNG within 1 MiB and 1024 pixels per side. The browser decodes the bounded raster without embedding the attachment or changing CSP. Other images and videos use the verified download path."
     },
     {
       "id": "CHAT-13",
