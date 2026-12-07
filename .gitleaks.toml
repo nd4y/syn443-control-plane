@@ -547,3 +547,17 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"enrollment-openapi[.]json": "e832d7e2ae99797438bcb63d4bd46937caa2830f4bdd97992a9b067732d9b42b",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public enrollment-openapi.json cellular detection contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"enrollment-openapi[.]json": "947bd12f28a7a4f55eab57f8c061ce82298b663e29e27beb76fcb5b9a727fc35",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public policy-payload.schema.json cellular detection contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"policy-payload[.]schema[.]json": "ff666dd2d9a45ddc3a8faf27fe64017cf32b42eb774cd0bc56865cdb69af3077",?\s*$''']

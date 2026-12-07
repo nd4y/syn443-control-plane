@@ -442,6 +442,13 @@
             "description": "Required as a single value of 1 when the current signed policy requires route.xhttp.xmux.v1. This opt-in does not grant capabilities or change the device's active publication."
           },
           {
+            "name": "X-SYN443-Accept-Cellular-Detection",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "Reading a signed policy marked network.cellular-detection.v1 requires a single value of 1. The opt-in leaves the already approved capability set and publication unchanged."
+          },
+          {
             "name": "DPoP",
             "in": "header",
             "required": true,

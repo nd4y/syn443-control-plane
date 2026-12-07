@@ -19,6 +19,7 @@ import (
 )
 
 const acceptAdaptiveXMux = "X-SYN443-Accept-Adaptive-XMux"
+const acceptCellularDetection = "X-SYN443-Accept-Cellular-Detection"
 
 var errClientCapabilityRequired = errors.New("client capability required")
 
@@ -612,11 +613,16 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, ErrUnavailable)
 		return
 	}
-	if hasCapability(assigned.RequiredCapabilities, policy.RouteXHTTPXMux) {
-		accepted := r.Header.Values(acceptAdaptiveXMux)
-		if len(accepted) != 1 || accepted[0] != "1" {
-			failure(w, errClientCapabilityRequired)
-			return
+	for _, marker := range [...]struct{ capability, header string }{
+		{policy.RouteXHTTPXMux, acceptAdaptiveXMux},
+		{policy.CellularDetectionCapability, acceptCellularDetection},
+	} {
+		if hasCapability(assigned.RequiredCapabilities, marker.capability) {
+			accepted := r.Header.Values(marker.header)
+			if len(accepted) != 1 || accepted[0] != "1" {
+				failure(w, errClientCapabilityRequired)
+				return
+			}
 		}
 	}
 	if witness != "" {

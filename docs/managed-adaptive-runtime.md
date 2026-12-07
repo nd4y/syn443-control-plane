@@ -108,6 +108,15 @@ should bind its sockets to the selected physical `Network`, verify TLS and
 reject redirects. It uses the configured addresses directly. An empty or
 expired authorization schedules zero detector traffic.
 
+The publisher accepts `network.cellularDetection` with one `control`
+endpoint and two distinct `comparisons`. Each endpoint declares `address`,
+`hostname`, `port` and `path` and can also declare `spkiSha256`. Expected
+status is HTTP 204. These settings compile to `cellular_detection` and a
+`network.cellular-detection.v1` requirement in the signed policy. The device
+must already have the approved capability. Policy reads additionally require
+`X-SYN443-Accept-Cellular-Detection: 1` for marked policies. Normal policy
+reads stay available to older clients with a compatible assignment.
+
 Restricted access requires repeated completed observations of a working
 control and failures at independent comparison targets in the same network
 context. A single failure, a common DNS error, a captive portal, an exhausted

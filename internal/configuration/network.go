@@ -74,17 +74,18 @@ type RouteFailoverPlan struct {
 	DecisionRollout      *DeviceRollout          `json:"decisionRollout,omitempty"`
 }
 type NetworkSettings struct {
-	SchemaVersion    int                       `json:"schemaVersion"`
-	RequiredNetworks []string                  `json:"requiredNetworks"`
-	Rules            []RouteRule               `json:"rules,omitempty"`
-	DNSServers       map[string]DNSServer      `json:"dnsServers,omitempty"`
-	DNSRules         []DNSRule                 `json:"dnsRules,omitempty"`
-	DNSFinal         string                    `json:"dnsFinal"`
-	DNSStrategy      string                    `json:"dnsStrategy"`
-	RouteChecks      []OutboundCheckPlan       `json:"routeChecks,omitempty"`
-	ModeSelection    *policy.NetworkModePolicy `json:"modeSelection,omitempty"`
-	HomeProof        *policy.HomeProof         `json:"homeProof,omitempty"`
-	RouteFailover    *RouteFailoverPlan        `json:"routeFailover,omitempty"`
+	SchemaVersion     int                            `json:"schemaVersion"`
+	RequiredNetworks  []string                       `json:"requiredNetworks"`
+	Rules             []RouteRule                    `json:"rules,omitempty"`
+	DNSServers        map[string]DNSServer           `json:"dnsServers,omitempty"`
+	DNSRules          []DNSRule                      `json:"dnsRules,omitempty"`
+	DNSFinal          string                         `json:"dnsFinal"`
+	DNSStrategy       string                         `json:"dnsStrategy"`
+	RouteChecks       []OutboundCheckPlan            `json:"routeChecks,omitempty"`
+	ModeSelection     *policy.NetworkModePolicy      `json:"modeSelection,omitempty"`
+	CellularDetection *policy.CellularDetectionGrant `json:"cellularDetection,omitempty"`
+	HomeProof         *policy.HomeProof              `json:"homeProof,omitempty"`
+	RouteFailover     *RouteFailoverPlan             `json:"routeFailover,omitempty"`
 }
 
 func (NetworkSettings) String() string   { return "NetworkSettings([redacted])" }
@@ -107,10 +108,14 @@ func DecodeNetworkSettings(raw []byte) (NetworkSettings, error) {
 	root, ok := parsed.(map[string]any)
 	_, hasMode := root["modeSelection"]
 	_, hasProof := root["homeProof"]
+	_, hasDetection := root["cellularDetection"]
 	if hasMode != (value.ModeSelection != nil) || hasMode && !value.ModeSelection.Valid(hasProof) {
 		return NetworkSettings{}, ErrInvalid
 	}
 	if !ok || hasProof != (value.HomeProof != nil) || hasProof && !value.HomeProof.Valid() {
+		return NetworkSettings{}, ErrInvalid
+	}
+	if hasDetection != (value.CellularDetection != nil) || hasDetection && !value.CellularDetection.Valid() {
 		return NetworkSettings{}, ErrInvalid
 	}
 	// routecheck.Plan owns exact XOR, null and primitive-field presence checks.
@@ -635,6 +640,12 @@ func CompileNetwork(graph CompiledGraph, settings NetworkSettings) (json.RawMess
 			return nil, ErrInvalid
 		}
 		output["home_proof"] = settings.HomeProof
+	}
+	if settings.CellularDetection != nil {
+		if !settings.CellularDetection.Valid() {
+			return nil, ErrInvalid
+		}
+		output["cellular_detection"] = settings.CellularDetection
 	}
 	if metadata != nil {
 		output["route_checks"] = metadata

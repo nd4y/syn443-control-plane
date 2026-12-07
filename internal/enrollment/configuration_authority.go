@@ -99,6 +99,10 @@ func applyPreparedConfiguration(payload *policy.Payload, prepared *PreparedConfi
 	if homeProof != slices.Contains(prepared.RequiredCapabilities, policy.HomeWiFiProof) {
 		return ErrDenied
 	}
+	_, cellularDetection := root["cellular_detection"]
+	if cellularDetection != slices.Contains(prepared.RequiredCapabilities, policy.CellularDetectionCapability) {
+		return ErrDenied
+	}
 	_, adaptive := root["adaptive_routes"]
 	if adaptive != (prepared.AlgorithmRevision == policy.AdaptiveTCPAlgorithm) || adaptive != slices.Contains(prepared.RequiredCapabilities, policy.RouteAdaptiveTCP) {
 		return ErrDenied
@@ -155,7 +159,7 @@ func validatePreparedNetwork(raw []byte) error {
 	for name := range root {
 		switch name {
 		case "outbounds", "route", "dns", "route_checks", "route_failover", "adaptive_routes":
-		case "home_proof", "network_mode":
+		case "home_proof", "network_mode", "cellular_detection":
 			if !adaptive {
 				return identity.ErrInvalid
 			}

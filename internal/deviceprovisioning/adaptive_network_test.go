@@ -140,3 +140,26 @@ func TestModeSelectionRequiresTheAssignedAdaptiveClientCapability(t *testing.T) 
 		t.Fatal("mode applied outside adaptive graph")
 	}
 }
+
+func TestCellularDetectorPublicationRequiresTheActualDeviceCapability(t *testing.T) {
+	plan := adaptiveAuthorityPlan(t, []configuration.ProfileReference{{SourceID: "src", ProfileID: "one"}})
+	plan.Network.CellularDetection = &policy.CellularDetectionGrant{
+		Control: policy.CellularProbeEndpoint{Address: "8.8.8.8", Hostname: "control.example.invalid", Port: 443, Path: "/probe"},
+		Comparisons: []policy.CellularProbeEndpoint{
+			{Address: "1.1.1.1", Hostname: "one.example.invalid", Port: 443, Path: "/probe"},
+			{Address: "9.9.9.9", Hostname: "two.example.invalid", Port: 443, Path: "/probe"},
+		},
+	}
+	target := enrollment.ConfigurationTarget{Capabilities: append(adaptiveAuthorityCapabilities(), policy.NetworkModeSelection)}
+	if err := adaptiveNetworkAvailable(plan, target); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("manual mode capability unexpectedly authorized detector traffic", err)
+	}
+	target.Capabilities = append(target.Capabilities, policy.CellularDetectionCapability)
+	if err := adaptiveNetworkAvailable(plan, target); err != nil {
+		t.Fatal("capable adaptive target rejected", err)
+	}
+	plan.Adaptive = nil
+	if err := adaptiveNetworkAvailable(plan, target); !errors.Is(err, configuration.ErrInvalid) {
+		t.Fatal("grant accepted without an adaptive plan", err)
+	}
+}
