@@ -99,6 +99,8 @@ type fixture struct {
 	owner, grant   string
 	now            time.Time
 	root           bootstrap.Anchor
+	grantEpoch     int64
+	grantFloor     int64
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -168,7 +170,10 @@ func newFixture(t *testing.T) *fixture {
 	if e != nil {
 		t.Fatal(e)
 	}
-	return &fixture{&invitation.AdminService{Store: control, Verifier: v, ControlOrigin: "https://control.example.invalid", AssuranceACR: "urn:syn443:loa:2", Descriptor: manifest, Anchor: root}, device, signer, key, phone, v, owner, grant, now, root}
+	return &fixture{
+		admin:  &invitation.AdminService{Store: control, Verifier: v, ControlOrigin: "https://control.example.invalid", AssuranceACR: "urn:syn443:loa:2", Descriptor: manifest, Anchor: root},
+		device: device, signer: signer, key: key, phone: phone, v: v, owner: owner, grant: grant, now: now, root: root,
+	}
 }
 
 const token = "synthetic-administrative-access-token"
@@ -250,6 +255,7 @@ func (f *fixture) grantConfig(t *testing.T) enrollment.Grant {
 	engine := []byte(`{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`)
 	sum := sha256.Sum256(engine)
 	g := enrollment.Grant{Issuer: f.v.p.Issuer, Subject: "synthetic-user", DeviceLimit: 2, Until: f.now.Unix() + 7200, Template: policy.Payload{SchemaVersion: 1, Operation: "configure", Revision: 1, Audience: "syn443-device", RequiredCapabilities: []string{"engine-config.v1", "tun.lease.v1", "policy.keybound.v2"}, AlgorithmRevision: "m1-local-v1", EngineConfigB64: base64.RawURLEncoding.EncodeToString(engine), ContentHash: hex.EncodeToString(sum[:]), Activation: policy.Gate{TimeoutSeconds: 30, Checks: []policy.Check{{ID: "internet", Type: "https_204", Target: "https://health.example.org/generate_204", Required: true}}}}}
+	g.Template.SecurityEpoch, g.Template.RevocationFloor = f.grantEpoch, f.grantFloor
 	if e := enrollment.Authorize(context.Background(), fixtureOwner, g, f.now); e != nil {
 		t.Fatal(e)
 	}

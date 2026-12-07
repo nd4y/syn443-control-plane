@@ -55,7 +55,11 @@ type networkFixture struct {
 
 func newNetworkFixture(t *testing.T) networkFixture {
 	t.Helper()
-	f := newFixture(t)
+	return networkFixtureWithGrant(t, newFixture(t))
+}
+
+func networkFixtureWithGrant(t *testing.T, f *fixture) networkFixture {
+	t.Helper()
 	bridge, _, deviceStore := f.bridge(t)
 	state := f.approved(t)
 	if e := bridge.Prepare(context.Background(), f.now); e != nil {
