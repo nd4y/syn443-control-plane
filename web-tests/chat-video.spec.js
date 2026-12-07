@@ -17,10 +17,11 @@ async function upload(page, surface, files) {
   return element;
 }
 
+// The hosted ubuntu-24.04 image already provides Chrome with AVC codecs.
+// Keep the existing Chromium shell for the other spec files.
+test.use({channel: 'chrome'});
+
 test.describe('Bounded AVC poster with a real browser decoder', () => {
-  // The hosted ubuntu-24.04 image already provides Chrome with AVC codecs.
-  // Keep the existing strict Chromium shell for the rest of the browser suite.
-  test.use({channel: 'chrome'});
   test.beforeEach(async ({request}) => {
     for (const host of [standalone, consoleURL]) {
       expect((await request.post(host + '/fixture/reset', {data: {}})).status()).toBe(200);
