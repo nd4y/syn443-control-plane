@@ -297,7 +297,7 @@ func Dispatch(ctx context.Context, tx *sql.Tx, owner, action string, raw []byte,
 				if e = rows.Scan(&n, &data, &hash); e != nil {
 					break
 				}
-				if n != part || hash != Hash(data) || part == 0 && !mediaType(u.MIME, data) {
+				if n != part || hash != Hash(data) || !validMediaPart(u.MIME, part, data) {
 					valid = false
 				}
 				part++
@@ -442,7 +442,14 @@ func uploadStatus(ctx context.Context, tx *sql.Tx, owner, id string, now time.Ti
 		Parts      []int      `json:"parts"`
 	}{u.Attachment, u.complete, parts}, rows.Err()
 }
-func mediaType(mime string, b []byte) bool {
+func validMediaPart(mime string, part int, b []byte) bool {
+	if mime == "text/plain" {
+		return bytes.IndexByte(b, 0) < 0 &&
+			(part != 0 || !strings.HasPrefix(strings.TrimSpace(strings.ToLower(string(b[:min(len(b), 512)]))), "<html"))
+	}
+	if part != 0 {
+		return true
+	}
 	switch mime {
 	case "image/jpeg":
 		return len(b) >= 3 && bytes.Equal(b[:3], []byte{255, 216, 255})
@@ -456,8 +463,6 @@ func mediaType(mime string, b []byte) bool {
 		return bytes.HasPrefix(b, []byte("%PDF-"))
 	case "application/zip":
 		return bytes.HasPrefix(b, []byte{'P', 'K', 3, 4}) || bytes.HasPrefix(b, []byte{'P', 'K', 5, 6})
-	case "text/plain":
-		return !bytes.ContainsRune(b, 0) && !strings.HasPrefix(strings.TrimSpace(strings.ToLower(string(b[:min(len(b), 512)]))), "<html")
 	case "application/octet-stream":
 		return true
 	default:
