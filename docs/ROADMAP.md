@@ -48,6 +48,9 @@ Reference ranking and bounded per-target checks exist. Basic SQL user/admin chat
 Android/web UI and device media compression have scoped acceptance. Full contextual
 quarantine/graph exploration for four network modes, cohort rollout, central
 telemetry/incident analysis and operational retention controls remain open.
+Automatic restricted-cellular detection also remains open. The [network mode
+design](managed-adaptive-runtime.md#automatic-cellular-mode-detection) specifies which
+evidence may affect route selection and how the rollout preserves enrolled clients.
 
 ## M5 - version1.0 acceptance (open)
 Complete security, update/migration/restore, real network, battery and endurance

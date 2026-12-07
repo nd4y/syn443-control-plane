@@ -12,6 +12,24 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Adaptive XHTTP, legacy enrollment and database recovery
+
+The protected Control Plane source compiles optional adaptive XHTTP XMUX and
+requires the approved device capability and its policy-read opt-in. The
+legacy enrollment path accepts the exact previously approved declaration
+for the same device and key. A legacy login preserves the current approved
+head and can still retrieve an eligible classic policy. The owner schema
+widens the capability revision bound and adds count-only telemetry-erasure
+receipts. The managed-configuration guard defaults to inactive for existing
+devices. [Protected Control Plane checks](https://github.com/nd4y/syn443-control-plane/actions/runs/47716454266)
+
+The restore drill starts from a backup taken before device withdrawal and
+erasure. It replays the exact withdrawal and bounded erasure before request
+admission and verifies that a sibling retains its technical telemetry and
+signed policy. Live migration, activation of the optional transport on an
+enrolled client, and production backup retention require their own evidence.
+[Restore drill and Actions results](https://github.com/nd4y/syn443-control-plane/actions/runs/47718920857)
+
 ## Managed support source and physical Wi-Fi evidence
 
 The reviewed Control Plane supports an exact-device reconnect suggestion from
