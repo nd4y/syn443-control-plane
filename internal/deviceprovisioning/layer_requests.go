@@ -171,11 +171,12 @@ type configurationPreviewInput struct {
 func configurationRequestAAD(id string) string { return "configuration-request/v1/" + id }
 
 type configurationHistoryRequest struct {
-	ID                 string          `json:"id"`
-	Revision           int64           `json:"revision"`
-	Hash               string          `json:"hash"`
-	IncludePrevious    json.RawMessage `json:"includePrevious,omitempty"`
-	IncludePublication json.RawMessage `json:"includePublication,omitempty"`
+	ID                        string          `json:"id"`
+	Revision                  int64           `json:"revision"`
+	Hash                      string          `json:"hash"`
+	IncludePrevious           json.RawMessage `json:"includePrevious,omitempty"`
+	IncludePublication        json.RawMessage `json:"includePublication,omitempty"`
+	IncludePublicationComment json.RawMessage `json:"includePublicationComment,omitempty"`
 }
 
 func decodeConfigurationHistory(raw json.RawMessage) (configurationHistoryRequest, error) {
@@ -183,7 +184,8 @@ func decodeConfigurationHistory(raw json.RawMessage) (configurationHistoryReques
 	if identity.DecodeConfiguration(raw, &input) != nil || !configurationObjectID.MatchString(input.ID) ||
 		input.Revision < 1 || input.Revision > 9007199254740991 || !configurationBodyHash.MatchString(input.Hash) ||
 		(input.IncludePrevious != nil && string(input.IncludePrevious) != "true") ||
-		(input.IncludePublication != nil && string(input.IncludePublication) != "true") {
+		(input.IncludePublication != nil && string(input.IncludePublication) != "true") ||
+		(input.IncludePublicationComment != nil && (input.IncludePublication == nil || string(input.IncludePublicationComment) != "true")) {
 		return configurationHistoryRequest{}, enrollment.ErrDenied
 	}
 	return input, nil
@@ -320,7 +322,7 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 			if string(input.IncludeRouteDiagnosticOptions) != "true" || c.SupportRouteDiagnostic == nil {
 				return nil, enrollment.ErrDenied
 			}
-			return c.inventorySelected(ctx, actor, input.ID, 0, "", input.IncludeReportExpiry != nil, false, true, authorityUntil, now)
+			return c.inventorySelected(ctx, actor, input.ID, 0, "", input.IncludeReportExpiry != nil, publicationOmitted, true, authorityUntil, now)
 		}
 		return c.inventory(ctx, actor, input.ID, input.IncludeReportExpiry != nil, authorityUntil, now)
 	}
@@ -347,7 +349,14 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 		if err != nil {
 			return nil, err
 		}
-		view, err := c.inventoryAt(ctx, actor, input.ID, input.Revision, input.Hash, false, input.IncludePublication != nil, authorityUntil, now)
+		publicationDetails := publicationOmitted
+		switch {
+		case input.IncludePublicationComment != nil:
+			publicationDetails = publicationWithComment
+		case input.IncludePublication != nil:
+			publicationDetails = publicationFacts
+		}
+		view, err := c.inventoryAt(ctx, actor, input.ID, input.Revision, input.Hash, false, publicationDetails, authorityUntil, now)
 		if err != nil {
 			return nil, err
 		}

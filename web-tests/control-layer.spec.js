@@ -570,7 +570,10 @@ test('mobile device card compares two bound publications without saving or publi
  await expect(publications.first()).not.toContainText('Комментарий');
  await expect(publications.last()).toContainText('Комментарий · Literal <b>change</b>');
  await expect(publications.last().locator('b')).toHaveCount(0);
- expect(reads).toEqual([{id:'device-a',revision:7,hash:'a'.repeat(64),includePrevious:true,includePublication:true},{id:'device-a',revision:6,hash:'b'.repeat(64),includePublication:true}]);
+ expect(reads).toEqual([
+  {id:'device-a',revision:7,hash:'a'.repeat(64),includePrevious:true,includePublication:true,includePublicationComment:true},
+  {id:'device-a',revision:6,hash:'b'.repeat(64),includePublication:true,includePublicationComment:true}
+ ]);
  includePublication=false;
  await page.locator('#inventory-history-load').click();
  await expect(page.locator('#inventory-history-status')).toHaveText('Версии 6 → 7. Изменений: 2.');
@@ -592,7 +595,7 @@ test('first published configuration shows its attribution without a fabricated p
  await expect(page.locator('#inventory-history-status')).toHaveText('Опубликована версия 1.');
  await expect(page.locator('#inventory-history-publications li')).toContainText('ID автора '+publishedView(1).publication.authorRef);
  await expect(page.locator('#inventory-history-diff li')).toHaveCount(0);
- expect(reads).toEqual([{id:'device-a',revision:1,hash:'b'.repeat(64),includePrevious:true,includePublication:true}]);
+ expect(reads).toEqual([{id:'device-a',revision:1,hash:'b'.repeat(64),includePrevious:true,includePublication:true,includePublicationComment:true}]);
 });
 test('publication comparison clears denied, stale and wrong-device history',async({page,request})=>{
  await openPublishedHistory(page,request);

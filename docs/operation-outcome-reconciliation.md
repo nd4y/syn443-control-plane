@@ -11,9 +11,9 @@ operation pending.
 
 ## Service protocol eligibility - source and main accepted
 
-The existing `POST /v1/control/action` accepts a separate version-one read:
-`configuration.protocol.get`, with a normal24..128-character request ID and
-exactly an empty object `payload`. Its closed response is
+The existing `POST /v1/control/action` accepts a separate version-one read,
+`configuration.protocol.get`, with a normal24..128-character request ID.
+With an empty object `payload`, its closed response is
 `{"version":1,"configurationRequestVersion":1}` or
 `{"version":1,"configurationRequestVersion":2}`. A current independent
 administrative control token, exact one-use
@@ -43,6 +43,15 @@ failure or uncertainty is not unsupported and must not trigger that fallback.
 An existing pending operation keeps its original bytes, request ID and version;
 neither the probe nor a declaration rewrites it. The read envelope itself stays
 version1, and version2 remains restricted to the existing four mutations.
+
+To discover publication comments, send `{"includePublicationComment":true}`
+as the probe payload. A supporting server adds `"publicationComment":true` to
+the reply. A known unsupported result permits an empty-payload probe for the
+ordinary request version. Keep the comment unavailable unless the explicit
+probe returns support. A nonempty comment chosen for a reviewed publication
+requires current support. If support is lost or uncertain, preserve the
+operator's choice and stop before dispatch. For an already pending operation,
+retry or reconcile the original body, including any comment.
 
 The signed five-field administrative metadata, ordinary bootstrap, device/key
 projection and administrative/device session bindings are unchanged. Adding

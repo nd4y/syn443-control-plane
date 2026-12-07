@@ -47,9 +47,16 @@ func TestSQLOperationVersionReadUsesCurrentProofAndOwnerDeclarationWithoutTarget
 		if version == 2 {
 			want = 2
 		}
-		if e != nil || !ok || got.Version != 1 || got.ConfigurationRequestVersion != want {
+		if e != nil || !ok || got.Version != 1 || got.ConfigurationRequestVersion != want || got.PublicationComment {
 			t.Fatal("closed eligibility read", e)
 		}
+	}
+	raw, token, proof := configurationCall(t, n, c, "configuration.protocol.get", identity.Hash([]byte("protocol-comment-opt-in")),
+		map[string]bool{"includePublicationComment": true})
+	value, e := c.Dispatch(context.Background(), token, proof, raw, n.f.now)
+	got, ok := value.(ConfigurationProtocol)
+	if e != nil || !ok || got.Version != 1 || got.ConfigurationRequestVersion != 2 || !got.PublicationComment {
+		t.Fatal("comment capability failed authenticated opt-in", e)
 	}
 	if !reflect.DeepEqual(before, operationVersionBusinessCounts(t)) {
 		t.Fatal("protocol read changed configuration state")
@@ -60,7 +67,8 @@ func TestSQLOperationVersionReadRejectsInvalidExpiredForeignProofScopeRoleAndCan
 	for _, mode := range []string{"proof", "body", "scope", "expired", "key", "role", "cancel"} {
 		n, c, _ := configurationControlFixture(t)
 		c.ConfigurationRequestVersion = 2
-		raw, token, proof := configurationCall(t, n, c, "configuration.protocol.get", identity.Hash([]byte("protocol-denied/"+mode)), struct{}{})
+		raw, token, proof := configurationCall(t, n, c, "configuration.protocol.get", identity.Hash([]byte("protocol-denied/"+mode)),
+			map[string]bool{"includePublicationComment": true})
 		ctx, cancel := context.WithCancel(context.Background())
 		before := operationVersionBusinessCounts(t)
 		switch mode {

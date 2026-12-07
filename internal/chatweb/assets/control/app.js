@@ -2581,7 +2581,7 @@ $('inventory-history-load').onclick=async()=>{
  list.replaceChildren();output.textContent='Загружаем опубликованные версии…';$('inventory-history-load').disabled=true;
  try {
   const {device,owner,revision,hash}=selected;
-  const read=payload=>action('configuration.history.get',{id:device,includePublication:true,...payload},controller.signal);
+  const read=payload=>action('configuration.history.get',{id:device,includePublication:true,includePublicationComment:true,...payload},controller.signal);
   const head=await read({revision,hash,includePrevious:true});
   if(!current())return;
   const after=historicalFields(head,{revision,hash},device,owner), prev=head.previous;

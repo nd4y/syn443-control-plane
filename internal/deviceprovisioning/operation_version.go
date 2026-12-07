@@ -13,8 +13,9 @@ import (
 // explicitly declare version two after schema and every consumer are upgraded.
 // This value cannot verify that deployment and grants no ACL, MFA or effect.
 type ConfigurationProtocol struct {
-	Version                     int `json:"version"`
-	ConfigurationRequestVersion int `json:"configurationRequestVersion"`
+	Version                     int  `json:"version"`
+	ConfigurationRequestVersion int  `json:"configurationRequestVersion"`
+	PublicationComment          bool `json:"publicationComment,omitempty"`
 }
 
 func (ConfigurationProtocol) String() string   { return "ConfigurationProtocol([redacted])" }
@@ -40,12 +41,16 @@ func (c *ConfigurationControl) protocolInformation(ctx context.Context, payload 
 	if c == nil || ctx == nil || current == nil || ctx.Err() != nil || current().Unix() >= until {
 		return result, enrollment.ErrDenied
 	}
-	if identity.DecodeConfiguration(payload, &struct{}{}) != nil {
+	var input struct {
+		IncludePublicationComment json.RawMessage `json:"includePublicationComment,omitempty"`
+	}
+	if identity.DecodeConfiguration(payload, &input) != nil ||
+		(input.IncludePublicationComment != nil && string(input.IncludePublicationComment) != "true") {
 		return result, enrollment.ErrDenied
 	}
 	version, e := declaredConfigurationRequestVersion(c.ConfigurationRequestVersion)
 	if e != nil || ctx.Err() != nil || current().Unix() >= until {
 		return result, enrollment.ErrDenied
 	}
-	return ConfigurationProtocol{Version: 1, ConfigurationRequestVersion: version}, nil
+	return ConfigurationProtocol{Version: 1, ConfigurationRequestVersion: version, PublicationComment: input.IncludePublicationComment != nil}, nil
 }

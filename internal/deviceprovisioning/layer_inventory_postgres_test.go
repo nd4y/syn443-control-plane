@@ -348,6 +348,14 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 				}
 			}
 		}
+		for _, invalid := range []any{false, nil, "true", 1} {
+			if _, err = call(2, second.Preview.DraftHash, map[string]any{"includePublication": true, "includePublicationComment": invalid}); !errors.Is(err, enrollment.ErrDenied) {
+				t.Fatal("unexpected comment history option", invalid, err)
+			}
+		}
+		if _, err = call(2, second.Preview.DraftHash, map[string]any{"includePublicationComment": true}); !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal("comment read bypassed publication facts opt-in", err)
+		}
 	})
 	t.Run("publication retry preserves the encrypted comment bound to an immutable revision", func(t *testing.T) {
 		retried, err := submit(comment)
@@ -372,11 +380,22 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 			t.Fatal("immutable comment could be removed")
 		}
 	})
+	t.Run("legacy publication metadata remains a closed two-field response on a commented revision", func(t *testing.T) {
+		view, err := call(2, second.Preview.DraftHash, map[string]any{"includePublication": true})
+		if err != nil || view.Publication == nil || view.Publication.AuthorRef != n.actor.ID || view.Publication.PublishedAtMs <= 0 {
+			t.Fatal("legacy publication facts were lost", err)
+		}
+		raw, err := json.Marshal(view.Publication)
+		var fields map[string]json.RawMessage
+		if err != nil || json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || fields["authorRef"] == nil || fields["publishedAtMs"] == nil {
+			t.Fatal("legacy publication facts exposed new fields", err)
+		}
+	})
 	t.Run("opted-in publication facts come from both immutable versions", func(t *testing.T) {
 		var previousTime int64
 		for index, hash := range []string{first.Preview.DraftHash, second.Preview.DraftHash} {
 			revision := int64(index + 1)
-			view, err := call(revision, hash, map[string]any{"includePublication": true})
+			view, err := call(revision, hash, map[string]any{"includePublication": true, "includePublicationComment": true})
 			var recorded int64
 			if e := fixtureOwner.QueryRow(`SELECT approved_at_ms FROM managed_configuration_versions WHERE device=$1 AND revision=$2`, n.target.Device, revision).Scan(&recorded); e != nil {
 				t.Fatal(e)
@@ -414,14 +433,14 @@ func TestConfigurationHistoryBindsImmutableBaseWhileRecheckingLiveAuthority(t *t
 	if _, e = call(1, first.Preview.DraftHash); !errors.Is(e, enrollment.ErrDenied) {
 		t.Fatal("historical rights survived live withdrawal", e)
 	}
-	if _, e = call(2, second.Preview.DraftHash, map[string]any{"includePrevious": true, "includePublication": true}); !errors.Is(e, enrollment.ErrDenied) {
+	if _, e = call(2, second.Preview.DraftHash, map[string]any{"includePrevious": true, "includePublication": true, "includePublicationComment": true}); !errors.Is(e, enrollment.ErrDenied) {
 		t.Fatal("publication details survived withdrawal", e)
 	}
 	if _, e = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires)
 		VALUES ($1,'configuration.drafts.read','device',$2,$3)`, n.actor.ID, n.target.Device, n.f.now.Add(time.Hour).Unix()); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = call(2, second.Preview.DraftHash, map[string]any{"includePublication": true}); !errors.Is(e, enrollment.ErrDenied) {
+	if _, e = call(2, second.Preview.DraftHash, map[string]any{"includePublication": true, "includePublicationComment": true}); !errors.Is(e, enrollment.ErrDenied) {
 		t.Fatal("device-only authorization exposed a comment for inaccessible layers", e)
 	}
 }
