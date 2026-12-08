@@ -144,6 +144,17 @@ func TestSupportStatusDeviceRuntimeVerifiedOfferAndExactHistoricalRetry(t *testi
 	if first.Code != http.StatusOK {
 		t.Fatal("first verified runtime result was not accepted", first.Code)
 	}
+	firstReceipt, err := supportstatus.DecodeReceipt(first.Body.Bytes())
+	if err != nil || firstReceipt.State != "completed" || firstReceipt.CommandID != command.CommandID ||
+		firstReceipt.AcceptedAtMs < f.n.f.now.UnixMilli() {
+		t.Fatal("first verified runtime result did not return a bound completion receipt", err)
+	}
+	// The operator API uses whole seconds while result acceptance records milliseconds.
+	readAt := time.UnixMilli(firstReceipt.AcceptedAtMs).Truncate(time.Second).Add(time.Second)
+	if readAt.UnixMilli() >= claims.ExpiresAtMs {
+		t.Fatal("the first operator read must remain within the original permit")
+	}
+	f.n.f.now = readAt
 	operator, err := NewSupportStatusOperator(f.control.Store, func(context.Context) (int64, error) { return f.head.Load(), nil })
 	if err != nil {
 		t.Fatal(err)
