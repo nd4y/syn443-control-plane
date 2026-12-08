@@ -19,9 +19,52 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
 
+type promotionFixtureStage string
+
+const (
+	promotionFixtureInitialize        promotionFixtureStage = "initialize"
+	promotionFixtureBaselinePreview   promotionFixtureStage = "baseline_preview"
+	promotionFixtureBaselineAdmission promotionFixtureStage = "baseline_publish_admission"
+	promotionFixtureBaselineCommit    promotionFixtureStage = "baseline_publish_commit"
+	promotionFixtureOutsider          promotionFixtureStage = "outsider_seed"
+	promotionFixtureSourceSave        promotionFixtureStage = "source_draft_save"
+)
+
+func promotionFixtureObservation(t *testing.T, stage promotionFixtureStage, complete bool, err error) {
+	t.Helper()
+	switch stage {
+	case promotionFixtureInitialize, promotionFixtureBaselinePreview, promotionFixtureBaselineAdmission,
+		promotionFixtureBaselineCommit, promotionFixtureOutsider, promotionFixtureSourceSave:
+	default:
+		t.Fatal("promotion_fixture_invalid_stage")
+	}
+	outcome := "started"
+	if complete {
+		outcome = "passed"
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, enrollment.ErrDenied):
+			outcome = "denied"
+		case errors.Is(err, enrollment.ErrConflict):
+			outcome = "conflict"
+		case errors.Is(err, enrollment.ErrUnavailable):
+			outcome = "unavailable"
+		default:
+			outcome = "failed"
+		}
+	}
+	t.Logf("promotion_fixture stage=%s outcome=%s", stage, outcome)
+	if err != nil {
+		t.Fatal("promotion_fixture_setup_failed")
+	}
+}
+
 func promotionSQLFixture(t *testing.T, kind string) (networkFixture, *ConfigurationControl, promotionPrepareInput, *ConfigurationPublisher) {
 	t.Helper()
+	promotionFixtureObservation(t, promotionFixtureInitialize, false, nil)
 	n, c, p, publisher := layerPublisherFixture(t)
+	promotionFixtureObservation(t, promotionFixtureInitialize, true, nil)
 	p.ApprovalUntilMs = n.approved.UntilMs
 	seedConfigurationDevice(t, storedLayersFixture{n: n}, "synthetic-second", true)
 	// A granular synthetic template exercises the bounded leaf-only contract.
@@ -55,12 +98,17 @@ func promotionSQLFixture(t *testing.T, kind string) (networkFixture, *Configurat
 	p.TargetKind, p.TargetID = "user", n.target.Owner
 	p.Bundles = append(p.Bundles, LayerBundle{Device: "synthetic-second", Layers: p.Bundles[0].Layers})
 	sort.Slice(p.Bundles, func(i, j int) bool { return p.Bundles[i].Device < p.Bundles[j].Device })
+	promotionFixtureObservation(t, promotionFixtureBaselinePreview, false, nil)
 	preview := prepareLayerPreview(t, n, c, p, publisher, "synthetic promotion baseline preview")
+	promotionFixtureObservation(t, promotionFixtureBaselinePreview, true, nil)
+	promotionFixtureObservation(t, promotionFixtureBaselineAdmission, false, nil)
 	queueLayerPublish(t, n, c, preview, "synthetic promotion baseline publish")
-	if err := publisher.RunOnce(context.Background(), n.f.now); err != nil {
-		t.Fatal(err)
-	}
+	promotionFixtureObservation(t, promotionFixtureBaselineAdmission, true, nil)
+	promotionFixtureObservation(t, promotionFixtureBaselineCommit, false, nil)
+	promotionFixtureObservation(t, promotionFixtureBaselineCommit, true, publisher.RunOnce(context.Background(), n.f.now))
+	promotionFixtureObservation(t, promotionFixtureOutsider, false, nil)
 	seedConfigurationDevice(t, storedLayersFixture{n: n}, "synthetic-unassigned", true)
+	promotionFixtureObservation(t, promotionFixtureOutsider, true, nil)
 	var source LayerBundle
 	for _, b := range p.Bundles {
 		if b.Device == n.target.Device {
@@ -72,10 +120,9 @@ func promotionSQLFixture(t *testing.T, kind string) (networkFixture, *Configurat
 	}
 	base := ConfigurationDraft{ID: "synthetic-source-draft", Proposal: LayerProposal{DraftID: "synthetic-source-draft", DraftRevision: 1, TargetKind: "device", TargetID: n.target.Device, Mode: p.Mode, ApprovalUntilMs: p.ApprovalUntilMs,
 		Bundles: []LayerBundle{{Device: n.target.Device, BaseRevision: 1, BaseHash: preview.Preview.DraftHash, Layers: append(append([]configuration.Layer{}, source.Layers...), configuration.Layer{Kind: "device", ID: n.target.Device, Revision: 1, Changes: []configuration.Change{{Path: promotionStrategyField, Operation: "set", Value: json.RawMessage(`"prefer_ipv6"`)}}, Permissions: []configuration.Permission{}})}}}}
+	promotionFixtureObservation(t, promotionFixtureSourceSave, false, nil)
 	draft, err := draftCall(t, n, c, "configuration.layers.draft.put", "synthetic promotion source save", map[string]any{"draft": base})
-	if err != nil {
-		t.Fatal(err)
-	}
+	promotionFixtureObservation(t, promotionFixtureSourceSave, true, err)
 	targetID := group.ID
 	if kind == "template" {
 		targetID = source.Layers[0].ID
