@@ -610,3 +610,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"control-openapi[.]json": "707b3f823948a071b0cdb1dc9c087a7fe2ca88e0b5637bb7cce8bda02f871e95",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public control-openapi.json guarded scalar copy contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "68cc8de8561a2a4ffe0ccf3bc169183be18c18ea55b9ff2dc8df5af8fe385c9c",?\s*$''']
