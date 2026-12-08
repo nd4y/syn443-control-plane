@@ -86,7 +86,14 @@ func (c *ConfigurationControl) putDraft(ctx context.Context, actor, request, bod
 }
 
 func (c *ConfigurationControl) putDraftVersion(ctx context.Context, actor, request, bodyHash string, draft ConfigurationDraft, until int64, now time.Time, version int) (ConfigurationDraft, error) {
+	return c.putDraftVersionGuarded(ctx, actor, request, bodyHash, draft, nil, until, now, version)
+}
+
+func (c *ConfigurationControl) putDraftVersionGuarded(ctx context.Context, actor, request, bodyHash string, draft ConfigurationDraft, promotion *promotionDraftCreation, until int64, now time.Time, version int) (ConfigurationDraft, error) {
 	if !configurationObjectID.MatchString(draft.ID) || draft.Revision < 0 || draft.Revision >= 9007199254740991 || draft.SavedAtMs != 0 || draft.Proposal.DraftID != draft.ID || draft.Proposal.DraftRevision != draft.Revision+1 || !configurationTargetShape(draft.Proposal.TargetKind, draft.Proposal.TargetID) {
+		return draft, enrollment.ErrDenied
+	}
+	if promotion != nil && (!promotion.valid(draft) || until <= now.Unix() || until > 9007199254740991/1000) {
 		return draft, enrollment.ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -99,6 +106,13 @@ func (c *ConfigurationControl) putDraftVersion(ctx context.Context, actor, reque
 		return draft, enrollment.ErrUnavailable
 	}
 	defer tx.Rollback()
+	// Preserve publisher lock order before the actor-private draft lock. A
+	// replay below still returns its original receipt without recopying source.
+	if promotion != nil {
+		if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('configuration-layer-authority',0))`); e != nil {
+			return draft, enrollment.ErrUnavailable
+		}
+	}
 	if e = layerACL(ctx, tx, actor, "configuration.drafts.write", kind, target, current().Unix()); e != nil {
 		return draft, e
 	}
@@ -188,6 +202,20 @@ func (c *ConfigurationControl) putDraftVersion(ctx context.Context, actor, reque
 			return draft, enrollment.ErrDenied
 		}
 	}
+	promotionExpires := int64(9007199254740991)
+	if promotion != nil {
+		if exists {
+			return draft, enrollment.ErrConflict
+		}
+		snapshot, err := c.promotionSnapshot(ctx, tx, actor, promotion.selection(draft.ID), until, now, current)
+		if err != nil {
+			return draft, err
+		}
+		if !samePromotionValue(*promotion, promotionDraftReview(snapshot)) || !samePromotionValue(draft.Proposal, snapshot.Proposal) {
+			return draft, enrollment.ErrConflict
+		}
+		promotionExpires = snapshot.ExpiresAtMs
+	}
 	if e = operationInsert(ctx, tx, wantOperation, current()); e != nil {
 		return draft, e
 	}
@@ -214,7 +242,7 @@ func (c *ConfigurationControl) putDraftVersion(ctx context.Context, actor, reque
 	if e = layerACL(ctx, tx, actor, "configuration.drafts.write", kind, target, current().Unix()); e != nil {
 		return draft, e
 	}
-	if current().Unix() >= until {
+	if current().Unix() >= until || current().UnixMilli() >= promotionExpires {
 		return draft, enrollment.ErrDenied
 	}
 	if e = tx.Commit(); e != nil {

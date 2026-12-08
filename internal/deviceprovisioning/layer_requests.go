@@ -306,13 +306,11 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 		return c.discardDraftVersion(ctx, actor, envelope.RequestID, configurationHash(raw), input, authorityUntil, now, envelope.Version)
 	}
 	if envelope.Action == "configuration.layers.draft.put" {
-		var input struct {
-			Draft ConfigurationDraft `json:"draft"`
-		}
-		if identity.DecodeConfiguration(envelope.Payload, &input) != nil {
+		draft, promotion, err := decodeConfigurationDraftPut(envelope.Payload)
+		if err != nil {
 			return nil, enrollment.ErrDenied
 		}
-		return c.putDraftVersion(ctx, actor, envelope.RequestID, configurationHash(raw), input.Draft, authorityUntil, now, envelope.Version)
+		return c.putDraftVersionGuarded(ctx, actor, envelope.RequestID, configurationHash(raw), draft, promotion, authorityUntil, now, envelope.Version)
 	}
 	if envelope.Action == "configuration.inventory.get" {
 		var input struct {

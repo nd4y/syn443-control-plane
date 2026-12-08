@@ -1,5 +1,16 @@
 # Testing and release gates
 
+Guarded scalar draft creation adds four ordinary provisioning roots, two closed
+contract roots, five actual API-role PostgreSQL provisioning roots and one catalog
+HTTP proof/replay root. Run the existing ordinary/race and restricted PostgreSQL
+suites on the exact source. New group/template positives save/read an ordinary
+private snapshot and use the existing signed preview and publication. Negatives
+cover source edits, changed cohort, proposal/review tampering and permissions/MFA
+without destination/receipt effects. Actual SQL row waits prove same-transaction
+source checking and shared publisher locking. Lost-response replay and operation
+reconciliation retain the original copied snapshot after a source edit. No new
+SQL grant, production policy, Android workflow or device acceptance is supplied.
+
 The bounded scalar promotion preparation adds five ordinary provisioning roots,
 two closed contract roots, nine actual API-role PostgreSQL provisioning roots
 and one catalog HTTP proof/replay root. Run both ordinary/race Go suites and the
