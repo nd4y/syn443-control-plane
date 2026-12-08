@@ -1,11 +1,146 @@
+import bz2
+import gzip
+import hashlib
+import io
+import json
+import lzma
 from pathlib import Path
 from itertools import permutations
 import re
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
-from check_public_data import findings, is_public_go_rodata_userinfo, scan_history
+import zipfile
+from check_public_data import findings, is_public_go_rodata_userinfo, scan_files, scan_history
+
+
+class DockerArchivePublicDataTest(unittest.TestCase):
+    export = "telemetry-ingest.tar.gz"
+
+    @staticmethod
+    def tar(*items):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+            for name, payload in items:
+                member = tarfile.TarInfo(name)
+                if payload is None:
+                    member.type = tarfile.DIRTYPE
+                    archive.addfile(member)
+                else:
+                    member.size = len(payload)
+                    archive.addfile(member, io.BytesIO(payload))
+        return stream.getvalue()
+
+    def export_tar(self, first_layer=None, extra=(), missing=False):
+        layers = (
+            self.tar(("etc", None), ("etc/public.txt", b"public")) if first_layer is None else first_layer,
+            self.tar(("telemetry-ingest", b"synthetic binary")),
+        )
+        names = ["blobs/sha256/" + hashlib.sha256(layer).hexdigest() for layer in layers]
+        manifest = json.dumps([{"Layers": names}]).encode("utf-8")
+        stored_layers = list(zip(names, layers))
+        if missing:
+            stored_layers.pop()
+        return self.tar(("manifest.json", manifest), *stored_layers, *extra)
+
+    def scan_export(self, data, name=None):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / (name or self.export)
+            path.write_bytes(data)
+            return scan_files([path])
+
+    def test_decodes_docker_metadata_and_plain_or_compressed_content_addressed_layers(self):
+        plain = self.tar(("public.txt", b"synthetic leaf"))
+        for layer in (plain, gzip.compress(plain, mtime=0)):
+            raw = gzip.compress(self.export_tar(layer, (("config.json", b"{}"),)), mtime=0)
+            for name in ("overlay-worker.tar.gz", self.export, "support-chat-web.tar.gz"):
+                with self.subTest(name=name, layer_length=len(layer)), patch("check_public_data.findings", wraps=findings) as inspect:
+                    self.assertEqual(self.scan_export(raw, name), [])
+                    inspected = [args[0] for args, _ in inspect.call_args_list]
+                    self.assertIn(b"synthetic leaf", inspected)
+                    self.assertNotIn(raw, inspected)
+
+    def test_archive_names_and_actual_decoded_bytes_use_existing_rules(self):
+        domain = b"synthetic-fixture." + b"local"
+        layer_cases = (
+            (("etc/example.txt", domain), "private-domain"),
+            (("etc/" + domain.decode("ascii"), b"synthetic"), "private-domain"),
+            (("etc/local.properties", b"synthetic"), "private-file"),
+        )
+        for entry, rule in layer_cases:
+            with self.subTest(rule=rule, entry_kind=entry[0].split("/")[0]):
+                layer = gzip.compress(self.tar(entry), mtime=0)
+                self.assertEqual(self.scan_export(gzip.compress(self.export_tar(layer), mtime=0)), [(self.export, rule)])
+        metadata_cases = (
+            (("config.json", b'{"example": "synthetic-fixture\\u002e' + b'local"}'), "private-domain"),
+            ((domain.decode("ascii"), b"{}"), "private-domain"),
+            (("local.properties", b"{}"), "private-file"),
+        )
+        for entry, rule in metadata_cases:
+            with self.subTest(rule=rule):
+                outer = self.export_tar(extra=(entry,))
+                self.assertEqual(self.scan_export(gzip.compress(outer, mtime=0)), [(self.export, rule)])
+
+    def test_archive_metadata_scans_individual_decoded_keys_and_values(self):
+        path = "C:" + r"\Users\synthetic-fixture"
+        for metadata in ({path: "synthetic"}, {"example": [{"sample": path}]}):
+            with self.subTest(key=path in metadata):
+                raw = json.dumps(metadata).encode("utf-8")
+                self.assertNotIn("personal-path", findings(raw))
+                outer = self.export_tar(extra=(("config.json", raw),))
+                self.assertEqual(self.scan_export(gzip.compress(outer, mtime=0)), [(self.export, "personal-path")])
+
+    def test_invalid_or_unscanned_archive_bytes_fail_closed(self):
+        outer = self.export_tar()
+        zipped = gzip.compress(outer, mtime=0)
+        bad_header = b"x" + outer[1:]
+        bad_padding = outer[:1023] + b"x" + outer[1024:]
+        nonzero_tar_tail = outer + b"x".ljust(tarfile.BLOCKSIZE, b"\x00")
+        bad_layer = gzip.compress(self.tar(("public.txt", b"synthetic")), mtime=0) + b"x"
+        nested = self.tar(("unexpected", self.tar(("public.txt", b"synthetic"))))
+        for name, payload in {
+            "malformed-gzip": b"synthetic data",
+            "truncated-gzip": zipped[:-1],
+            "bad-gzip-checksum": zipped[:-8] + bytes([zipped[-8] ^ 1]) + zipped[-7:],
+            "concatenated-gzip": zipped + zipped,
+            "trailing-gzip": zipped + b"\x00",
+            "bad-tar-checksum": gzip.compress(bad_header, mtime=0),
+            "bad-tar-padding": gzip.compress(bad_padding, mtime=0),
+            "trailing-tar": gzip.compress(nonzero_tar_tail, mtime=0),
+            "trailing-layer": gzip.compress(self.export_tar(bad_layer), mtime=0),
+            "unexpected-nesting": gzip.compress(self.export_tar(nested), mtime=0),
+            "missing-layer": gzip.compress(self.export_tar(missing=True), mtime=0),
+        }.items():
+            with self.subTest(case=name):
+                self.assertEqual(self.scan_export(payload), [(self.export, "invalid-image-archive")])
+
+    def test_archive_size_and_member_limits_fail_closed(self):
+        payload = gzip.compress(self.export_tar(), mtime=0)
+        with patch("check_public_data.MAX_BLOB_BYTES", len(payload) + 1):
+            self.assertEqual(self.scan_export(payload), [(self.export, "invalid-image-archive")])
+        with patch("check_public_data.MAX_IMAGE_MEMBERS", 4):
+            self.assertEqual(self.scan_export(payload), [(self.export, "invalid-image-archive")])
+
+    def test_unhandled_nested_compression_is_rejected_even_without_an_extension(self):
+        zipped = io.BytesIO()
+        with zipfile.ZipFile(zipped, mode="w") as archive:
+            archive.writestr("sample", b"synthetic")
+        for name, nested in {
+            "zip": zipped.getvalue(),
+            "xz": lzma.compress(b"synthetic"),
+            "bzip2": bz2.compress(b"synthetic"),
+            "zstd": b"\x28\xb5\x2f\xfd",
+            "zstd-skippable": b"\x5f\x2a\x4d\x18\x00\x00\x00\x00",
+        }.items():
+            with self.subTest(name=name):
+                layer = self.tar(("extensionless", nested))
+                self.assertEqual(self.scan_export(gzip.compress(self.export_tar(layer), mtime=0)),
+                                 [(self.export, "invalid-image-archive")])
+
+    def test_other_release_names_keep_the_existing_dispatch(self):
+        self.assertEqual(self.scan_export(b"public fixture", "another-release.tar.gz"), [])
 
 
 class PublicDataTest(unittest.TestCase):

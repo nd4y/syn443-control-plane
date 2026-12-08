@@ -5,10 +5,15 @@ Run before committing and before every public artifact upload.
 """
 import argparse
 import ipaddress
-from pathlib import Path
+import json
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import tarfile
 import zipfile
+import zlib
+
+from verify_overlay_image import MAX_BLOB_BYTES, MAX_METADATA_BYTES, unique_object
 
 ROOT = Path(__file__).resolve().parent.parent
 PATTERNS = {
@@ -22,6 +27,15 @@ TEST_NETS = tuple(ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.
 # Exact CIDR tokens only; individual private addresses are still forbidden.
 PUBLIC_ALLOCATION_TOKENS = {"100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4", "10.0.0.0/8"}
 FORBIDDEN = re.compile(r"(?:^|/)(?:\.env(?:\..*)?|local\.properties|[^/]*\.(?:jks|keystore|pem|key)|(?:bugreport|logcat|backup|diagnostic-bundle)[^/]*)$", re.I)
+IMAGE_EXPORTS = {"overlay-worker.tar.gz", "telemetry-ingest.tar.gz", "support-chat-web.tar.gz"}
+MAX_IMAGE_MEMBERS = 4096
+IMAGE_ARCHIVE_SIGNATURES = (
+    b"\x1f\x8b",  # gzip
+    b"PK\x03\x04", b"PK\x01\x02", b"PK\x05\x06", b"PK\x07\x08",  # ZIP
+    b"\xfd7zXZ\x00",  # xz
+    b"BZh",  # bzip2
+    b"\x28\xb5\x2f\xfd",  # zstd
+)
 GO_RODATA_BUILD_MARKERS = (
     b"go1.27.4",
     b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\t",
@@ -179,11 +193,126 @@ def scan_history():
     return problems
 
 
+def inflate_image_tar(data, limit):
+    if len(data) < 18 or bytes(data[:4]) != b"\x1f\x8b\x08\x00":
+        raise ValueError("Unsupported image gzip header")
+    decoder = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+    decoded = decoder.decompress(data, limit + 1)
+    if len(decoded) > limit or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+        raise ValueError("Invalid or oversized image gzip stream")
+    return decoded
+
+
+def image_tar_members(data, rules, member_limit):
+    block_size = tarfile.BLOCKSIZE
+    data = memoryview(data)
+    if len(data) > MAX_BLOB_BYTES or len(data) % block_size:
+        raise ValueError("Invalid image tar size")
+    names = set()
+    files = {}
+    offset = 0
+    while offset < len(data):
+        header = bytes(data[offset:offset + block_size])
+        if not any(header):
+            if len(data) - offset < 2 * block_size or any(data[offset:]):
+                raise ValueError("Invalid image tar terminator")
+            return files, len(names)
+        # Read exactly one header so no extension, invalid block or extra entry
+        # can be silently skipped by a general-purpose tar reader.
+        if len(names) >= member_limit or header[257:265] != tarfile.POSIX_MAGIC:
+            raise ValueError("Unsupported or excessive image tar members")
+        item = tarfile.TarInfo.frombuf(header, encoding="utf-8", errors="strict")
+        path = PurePosixPath(item.name)
+        if (item.name != str(path) or path.is_absolute() or ".." in path.parts or "\\" in item.name
+                or any(ord(character) < 32 or ord(character) == 127 for character in item.name)
+                or item.name in names or (item.name == "." and not item.isdir())
+                or item.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE)
+                or item.linkname or item.size < 0 or (item.isdir() and item.size != 0)):
+            raise ValueError("Invalid image tar member")
+        start = offset + block_size
+        end = start + item.size
+        offset = start + ((item.size + block_size - 1) // block_size) * block_size
+        if offset > len(data) or any(data[end:offset]):
+            raise ValueError("Invalid image tar member size or padding")
+        rules.update(findings(header))
+        rules.update(findings(item.name.encode("utf-8")))
+        if FORBIDDEN.search(item.name):
+            rules.add("private-file")
+        names.add(item.name)
+        if item.isfile():
+            files[item.name] = data[start:end]
+    raise ValueError("Missing image tar terminator")
+
+
+def image_metadata(data, rules):
+    if len(data) > MAX_METADATA_BYTES:
+        raise ValueError("Oversized image metadata")
+    raw = bytes(data)
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    rules.update(findings(raw))
+    values = [value]
+    while values:
+        item = values.pop()
+        if isinstance(item, str):
+            rules.update(findings(item.encode("utf-8")))
+        elif isinstance(item, dict):
+            values.extend(item)
+            values.extend(item.values())
+        elif isinstance(item, list):
+            values.extend(item)
+    return value
+
+
+def image_export_findings(file):
+    rules = set()
+    try:
+        with file.open("rb") as stream:
+            raw = stream.read(MAX_BLOB_BYTES + 1)
+        if len(raw) > MAX_BLOB_BYTES:
+            raise ValueError("Oversized image export")
+        outer = inflate_image_tar(raw, MAX_BLOB_BYTES)
+        files, count = image_tar_members(outer, rules, MAX_IMAGE_MEMBERS)
+        manifest = image_metadata(files.pop("manifest.json"), rules)
+        if not isinstance(manifest, list) or len(manifest) != 1 or not isinstance(manifest[0], dict):
+            raise ValueError("Invalid Docker manifest")
+        layers = manifest[0].get("Layers")
+        if (not isinstance(layers, list) or len(layers) != 2 or not all(isinstance(name, str) for name in layers)
+                or len(set(layers)) != len(layers)):
+            raise ValueError("Invalid Docker layer members")
+
+        remaining = 2 * MAX_BLOB_BYTES - len(outer)
+        for name in layers:
+            layer = files.pop(name)
+            if bytes(layer[:2]) == b"\x1f\x8b":
+                layer = inflate_image_tar(layer, min(MAX_BLOB_BYTES, remaining))
+            remaining -= len(layer)
+            if remaining < 0:
+                raise ValueError("Oversized decoded image export")
+            members, layer_count = image_tar_members(layer, rules, MAX_IMAGE_MEMBERS - count)
+            count += layer_count
+            for payload in members.values():
+                prefix = bytes(payload[:6])
+                if (prefix.startswith(IMAGE_ARCHIVE_SIGNATURES)
+                        or (prefix[1:4] == b"\x2a\x4d\x18" and 0x50 <= prefix[0] <= 0x5F)
+                        or bytes(payload[257:265]) in (tarfile.POSIX_MAGIC, tarfile.GNU_MAGIC)):
+                    raise ValueError("Unexpected nested image layer archive")
+                rules.update(findings(bytes(payload)))
+        # The remaining Docker and OCI members are JSON descriptors/configuration.
+        for metadata in files.values():
+            image_metadata(metadata, rules)
+    except (KeyError, OSError, RecursionError, ValueError, tarfile.TarError, zlib.error):
+        rules.add("invalid-image-archive")
+    return rules
+
+
 def scan_files(paths):
     problems = []
     for path in paths:
         files = sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else [path]
         for file in files:
+            if file.name in IMAGE_EXPORTS:
+                problems.extend((file.name, rule) for rule in sorted(image_export_findings(file)))
+                continue
             data = file.read_bytes()
             problems.extend((file.name, rule) for rule in sorted(findings(data)))
             if file.suffix in {".apk", ".zip"}:
