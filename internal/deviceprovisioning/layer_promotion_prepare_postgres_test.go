@@ -60,6 +60,26 @@ func promotionFixtureObservation(t *testing.T, stage promotionFixtureStage, comp
 	}
 }
 
+func advancePromotionFixtureAfterPreview(n networkFixture, preview ConfigurationPreviewResult) {
+	// The independent producer stamps issuance after its actual compile work.
+	// Subsequent fresh DPoP/publication must use a later synthetic time.
+	next := time.UnixMilli(preview.Preview.IssuedAtMs).Add(time.Second)
+	if !next.After(n.f.now) {
+		next = n.f.now.Add(time.Second)
+	}
+	n.f.now = next
+}
+
+func runPromotionFixturePublication(n networkFixture, publisher *ConfigurationPublisher) error {
+	started := time.Now()
+	at := n.f.now
+	err := publisher.RunOnce(context.Background(), at)
+	// Carry the producer's real elapsed interval forward without sleeping or
+	// changing a trusted cutoff, so source-save/read cannot precede commit.
+	n.f.now = at.Add(time.Since(started) + time.Millisecond)
+	return err
+}
+
 func promotionSQLFixture(t *testing.T, kind string) (networkFixture, *ConfigurationControl, promotionPrepareInput, *ConfigurationPublisher) {
 	t.Helper()
 	promotionFixtureObservation(t, promotionFixtureInitialize, false, nil)
@@ -101,11 +121,12 @@ func promotionSQLFixture(t *testing.T, kind string) (networkFixture, *Configurat
 	promotionFixtureObservation(t, promotionFixtureBaselinePreview, false, nil)
 	preview := prepareLayerPreview(t, n, c, p, publisher, "synthetic promotion baseline preview")
 	promotionFixtureObservation(t, promotionFixtureBaselinePreview, true, nil)
+	advancePromotionFixtureAfterPreview(n, preview)
 	promotionFixtureObservation(t, promotionFixtureBaselineAdmission, false, nil)
 	queueLayerPublish(t, n, c, preview, "synthetic promotion baseline publish")
 	promotionFixtureObservation(t, promotionFixtureBaselineAdmission, true, nil)
 	promotionFixtureObservation(t, promotionFixtureBaselineCommit, false, nil)
-	promotionFixtureObservation(t, promotionFixtureBaselineCommit, true, publisher.RunOnce(context.Background(), n.f.now))
+	promotionFixtureObservation(t, promotionFixtureBaselineCommit, true, runPromotionFixturePublication(n, publisher))
 	promotionFixtureObservation(t, promotionFixtureOutsider, false, nil)
 	seedConfigurationDevice(t, storedLayersFixture{n: n}, "synthetic-unassigned", true)
 	promotionFixtureObservation(t, promotionFixtureOutsider, true, nil)
@@ -213,8 +234,9 @@ func TestSQLPromotionPrepareOrdinaryRestrictedApiPreservesScopeAndPublishesThrou
 				t.Fatal(err)
 			}
 			preview := prepareLayerPreview(t, n, c, prepared.Proposal, publisher, "synthetic prepared destination preview")
+			advancePromotionFixtureAfterPreview(n, preview)
 			queueLayerPublish(t, n, c, preview, "synthetic prepared destination publish")
-			if err := publisher.RunOnce(context.Background(), n.f.now); err != nil {
+			if err := runPromotionFixturePublication(n, publisher); err != nil {
 				t.Fatal(err)
 			}
 			if err := fixtureOwner.QueryRow(`SELECT count(*) FROM managed_configuration_heads WHERE revision=2`).Scan(&heads); err != nil || heads != 2 {
@@ -429,8 +451,9 @@ func TestSQLPromotionPrepareOldSnapshotCannotPreviewAnExpandedAssignedCohort(t *
 	// same old group. It never receives a caller-invented recipient identity.
 	p := LayerProposal{DraftID: "synthetic-new-member", DraftRevision: 1, TargetKind: "device", TargetID: "synthetic-unassigned", Mode: inventory.Mode, ApprovalUntilMs: inventory.ApprovalUntilMs, Bundles: []LayerBundle{{Device: "synthetic-unassigned", Layers: inventory.Layers}}}
 	preview := prepareLayerPreview(t, n, c, p, publisher, "synthetic member attachment preview")
+	advancePromotionFixtureAfterPreview(n, preview)
 	queueLayerPublish(t, n, c, preview, "synthetic member attachment publish")
-	if err := publisher.RunOnce(context.Background(), n.f.now); err != nil {
+	if err := runPromotionFixturePublication(n, publisher); err != nil {
 		t.Fatal(err)
 	}
 	job := queueConfigurationWork(t, n, c, prepared.Proposal, "synthetic stale cohort preview")
@@ -457,8 +480,9 @@ func TestSQLPromotionPrepareRejectsMixedApprovalHorizonsWithoutShortening(t *tes
 	}
 	p := LayerProposal{DraftID: "synthetic-shorter-approval", DraftRevision: 1, TargetKind: "device", TargetID: inventory.Device, Mode: inventory.Mode, ApprovalUntilMs: inventory.ApprovalUntilMs - 60000, Bundles: []LayerBundle{{Device: inventory.Device, BaseRevision: inventory.Revision, BaseHash: inventory.Hash, Layers: inventory.Layers}}}
 	preview := prepareLayerPreview(t, n, c, p, publisher, "synthetic shorter approval preview")
+	advancePromotionFixtureAfterPreview(n, preview)
 	queueLayerPublish(t, n, c, preview, "synthetic shorter approval publish")
-	if err := publisher.RunOnce(context.Background(), n.f.now); err != nil {
+	if err := runPromotionFixturePublication(n, publisher); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := preparePromotionCall(t, n, c, input, "synthetic incompatible approval"); err == nil {
@@ -475,8 +499,9 @@ func TestSQLPromotionPrepareShowsPreservedDeviceOverrideWithoutClaimingAnEffecti
 	layers := append(append([]configuration.Layer{}, inventory.Layers...), configuration.Layer{Kind: "device", ID: inventory.Device, Revision: 1, Changes: []configuration.Change{{Path: promotionStrategyField, Operation: "set", Value: json.RawMessage(`"ipv4_only"`)}}, Permissions: []configuration.Permission{}})
 	p := LayerProposal{DraftID: "synthetic-device-override", DraftRevision: 1, TargetKind: "device", TargetID: inventory.Device, Mode: inventory.Mode, ApprovalUntilMs: inventory.ApprovalUntilMs, Bundles: []LayerBundle{{Device: inventory.Device, BaseRevision: inventory.Revision, BaseHash: inventory.Hash, Layers: layers}}}
 	preview := prepareLayerPreview(t, n, c, p, publisher, "synthetic preserved override preview")
+	advancePromotionFixtureAfterPreview(n, preview)
 	queueLayerPublish(t, n, c, preview, "synthetic preserved override publish")
-	if err := publisher.RunOnce(context.Background(), n.f.now); err != nil {
+	if err := runPromotionFixturePublication(n, publisher); err != nil {
 		t.Fatal(err)
 	}
 	prepared, err := preparePromotionCall(t, n, c, input, "synthetic masked effect preparation")
