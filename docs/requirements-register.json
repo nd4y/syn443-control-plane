@@ -3488,7 +3488,12 @@
       "id": "AC28",
       "specRow": " Перенос правки с телефона в группу/шаблон | Scope и получатели явные, наследование сохранено, secrets/identity и чужие источники не копируются без прав |",
       "status": "planned",
-      "evidence": []
+      "evidence": [
+        "docs/layered-configuration.md#bounded-scalar-preparation-source",
+        "internal/deviceprovisioning/layer_promotion_prepare.go"
+      ],
+      "implementationScope": "Source-pending authenticated read-only preparation projects only SET /network/dnsStrategy from an exact current actor-private device draft to an existing inherited group/template. It resolves the complete visible cohort in one bounded transaction, preserves original uniform mode/approval horizons and returns an advisory ordinary LayerProposal. Five ordinary, two contract, nine restricted-role provisioning SQL and one catalog HTTP roots require exact GitHub Actions evidence. This source adds no Android workflow, signed ticket or publication authority.",
+      "remainingScope": "Mobile destination-scope editing/review, explicit handling of later source edits, broader selected portable fields and dependencies, canonical per-device activation and complete AC28 acceptance remain open. Generic denial for stale MFA and rejection of ancestor-object replacements remain explicit first-slice limits."
     },
     {
       "id": "AC29",

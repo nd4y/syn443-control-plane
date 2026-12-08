@@ -1,5 +1,14 @@
 # Testing and release gates
 
+The bounded scalar promotion preparation adds five ordinary provisioning roots,
+two closed contract roots, nine actual API-role PostgreSQL provisioning roots
+and one catalog HTTP proof/replay root. Run both ordinary/race Go suites and the
+existing restricted PostgreSQL suites on the exact source. Positive cases use
+ordinary draft, signed preview and independent group/template publication.
+Negative cases preserve hidden recipients, source row freshness, publisher lock
+ordering, original draft expiry, approval horizons, overrides and complete cohort
+CAS. These tests supply no Android workflow or full AC28 acceptance.
+
 The detector-marked recovery hint extends the three real PostgreSQL policy
 delivery roots for detector, XMUX and combined markings. They require the
 exact single `18/15` header on verified marked 200/409 responses, its absence

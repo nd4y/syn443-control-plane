@@ -13,9 +13,16 @@ import (
 // explicitly declare version two after schema and every consumer are upgraded.
 // This value cannot verify that deployment and grants no ACL, MFA or effect.
 type ConfigurationProtocol struct {
-	Version                     int  `json:"version"`
-	ConfigurationRequestVersion int  `json:"configurationRequestVersion"`
-	PublicationComment          bool `json:"publicationComment,omitempty"`
+	Version                     int                       `json:"version"`
+	ConfigurationRequestVersion int                       `json:"configurationRequestVersion"`
+	PublicationComment          bool                      `json:"publicationComment,omitempty"`
+	PromotionPrepare            *promotionPrepareProtocol `json:"promotionPrepare,omitempty"`
+}
+
+type promotionPrepareProtocol struct {
+	Version     int      `json:"version"`
+	Fields      []string `json:"fields"`
+	TargetKinds []string `json:"targetKinds"`
 }
 
 func (ConfigurationProtocol) String() string   { return "ConfigurationProtocol([redacted])" }
@@ -43,14 +50,20 @@ func (c *ConfigurationControl) protocolInformation(ctx context.Context, payload 
 	}
 	var input struct {
 		IncludePublicationComment json.RawMessage `json:"includePublicationComment,omitempty"`
+		IncludePromotionPrepare   json.RawMessage `json:"includePromotionPrepare,omitempty"`
 	}
 	if identity.DecodeConfiguration(payload, &input) != nil ||
-		(input.IncludePublicationComment != nil && string(input.IncludePublicationComment) != "true") {
+		(input.IncludePublicationComment != nil && string(input.IncludePublicationComment) != "true") ||
+		(input.IncludePromotionPrepare != nil && string(input.IncludePromotionPrepare) != "true") {
 		return result, enrollment.ErrDenied
 	}
 	version, e := declaredConfigurationRequestVersion(c.ConfigurationRequestVersion)
 	if e != nil || ctx.Err() != nil || current().Unix() >= until {
 		return result, enrollment.ErrDenied
 	}
-	return ConfigurationProtocol{Version: 1, ConfigurationRequestVersion: version, PublicationComment: input.IncludePublicationComment != nil}, nil
+	result = ConfigurationProtocol{Version: 1, ConfigurationRequestVersion: version, PublicationComment: input.IncludePublicationComment != nil}
+	if input.IncludePromotionPrepare != nil {
+		result.PromotionPrepare = &promotionPrepareProtocol{Version: 1, Fields: []string{promotionStrategyField}, TargetKinds: []string{"group", "template"}}
+	}
+	return result, nil
 }

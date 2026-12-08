@@ -72,6 +72,7 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 	case "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", "configuration.layers.drafts.list", "configuration.protocol.get", rolloutPreflightAction:
 		requiresFreshMFA = false
 	case "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.draft.discard", "configuration.history.get":
+	case promotionPrepareAction:
 	case diagnosticWindowCreate, diagnosticWindowGet, diagnosticWindowCancel, diagnosticWindowResultRead:
 	case supportstatus.RequestGrant, supportstatus.GetGrant, supportstatus.CancelGrant, supportstatus.ReadResultGrant:
 	case supportstatus.ReconnectRequestGrant:
@@ -249,6 +250,13 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	}
 	if envelope.Action == "configuration.protocol.get" {
 		return c.protocolInformation(ctx, envelope.Payload, authorityUntil, func() time.Time { return now.Add(time.Since(started)) })
+	}
+	if envelope.Action == promotionPrepareAction {
+		var input promotionPrepareInput
+		if len(raw) > 4096 || identity.DecodeConfiguration(envelope.Payload, &input) != nil || !input.valid() {
+			return nil, enrollment.ErrDenied
+		}
+		return c.preparePromotion(ctx, actor, envelope.RequestID, input, authorityUntil, current())
 	}
 	if envelope.Action == rolloutPreflightAction {
 		var input rolloutPreflightInput
