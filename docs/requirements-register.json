@@ -3490,10 +3490,13 @@
       "status": "planned",
       "evidence": [
         "docs/layered-configuration.md#bounded-scalar-preparation-source",
-        "internal/deviceprovisioning/layer_promotion_prepare.go"
+        "internal/deviceprovisioning/layer_promotion_prepare.go",
+        "docs/layered-configuration.md#guarded-scalar-copy-source",
+        "internal/deviceprovisioning/layer_promotion_draft.go",
+        "internal/deviceprovisioning/layer_promotion_draft_postgres_test.go"
       ],
-      "implementationScope": "Source-pending authenticated read-only preparation projects only SET /network/dnsStrategy from an exact current actor-private device draft to an existing inherited group/template. It resolves the complete visible cohort in one bounded transaction, preserves original uniform mode/approval horizons and returns an advisory ordinary LayerProposal. Five ordinary, two contract, nine restricted-role provisioning SQL and one catalog HTTP roots require exact GitHub Actions evidence. This source adds no Android workflow, signed ticket or publication authority.",
-      "remainingScope": "Mobile destination-scope editing/review, explicit handling of later source edits, broader selected portable fields and dependencies, canonical per-device activation and complete AC28 acceptance remain open. Generic denial for stale MFA and rejection of ancestor-object replacements remain explicit first-slice limits."
+      "implementationScope": "Source preparation projects only SET /network/dnsStrategy from an exact current actor-private device draft to an inherited group/template with the complete visible cohort and preserved uniform mode/approval horizons. A separately opted-in guarded new draft save atomically recomputes and compares the selected source/base, current target, exact recipient review and ordinary proposal before creating an independent private snapshot. Exact retained receipt replay and reconciliation preserve that snapshot after later source edits; new copies require current source checks. Four additional ordinary, two contract, five restricted-role provisioning SQL and one catalog HTTP roots require exact GitHub Actions evidence. Ordinary signed preview and explicit publication remain unchanged.",
+      "remainingScope": "Mobile destination-scope editing/review, broader selected portable fields and dependencies, canonical per-device activation and complete AC28 acceptance remain open. Generic denial for guarded stale-MFA requests, rejection of ancestor-object replacements and independent snapshot semantics remain explicit bounded-slice limits."
     },
     {
       "id": "AC29",

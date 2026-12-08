@@ -231,6 +231,16 @@
             "const": true,
             "description": "Returned only after the request explicitly opts in to publication-comment capability discovery."
           },
+          "promotionDraftCreate": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "version": {"const": 1},
+              "fields": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"const": "/network/dnsStrategy"}},
+              "targetKinds": {"const": ["group", "template"]}
+            },
+            "required": ["version", "fields", "targetKinds"]
+          },
           "promotionPrepare": {
             "type": "object",
             "additionalProperties": false,
@@ -1127,6 +1137,9 @@
                 "additionalProperties": false,
                 "properties": {
                   "includePublicationComment": {
+                    "const": true
+                  },
+                  "includePromotionDraftCreate": {
                     "const": true
                   },
                   "includePromotionPrepare": {
@@ -2516,10 +2529,28 @@
                 "properties": {
                   "draft": {
                     "$ref": "#/components/schemas/ConfigurationDraft"
+                  },
+                  "promotion": {
+                    "$ref": "#/components/schemas/ConfigurationPromotionDraftCreation"
                   }
                 },
                 "required": [
                   "draft"
+                ],
+                "allOf": [
+                  {
+                    "if": {"required": ["promotion"]},
+                    "then": {
+                      "properties": {
+                        "draft": {
+                          "properties": {
+                            "revision": {"const": 0},
+                            "proposal": {"properties": {"draftRevision": {"const": 1}, "targetKind": {"enum": ["group", "template"]}}}
+                          }
+                        }
+                      }
+                    }
+                  }
                 ]
               }
             },
@@ -4695,6 +4726,23 @@
           "observedAtMs"
         ],
         "description": "One engine-confirmed selector member in the exact currently issued redacted outbounds order. Indices are different, and the member is declared by the referenced selector. The observation is at most 60000 ms older than sampledAtMs and never after it."
+      },
+      "ConfigurationPromotionDraftCreation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {"const": 1},
+          "source": {"$ref": "#/components/schemas/ConfigurationPromotionSource"},
+          "target": {"$ref": "#/components/schemas/ConfigurationPromotionTarget"},
+          "field": {"const": "/network/dnsStrategy"},
+          "value": {"enum": ["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"]},
+          "recipients": {
+            "type": "array", "minItems": 1, "maxItems": 64,
+            "items": {"$ref": "#/components/schemas/ConfigurationPromotionRecipient"}
+          }
+        },
+        "required": ["version", "source", "target", "field", "value", "recipients"],
+        "description": "Optional explicit-copy review on configuration.layers.draft.put, only for a new destination draft. The server atomically recomputes current source draft/base, full authorized cohort, target and all proposal bytes, then compares this complete review and the posted proposal before saving an ordinary actor-private snapshot. Existing retained exact receipts replay independently of later source edits. Further source edits require a freshly checked new copy. Normal signed preview and explicit publication remain mandatory. Discover support with includePromotionDraftCreate; never silently strip this guard or rewrite retained requests. Advisory timestamps carry no save authority."
       },
       "ConfigurationPromotionSource": {
         "type": "object",

@@ -307,6 +307,30 @@ func (c *ConfigurationControl) preparePromotion(ctx context.Context, actor, requ
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('configuration-layer-authority',0))`); err != nil {
 		return empty, enrollment.ErrUnavailable
 	}
+	result, err := c.promotionSnapshot(ctx, tx, actor, input, authorityUntil, now, current)
+	if err != nil {
+		return empty, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
+ VALUES($1,$2,$3,$4,$5,'','','read')`, actor, promotionPrepareAction, input.TargetKind+":"+input.TargetID, request, current().Unix()); err != nil {
+		return empty, enrollment.ErrUnavailable
+	}
+	if current().UnixMilli() >= result.ExpiresAtMs || ctx.Err() != nil {
+		return empty, enrollment.ErrDenied
+	}
+	if err := tx.Commit(); err != nil {
+		return empty, enrollment.ErrUnavailable
+	}
+	if current().UnixMilli() >= result.ExpiresAtMs || ctx.Err() != nil {
+		return empty, enrollment.ErrDenied
+	}
+	return result, nil
+}
+
+// Caller holds the shared publisher lock. This snapshot is reused inside a
+// guarded draft save, before the existing draft and receipt are committed.
+func (c *ConfigurationControl) promotionSnapshot(ctx context.Context, tx *sql.Tx, actor string, input promotionPrepareInput, authorityUntil int64, now time.Time, current func() time.Time) (promotionPreparation, error) {
+	var empty promotionPreparation
 	deadline := min(authorityUntil*1000, now.Add(180*time.Second).UnixMilli())
 	permit := func(action, kind, id string) error {
 		until, err := layerACLUntil(ctx, tx, actor, action, kind, id, current().Unix())
@@ -422,19 +446,6 @@ func (c *ConfigurationControl) preparePromotion(ctx context.Context, actor, requ
 	result.ExpiresAtMs = min(deadline, result.Proposal.ApprovalUntilMs)
 	encoded, err := json.Marshal(result)
 	if err != nil || len(encoded) > 262144 || result.ExpiresAtMs <= result.ObservedAtMs || validateProposalShape(ctx, result.Proposal, current()) != nil || ctx.Err() != nil {
-		return empty, enrollment.ErrDenied
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome)
- VALUES($1,$2,$3,$4,$5,'','','read')`, actor, promotionPrepareAction, input.TargetKind+":"+input.TargetID, request, current().Unix()); err != nil {
-		return empty, enrollment.ErrUnavailable
-	}
-	if current().UnixMilli() >= result.ExpiresAtMs || ctx.Err() != nil {
-		return empty, enrollment.ErrDenied
-	}
-	if err := tx.Commit(); err != nil {
-		return empty, enrollment.ErrUnavailable
-	}
-	if current().UnixMilli() >= result.ExpiresAtMs || ctx.Err() != nil {
 		return empty, enrollment.ErrDenied
 	}
 	return result, nil

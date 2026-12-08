@@ -48,13 +48,13 @@ func (c *ConfigurationControl) reauthenticationAuthority(ctx context.Context, ac
 		}
 		permission, kind, target = "configuration.publish", proposal.TargetKind, proposal.TargetID
 	case "configuration.layers.draft.put":
-		var input struct {
-			Draft ConfigurationDraft `json:"draft"`
-		}
-		if identity.DecodeConfiguration(envelope.Payload, &input) != nil {
+		draft, promotion, err := decodeConfigurationDraftPut(envelope.Payload)
+		// Source/cohort preflight for an assurance challenge is a separate scope.
+		// A guarded copy with stale MFA retains a generic denial.
+		if err != nil || promotion != nil {
 			return enrollment.ErrDenied
 		}
-		permission, kind, target = "configuration.drafts.write", input.Draft.Proposal.TargetKind, input.Draft.Proposal.TargetID
+		permission, kind, target = "configuration.drafts.write", draft.Proposal.TargetKind, draft.Proposal.TargetID
 	case "configuration.layers.draft.discard":
 		var input ConfigurationDraftDiscard
 		if identity.DecodeConfiguration(envelope.Payload, &input) != nil || !configurationObjectID.MatchString(input.ID) || input.Revision < 1 {

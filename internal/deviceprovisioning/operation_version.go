@@ -17,6 +17,7 @@ type ConfigurationProtocol struct {
 	ConfigurationRequestVersion int                       `json:"configurationRequestVersion"`
 	PublicationComment          bool                      `json:"publicationComment,omitempty"`
 	PromotionPrepare            *promotionPrepareProtocol `json:"promotionPrepare,omitempty"`
+	PromotionDraftCreate        *promotionPrepareProtocol `json:"promotionDraftCreate,omitempty"`
 }
 
 type promotionPrepareProtocol struct {
@@ -49,12 +50,14 @@ func (c *ConfigurationControl) protocolInformation(ctx context.Context, payload 
 		return result, enrollment.ErrDenied
 	}
 	var input struct {
-		IncludePublicationComment json.RawMessage `json:"includePublicationComment,omitempty"`
-		IncludePromotionPrepare   json.RawMessage `json:"includePromotionPrepare,omitempty"`
+		IncludePublicationComment   json.RawMessage `json:"includePublicationComment,omitempty"`
+		IncludePromotionPrepare     json.RawMessage `json:"includePromotionPrepare,omitempty"`
+		IncludePromotionDraftCreate json.RawMessage `json:"includePromotionDraftCreate,omitempty"`
 	}
 	if identity.DecodeConfiguration(payload, &input) != nil ||
 		(input.IncludePublicationComment != nil && string(input.IncludePublicationComment) != "true") ||
-		(input.IncludePromotionPrepare != nil && string(input.IncludePromotionPrepare) != "true") {
+		(input.IncludePromotionPrepare != nil && string(input.IncludePromotionPrepare) != "true") ||
+		(input.IncludePromotionDraftCreate != nil && string(input.IncludePromotionDraftCreate) != "true") {
 		return result, enrollment.ErrDenied
 	}
 	version, e := declaredConfigurationRequestVersion(c.ConfigurationRequestVersion)
@@ -64,6 +67,9 @@ func (c *ConfigurationControl) protocolInformation(ctx context.Context, payload 
 	result = ConfigurationProtocol{Version: 1, ConfigurationRequestVersion: version, PublicationComment: input.IncludePublicationComment != nil}
 	if input.IncludePromotionPrepare != nil {
 		result.PromotionPrepare = &promotionPrepareProtocol{Version: 1, Fields: []string{promotionStrategyField}, TargetKinds: []string{"group", "template"}}
+	}
+	if input.IncludePromotionDraftCreate != nil {
+		result.PromotionDraftCreate = &promotionPrepareProtocol{Version: 1, Fields: []string{promotionStrategyField}, TargetKinds: []string{"group", "template"}}
 	}
 	return result, nil
 }

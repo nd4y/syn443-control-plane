@@ -85,13 +85,11 @@ func operationACL(action string) string {
 func (c *ConfigurationControl) operationTarget(ctx context.Context, tx *sql.Tx, actor string, original invitation.Envelope) (string, string, error) {
 	switch original.Action {
 	case "configuration.layers.draft.put":
-		var in struct {
-			Draft ConfigurationDraft `json:"draft"`
-		}
-		if identity.DecodeConfiguration(original.Payload, &in) != nil || in.Draft.ID != in.Draft.Proposal.DraftID || in.Draft.Revision < 0 || in.Draft.Revision >= 9007199254740991 || in.Draft.Proposal.DraftRevision != in.Draft.Revision+1 || in.Draft.SavedAtMs != 0 {
+		draft, _, err := decodeConfigurationDraftPut(original.Payload)
+		if err != nil || draft.ID != draft.Proposal.DraftID || draft.Revision < 0 || draft.Revision >= 9007199254740991 || draft.Proposal.DraftRevision != draft.Revision+1 || draft.SavedAtMs != 0 {
 			return "", "", enrollment.ErrDenied
 		}
-		return in.Draft.Proposal.TargetKind, in.Draft.Proposal.TargetID, nil
+		return draft.Proposal.TargetKind, draft.Proposal.TargetID, nil
 	case "configuration.layers.draft.discard":
 		var in ConfigurationDraftDiscard
 		if identity.DecodeConfiguration(original.Payload, &in) != nil || !configurationObjectID.MatchString(in.ID) || in.Revision < 1 || in.Revision > 9007199254740991 {

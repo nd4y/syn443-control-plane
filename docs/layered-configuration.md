@@ -286,10 +286,51 @@ must acquire fresh administrative access before requesting preparation.
 The response supplies no preview ticket or publication approval. Destination
 save, reviewed preview and explicit publication continue through the existing
 independent compiler and publisher with their current dependency and CAS fences.
-Source edits after this read need a separate product review/binding. The mobile
+The guarded copy path below rechecks source freshness at save. The mobile
 destination editor, broader field projection and complete AC28 acceptance remain
-open. New ordinary and real-role PostgreSQL tests require GitHub Actions evidence;
-no hosted, deployment or phone result is claimed by this source change.
+open. New ordinary and real-role PostgreSQL tests require GitHub Actions evidence.
+
+### Guarded scalar copy source
+
+An explicit `includePromotionDraftCreate: true` protocol probe returns a separate
+`promotionDraftCreate` version-one field/target descriptor. Default, comment-only
+and preparation-only responses retain their previous closed shapes. A client
+must obtain this capability before offering the guarded copy. An unsupported
+server or uncertain response never authorizes removal of the guard, substitution
+of an ordinary save or rewriting retained request bytes.
+
+The existing `configuration.layers.draft.put` accepts an optional, non-null
+`promotion` review with exactly `version`, `source`, `target`, `field`, `value`
+and `recipients`. These are the corresponding preparation fields, including all
+recipient effects and the exact source draft/base and destination revision/hash.
+The `draft` remains an ordinary `ConfigurationDraft`. A guarded save accepts only
+a new destination at revision zero, with proposal draft revision one and the
+same inherited group/template target. Advisory timestamps supply no save grant.
+
+Inside the existing private-draft transaction, the API acquires the shared
+publisher lock before the actor-private draft lock. Before a new effect it
+recomputes the current source scalar, authorized full cohort, target layer and
+all proposal fields, then compares the complete review and posted proposal.
+An edited source draft/base, changed cohort, tampered review or changed proposal
+rejects the copy without a destination draft, operation or response receipt.
+Existing roles, limits, expiry, current authorization and fresh MFA remain
+required. Guarded requests with stale MFA preserve generic denial until a
+separate source/cohort-safe assurance preflight is provided.
+
+Successful explicit copying creates an independent actor-private snapshot.
+Later source edits leave that saved snapshot unchanged. A new copy requires a
+new destination and fresh source validation. An exact retained lost-response
+retry uses the original ordinary receipt under current destination authority,
+before checking the source again. Existing operation reconciliation understands
+the exact guarded body. Reusing a request ID with changed bytes conflicts.
+The existing signed preview and independent explicit publication retain all
+destination dependency, cohort and CAS checks. No publisher key, role grant,
+database table, automatic publication or continuing source linkage is added.
+
+Four ordinary roots, two contract roots, five real-role provisioning SQL roots
+and one catalog HTTP root require exact GitHub Actions evidence. These source
+tests cover explicit-copy semantics and preserve the remaining Android workflow,
+per-device activation and full AC28 acceptance boundary.
 
 ## Private SQL network drafts (acceptance pending)
 
