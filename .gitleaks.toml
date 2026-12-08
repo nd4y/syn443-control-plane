@@ -603,3 +603,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"invitation-openapi[.]json": "5433732022abb9b6840856e68dc1940ff8ef97abea056aa1e937143a4c0dc2f1",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public control-openapi.json DNS promotion contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "707b3f823948a071b0cdb1dc9c087a7fe2ca88e0b5637bb7cce8bda02f871e95",?\s*$''']

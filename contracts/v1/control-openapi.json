@@ -121,7 +121,7 @@
         },
         "responses": {
           "200": {
-            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization. Support status request, get and cancel return closed metadata. Only support.status.result.read can return the accepted coarse snapshot. The fixed support.route-diagnostic.request returns SupportRouteDiagnosticMetadata."
+            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization. Support status request, get and cancel return closed metadata. Only support.status.result.read can return the accepted coarse snapshot. The fixed support.route-diagnostic.request returns SupportRouteDiagnosticMetadata. configuration.promotion.prepare returns ConfigurationPromotionPreparation."
           },
           "400": {
             "description": "Closed or bounded request rejected"
@@ -230,13 +230,41 @@
           "publicationComment": {
             "const": true,
             "description": "Returned only after the request explicitly opts in to publication-comment capability discovery."
+          },
+          "promotionPrepare": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "fields": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1,
+                "items": {
+                  "const": "/network/dnsStrategy"
+                }
+              },
+              "targetKinds": {
+                "const": [
+                  "group",
+                  "template"
+                ]
+              }
+            },
+            "required": [
+              "version",
+              "fields",
+              "targetKinds"
+            ]
           }
         },
         "required": [
           "version",
           "configurationRequestVersion"
         ],
-        "description": "Closed reply to version-one configuration.protocol.get. An empty payload receives only version and configurationRequestVersion. The explicit includePublicationComment opt-in also receives publicationComment. Current control JWT, exact DPoP and the restricted runtime role remain required. This is nonsecret service eligibility, not object/tenant data, ACL, fresh MFA, a preview, publication or device activation authority. Omitted/zero/one owner configuration advertises one; only an explicit owner declaration after a coordinated schema and all-consumer upgrade advertises two. The declaration does not attest deployment. Existing signed five-field administrative metadata, bootstrap, device/key projection and sessions do not change. Original pending bytes/versions are never rewritten."
+        "description": "Closed reply to version-one configuration.protocol.get. An empty payload receives only version and configurationRequestVersion. The explicit includePublicationComment opt-in also receives publicationComment. Current control JWT, exact DPoP and the restricted runtime role remain required. This is nonsecret service eligibility, not object/tenant data, ACL, fresh MFA, a preview, publication or device activation authority. Omitted/zero/one owner configuration advertises one; only an explicit owner declaration after a coordinated schema and all-consumer upgrade advertises two. The declaration does not attest deployment. Existing signed five-field administrative metadata, bootstrap, device/key projection and sessions do not change. Original pending bytes/versions are never rewritten. Only an explicit includePromotionPrepare request adds promotionPrepare. This descriptor grants no destination or recipient rights."
       },
       "ConfigurationOperationReconcile": {
         "type": "object",
@@ -1100,6 +1128,9 @@
                 "properties": {
                   "includePublicationComment": {
                     "const": true
+                  },
+                  "includePromotionPrepare": {
+                    "const": true
                   }
                 }
               }
@@ -1110,7 +1141,107 @@
               "requestId",
               "payload"
             ],
-            "description": "Read-only service eligibility on the existing control action route; reply uses ConfigurationProtocol. An empty payload selects the original two-field response. An explicit includePublicationComment asks whether this service supports the optional publish comment and authorized comment history. Current control token, scope, exact one-use DPoP and runtime role are required. The request envelope remains version one; version two is still restricted to the existing four mutations. A known unsupported old server may require a legacy probe and conservative version-one creation of a NEW mutation. Authentication/MFA denial, quota, uncertainty or transport failure is not unsupported. Never substitute an uncommented publication or rewrite retained pending bytes or versions."
+            "description": "Read-only service eligibility on the existing control action route; reply uses ConfigurationProtocol. An empty payload selects the original two-field response. An explicit includePublicationComment asks whether this service supports the optional publish comment and authorized comment history. Current control token, scope, exact one-use DPoP and runtime role are required. The request envelope remains version one; version two is still restricted to the existing four mutations. A known unsupported old server may require a legacy probe and conservative version-one creation of a NEW mutation. Authentication/MFA denial, quota, uncertainty or transport failure is not unsupported. Never substitute an uncommented publication or rewrite retained pending bytes or versions. Explicit includePromotionPrepare requests the closed bounded promotion preparation descriptor; an empty request and existing comment-only reply stay unchanged."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "action": {
+                "const": "configuration.promotion.prepare"
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 24,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]{24,128}$"
+              },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "sourceDevice": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "sourceBaseRevision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "sourceBaseHash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "sourceDraftId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "sourceDraftRevision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "targetKind": {
+                    "type": "string",
+                    "enum": [
+                      "group",
+                      "template"
+                    ]
+                  },
+                  "targetId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "targetDraftId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "field": {
+                    "const": "/network/dnsStrategy"
+                  },
+                  "expectedValue": {
+                    "type": "string",
+                    "enum": [
+                      "prefer_ipv4",
+                      "prefer_ipv6",
+                      "ipv4_only",
+                      "ipv6_only"
+                    ]
+                  }
+                },
+                "required": [
+                  "sourceDevice",
+                  "sourceBaseRevision",
+                  "sourceBaseHash",
+                  "sourceDraftId",
+                  "sourceDraftRevision",
+                  "targetKind",
+                  "targetId",
+                  "targetDraftId",
+                  "field",
+                  "expectedValue"
+                ]
+              }
+            },
+            "required": [
+              "version",
+              "action",
+              "requestId",
+              "payload"
+            ],
+            "description": "Fresh-MFA advisory preparation from one current actor-private device draft. Only SET of /network/dnsStrategy to an existing inherited group or template is supported. The server resolves the complete readable recipient cohort and returns ConfigurationPromotionPreparation. No draft, signed ticket, source freshness after return, assignment or publication is created. Ordinary reviewed preview and explicit publication remain mandatory."
           },
           {
             "type": "object",
@@ -4564,6 +4695,178 @@
           "observedAtMs"
         ],
         "description": "One engine-confirmed selector member in the exact currently issued redacted outbounds order. Indices are different, and the member is declared by the referenced selector. The observation is at most 60000 ms older than sampledAtMs and never after it."
+      },
+      "ConfigurationPromotionSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "baseRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "baseHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "draftId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "draftRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "device",
+          "baseRevision",
+          "baseHash",
+          "draftId",
+          "draftRevision"
+        ]
+      },
+      "ConfigurationPromotionTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "group",
+              "template"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "revision",
+          "hash"
+        ]
+      },
+      "ConfigurationPromotionRecipient": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "before": {
+            "type": "string",
+            "enum": [
+              "prefer_ipv4",
+              "prefer_ipv6",
+              "ipv4_only",
+              "ipv6_only"
+            ]
+          },
+          "after": {
+            "type": "string",
+            "enum": [
+              "prefer_ipv4",
+              "prefer_ipv6",
+              "ipv4_only",
+              "ipv6_only"
+            ]
+          },
+          "effectiveChanged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device",
+          "before",
+          "after",
+          "effectiveChanged"
+        ]
+      },
+      "ConfigurationPromotionPreparation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "observedAtMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "expiresAtMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "source": {
+            "$ref": "#/components/schemas/ConfigurationPromotionSource"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ConfigurationPromotionTarget"
+          },
+          "field": {
+            "const": "/network/dnsStrategy"
+          },
+          "value": {
+            "type": "string",
+            "enum": [
+              "prefer_ipv4",
+              "prefer_ipv6",
+              "ipv4_only",
+              "ipv6_only"
+            ]
+          },
+          "recipients": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/ConfigurationPromotionRecipient"
+            }
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/ConfigurationProposal"
+          }
+        },
+        "required": [
+          "version",
+          "observedAtMs",
+          "expiresAtMs",
+          "source",
+          "target",
+          "field",
+          "value",
+          "recipients",
+          "proposal"
+        ],
+        "description": "Advisory version-one portable snapshot, at most 180 seconds and within the original draft expiration/current authority. Recipients and proposal bundles have the identical unique publisher order; source is included. The target layer alone advances one revision with a scalar SET. Other fields, permissions and assignments remain unchanged. EffectiveChanged equals before!=after; a changed effective value equals value. An unchanged overriding device value may differ. Parent/child overlaps, hidden recipients, stale source/destination and oversized snapshots fail closed. It grants no authority and does not bind future ordinary publication to later source-draft edits. The proposal preserves the identical existing approval horizon and mode of every recipient; incompatible horizons or modes are rejected."
       }
     }
   }

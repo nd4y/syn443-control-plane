@@ -205,6 +205,92 @@ route-check metadata, persistent assignments or administrative publication. Thos
 remain explicit full M2/M3 work. Actions require ordinary/race/85-percent package
 gates and a new bounded parser fuzz smoke, with no local compilation.
 
+## Proposed mobile promotion of portable changes
+
+AC28 calls for an administrator to promote selected device edits to a group or
+template from a phone. The current device editor prepares a single device
+draft. Control validates portable layer proposals and supports group and
+template targets. A promotion requires an explicit projection from the source
+draft and a review of the destination bindings before ordinary publication.
+
+The preparation request should bind the source device, captured base hash and
+revision, private draft ID and revision, destination kind and ID, and the exact
+selected changed field paths. Resolve the source with the current actor and
+source-device authority. Resolve the destination and eligible recipients using
+the current group or template authority and server-owned assignments. Apply the
+portable-field validator to each projected change. Accept a referenced profile
+only when the destination and every recipient can use its approved resource and
+version. Construct the destination layer from its current revision so inherited
+fields, locks and existing owners stay authoritative.
+
+The review should show the destination, selected fields, current destination
+revision, affected recipients and unresolved dependencies. Show only fields and
+recipients visible to the administrator. Keep device identity, enrollment
+material, credentials and private source bodies outside the projection. The
+destination proposal remains an actor-private draft until the existing reviewed
+preview and explicit publish flow succeeds.
+
+Bind any promotion review to both base revisions, the draft revision, the
+resolved recipient set and source references. A change to any binding requires
+a fresh review. Check grants again when compilation and publication apply the
+proposal. An exact retry recovers its own operation receipt. Use the existing
+authorized layer publisher and separate device policy signer for final delivery.
+
+Hosted acceptance should exercise selected-field promotion with preserved
+inheritance, a stale source draft, changed group membership, stale destination,
+an unauthorized target, an unavailable profile dependency, and a lost reply.
+A successful case should link the approved group or template revision to each
+eligible device policy while verifying that every other device head stays at its
+original revision. The Android review should show the resolved scope before it
+can send the explicit publish request.
+
+### Bounded scalar preparation source
+
+The new source adds `configuration.promotion.prepare` on the existing Control
+action route. It requires a current bound administrative request and fresh MFA,
+the actor's exact saved device draft and current source base, and an existing
+group or template inherited by that device. The first slice accepts only a SET
+of `/network/dnsStrategy` to `prefer_ipv4`, `prefer_ipv6`, `ipv4_only` or
+`ipv6_only`. Device identity, permissions, profiles, credentials and source
+bodies cannot be selected. A target layer containing an overlapping ancestor
+replacement, including `/network`, is rejected.
+
+One bounded read transaction resolves the full one-to-64 assigned cohort and
+checks every recipient and layer before exposing any proposal or recipient ID.
+It uses the shared form of the publisher's existing layer-authority lock and
+the API's existing account/device guard locks. The saved source draft is read
+under a row lock in that same transaction. The API receives no new SQL grants,
+publisher key, worker or source-provider access. All other portable fields,
+permissions and memberships stay unchanged. The destination proposal retains
+the recipients' identical current mode and approval horizon; mixed modes or
+horizons are rejected. A shorter source-draft horizon only limits the advisory
+read, and does not shorten destination configuration validity.
+
+The closed response includes the source draft/base binding, current destination
+layer revision/hash, one scalar value, full recipient effects and an ordinary
+`LayerProposal`. Recipient order matches the existing publisher's owner/device
+ordering, while owner identity stays private. An existing device override is
+preserved and may leave that recipient's effective value unchanged. The reply
+expires within 180 seconds and the original source-draft expiry/current
+authority. Explicit `includePromotionPrepare: true` protocol discovery returns
+the version-one field/target descriptor. The default and comment-only protocol
+responses remain unchanged.
+
+Preparation commits only the existing read audit. A fresh-proof retry is another
+advisory read, and can observe a different source state; it creates no exact
+publication receipt. The existing DPoP replay guard still rejects the same
+proof. This slice requires already-fresh MFA and preserves generic denial for
+stale MFA, without adding a scope-disclosing challenge preflight. The client
+must acquire fresh administrative access before requesting preparation.
+
+The response supplies no preview ticket or publication approval. Destination
+save, reviewed preview and explicit publication continue through the existing
+independent compiler and publisher with their current dependency and CAS fences.
+Source edits after this read need a separate product review/binding. The mobile
+destination editor, broader field projection and complete AC28 acceptance remain
+open. New ordinary and real-role PostgreSQL tests require GitHub Actions evidence;
+no hosted, deployment or phone result is claimed by this source change.
+
 ## Private SQL network drafts (acceptance pending)
 
 The catalog adds actor-private, encrypted NetworkDraft proposals with an explicit
