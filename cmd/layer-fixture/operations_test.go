@@ -226,19 +226,35 @@ func TestOperationFixtureEightMutationOriginalsUseActualClosedServerSchemas(t *t
 		t.Fatal("reconcile wrapper differs from server")
 	}
 	matched := 0
-	ast.Inspect(server, func(n ast.Node) bool {
+	var decoder *ast.FuncDecl
+	for _, declaration := range load("internal/deviceprovisioning/layer_promotion_draft.go").Decls {
+		if function, ok := declaration.(*ast.FuncDecl); ok && function.Name.Name == "decodeConfigurationDraftPut" {
+			if decoder != nil {
+				t.Fatal("actual save decoder source ambiguous")
+			}
+			decoder = function
+		}
+	}
+	if decoder == nil {
+		t.Fatal("actual save decoder source missing")
+	}
+	ast.Inspect(decoder.Body, func(n ast.Node) bool {
 		v, ok := n.(*ast.ValueSpec)
 		if !ok {
 			return true
 		}
 		s, ok := v.Type.(*ast.StructType)
-		if !ok || len(s.Fields.List) != 1 {
+		if !ok || len(s.Fields.List) != 2 {
 			return true
 		}
 		f := s.Fields.List[0]
 		if len(f.Names) == 1 && f.Names[0].Name == "Draft" && render(t, set, f.Type) == "ConfigurationDraft" {
-			if !reflect.DeepEqual(fields(s), fields(find(ours, "operationSavePayload"))) {
+			actual := fields(s)
+			if !reflect.DeepEqual(actual[:1], fields(find(ours, "operationSavePayload"))) {
 				t.Fatal("save wrapper differs from server")
+			}
+			if actual[1] != "Promotion:json.RawMessage:`json:\"promotion,omitempty\"`" {
+				t.Fatal("optional guarded save wrapper differs from server")
 			}
 			matched++
 		}
