@@ -24,6 +24,7 @@ function snapshots(now) {
 }
 
 async function install(page, request, {manyDevices = false, visibleSource = true} = {}) {
+ await page.goto('about:blank');
  await page.unroute('**/control/action');
  await request.post(origin + '/fixture/reset', {data: {}});
  const now = Date.now(), {target, source} = snapshots(now);

@@ -2687,8 +2687,10 @@ async function stageHistoryDraft(deviceRestore){
   const content=deviceRestore?'Настройки устройства':'Параметры алгоритма';
   status(content+' из версии '+prior.revision+' перенесены в черновик. Сохраните черновик, проверьте изменения и подтвердите публикацию.');
  }catch(error){
-  if(deviceRestore&&selected()&&['denied','not_found','login','stale_session'].includes(error.message))clearChoice();
-  if(!controller.signal.aborted)throw error;
+  const denied=error.message==='denied'||error.message==='login';
+  if(deviceRestore&&selected()&&(denied||error.message==='not_found'||error.message==='stale_session'))clearChoice();
+  // Ending the session cancels inventory reads. Keep the actual access error visible.
+  if(!controller.signal.aborted||(deviceRestore&&denied))throw error;
  }finally{
   if(historyRequest===controller)historyRequest=null;
  }

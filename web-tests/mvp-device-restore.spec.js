@@ -76,7 +76,7 @@ async function openRestore(page, request, {denyPreviousAfterReview = false} = {}
  const restore = page.getByRole('button', {name: 'Вернуть настройки устройства'});
  await expect(restore).toBeEnabled();
  await restore.click();
- return {head, prior};
+ return {head, prior, predecessorReads: () => priorReads};
 }
 
 test('mobile device restore goes through a new saved draft, reviewed recipients and explicit publication', async ({page, request}) => {
@@ -106,8 +106,10 @@ test('mobile device restore goes through a new saved draft, reviewed recipients 
 });
 
 test('mobile device restore rechecks predecessor access before staging a draft', async ({page, request}) => {
- await openRestore(page, request, {denyPreviousAfterReview: true});
- await expect(page.locator('#status')).toContainText(/Доступ|Вход/);
+ const result = await openRestore(page, request, {denyPreviousAfterReview: true});
+ await expect(page.locator('#workspace')).toBeHidden();
+ await expect(page.locator('#status')).toContainText('Доступ отозван или недостаточно прав.');
+ expect(result.predecessorReads()).toBe(2);
  await expect(page.locator('#inventory-history-device-restore')).toBeHidden();
  await expect(page.locator('#layer-proposal')).toHaveValue('');
  const state = await (await request.post(origin + '/fixture/state', {data: {}})).json();

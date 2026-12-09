@@ -190,7 +190,6 @@ function Devices() {
             <CardTitle component="h3">Назначение управляемых слоёв</CardTitle>
             <CardBody>
               <p id="inventory-state"></p>
-              <p id="inventory-application" role="status" aria-atomic="true"></p>
               <p id="inventory-assignment-note" hidden></p>
             </CardBody>
           </Card>
@@ -206,6 +205,7 @@ function Devices() {
             <CardBody>
               <p id="inventory-report"></p>
               <time id="inventory-report-time" hidden></time>
+              <p id="inventory-application" role="status" aria-atomic="true"></p>
             </CardBody>
           </Card>
         </div>
