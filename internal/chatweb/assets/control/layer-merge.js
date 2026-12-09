@@ -63,6 +63,65 @@ export function mergeDeviceProposal(base,current,proposal,choices={}){
  return {proposal:next,conflicts,ready:conflicts.every(c=>!!c.choice)};
 }
 
+const bodyHash=/^[a-f0-9]{64}$/;
+const deviceModes=['home_wifi','wifi','cellular_restricted','cellular'];
+
+function originalDeviceLayer(layers,device){
+ const matches=layers.filter(layer=>layer.kind==='device');
+ if(matches.length>1||matches.some(layer=>layer.id!==device))throw Error('invalid');
+ const layer=matches[0];
+ if(layer){
+  const fields=portable(layer);
+  if(!Array.isArray(fields.changes)||!Array.isArray(fields.permissions))throw Error('invalid');
+ }
+ return layer;
+}
+
+// Build a draft from scoped history on the current assignment. Do not copy
+// the previous deadline, change device restrictions, or rewrite a shared head.
+export function prepareDeviceRestore(head,previous,now){
+ if(head?.historical!==true||previous?.historical!==true||typeof head.device!=='string'||!head.device||
+    typeof head.owner!=='string'||!head.owner||head.device!==previous.device||head.owner!==previous.owner||
+    !Number.isSafeInteger(head.revision)||head.revision<2||head.currentRevision!==head.revision||
+    previous.currentRevision!==head.revision||previous.revision!==head.revision-1||
+    head.previous?.revision!==previous.revision||head.previous.hash!==previous.hash||
+    !bodyHash.test(head.hash)||!bodyHash.test(previous.hash)||head.state!=='assigned'||
+    !['assigned','expired'].includes(previous.state)||head.mode!==previous.mode||!deviceModes.includes(head.mode)||
+    !Number.isSafeInteger(now)||!Number.isSafeInteger(head.approvalUntilMs)||head.approvalUntilMs<=now||
+    !Array.isArray(head.layers)||!Array.isArray(previous.layers)||head.layers.length>20||previous.layers.length>20)return null;
+
+ const layers=clone(head.layers);
+ const other=items=>items.filter(layer=>!['device','template'].includes(layer.kind));
+ const templates=items=>items.filter(layer=>layer.kind==='template');
+ try{
+  if(!equal(other(layers),other(previous.layers)))return null;
+  const currentTemplates=templates(layers),priorTemplates=templates(previous.layers);
+  const templateChanged=!equal(currentTemplates,priorTemplates);
+  if(templateChanged){
+   if(currentTemplates.length!==1||priorTemplates.length!==1||
+      currentTemplates[0].id===priorTemplates[0].id)return null;
+   layers[layers.indexOf(currentTemplates[0])]=clone(priorTemplates[0]);
+  }
+
+  const active=originalDeviceLayer(layers,head.device);
+  const prior=originalDeviceLayer(previous.layers,head.device);
+  if((prior&&!active)||!equal(active?.permissions??[],prior?.permissions??[]))return null;
+  const activeChanges=active?.changes??[],priorChanges=prior?.changes??[];
+  const deviceChanged=!equal(activeChanges,priorChanges);
+  if(!templateChanged&&!deviceChanged)return null;
+  const program=view=>view.effective?.document?.network?.routeFailover?.decisionProgram;
+  if(deviceChanged&&!equal(program(head),program(previous)))return null;
+  if(deviceChanged){
+   if(active.revision>=Number.MAX_SAFE_INTEGER)return null;
+   active.revision++;
+   active.changes=clone(priorChanges);
+  }
+  return layers;
+ }catch{
+  return null;
+ }
+}
+
 const programPath='/network/routeFailover/decisionProgram';
 const isObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
 function decisionProgram(failover){

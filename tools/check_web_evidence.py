@@ -205,6 +205,20 @@ expected.update({
     'route conditions preview discards late candidate target and session replies',
     'route conditions preview keeps mobile focus and rejects mismatched or oversized summaries',
 })
+expected.update({
+    'device restore stages prior settings under the current assignment and lease',
+    'device restore rejects another authority, a changed shared head, or a historical permission change',
+    'mobile device restore goes through a new saved draft, reviewed recipients and explicit publication',
+    'mobile device restore rechecks predecessor access before staging a draft',
+    'desired application stays expired when lease expires during rendering',
+})
+expected.update({
+    'mobile assignment picker replaces only the target template and requires reviewed publication',
+    'assignment source reply cannot survive changed target session navigation or editor',
+    'assignment picker rejects foreign expired historical ambiguous and unchanged sources',
+    'assignment choice expires and never overwrites an unsaved proposal or extends approval',
+    'published target refresh uses the captured recipient and distinguishes application outcomes',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)

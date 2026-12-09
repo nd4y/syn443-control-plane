@@ -7,6 +7,45 @@ scoped USB/Wi-Fi run and deployed session refresh fix.
 Earlier milestone counts below remain dated foundation evidence.
 The normative specification remains0.9; all292 requirements and98 scenarios are retained.
 
+## MVP acceptance
+
+The MVP is the first usable pilot. Accept it against one identified Android APK
+and Control Plane release:
+
+- A new user signs in through Keycloak, receives only their own signed
+  configuration, and can connect with one tap.
+- An administrator can assign a configuration, publish it and confirm which
+  revision the target device has applied. A rejected candidate leaves the last
+  permitted working revision in use.
+- The pilot phone demonstrates end-to-end connectivity and VPN recovery across
+  Wi-Fi and LTE, with direct NetBird as the primary overlay, relay as a fallback,
+  and the assigned VLESS route for restricted LTE.
+- The app can export a diagnostic bundle with private data removed. The tested
+  APK comes from GitHub Actions and has a verified update and rollback path.
+
+### Administration from the administrator's phone
+
+- The administrator opens **Administration** from SYN443 and uses the responsive
+  panel on the same phone. The adaptive panel may open in a Custom Tab or the
+  system browser on the trusted HTTPS origin. Sign-in uses Keycloak and respects
+  the server-issued administrative scope.
+- The administrator searches for a permitted user or device, opens its
+  configuration, sees the assigned policy and the desired and active revisions,
+  changes the assignment, reviews the target and publishes. The phone shows
+  whether the device has applied the revision, is still pending or failed.
+- The administrator can restore prior permitted settings by publishing a new
+  revision. The app hides administrative entry points from ordinary users, and
+  the server denies direct URL and API access without the required role and
+  device scope. A role revoked before publication prevents the write.
+- Acceptance requires a physical administrator phone and a separate enrolled
+  test device. Demonstrate the change, its application and rollback, then confirm
+  that the administrator phone's own VPN and configuration stayed unchanged.
+
+This covers the initial mobile administration scenario in MOB-01 to MOB-07
+and AC29 of the [technical specification](spec/TECHNICAL_SPEC_RU.md).
+The full native administrative screens, mobile configuration editor and other
+1.0 requirements remain part of the specification.
+
 ## M0 - contracts and executable reference core (foundation implemented)
 Bounded shared Go/Kotlin inputs/results, deterministic reference ranking, context
 generations and Stop/cancellation precedence are implemented. This is a foundation,

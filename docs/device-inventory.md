@@ -76,3 +76,26 @@ the operator changes devices or signs out.
 Разверните сводку в списке устройств. Сервер нумерует выдачи отдельно для каждого устройства. Состав конфигурации конкретной выдачи можно проверить в карточке устройства. Для каждого номера выдачи панель показывает число устройств, число действующих отчётов и сколько из этих отчётов сообщают о частичном применении или откате. Если действующих отчётов нет, результат остаётся неизвестным. Архивные отчёты, ожидание первого отчёта и ответы старого API с неизвестным сроком показаны отдельно.
 
 В сводку входят загруженные страницы, соответствующие поиску, а в режиме избранного - только сохранённые в этой вкладке устройства. Фильтр проблем скрывает строки таблицы устройств, сохраняя полный знаменатель в сводке. Сведения о доступности VPN и причинах отказа конкретного прокси требуют собственных измерений.
+
+## Mobile assignment and restoration
+
+Open a permitted target from Devices. Load another permitted device as the
+template source, review the target and the existing approved template, then
+start a draft. This initial picker uses the single shared template assigned to
+the source device. It retains the target's other layers, network mode, current
+approval deadline and exact base. It does not edit the source or any shared
+layer. The regular server preview resolves the current global layer revision,
+assignments, dependencies and permissions again.
+
+Save the draft, request the server preview and confirm the recipient before
+publishing. Check the target card for the matching issued policy and current
+activation report. A successful publisher response confirms the desired
+revision only.
+
+The target's publication history offers a new restore draft when the previous
+assignment can be restored without changing independent layers or device
+restrictions. The browser rereads the exact current and previous revisions
+under the active session before preparing the draft. Explicitly save, review
+and publish it against the current base. The same server checks reject stale
+templates, incompatible policy and revoked authority. The normal device
+activation report confirms or rejects the newly issued revision.
