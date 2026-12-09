@@ -48,13 +48,12 @@ async function install(page, request, {manyDevices = false, visibleSource = true
   }
   if (body.action === 'configuration.inventory.get' && body.payload.id === source.device) {
    context.sourceReads++;
-   context.sourceRequest = route.request();
    try {
     const reply = await context.sourceReply();
     try { await route.fulfill(reply.status ? {status: reply.status, body: '{}'} : {json: reply}); }
     catch (error) {
-     // A deliberately delayed synthetic response may already have been cancelled by its owner.
-     await expect.poll(() => !!route.request().failure()).toBe(true);
+     // The delayed-response test verifies cancellation using the real browser signal.
+     if (!context.delayedResponse) throw error;
     }
    } finally { context.sourceCompleted++; }
    return;
@@ -149,8 +148,24 @@ test('assignment source reply cannot survive changed target session navigation o
   const context = await install(page, request);
   let release;
   const gate = new Promise(resolve => { release = resolve; });
+  context.delayedResponse = true;
   context.sourceReply = async () => { await gate; return clone(context.source); };
   await openPicker(page);
+  // The Playwright interception may keep response.finished pending after abort.
+  // Observe the real request's AbortSignal before releasing the delayed response.
+  await page.evaluate(() => {
+   const fetch = window.fetch.bind(window);
+   window.syntheticAssignmentAborts = 0;
+   window.fetch = function(path, options) {
+    if (path === '/control/action' && options?.signal && typeof options.body === 'string') {
+     const envelope = JSON.parse(options.body);
+     if (envelope.action === 'configuration.inventory.get' && envelope.payload.id === 'device-b') {
+      options.signal.addEventListener('abort', () => window.syntheticAssignmentAborts++, {once: true});
+     }
+    }
+    return fetch(path, options);
+   };
+  });
   await page.locator('#assignment-source-device').fill('device-b');
   try {
    await page.locator('#assignment-source-load').click();
@@ -171,13 +186,11 @@ test('assignment source reply cannot survive changed target session navigation o
     Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
     document.dispatchEvent(new Event('visibilitychange'));
    });
+   await expect.poll(() => page.evaluate(() => window.syntheticAssignmentAborts)).toBe(1);
   } finally {
    release();
    if (context.sourceReads) await expect.poll(() => context.sourceCompleted).toBe(1);
   }
-  const response = await context.sourceRequest.response();
-  if (response) await response.finished();
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(page.locator('#assignment-source-review')).toBeHidden();
   await expect(page.locator('#assignment-stage')).toBeDisabled();
   await expect(page.locator('#layer-proposal')).toHaveValue(change === 'editor' ? '{"keep":"unsaved"}' : '');
