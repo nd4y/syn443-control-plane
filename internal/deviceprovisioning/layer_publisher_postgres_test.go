@@ -472,6 +472,114 @@ func TestConfigurationPublisherSharedUpdateAndAssignmentReplacement(t *testing.T
 	}
 }
 
+func TestConfigurationPublisherRestoresPriorDeviceTemplateWithoutEditingSharedHeads(t *testing.T) {
+	n, control, original, publisher := layerPublisherFixture(t)
+	ctx := context.Background()
+	const sourceDevice = "synthetic-template-source"
+	seedConfigurationDevice(t, storedLayersFixture{n: n}, sourceDevice, true)
+	originalLayer := original.Bundles[0].Layers[0]
+	alternateLayer := originalLayer
+	alternateLayer.ID = "synthetic-alternate-template"
+	alternateLayer.Changes = append([]configuration.Change(nil), originalLayer.Changes...)
+	for index, change := range alternateLayer.Changes {
+		if change.Path != "/network" {
+			continue
+		}
+		var settings configuration.NetworkSettings
+		if err := json.Unmarshal(change.Value, &settings); err != nil || settings.DNSStrategy != "prefer_ipv4" {
+			t.Fatal("base network fixture", err)
+		}
+		settings.DNSStrategy = "ipv4_only"
+		var err error
+		alternateLayer.Changes[index].Value, err = json.Marshal(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	proposal := func(device string, base ConfigurationRevision, layer configuration.Layer) LayerProposal {
+		draft := original
+		draft.TargetID = device
+		draft.Bundles = []LayerBundle{{Device: device, BaseRevision: base.Revision, BaseHash: base.Hash, Layers: []configuration.Layer{layer}}}
+		return draft
+	}
+	publish := func(operation string, draft LayerProposal) ConfigurationRevision {
+		t.Helper()
+		review := prepareLayerPreview(t, n, control, draft, publisher, operation+" preview")
+		if len(review.Preview.Recipients) != 1 || review.Preview.Recipients[0].Device != draft.TargetID {
+			t.Fatal("publication preview included another recipient")
+		}
+		request := queueLayerPublish(t, n, control, review, operation+" publish")
+		if err := publisher.RunOnce(ctx, n.f.now.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		var state string
+		if err := fixtureOwner.QueryRow(`SELECT state FROM managed_configuration_requests WHERE id=$1`, request.ID).Scan(&state); err != nil || state != "published" {
+			t.Fatal("desired publication did not complete", err)
+		}
+		n.f.now = n.f.now.Add(2 * time.Second)
+		return ConfigurationRevision{Revision: draft.Bundles[0].BaseRevision + 1, Hash: review.Preview.DraftHash}
+	}
+	check := func(device string, want ConfigurationRevision, layer configuration.Layer) {
+		t.Helper()
+		var got ConfigurationRevision
+		var id string
+		var layerRevision int64
+		err := fixtureOwner.QueryRow(`SELECT h.revision,h.body_hash,a.id,a.revision
+		 FROM managed_configuration_heads h JOIN managed_configuration_assignments a
+		 ON a.device=h.device AND a.configuration_revision=h.revision
+		 WHERE h.device=$1 AND a.kind='template'`, device).Scan(&got.Revision, &got.Hash, &id, &layerRevision)
+		if err != nil || got != want || id != layer.ID || layerRevision != layer.Revision {
+			t.Fatal("unexpected target template assignment", err)
+		}
+		inventory, err := control.inventory(ctx, n.actor.ID, device, false, n.f.now.Add(time.Minute).Unix(), n.f.now)
+		if err != nil || inventory.Revision != want.Revision {
+			t.Fatal("read exact desired revision", err)
+		}
+		dnsStrategy := "prefer_ipv4"
+		if layer.ID == alternateLayer.ID {
+			dnsStrategy = "ipv4_only"
+		}
+		if _, plan, err := configuration.MergeNetworkPlan(ctx, inventory.Layers); err != nil || plan.Network.DNSStrategy != dnsStrategy {
+			t.Fatal("effective settings did not follow the assigned template", err)
+		}
+	}
+
+	first := publish("first target assignment", original)
+	source := publish("source template assignment", proposal(sourceDevice, ConfigurationRevision{}, alternateLayer))
+	updated := publish("replace target template", proposal(n.target.Device, first, alternateLayer))
+	check(n.target.Device, updated, alternateLayer)
+	check(sourceDevice, source, alternateLayer)
+
+	prior, err := control.inventoryAt(ctx, n.actor.ID, n.target.Device, first.Revision, first.Hash, false, publicationOmitted, n.f.now.Add(time.Minute).Unix(), n.f.now)
+	if err != nil || len(prior.Layers) != 1 || prior.Layers[0].ID != originalLayer.ID || prior.CurrentRevision != updated.Revision {
+		t.Fatal("missing exact authorized prior settings", err)
+	}
+	restored := publish("restore prior target template", proposal(n.target.Device, updated, prior.Layers[0]))
+	check(n.target.Device, restored, originalLayer)
+	check(sourceDevice, source, alternateLayer)
+
+	review := prepareLayerPreview(t, n, control, proposal(n.target.Device, restored, alternateLayer), publisher, "preview before revocation")
+	if _, err := fixtureOwner.Exec(`DELETE FROM catalog_acl WHERE actor=$1`, n.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	raw, token, proof := configurationCall(t, n, control, "configuration.publish", identity.Hash([]byte("revoked mobile publication")), configurationPublishInput{review.PreviewID, review.Ticket})
+	if _, err := control.Dispatch(ctx, token, proof, raw, n.f.now); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("publication accepted after role withdrawal", err)
+	}
+	var targetRevision, sourceRevision int64
+	if err := fixtureOwner.QueryRow(`SELECT revision FROM managed_configuration_heads WHERE device=$1`, n.target.Device).Scan(&targetRevision); err != nil || targetRevision != restored.Revision {
+		t.Fatal("revoked request changed the target", err)
+	}
+	if err := fixtureOwner.QueryRow(`SELECT revision FROM managed_configuration_heads WHERE device=$1`, sourceDevice).Scan(&sourceRevision); err != nil || sourceRevision != source.Revision {
+		t.Fatal("revoked request changed the template source", err)
+	}
+	var globalVersions int
+	if err := fixtureOwner.QueryRow(`SELECT count(*) FROM managed_configuration_layer_versions`).Scan(&globalVersions); err != nil || globalVersions != 2 {
+		t.Fatal("restoration changed a shared template head", err)
+	}
+}
+
 func TestConfigurationPublisherRollsBackEveryRecipientOnLateSQLFailure(t *testing.T) {
 	n, c, p, publisher := layerPublisherFixture(t)
 	seedConfigurationDevice(t, storedLayersFixture{n: n}, "second-device", true)

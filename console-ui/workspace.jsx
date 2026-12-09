@@ -205,6 +205,7 @@ function Devices() {
             <CardBody>
               <p id="inventory-report"></p>
               <time id="inventory-report-time" hidden></time>
+              <p id="inventory-application" role="status" aria-atomic="true"></p>
             </CardBody>
           </Card>
         </div>
@@ -405,6 +406,7 @@ function Devices() {
           <summary>Последние изменения конфигурации</summary>
           <Button id="inventory-history-load" variant="secondary">Сравнить опубликованные версии</Button>
           <Button id="inventory-history-decision-rollback" variant="secondary" isDisabled hidden>Черновик отката алгоритма</Button>
+          <Button id="inventory-history-device-restore" variant="secondary" isDisabled hidden>Вернуть настройки устройства</Button>
           <p id="inventory-history-status" role="status" aria-atomic="true"></p>
           <ul id="inventory-history-publications" hidden></ul>
           <ul id="inventory-history-diff"></ul>
@@ -1176,6 +1178,40 @@ function Publication() {
         разрешённую область. Сервер проверяет ограничения, актуальность исходных
         версий и полный список затронутых устройств.
       </p>
+      <Card id="layer-assignment" isCompact hidden style={{minWidth:0,overflowWrap:'anywhere'}}>
+        <CardTitle component="h2">Сменить шаблон устройства</CardTitle>
+        <CardBody>
+          <p id="assignment-target"></p>
+          <p id="assignment-source-help">
+            Выберите устройство с подходящим утверждённым шаблоном. После выбора
+            сохраните, проверьте и опубликуйте черновик.
+          </p>
+          <label htmlFor="assignment-source-choice">Из загруженных устройств</label>
+          <Select id="assignment-source-choice" defaultValue="" disabled>
+            <option value="">Выберите устройство</option>
+          </Select>
+          <p id="assignment-source-list-note" role="status" aria-atomic="true"></p>
+          <label htmlFor="assignment-source-device">ID устройства с нужным шаблоном</label>
+          <TextInput id="assignment-source-device" autoComplete="off" spellCheck={false}
+            maxLength={64} aria-describedby="assignment-source-help" isDisabled />
+          <div className="diagnostic-window-actions">
+            <Button id="assignment-source-load" variant="secondary" isDisabled
+              style={{whiteSpace:'normal',maxWidth:'100%'}}>Загрузить шаблон</Button>
+            <Button id="assignment-source-cancel" variant="link" isDisabled
+              style={{whiteSpace:'normal',maxWidth:'100%'}}>Отменить выбор</Button>
+          </div>
+          <p id="assignment-source-status" role="status" aria-atomic="true"></p>
+          <section id="assignment-source-review" aria-label="Шаблон для назначения" tabIndex={-1} hidden>
+            <DescriptionList isCompact>
+              <DescriptionListGroup><DescriptionListTerm>Источник</DescriptionListTerm><DescriptionListDescription id="assignment-source-name" /></DescriptionListGroup>
+              <DescriptionListGroup><DescriptionListTerm>Шаблон</DescriptionListTerm><DescriptionListDescription id="assignment-source-template" /></DescriptionListGroup>
+            </DescriptionList>
+            <p>Индивидуальные слои, режим сети и срок назначения адресата сохраняются.</p>
+            <Button id="assignment-stage" variant="primary" isDisabled
+              style={{whiteSpace:'normal',maxWidth:'100%'}}>Создать черновик назначения</Button>
+          </section>
+        </CardBody>
+      </Card>
       <div id="layer-first-device" hidden>
         <p id="layer-first-recipient"></p>
         <a id="layer-first-plan" href="#draft-title">Открыть планы</a>
@@ -1276,6 +1312,10 @@ function Publication() {
       <p id="layer-result">
         Результат публикации не является подтверждением активации Android.
       </p>
+      <Button id="layer-open-target" variant="secondary" isDisabled hidden
+        aria-controls="inventory-view" style={{whiteSpace:'normal',maxWidth:'100%'}}>
+        Проверить применение на устройстве
+      </Button>
       <Card id="layer-rollout-coverage" hidden aria-labelledby="layer-rollout-title">
         <CardTitle>
           <Title headingLevel="h2" size="lg" id="layer-rollout-title">

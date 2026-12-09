@@ -3501,8 +3501,15 @@
     {
       "id": "AC29",
       "specRow": " Кнопка администрирования и управление чужим клиентом | Быстрые API экраны и адаптивная панель доступны администратору; личный VPN не изменён; обычный user получает серверный отказ |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/device-inventory.md#mobile-assignment-and-restoration",
+        "web-tests/mvp-device-restore.spec.js",
+        "web-tests/mvp-device-assignment.spec.js",
+        "internal/deviceprovisioning/layer_publisher_postgres_test.go"
+      ],
+      "implementationScope": "Scoped responsive web assignment and restore drafts use exact current target, an existing approved template, normal preview, explicit publication and separate activation readback. Browser evidence does not verify a physical administrator phone.",
+      "remainingScope": "Physical mobile admin acceptance with a second enrolled client and current Keycloak roles, full native operations and all remaining normative AC29 clauses."
     },
     {
       "id": "AC30",
