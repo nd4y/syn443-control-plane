@@ -38,5 +38,33 @@ mapper reads completed authenticators, with no fixed claim that could bless a
 password-only login. This fixture never changes an operator realm.
 The configured live deployment needs separate identity-provider acceptance.
 
+## Keycloak client readiness
+
+Keycloak can accept an OTP while issuing its default ACR. Check the actual
+reauthentication callback and the session capability before granting access to
+the publication workflow. Map the configured SYN443 ACR to a level reached
+through a successful MFA execution. The access-token mapper publishes the
+level supplied by the authentication flow.
+
+Copy the existing browser flow and assign the copy only to the SYN443 browser
+client. Retain the password, OTP, SSO and passkey executions. Add
+`conditional-level-of-authentication` inside the OTP subflow and set the
+required level with `loa-condition-level`. Set `loa-max-age` to `0` so the
+level applies only to the current authentication. On the required
+`auth-otp-form` execution, set `default.reference.value` to `otp` and
+`default.reference.maxAge` to `600`, the control API's freshness window in
+seconds. Keep the access-token mappers for ACR, AMR and authentication time.
+Keycloak accepts numeric ACRs directly. For a named ACR, add the matching
+client map entry. Preserve the existing default and minimum ACR.
+
+Before assigning the copy to the live client, validate the same Keycloak
+version and flow shape in a disposable realm. Check ordinary password plus OTP
+login, ordinary passkey and SSO, rejection of an invalid or missing OTP, and a
+fresh OTP on the SYN443 reauthentication path. Require
+`reauthenticationFresh: true` after the last check. After the assignment,
+verify the same scoped subject and repeat the mobile workflow. To roll back,
+restore the previous flow override and ACR mapping. Remove the override to
+restore inheritance when the client previously used the realm default.
+
 Rollback removes the optional BFF configuration and restores its prior executable
 and UI assets. There is no schema migration or access-grant change.

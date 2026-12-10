@@ -14,6 +14,17 @@ REQUIRED += ["TestTwoOwnersReceiveOnlyTheirAssignedDevicePolicies",
              "TestTwoOwnersReceiveOnlyTheirAssignedDevicePolicies/key_bound_publications",
              "TestTwoOwnersReceiveOnlyTheirAssignedDevicePolicies/other_device_keys_denied"]
 
+OTP_CLONE_ROOT = "TestControlWebCredentialGatedOTPLoAClonePreservesOrdinarySSO"
+OTP_CLONE_CASES = (
+    "clone_changes_only_otp_assurance_configuration",
+    "baseline_password_requires_otp_but_is_not_fresh",
+    "fresh_stepup_requires_actual_otp_and_preserves_low_sso",
+    "loa_without_otp_execution_reference_remains_unfresh",
+)
+REQUIRED += [OTP_CLONE_ROOT] + [OTP_CLONE_ROOT + "/" + case for case in OTP_CLONE_CASES]
+REQUIRED += [OTP_CLONE_ROOT + "/" + case + "/packaged_web_readiness_and_embedded_assets"
+             for case in OTP_CLONE_CASES[1:]]
+
 
 def report(lines):
     events = {name: [] for name in REQUIRED}
@@ -21,7 +32,7 @@ def report(lines):
     locations = {}
     # Retain public test source locations and status codes only. Go test output
     # can otherwise include a fixture token, response body or provider URL.
-    source_line = re.compile(r"^\s*((?:keycloak|personal_issuance|chat_web|packaged_web|control_reauthentication)_test\.go:[0-9]{1,5}):")
+    source_line = re.compile(r"^\s*((?:keycloak|personal_issuance|chat_web|packaged_web|control_reauthentication|control_otp_loa_clone)_test\.go:[0-9]{1,5}):")
     for line in lines:
         if not line.startswith("{"):
             continue
