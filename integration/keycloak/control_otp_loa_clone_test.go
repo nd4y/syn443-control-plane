@@ -297,9 +297,8 @@ func (w *otpCloneWeb) otp(page reply, value string) reply {
 	return w.f.form(w.browser, w.form(page, "kc-otp-login-form"), url.Values{"otp": {value}})
 }
 func (w *otpCloneWeb) callback(page reply, status int) {
-	w.f.t.Helper()
-	if page.status != 302 && page.status != 303 {
-		w.f.t.Fatal("factor flow did not finish", page.status)
+	if page.status != http.StatusFound && page.status != http.StatusSeeOther {
+		w.f.t.Fatalf("Keycloak did not redirect: HTTP status %d, expected %d or %d", page.status, http.StatusFound, http.StatusSeeOther)
 	}
 	link := page.headers.Get("Location")
 	u, err := url.Parse(link)
@@ -380,7 +379,7 @@ func TestControlWebCredentialGatedOTPLoAClonePreservesOrdinarySSO(t *testing.T) 
 		w.fresh(false)
 		page := w.password(w.begin("/reauth"))
 		w.form(page, "kc-otp-login-form")
-		page = w.otp(page, "")
+		page = f.form(w.browser, w.form(page, "kc-otp-login-form"), nil)
 		w.form(page, "kc-otp-login-form")
 		w.fresh(false)
 		page = w.otp(page, "not-an-otp")
