@@ -296,7 +296,7 @@ func (w *otpCloneWeb) password(page reply) reply {
 func (w *otpCloneWeb) otp(page reply, value string) reply {
 	return w.f.form(w.browser, w.form(page, "kc-otp-login-form"), url.Values{"otp": {value}})
 }
-func (w *otpCloneWeb) callback(page reply) {
+func (w *otpCloneWeb) callback(page reply, status int) {
 	w.f.t.Helper()
 	if page.status != 302 && page.status != 303 {
 		w.f.t.Fatal("factor flow did not finish", page.status)
@@ -306,13 +306,14 @@ func (w *otpCloneWeb) callback(page reply) {
 	if err != nil || u.Scheme+"://"+u.Host != w.origin || u.Path != "/callback" || u.Query().Get("code") == "" {
 		w.f.t.Fatal("BFF callback boundary")
 	}
-	requireStatus(w.f.t, w.f.request(w.browser, "GET", link, "", nil, false), 303)
+	requireStatus(w.f.t, w.f.request(w.browser, "GET", link, "", nil, false), status)
 }
 func (w *otpCloneWeb) fresh(want bool) {
 	w.f.t.Helper()
 	r := w.post("/session")
 	requireStatus(w.f.t, r, 200)
-	if object(w.f.t, r.body)["reauthenticationFresh"] != want {
+	session := object(w.f.t, r.body)
+	if session["authenticated"] != true || session["reauthenticationFresh"] != want {
 		w.f.t.Fatal("unexpected verified MFA result")
 	}
 }
@@ -365,15 +366,17 @@ func TestControlWebCredentialGatedOTPLoAClonePreservesOrdinarySSO(t *testing.T) 
 		page := w.password(w.begin("/login"))
 		w.form(page, "kc-otp-login-form")
 		page = w.otp(page, fixtureOTP(secret))
-		w.callback(page)
+		w.callback(page, http.StatusSeeOther)
 		w.fresh(false)
 	})
 	t.Run("fresh_stepup_requires_actual_otp_and_preserves_low_sso", func(t *testing.T) {
 		f := setup(t)
 		secret := f.installSyntheticOTP()
 		w := newOTPCloneWeb(t, f, candidate)
+		w.form(w.password(w.begin("/login")), "kc-otp-login-form")
+		w.browser = browser()
 		w.seedLowSSO()
-		w.callback(w.begin("/login"))
+		w.callback(w.begin("/login"), http.StatusSeeOther)
 		w.fresh(false)
 		page := w.password(w.begin("/reauth"))
 		w.form(page, "kc-otp-login-form")
@@ -384,20 +387,22 @@ func TestControlWebCredentialGatedOTPLoAClonePreservesOrdinarySSO(t *testing.T) 
 		w.form(page, "kc-otp-login-form")
 		w.fresh(false)
 		page = w.otp(page, fixtureOTP(secret))
-		w.callback(page)
+		w.callback(page, http.StatusSeeOther)
 		w.fresh(true)
 		// max-age0 retains no level2 authority for another ordinary SSO login.
-		w.callback(w.begin("/login"))
+		w.callback(w.begin("/login"), http.StatusSeeOther)
 		w.fresh(false)
 	})
 	t.Run("loa_without_otp_execution_reference_remains_unfresh", func(t *testing.T) {
 		f := setup(t)
 		secret := f.installSyntheticOTP()
 		w := newOTPCloneWeb(t, f, withoutReference)
-		page := w.password(w.begin("/login"))
+		w.seedLowSSO()
+		w.callback(w.begin("/login"), http.StatusSeeOther)
+		w.fresh(false)
+		page := w.password(w.begin("/reauth"))
 		w.form(page, "kc-otp-login-form")
-		page = w.otp(page, fixtureOTP(secret))
-		w.callback(page)
+		w.callback(w.otp(page, fixtureOTP(secret)), http.StatusUnauthorized)
 		w.fresh(false)
 	})
 }

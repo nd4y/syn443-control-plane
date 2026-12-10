@@ -25,7 +25,7 @@ container_id=$(docker run -d --cpus=1 --memory=640m \
   -e JAVA_OPTS_KC_HEAP='-Xms64m -Xmx256m -XX:MaxMetaspaceSize=192m' \
   -e KC_HOSTNAME="http://127.0.0.1:$port" \
   -v "$PWD/deploy/keycloak/syn443-test-realm.json:/opt/keycloak/data/import/syn443-test-realm.json:ro" \
-  quay.io/keycloak/keycloak@sha256:82a77884f3af238beab1e7afd63b5f530e1b5c0590bd7aa60b40a40463e29b2c \
+  quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43 \
   start-dev --import-realm)
 ready=false
 # A fresh, one-CPU Quarkus augmentation plus schema import can exceed 90 seconds.
