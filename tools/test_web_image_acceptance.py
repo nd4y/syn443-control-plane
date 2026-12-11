@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from check_web_image_acceptance import PACKAGE, REQUIRED, report
+from check_web_image_acceptance import OTP_CLONE_ROOT, PACKAGE, REQUIRED, report
 
 
 def event(action, name=None, package=PACKAGE):
@@ -23,6 +23,14 @@ class WebImageAcceptanceTest(unittest.TestCase):
                        lambda lines: lines + [event("skip", REQUIRED[1])]):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 report(change(self.lines))
+
+
+    def test_each_new_otp_clone_outcome_and_packaged_case_is_mandatory(self):
+        names = [name for name in REQUIRED if name.startswith(OTP_CLONE_ROOT)]
+        self.assertEqual(len(names), 8)
+        for name in names:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                report([line for line in self.lines if json.loads(line).get("Test") != name])
 
 
     def test_failure_reports_a_public_source_location_without_fixture_values(self):
