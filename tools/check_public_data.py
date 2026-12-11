@@ -37,7 +37,7 @@ IMAGE_ARCHIVE_SIGNATURES = (
     b"\x28\xb5\x2f\xfd",  # zstd
 )
 GO_RODATA_BUILD_MARKERS = (
-    b"go1.27.4",
+    b"go1.27.5",
     b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\t",
     b"dep\tgithub.com/santhosh-tekuri/jsonschema/v6\tv6.0.3\t",
 )
@@ -61,7 +61,7 @@ GO_RODATA_ENROLLMENT_BACKTRACK_USERINFO_PREFIX = GO_RODATA_USERINFO_PREFIX + "".
 
 def is_public_go_rodata_userinfo(text, match):
     value = match[0]
-    # Go1.27.4 can concatenate these exact public eight-byte constants in the
+    # Go1.27.5 can concatenate these exact public eight-byte constants in the
     # enrollment worker. Only one source-map field has two reviewed spellings;
     # the four public overlay keys may each appear once in any order. This is
     # not an exemption for other bytes, longer matches or non-ELF source text.

@@ -89,9 +89,8 @@ APK payloads are additionally scanned as ZIP containers: Gitleaks otherwise skip
 binary `.apk` file. The real scanner self-test checks both a clean APK and detection
 inside an embedded synthetic asset. Upload allowlists match the scanned report paths.
 
-Go 1.27.4 provenance was rechecked from the exact Actions compiled-URL
-diagnostic and the public source locations above. All layouts retain both
-dependency pins and the single accepted toolchain marker, 1.27.4; both the
-previous 1.27.3 marker and future versions fail
-closed. Arbitrary userinfo, modified suffixes and extra adjacent bytes remain
-mandatory negative cases.
+The exact Actions compiled-URL diagnostic checks the release executables
+against the public source layouts above. All layouts require both dependency
+pins and the exact Go 1.27.5 toolchain marker. Older and newer toolchain
+markers, arbitrary userinfo, altered suffixes and extra adjacent bytes
+remain mandatory negative cases.
