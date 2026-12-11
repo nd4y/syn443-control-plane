@@ -237,7 +237,7 @@ class PublicDataTest(unittest.TestCase):
 
     def test_only_exact_public_go_rodata_userinfo_is_exempt(self):
         metadata = (
-            b"\x7fELF\x00go1.27.4\x00"
+            b"\x7fELF\x00go1.27.5\x00"
             b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\tchecksum\n"
             b"dep\tgithub.com/santhosh-tekuri/jsonschema/v6\tv6.0.3\tchecksum\n"
         )
@@ -252,8 +252,8 @@ class PublicDataTest(unittest.TestCase):
             with self.subTest(middle=middle):
                 self.assertNotIn("credential-url", findings(metadata + public))
                 self.assertIn("credential-url", findings(public))
-                self.assertIn("credential-url", findings(metadata.replace(b"go1.27.4", b"go1.27.3") + public))
-                self.assertIn("credential-url", findings(metadata.replace(b"go1.27.4", b"go1.27.5") + public))
+                self.assertIn("credential-url", findings(metadata.replace(b"go1.27.5", b"go1.27.4") + public))
+                self.assertIn("credential-url", findings(metadata.replace(b"go1.27.5", b"go1.27.6") + public))
                 self.assertIn("credential-url", findings(metadata + public.replace(b"root.crt", b"root.key")))
                 self.assertIn("credential-url", findings(metadata + public + b"\x00" + real))
                 self.assertIn("credential-url", findings(metadata + public + b"extra@"))
@@ -261,7 +261,7 @@ class PublicDataTest(unittest.TestCase):
 
     def test_only_exact_208_byte_go_rodata_literals_are_exempt(self):
         metadata = (
-            b"\x7fELF\x00go1.27.4\x00"
+            b"\x7fELF\x00go1.27.5\x00"
             b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\tchecksum\n"
             b"dep\tgithub.com/santhosh-tekuri/jsonschema/v6\tv6.0.3\tchecksum\n"
         )
@@ -284,7 +284,7 @@ class PublicDataTest(unittest.TestCase):
                     self.assertIn("credential-url", findings(public))
                     self.assertIn("credential-url", findings(b"// public source literal: " + public))
                     self.assertIn("credential-url", findings(metadata[4:] + public))
-                    for before, after in ((b"go1.27.4", b"go1.27.3"), (b"v5.11.0", b"v5.10.0"), (b"v6.0.3", b"v6.0.4")):
+                    for before, after in ((b"go1.27.5", b"go1.27.4"), (b"v5.11.0", b"v5.10.0"), (b"v6.0.3", b"v6.0.4")):
                         self.assertIn("credential-url", findings(metadata.replace(before, after) + public))
                     self.assertIn("credential-url", findings(metadata + public + b"extra@"))
                     self.assertIn("credential-url", findings(metadata + public + b"\x00" + real))
@@ -310,7 +310,7 @@ class PublicDataTest(unittest.TestCase):
 
     def test_only_exact_192_byte_go_rodata_literals_include_pre_match_prefix(self):
         metadata = (
-            b"\x7fELF\x00go1.27.4\x00"
+            b"\x7fELF\x00go1.27.5\x00"
             b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\tchecksum\n"
             b"dep\tgithub.com/santhosh-tekuri/jsonschema/v6\tv6.0.3\tchecksum\n"
         )
@@ -336,10 +336,10 @@ class PublicDataTest(unittest.TestCase):
                     self.assertIn("credential-url", findings(public))
                     self.assertIn("credential-url", findings(b"// public source literal: " + public))
                     self.assertIn("credential-url", findings(metadata[4:] + public))
-                    for before, after in ((b"go1.27.4", b"go1.27.3"), (b"go1.27.4", b"go1.27.5"),
+                    for before, after in ((b"go1.27.5", b"go1.27.4"), (b"go1.27.5", b"go1.27.6"),
                                           (b"v5.11.0", b"v5.10.0"), (b"v6.0.3", b"v6.0.4")):
                         self.assertIn("credential-url", findings(metadata.replace(before, after) + public))
-                    for marker in (b"go1.27.4", b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\t",
+                    for marker in (b"go1.27.5", b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\t",
                                    b"dep\tgithub.com/santhosh-tekuri/jsonschema/v6\tv6.0.3\t"):
                         self.assertIn("credential-url", findings(metadata.replace(marker, b"") + public))
                     self.assertIn("credential-url", findings(metadata + public + b"extra@"))
@@ -363,7 +363,7 @@ class PublicDataTest(unittest.TestCase):
 
     def test_only_exact_160_byte_configuration_worker_literals_without_overlay_fields(self):
         metadata = (
-            b"\x7fELF\x00go1.27.4\x00"
+            b"\x7fELF\x00go1.27.5\x00"
             b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\tchecksum\n"
             b"dep\tgithub.com/santhosh-tekuri/jsonschema/v6\tv6.0.3\tchecksum\n"
         )
@@ -389,10 +389,10 @@ class PublicDataTest(unittest.TestCase):
                 self.assertIn("credential-url", findings(public))
                 self.assertIn("credential-url", findings(b"// public source literal: " + public))
                 self.assertIn("credential-url", findings(metadata[4:] + public))
-                for before, after in ((b"go1.27.4", b"go1.27.3"), (b"go1.27.4", b"go1.27.5"),
+                for before, after in ((b"go1.27.5", b"go1.27.4"), (b"go1.27.5", b"go1.27.6"),
                                       (b"v5.11.0", b"v5.10.0"), (b"v6.0.3", b"v6.0.4")):
                     self.assertIn("credential-url", findings(metadata.replace(before, after) + public))
-                for marker in (b"go1.27.4", b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\t",
+                for marker in (b"go1.27.5", b"dep\tgithub.com/jackc/pgx/v5\tv5.11.0\t",
                                b"dep\tgithub.com/santhosh-tekuri/jsonschema/v6\tv6.0.3\t"):
                     self.assertIn("credential-url", findings(metadata.replace(marker, b"") + public))
                 self.assertIn("credential-url", findings(metadata + public + b"extra@"))
