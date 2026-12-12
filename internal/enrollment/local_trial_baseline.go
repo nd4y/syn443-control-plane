@@ -16,12 +16,16 @@ import (
 // Evidence is an exact expectation obtained from the authenticated admission
 // and witnessed baseline. It is not a bearer grant or caller-selected profile.
 // AuthorityUntilMs is the original independently checked baseline cutoff.
+// RevocationFloor belongs to the signed policy. HolderFloor is the independent
+// current maximum of the account and device floors. Zero selects the legacy
+// exact-equality check. Both domains must always use the same SecurityEpoch.
 type LocalTrialBaselineEvidence struct {
 	Device, KeyThumbprint, GrantHash, AuthorizationBinding string `json:"-"`
 	EnvelopeHash, ContentHash                              string `json:"-"`
 	Revision, Generation, SecurityEpoch, RevocationFloor   int64  `json:"-"`
 	NotBeforeMs, OfflineUntilMs, AuthorityUntilMs          int64  `json:"-"`
 	RestoreUntilMs                                         int64  `json:"-"`
+	HolderFloor                                            int64  `json:"-"`
 }
 
 func (LocalTrialBaselineEvidence) String() string     { return "LocalTrialBaselineEvidence([redacted])" }
@@ -74,6 +78,7 @@ func (e LocalTrialBaselineEvidence) ValidAt(now time.Time) bool {
 		e.AuthorizationBinding == identity.Hash([]byte(e.KeyThumbprint+"\x00"+e.GrantHash)) &&
 		e.Revision > 0 && e.Revision <= localtrial.MaxInteger && e.Generation > 0 && e.Generation <= localtrial.MaxInteger &&
 		e.SecurityEpoch > 0 && e.SecurityEpoch <= localtrial.MaxInteger && e.RevocationFloor >= 0 && e.RevocationFloor <= e.Revision &&
+		e.HolderFloor >= 0 && e.HolderFloor <= localtrial.MaxInteger &&
 		e.NotBeforeMs > 0 && e.NotBeforeMs <= now.UnixMilli() && e.OfflineUntilMs > e.NotBeforeMs && e.OfflineUntilMs <= localtrial.MaxInteger &&
 		e.RestoreUntilMs > now.UnixMilli() && e.RestoreUntilMs < e.OfflineUntilMs &&
 		e.AuthorityUntilMs > e.RestoreUntilMs && e.AuthorityUntilMs <= localtrial.MaxInteger &&
@@ -98,9 +103,15 @@ func (v *LocalTrialBaselineVerifier) VerifyLocalTrialBaseline(ctx context.Contex
 	if err != nil || !validTime() {
 		return zero, ErrUnavailable
 	}
+	// The stored reader reports a live holder floor, not a signed revision.
+	// Reject stale authority before attempting any decryption.
+	holderFloor := e.HolderFloor
+	if holderFloor == 0 {
+		holderFloor = e.RevocationFloor
+	}
 	if p.Reference != ref || len(p.Ciphertext) < 29 || len(p.Ciphertext) > MaxRouteDiagnosticPublicationCiphertext ||
 		!p.AccountEnabled || !p.DeviceActive || !p.DeviceApproved || p.GrantHash != e.GrantHash || p.PublicationGrantHash != e.GrantHash ||
-		p.SecurityEpoch != e.SecurityEpoch || p.RevocationFloor != e.RevocationFloor || p.AccountUntilMs < e.AuthorityUntilMs || p.AccountUntilMs > localtrial.MaxInteger ||
+		p.SecurityEpoch != e.SecurityEpoch || p.RevocationFloor != holderFloor || p.AccountUntilMs < e.AuthorityUntilMs || p.AccountUntilMs > localtrial.MaxInteger ||
 		p.EnvelopeHash != e.EnvelopeHash || p.Generation != e.Generation || p.ActivationRevision != e.Revision || p.ActiveRevision != e.Revision ||
 		(p.Outcome != "committed" && p.Outcome != "degraded") || p.ActivatedAtMs < e.NotBeforeMs || p.ActivatedAtMs > current().UnixMilli() ||
 		p.OfflineUntilMs != e.OfflineUntilMs/1000*1000 {

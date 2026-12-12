@@ -63,6 +63,7 @@ REQUIRED = {
         )),
         'internal/deviceprovisioning/local_trial_policy_authority_postgres_test.go': frozenset((
             'TestLocalTrialPolicyAuthorityIssuesFromAuthenticatedV2AndReplaysCold',
+            'TestLocalTrialPolicyAuthorityOrdinaryPublisherReplaysUntilHolderFloorAdvances',
             'TestLocalTrialPolicyAuthorityNeverCreatesOrRepairsClock',
             'TestLocalTrialPolicyAuthorityRechecksHolderAfterCapture',
             'TestLocalTrialPolicyAuthorityRejectsLostProofOrStaleBaseline',

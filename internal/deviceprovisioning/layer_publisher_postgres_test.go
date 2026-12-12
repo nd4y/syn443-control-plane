@@ -26,7 +26,12 @@ import (
 
 func layerPublisherFixture(t *testing.T) (networkFixture, *ConfigurationControl, LayerProposal, *ConfigurationPublisher) {
 	t.Helper()
-	n, c, p, s := configurationWorkFixture(t)
+	return layerPublisherForNetwork(t, newNetworkFixture(t))
+}
+
+func layerPublisherForNetwork(t *testing.T, n networkFixture) (networkFixture, *ConfigurationControl, LayerProposal, *ConfigurationPublisher) {
+	t.Helper()
+	n, c, p, s := configurationWorkForNetwork(t, n)
 	if e := n.publisher.RunOnce(context.Background(), n.f.now); e != nil {
 		t.Fatal(e)
 	}

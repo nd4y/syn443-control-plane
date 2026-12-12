@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
+	"github.com/nd4y/syn443-control-plane/internal/localtrial"
 )
 
 const localTrialBaselinePath = "/internal/local-trial-baseline/v1"
@@ -33,6 +34,7 @@ type localTrialBaselineWire struct {
 	OfflineUntilMs       int64  `json:"offlineUntilMs"`
 	AuthorityUntilMs     int64  `json:"authorityUntilMs"`
 	RestoreUntilMs       int64  `json:"restoreUntilMs"`
+	HolderFloor          int64  `json:"holderFloor,omitempty"`
 }
 
 type localTrialBaselineRequest struct {
@@ -47,6 +49,29 @@ type localTrialBaselineReply struct {
 type localTrialBaselineSnapshotReply struct {
 	UntilMs                   int64  `json:"untilMs"`
 	PublicationCiphertextHash string `json:"publicationCiphertextHash"`
+	HolderFloor               int64  `json:"holderFloor,omitempty"`
+}
+
+func (localTrialBaselineWire) String() string        { return "LocalTrialBaselineWire([redacted])" }
+func (v localTrialBaselineWire) GoString() string    { return v.String() }
+func (localTrialBaselineRequest) String() string     { return "LocalTrialBaselineRequest([redacted])" }
+func (v localTrialBaselineRequest) GoString() string { return v.String() }
+func (localTrialBaselineSnapshotReply) String() string {
+	return "LocalTrialBaselineSnapshot([redacted])"
+}
+func (v localTrialBaselineSnapshotReply) GoString() string { return v.String() }
+
+// The wire reader enforces byte-for-byte canonical encoding. A zero or null
+// holderFloor is never canonical, including for the two legacy revisions.
+func (r localTrialBaselineRequest) validVersion() bool {
+	switch r.Version {
+	case 1, 2:
+		return r.Evidence.HolderFloor == 0
+	case 3:
+		return r.Evidence.HolderFloor > 0 && r.Evidence.HolderFloor <= localtrial.MaxInteger
+	default:
+		return false
+	}
 }
 
 type LocalTrialBaselineVerification interface {
@@ -85,7 +110,7 @@ func NewLocalTrialBaselineServer(verifier LocalTrialBaselineVerification, clock 
 				return
 			}
 			wire, valid := readRouteActivationWire[localTrialBaselineRequest](r.Body)
-			if !valid || (wire.Version != 1 && wire.Version != 2) {
+			if !valid || !wire.validVersion() {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -119,12 +144,12 @@ func NewLocalTrialBaselineServer(verifier LocalTrialBaselineVerification, clock 
 				return
 			}
 			var reply any = localTrialBaselineReply{UntilMs: result.UntilMs}
-			if wire.Version == 2 {
+			if wire.Version == 2 || wire.Version == 3 {
 				if !archiveAdmissionDigest(result.PublicationCiphertextHash) {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				reply = localTrialBaselineSnapshotReply{UntilMs: result.UntilMs, PublicationCiphertextHash: result.PublicationCiphertextHash}
+				reply = localTrialBaselineSnapshotReply{UntilMs: result.UntilMs, PublicationCiphertextHash: result.PublicationCiphertextHash, HolderFloor: e.HolderFloor}
 			}
 			raw, err := json.Marshal(reply)
 			if err != nil {
@@ -168,7 +193,11 @@ func (c *LocalTrialBaselineClient) VerifyLocalTrialBaseline(ctx context.Context,
 		return zero, enrollment.ErrDenied
 	}
 	start := time.Now()
-	body, err := json.Marshal(localTrialBaselineRequest{Version: 2, Evidence: localTrialBaselineWire(e)})
+	version := 2
+	if e.HolderFloor > 0 {
+		version = 3
+	}
+	body, err := json.Marshal(localTrialBaselineRequest{Version: version, Evidence: localTrialBaselineWire(e)})
 	if err != nil || len(body) > routeActivationLimit {
 		return zero, enrollment.ErrDenied
 	}
@@ -187,7 +216,7 @@ func (c *LocalTrialBaselineClient) VerifyLocalTrialBaseline(ctx context.Context,
 		return zero, enrollment.ErrUnavailable
 	}
 	result, valid := readRouteActivationWire[localTrialBaselineSnapshotReply](resp.Body)
-	if !valid || !archiveAdmissionDigest(result.PublicationCiphertextHash) || ctx.Err() != nil ||
+	if !valid || result.HolderFloor != e.HolderFloor || !archiveAdmissionDigest(result.PublicationCiphertextHash) || ctx.Err() != nil ||
 		!validLocalTrialBaselineReply(e, result.UntilMs, at.Add(time.Since(start))) {
 		return zero, enrollment.ErrUnavailable
 	}

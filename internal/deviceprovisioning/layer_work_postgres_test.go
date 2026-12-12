@@ -21,7 +21,12 @@ import (
 
 func configurationWorkFixture(t *testing.T) (networkFixture, *ConfigurationControl, LayerProposal, *configurationWorkStore) {
 	t.Helper()
-	n, c, p := configurationControlFixture(t)
+	return configurationWorkForNetwork(t, newNetworkFixture(t))
+}
+
+func configurationWorkForNetwork(t *testing.T, n networkFixture) (networkFixture, *ConfigurationControl, LayerProposal, *configurationWorkStore) {
+	t.Helper()
+	n, c, p := configurationControlForNetwork(t, n)
 	store, e := enrollment.NewStore(fixtureSigner, bytes.Repeat([]byte{91}, 32))
 	if e != nil {
 		t.Fatal(e)

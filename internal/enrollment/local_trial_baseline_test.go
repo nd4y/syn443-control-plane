@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/localtrial"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
@@ -155,9 +156,69 @@ func TestLocalTrialBaselineVerifiesSignedMinimalPolicyWithoutRouteSemantics(t *t
 		t.Fatal("legitimate exact zero revocation floor rejected", err)
 	}
 	zero.cleared(t)
+	t.Run("independent_holder_floor", func(t *testing.T) {
+		for _, floor := range []int64{1, zero.e.Revision + 1, localtrial.MaxInteger} {
+			e := zero.e
+			e.HolderFloor = floor
+			zero.p.RevocationFloor = floor
+			v := zero.verifier(t)
+			for range 2 {
+				got, err := v.VerifyLocalTrialBaseline(t.Context(), e, zero.now)
+				if err != nil || got.UntilMs != e.AuthorityUntilMs || got.PublicationCiphertextHash != identity.Hash(zero.p.Ciphertext) {
+					t.Fatal("current holder floor rejected independently of the signed zero floor", err)
+				}
+				zero.cleared(t)
+			}
+			// An old request never inherits independent floor semantics.
+			opens := zero.openCount
+			if got, err := v.VerifyLocalTrialBaseline(t.Context(), zero.e, zero.now); !errors.Is(err, ErrDenied) || got != (LocalTrialBaselineResult{}) || zero.openCount != opens {
+				t.Fatal("legacy verification accepted independent floors or opened stale data")
+			}
+			zero.cleared(t)
+		}
+	})
 }
 
 func TestLocalTrialBaselineRejectsForeignAuthorityAndAcknowledgement(t *testing.T) {
+	t.Run("holder_authority_before_open", func(t *testing.T) {
+		for _, mode := range []string{"below-zero", "overflow", "lower", "higher", "epoch", "signed-range", "signed-floor", "signed-epoch"} {
+			t.Run(mode, func(t *testing.T) {
+				f := newLocalTrialBaselineFixture(t)
+				f.e.HolderFloor = f.e.Revision + 7
+				f.p.RevocationFloor = f.e.HolderFloor
+				reads, opens := 1, 0
+				switch mode {
+				case "below-zero":
+					f.e.HolderFloor = -1
+					reads = 0
+				case "overflow":
+					f.e.HolderFloor = localtrial.MaxInteger + 1
+					reads = 0
+				case "lower":
+					f.p.RevocationFloor--
+				case "higher":
+					f.p.RevocationFloor++
+				case "epoch":
+					f.p.SecurityEpoch++
+				case "signed-range":
+					f.e.RevocationFloor = f.e.Revision + 1
+					reads = 0
+				case "signed-floor":
+					f.e.RevocationFloor++
+					opens = 1
+				case "signed-epoch":
+					f.e.SecurityEpoch++
+					f.p.SecurityEpoch = f.e.SecurityEpoch
+					opens = 1
+				}
+				got, err := f.verifier(t).VerifyLocalTrialBaseline(t.Context(), f.e, f.now)
+				if !errors.Is(err, ErrDenied) || got != (LocalTrialBaselineResult{}) || f.readCount != reads || f.openCount != opens {
+					t.Fatal("invalid baseline reached the wrong authority stage", err, f.readCount, f.openCount)
+				}
+				f.cleared(t)
+			})
+		}
+	})
 	for _, change := range []func(*localTrialBaselineFixture){
 		func(f *localTrialBaselineFixture) { f.e.Device = "foreign-device" }, func(f *localTrialBaselineFixture) { f.e.KeyThumbprint = identity.Hash([]byte("foreign key")) },
 		func(f *localTrialBaselineFixture) {
@@ -332,9 +393,10 @@ func TestLocalTrialBaselineRejectsMissingRootsInputAndRedactsMetadata(t *testing
 			t.Fatal("invalid expectation accepted")
 		}
 	}
+	f.e.HolderFloor = localtrial.MaxInteger
 	for _, value := range []any{f.e, LocalTrialBaselineResult{UntilMs: f.e.AuthorityUntilMs}, f.verifier(t), &StoredLocalTrialBaselineVerifier{}} {
 		for _, format := range []string{"%v", "%+v", "%#v"} {
-			if text := fmt.Sprintf(format, value); !strings.Contains(text, "redacted") || strings.Contains(text, f.e.Device) || strings.Contains(text, f.e.EnvelopeHash) {
+			if text := fmt.Sprintf(format, value); !strings.Contains(text, "redacted") || strings.Contains(text, f.e.Device) || strings.Contains(text, f.e.EnvelopeHash) || strings.Contains(text, strconv.FormatInt(f.e.HolderFloor, 10)) {
 				t.Fatal("baseline metadata leaked")
 			}
 		}

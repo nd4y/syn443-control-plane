@@ -113,13 +113,13 @@ and post-commit readback must agree on the original proof, holder, proposal,
 clock and verified publication ciphertext. The first accepted capture is
 immutable for the lifetime of this authority.
 
-The private v2 Enrollment request carries one epoch and floor pair. It can
-represent a baseline only when the signed epoch matches the deployment epoch
-and the signed floor matches the maximum of the two holder floors. CONFIG
-rejects all other combinations before requesting verification. The signed
-policy, current deployment epoch and **each** original holder floor are still
-checked independently. Supporting other combinations requires a versioned
-private protocol that authenticates both domains.
+The [private version 3 Enrollment request](local-trial-baseline.md)
+authenticates the signed policy floor separately from the current maximum
+of the account and device counters. The signed and deployment epochs still
+have to match. The witness, clock and final SQL checks bind **both** counters
+individually. Changing the lower one invalidates the original admission
+even if the maximum does not change. No live floor is copied into an Android
+policy or rewritten in storage.
 
 The CONFIG transaction retains the first clock plan from the original request
 time, compares the complete metadata, checks the verified ciphertext and locks
