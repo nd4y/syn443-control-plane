@@ -80,6 +80,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_operation_version_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_session_boundary_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_grant_fingerprint_evidence.py'
+      - run: python3 -m unittest discover -s tools -p 'test_trust_boundaries.py'
       - run: python3 -m unittest discover -s tools -p 'test_check_plan_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_status_maintenance_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_support_reconnect_maintenance_evidence.py'
@@ -328,6 +329,7 @@ jobs:
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Action == "pass")) | map(.Test) | contains(["TestTelemetryAggregateWorkerRotatesAfterFailureAndStopsWithoutAnotherStep","TestTelemetryAggregateWorkerRequiresScopedDSNAndExactArguments"])' exit-country-core-tests.jsonl
           python3 tools/check_service_discovery_evidence.py exit-country-core-tests.jsonl
           python3 tools/check_grant_fingerprint_evidence.py exit-country-core-tests.jsonl
+          python3 tools/check_trust_boundaries.py core exit-country-core-tests.jsonl
           python3 tools/check_operation_version_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_check_plan_evidence.py exit-country-core-tests.jsonl --stage core
           python3 tools/check_support_archive_authorization.py exit-country-core-tests.jsonl
@@ -1112,6 +1114,7 @@ jobs:
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and (.Test // "" | startswith("TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor")) and .Action == "pass") | .Test] == ["TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor/natural-floor-mismatch","TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor/fixture-aligned-then-floor-advanced","TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor/fixture-aligned-then-epoch-advanced","TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor"]' exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and (.Test // "" | startswith("TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot")) and .Action == "pass") | .Test] == ["TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot/web-head-advanced","TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot/source-snapshot-advanced","TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot"]' exit-country-postgres-tests.jsonl
           python3 tools/check_local_trial_signing.py exit-country-postgres-tests.jsonl --stage postgres
+          python3 tools/check_trust_boundaries.py postgres exit-country-postgres-tests.jsonl
           python3 tools/check_local_trial_retention.py exit-country-postgres-tests.jsonl --stage postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestLocalTrialConfigBootstrapFenceOwnerUpgradeIsExplicitAndNarrow" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestLocalTrialConfigBootstrapFenceRequiresExactCurrentV2" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl

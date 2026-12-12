@@ -1,5 +1,8 @@
 # Testing and release gates
 
+[Trust boundaries](trust-boundaries.md) lists the required security outcomes for
+both race-test streams and the remaining release checks.
+
 The web DNS copy checks the BFF allowlist and complete request size in
 `internal/chatweb/control_test.go`. Eight mandatory Playwright outcomes in
 `web-tests/control-promotion.spec.js` cover the UTF-8 byte boundary and

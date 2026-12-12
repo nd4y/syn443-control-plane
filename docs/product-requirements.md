@@ -4,7 +4,7 @@ Specification 0.9. Each item appears once. The columns show which component regi
 
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Requirements | 292 | 137 | 55 | 91 | 9 |
+| Requirements | 292 | 137 | 55 | 94 | 6 |
 | Acceptance scenarios | 98 | 22 | 17 | 32 | 27 |
 
 ## Component acceptance
@@ -14,7 +14,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Requirements | Android | 100 | 192 | 0 | 0 |
-| Requirements | Control Plane | 64 | 228 | 0 | 0 |
+| Requirements | Control Plane | 61 | 231 | 0 | 0 |
 | Acceptance scenarios | Android | 59 | 38 | 0 | 1 |
 | Acceptance scenarios | Control Plane | 44 | 49 | 0 | 5 |
 
@@ -22,7 +22,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| ARC | 7 | 5 | 1 | 0 | 1 |
+| ARC | 7 | 5 | 1 | 1 | 0 |
 | MOD | 10 | 10 | 0 | 0 | 0 |
 | AUTH | 5 | 4 | 0 | 1 | 0 |
 | ONB | 4 | 3 | 0 | 1 | 0 |
@@ -53,8 +53,8 @@ Each cell counts items at that exact status in the component register. Scenarios
 | SVC | 10 | 0 | 0 | 10 | 0 |
 | ADB | 4 | 4 | 0 | 0 | 0 |
 | BOOT | 15 | 5 | 2 | 6 | 2 |
-| NFR | 8 | 1 | 3 | 2 | 2 |
-| SEC | 12 | 5 | 1 | 5 | 1 |
+| NFR | 8 | 1 | 3 | 3 | 1 |
+| SEC | 12 | 5 | 1 | 6 | 0 |
 | ENG | 8 | 6 | 1 | 1 | 0 |
 
 ## Trace an item
