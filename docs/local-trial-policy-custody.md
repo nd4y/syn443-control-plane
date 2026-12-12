@@ -67,6 +67,33 @@ The POLICY owner verifies the signed permit on readback. The restricted store
 alone cannot authenticate an admission. The tests supply synthetic authority
 and check role drift, stale scope, damaged audit links, replay and rollback.
 
+## Verify the original time limits
+
+A separate optional POLICY check locks the clock row retained by CONFIG.
+It compares all 33 admission fields with the original snapshot. It also
+checks the original duration policy, the trial and restoration deadlines
+and the account and offline limits. It checks time again after the row lock
+so that waiting cannot extend a trial. A missing or deleted clock rejects
+the request. The check has no insertion path and returns only a decision.
+
+The caller must authenticate the original admission, its epoch and signed
+baseline in the same transaction. The restricted SQL function cannot do
+that on its own. The tests exercise this boundary in isolation.
+
+## Recheck current authority
+
+The authentication owner passes a read-only capability to POLICY. Each capture
+reopens the original admission, checks proof of possession and fresh MFA,
+and verifies the exact preview and acknowledged baseline through the pinned
+Enrollment client. A cold read must repeat these steps even if a permit exists.
+
+Before custody and commit, the reader checks the epoch twice around the
+original clock, signed baseline and installed bootstrap in one transaction.
+POLICY cannot call the clock creation step through this adapter. PostgreSQL
+tests revoke that capability before replay and require rejection on a missing
+clock or lost authority. This boundary is in-process. Independent deployment
+and isolation of the owner are still outstanding.
+
 The application does not install this schema or connect a worker to it.
 AC31 still requires production authority, installation, delivery, candidate
 path verification and a device that restores its previous authorized

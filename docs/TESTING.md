@@ -114,11 +114,14 @@ late DDL rollback. Original own-device/MFA authority remains an explicit
 synthetic capability, not M3 acceptance. No consumer, worker, POLICY owner or
 physical cleanup is installed.
 
-The [local-trial signing owners](local-trial-signing.md) require 20 ordinary
-tests and sixteen PostgreSQL tests, including [first POLICY permit and issue
+The [local-trial signing owners](local-trial-signing.md) require 24 ordinary
+tests and 24 PostgreSQL tests, including [first POLICY permit and issue
 audit](local-trial-policy-custody.md) and four restricted store cases.
-Eight checker tests protect the
-evidence. Both pure cryptography files require at least 90 percent statement
+Five further cases cover the original clock plan, missing or replaced clocks,
+deadline expiry while waiting for a lock and database permissions.
+Six authority cases cover fresh capture and cold replay. One cross-client
+fixture exercises real issuance with ephemeral keys in the ordinary Go suite.
+Ten checker tests protect the evidence. Both pure cryptography files require at least 90 percent statement
 coverage. The production authority and runtime installer remain separate.
 
 The archive POLICY clock regression adds
