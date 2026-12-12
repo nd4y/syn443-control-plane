@@ -35,9 +35,6 @@ func TestAuthenticatedTrialScopePreservesOriginalDeadlinesAndIndependentBounds(t
 	for _, change := range []func(*localTrialAdmissionMetadata){
 		func(v *localTrialAdmissionMetadata) { v.epoch++ },
 		func(v *localTrialAdmissionMetadata) { v.policyEpoch++ },
-		func(v *localTrialAdmissionMetadata) { v.policyFloor-- },
-		func(v *localTrialAdmissionMetadata) { v.accountFloor = 3 },
-		func(v *localTrialAdmissionMetadata) { v.deviceFloor++ },
 		func(v *localTrialAdmissionMetadata) { v.policyEpoch, v.policyFloor = 0, 0 },
 		func(v *localTrialAdmissionMetadata) { v.until = got.TrialUntilMs },
 		func(v *localTrialAdmissionMetadata) {
@@ -51,6 +48,17 @@ func TestAuthenticatedTrialScopePreservesOriginalDeadlinesAndIndependentBounds(t
 		}
 		if value, err := s.prepare(other, at); !errors.Is(err, enrollment.ErrDenied) || value != (LocalTrialConfigAdmission{}) {
 			t.Fatal("unrepresentable baseline domains or insufficient restore time accepted")
+		}
+	}
+	// Projection alone confers no authority. A live counter is never a
+	// revision and replacing the signed floor with it could omit revocations.
+	for _, floors := range [][3]int64{{0, 1, 2}, {1, m.baselineRevision + 1, 2}, {2, 1, 1}} {
+		other := m
+		other.policyFloor, other.accountFloor, other.deviceFloor = floors[0], floors[1], floors[2]
+		want := got
+		want.Binding.RevocationFloor = other.policyFloor
+		if projected, err := s.prepare(other, at); err != nil || projected != want {
+			t.Fatal("projection changed the signed policy floor or confused it with a holder counter", err)
 		}
 	}
 	for _, value := range []any{scope, s} {

@@ -115,7 +115,7 @@ synthetic capability, not M3 acceptance. No consumer, worker, POLICY owner or
 physical cleanup is installed.
 
 The [local-trial signing owners](local-trial-signing.md) require 26 ordinary
-tests and 28 PostgreSQL tests, including [first POLICY permit and issue
+tests and 29 PostgreSQL tests, including [first POLICY permit and issue
 audit](local-trial-policy-custody.md) and four restricted store cases.
 Five further cases cover the original clock plan, missing or replaced clocks,
 deadline expiry while waiting for a lock and database permissions.

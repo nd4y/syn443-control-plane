@@ -111,6 +111,27 @@ func TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor(t *
 			}
 			denied()
 			if name == "natural-floor-mismatch" {
+				// v2 above cannot represent the independently allocated counter.
+				// v3 authenticates both without aligning either database row.
+				original := evidence
+				evidence.HolderFloor = effectiveFloor()
+				snapshot, err := verifier.VerifyLocalTrialBaseline(ctx, evidence, f.now())
+				if err != nil || snapshot.UntilMs <= evidence.RestoreUntilMs || !archiveAdmissionDigest(snapshot.PublicationCiphertextHash) {
+					t.Fatal("ordinary baseline with independent holder floor was rejected", err)
+				}
+				evidence.HolderFloor++
+				denied()
+				evidence.HolderFloor--
+				evidence.RevocationFloor--
+				denied()
+				evidence.RevocationFloor = original.RevocationFloor
+				evidence.SecurityEpoch++
+				denied()
+				evidence.SecurityEpoch--
+				if replay, err := verifier.VerifyLocalTrialBaseline(ctx, evidence, f.now()); err != nil || replay != snapshot ||
+					joinedTrialOrdinarySnapshot(t, m.Device) != before || effectiveFloor() != evidence.HolderFloor {
+					t.Fatal("trial read changed the original snapshot or holder", err)
+				}
 				return
 			}
 

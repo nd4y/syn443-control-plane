@@ -59,7 +59,12 @@ func newTrialAdmissionFixture(t *testing.T) *trialAdmissionFixture {
 func newTrialAdmissionFixtureWithBaseline(t *testing.T, prepareBaseline func(networkFixture)) *trialAdmissionFixture {
 	t.Helper()
 	started := time.Now()
-	n, c, p, publisher := layerPublisherFixture(t)
+	return newTrialAdmissionOnNetwork(t, newNetworkFixture(t), started, prepareBaseline)
+}
+
+func newTrialAdmissionOnNetwork(t *testing.T, n networkFixture, started time.Time, prepareBaseline func(networkFixture)) *trialAdmissionFixture {
+	t.Helper()
+	n, c, p, publisher := layerPublisherForNetwork(t, n)
 	if prepareBaseline != nil {
 		prepareBaseline(n)
 	}

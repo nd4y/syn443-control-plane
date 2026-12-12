@@ -168,7 +168,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                 verify_source(target)
 
     def test_old_and_new_hosted_invocations_are_additive_and_mandatory(self):
-        self.assertEqual({'ordinary': 26, 'postgres': 28},
+        self.assertEqual({'ordinary': 26, 'postgres': 29},
                          {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()})
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)

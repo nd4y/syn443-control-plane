@@ -6,7 +6,10 @@ future CONFIG trial. Final same-transaction
 
 An explicitly configured private mTLS listener can serve the purpose-specific
 `/internal/local-trial-baseline/v1` request. CONFIG sends the expected witness
-metadata. Wire version 2 returns the verified baseline authority cutoff and
+metadata. Wire version 3 also sends the maximum of the two live holder
+counters and requires an exact echo in the response. A missing or changed
+counter cannot trigger a downgrade. Wire version 2 returns the verified
+baseline authority cutoff and
 the SHA-256 fingerprint of the exact ciphertext checked by Enrollment.
 Existing version 1 requests still receive a cutoff-only reply. The listener
 pins allowed CONFIG clients. The client pins its configured HTTPS origin and
@@ -38,9 +41,18 @@ external epoch are rechecked after signature verification. Existing route
 endpoints and count1..4 verification stay unchanged; no route command or profile
 is manufactured for baseline verification.
 
-A zero revocation floor is valid only with exact signed/current tuple equality
-and a reader that allows it. The reused stored reader's existing positive-floor
-SQL restriction remains unchanged; this component does not widen that grant.
+Versions 1 and 2 accept only the original shared floor and omit the extra
+field. With version 3, the signed revocation floor may be zero and must not
+exceed the policy revision. The positive holder counter has its own sequence
+and may exceed that revision. Enrollment checks the counter before opening
+the publication and the policy floor against the authenticated payload.
+All versions require the same live and signed security epoch. The restricted
+SQL reader and its permissions are unchanged.
+
+The ordinary Publisher regression uses ordinary device fetch and activation,
+the authenticated preview, the mTLS baseline reader and the restricted
+approval and permit stores. A retry must reuse the original permit. Advancing
+a holder counter must deny the old admission without a new publication.
 
 This snapshot proves signed publication/acknowledgement, not present engine
 health. It does not authenticate original admin/MFA proof, device session or ACL

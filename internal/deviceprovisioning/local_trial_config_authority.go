@@ -81,12 +81,12 @@ func NewAuthenticatedLocalTrialConfigAuthority(ctx context.Context, store *enrol
 		roots: owned, baseline: &pinned, scope: scope, clock: clock}, nil
 }
 
-// The private v2 baseline verifier checks the signed epoch/floor and the
-// Enrollment reader's deployment epoch/maximum holder floor against a single
-// pair. Reject an unrepresentable combination. Never rewrite either domain.
-// The final metadata fence checks both original holder floors individually.
+// The signed and deployment epochs must agree. Policy revisions and live
+// holder counters have independent sequences. Enrollment v3 verifies both
+// against their original owners before the transaction fences each holder
+// separately. Only the signed policy floor belongs in the device permit.
 func (s *authenticatedTrialAuthority) prepare(m localTrialAdmissionMetadata, now time.Time) (LocalTrialConfigAdmission, error) {
-	if !m.valid(s.scope.AdmissionID, m.epoch, now) || m.policyEpoch != m.epoch || m.policyFloor != max(m.accountFloor, m.deviceFloor) ||
+	if !m.valid(s.scope.AdmissionID, m.epoch, now) || m.policyEpoch != m.epoch ||
 		m.requestedAt > localtrial.MaxInteger-localtrial.MaxTrialMs-localtrial.MaxReserveMs {
 		return LocalTrialConfigAdmission{}, enrollment.ErrDenied
 	}
@@ -179,6 +179,7 @@ func (s *authenticatedTrialAuthority) Capture(ctx context.Context, id string, at
 	expected := enrollment.LocalTrialBaselineEvidence{
 		Device: m.device, KeyThumbprint: m.key, GrantHash: m.grant, AuthorizationBinding: a.Binding.AuthorizationBinding,
 		EnvelopeHash: m.envelopeHash, ContentHash: m.contentHash, Revision: m.baselineRevision, Generation: m.activationGeneration,
+		HolderFloor:   max(m.accountFloor, m.deviceFloor),
 		SecurityEpoch: m.policyEpoch, RevocationFloor: m.policyFloor, NotBeforeMs: m.baselineNotBefore, OfflineUntilMs: m.baselineOffline,
 		AuthorityUntilMs: min(snapshot.plan.accountUntil, m.baselineOffline), RestoreUntilMs: a.RestoreUntilMs,
 	}

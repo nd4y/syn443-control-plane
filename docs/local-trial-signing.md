@@ -71,12 +71,12 @@ advancing the trusted owner clock with local monotonic elapsed time.
 
 ## Mandatory hosted evidence and remaining boundaries
 
-The signing gate checks 54 exact top-level Go tests in two stages.
+The signing gate checks 55 exact top-level Go tests in two stages.
 
 | Stage | Required tests | Total |
 | --- | --- | ---: |
 | Ordinary | 4 approval model, 5 crypto, 5 POLICY issuer, 3 [POLICY reader](local-trial-policy-reader.md), 3 [POLICY custody](local-trial-policy-custody.md), 1 clock plan, 2 authority, 1 Android interop specimen, 2 source checks | 26 |
-| PostgreSQL | 4 CONFIG signer, 3 POLICY reader, 5 POLICY custody, 4 restricted store, 4 clock verification, 4 authority, 4 source checks | 28 |
+| PostgreSQL | 4 CONFIG signer, 3 POLICY reader, 5 POLICY custody, 4 restricted store, 4 clock verification, 5 authority, 4 source checks | 29 |
 
 The deviceprovisioning package includes six ordinary test files and seven
 PostgreSQL test files. The checker requires a single package pass plus one
