@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
 
@@ -155,6 +156,25 @@ func TestLocalTrialPolicySourcesFenceCapturedDependencies(t *testing.T) {
 func TestLocalTrialPolicySourcesRejectStaleReplay(t *testing.T) {
 	x := newAuthenticatedTrialPolicyFixture(t)
 	x.approve(t)
+	// Keep every other admission check valid. Each invalid pairing must
+	// fail construction, before attempting to decrypt a catalog source.
+	auth := x.source(x.f.control.Verifier)
+	reader := *x.f.n.authority.Sources
+	foreign := reader
+	foreign.DB = fixtureDevice
+	for _, bad := range []*catalog.Store{nil, {}, {DB: reader.DB}, &foreign} {
+		if got, err := NewAuthenticatedLocalTrialPolicyAuthority(auth, bad); err == nil || got != nil {
+			t.Fatal("accepted an incomplete source reader or a different pool")
+		}
+	}
+	checked, err := NewAuthenticatedLocalTrialPolicyAuthority(auth, &reader)
+	if err != nil {
+		t.Fatal("initialized publisher reader rejected", err)
+	}
+	reader = catalog.Store{}
+	if _, err := checked.CapturePolicyAdmission(t.Context(), x.id, x.f.now()); err != nil {
+		t.Fatal("changing the caller's store handle changed the bound reader", err)
+	}
 	issuer, _ := x.issuer(t, x.f.control.Verifier)
 	first, err := issuer.Issue(t.Context(), x.id, x.f.now())
 	if err != nil || first == "" {

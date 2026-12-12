@@ -1,6 +1,7 @@
 package deviceprovisioning
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,7 +17,12 @@ import (
 
 func TestLocalTrialPolicySourcesRequireAuthenticatedOwner(t *testing.T) {
 	db := &sql.DB{}
-	reader := &catalog.Store{DB: db}
+	reader, err := catalog.NewStore(db, bytes.Repeat([]byte{81}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := *reader
+	foreign.DB = &sql.DB{}
 	id := identity.Hash([]byte("isolated trial scope"))
 	auth := &authenticatedTrialAuthority{scope: LocalTrialConfigScope{AdmissionID: id}, store: &enrollment.Store{DB: db}}
 	for _, tc := range []struct {
@@ -25,7 +31,7 @@ func TestLocalTrialPolicySourcesRequireAuthenticatedOwner(t *testing.T) {
 	}{
 		{auth, nil}, {auth, &catalog.Store{}}, {nil, reader},
 		{&localTrialConfigBootstrapAuthority{}, reader},
-		{auth, &catalog.Store{DB: &sql.DB{}}}, {auth, reader},
+		{auth, &catalog.Store{DB: db}}, {auth, &foreign}, {auth, reader},
 	} {
 		if got, err := NewAuthenticatedLocalTrialPolicyAuthority(tc.auth, tc.sources); got != nil || !errors.Is(err, enrollment.ErrDenied) {
 			t.Fatal("unbound or incomplete CONFIG source owner accepted")

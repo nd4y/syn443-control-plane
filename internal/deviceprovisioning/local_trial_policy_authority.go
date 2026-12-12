@@ -35,17 +35,17 @@ func (s *authenticatedTrialPolicyAuthority) GoString() string { return s.String(
 // CONFIG's private catalog reader. This is an in-process
 // capability boundary, not a separate database login or a network transport.
 func NewAuthenticatedLocalTrialPolicyAuthority(source LocalTrialConfigAuthority, sources *catalog.Store) (LocalTrialPolicyReadAuthority, error) {
-	if sources == nil || sources.DB == nil {
-		return nil, enrollment.ErrDenied
-	}
 	owner, ok := source.(*authenticatedTrialAuthority)
-	if !ok || owner == nil || owner.store == nil || owner.store.DB == nil || sources.DB != owner.store.DB ||
+	if !ok || owner == nil || owner.store == nil || !sources.TrialSourceReady(owner.store.DB) ||
 		owner.head == nil || owner.verifier == nil || owner.baseline == nil ||
 		len(owner.scope.AdmissionID) != 43 || !archiveAdmissionDigest(owner.scope.AdmissionID) {
 		return nil, enrollment.ErrDenied
 	}
+	// Keep the validated reader bound to the same SQL pool even if the
+	// owner later replaces its own store handle.
+	reader := *sources
 	checks := &localTrialSourceOwner{auth: owner, compiler: &ConfigurationPublisher{
-		Store: owner.store, Sources: sources, Origin: owner.origin, Roots: owner.roots,
+		Store: owner.store, Sources: &reader, Origin: owner.origin, Roots: owner.roots,
 	}}
 	return &authenticatedTrialPolicyAuthority{id: owner.scope.AdmissionID, clock: owner.clock, head: owner.head,
 		capture: checks.capture, lockSources: checks.lock}, nil

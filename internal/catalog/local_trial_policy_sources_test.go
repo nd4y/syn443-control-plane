@@ -2,21 +2,30 @@ package catalog
 
 import (
 	"bytes"
+	"database/sql"
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
 func TestLocalTrialSelectionFenceDropsProfilesAndPreservesDependencies(t *testing.T) {
+	db := &sql.DB{}
+	reader, err := NewStore(db, bytes.Repeat([]byte{81}, 32))
+	if err != nil || !reader.TrialSourceReady(db) || reader.TrialSourceReady(nil) ||
+		reader.TrialSourceReady(&sql.DB{}) || (*Store)(nil).TrialSourceReady(db) ||
+		(&Store{DB: db}).TrialSourceReady(db) || (&Store{DB: db, box: reader.box}).TrialSourceReady(db) ||
+		(&Store{DB: db, macKey: reader.macKey}).TrialSourceReady(db) {
+		t.Fatal("catalog readiness failed to distinguish an initialized reader and its pool")
+	}
 	if (*PreparedSelection)(nil).TrialLockOnly() != nil {
 		t.Fatal("nil source acquired a lock")
 	}
 	ref := ProfileReference{SourceID: "synthetic-source", ProfileID: "synthetic-profile"}
 	dep := SelectionDependency{SourceID: ref.SourceID, SourceRevision: 7, SnapshotID: "snapshot", SnapshotHash: "hash",
 		ShareRevision: 3, ResourceRevision: 5, ValidUntil: 1900000000}
-	for _, limit := range []int{64, 500} {
+	for _, limit := range []int{64, 532} {
 		source := &PreparedSelection{
-			store: &Store{}, target: SelectionTarget{Owner: "synthetic", Device: "device"}, mode: "wifi",
+			store: reader, target: SelectionTarget{Owner: "synthetic", Device: "device"}, mode: "wifi",
 			refs: []ProfileReference{ref}, dependencies: []SelectionDependency{dep}, until: dep.ValidUntil, validationLimit: limit,
 			profiles: map[ProfileReference]subscriptions.Profile{ref: {ID: ref.ProfileID, Outbound: []byte("{}")}},
 		}

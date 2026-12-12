@@ -1,6 +1,16 @@
 package catalog
 
-import "slices"
+import (
+	"crypto/sha256"
+	"database/sql"
+	"slices"
+)
+
+// TrialSourceReady checks the private state populated by NewStore. A DB
+// handle alone cannot authenticate or open a retained catalog entry.
+func (s *Store) TrialSourceReady(db *sql.DB) bool {
+	return s != nil && db != nil && s.DB == db && s.box != nil && len(s.macKey) == sha256.Size
+}
 
 // TrialLockOnly preserves the exact dependencies used by Lock without keeping
 // a second reference to the decoded profiles after CONFIG has compiled them.
