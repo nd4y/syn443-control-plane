@@ -2071,10 +2071,17 @@
         "docs/local-trial-policy-custody.md",
         "internal/deviceprovisioning/local_trial_policy_custody.go",
         "internal/deviceprovisioning/local_trial_policy_custody_test.go",
-        "internal/deviceprovisioning/local_trial_policy_custody_postgres_test.go"
+        "internal/deviceprovisioning/local_trial_policy_custody_postgres_test.go",
+        "docs/local-trial-baseline.md",
+        "internal/deviceprovisioning/local_trial_policy_authority_postgres_test.go#TestLocalTrialPolicyAuthorityOrdinaryPublisherReplaysUntilHolderFloorAdvances",
+        "internal/deviceprovisioning/local_trial_policy_sources_postgres_test.go#TestLocalTrialPolicySourcesRejectStaleReplay",
+        "internal/deviceprovisioning/local_trial_policy_store_postgres_test.go#TestLocalTrialPolicyStoreIssuesAndReplaysOriginalPermit",
+        "internal/deviceprovisioning/local_trial_policy_clock_postgres_test.go#TestLocalTrialPolicyClockRejectsMissingWithoutBackfill",
+        "internal/deviceprovisioning/local_trial_policy_authority_postgres_test.go#TestLocalTrialPolicyAuthorityIssuesFromAuthenticatedV2AndReplaysCold",
+        "internal/policy/local_trial_interop_test.go#TestLocalTrialGoInteropSpecimen"
       ],
-      "implementationScope": "Initial dark responsive control BFF/UI supports authorized source/profile metadata and private portable-network draft save/readback with exact-operation retries. Initial console Actions41447469608 all8 PASS, nine browser cases without skips; complete native/publish flow remains open. The optional CONFIG owner validates the original MFA and proof of possession, the installed bootstrap, the current baseline and the exact preview. It retains the signed approval, audit and bounded projection atomically. An isolated POLICY reader checks a projection against independent trust roots and a current admission. The isolated POLICY owner checks live admission again, verifies the first permit and its issue audit, and refuses changed evidence. Disposable PostgreSQL tests cover rollback and identical replay. These tests do not start a mobile trial or publish a policy.",
-      "remainingScope": "Full native editing, provenance/permissions, local experiments, independent preview/MFA publication, three-way conflict editing, assignments and complete settings remain required. The live POLICY authority, restricted permit storage, deployment and delivery remain open. Device acceptance requires explicit consent, a single-use encrypted journal, a verified management path, native activation and automatic restoration after loss of access to the panel. The AC31 test must confirm no publication occurred."
+      "implementationScope": "Initial dark responsive control BFF/UI supports authorized source/profile metadata and private portable-network draft save/readback with exact-operation retries. Initial console Actions41447469608 all8 PASS, nine browser cases without skips; complete native/publish flow remains open. The optional CONFIG owner validates the original MFA and proof of possession, the installed bootstrap, the current baseline and the exact preview. It retains the signed approval, audit and bounded projection atomically. An isolated POLICY reader checks a projection against independent trust roots and a current admission. The isolated POLICY owner checks live admission again, verifies the first permit and its issue audit, and refuses changed evidence. Disposable PostgreSQL tests cover rollback and identical replay. These tests do not start a mobile trial or publish a policy. The optional POLICY adapter reopens the authenticated preview and approved baseline before permit issuance or replay. On ordinary issuance, Enrollment independently checks the signed policy floor and the live holder counter. A changed source grant prevents release. Restricted storage checks the original CONFIG clock without creating a missing one. Android verifies a Go-issued permit and records recovery claims in an isolated device journal.",
+      "remainingScope": "Full native editing, provenance/permissions, local experiments, independent preview/MFA publication, three-way conflict editing, assignments and complete settings remain required. Production installation and device-bound delivery, explicit review, preflight through the candidate, native deadlines and restoration during physical loss of panel connectivity still require acceptance. Verify that no publication occurs."
     },
     {
       "id": "EDIT-04",
@@ -2200,10 +2207,17 @@
         "docs/local-trial-policy-custody.md",
         "internal/deviceprovisioning/local_trial_policy_custody.go",
         "internal/deviceprovisioning/local_trial_policy_custody_test.go",
-        "internal/deviceprovisioning/local_trial_policy_custody_postgres_test.go"
+        "internal/deviceprovisioning/local_trial_policy_custody_postgres_test.go",
+        "docs/local-trial-baseline.md",
+        "internal/deviceprovisioning/local_trial_policy_authority_postgres_test.go#TestLocalTrialPolicyAuthorityOrdinaryPublisherReplaysUntilHolderFloorAdvances",
+        "internal/deviceprovisioning/local_trial_policy_sources_postgres_test.go#TestLocalTrialPolicySourcesRejectStaleReplay",
+        "internal/deviceprovisioning/local_trial_policy_store_postgres_test.go#TestLocalTrialPolicyStoreIssuesAndReplaysOriginalPermit",
+        "internal/deviceprovisioning/local_trial_policy_clock_postgres_test.go#TestLocalTrialPolicyClockRejectsMissingWithoutBackfill",
+        "internal/deviceprovisioning/local_trial_policy_authority_postgres_test.go#TestLocalTrialPolicyAuthorityIssuesFromAuthenticatedV2AndReplaysCold",
+        "internal/policy/local_trial_interop_test.go#TestLocalTrialGoInteropSpecimen"
       ],
-      "implementationScope": "The optional CONFIG owner validates the original MFA and proof of possession, the installed bootstrap, the current baseline and the exact preview. It retains the signed approval, audit and bounded projection atomically. An isolated POLICY reader checks a projection against independent trust roots and a current admission. The isolated POLICY owner checks live admission again, verifies the first permit and its issue audit, and refuses changed evidence. Disposable PostgreSQL tests cover rollback and identical replay. These tests do not start a mobile trial or publish a policy.",
-      "remainingScope": "The live POLICY authority, restricted permit storage, deployment and delivery remain open. Device acceptance requires explicit consent, a single-use encrypted journal, a verified management path, native activation and automatic restoration after loss of access to the panel. The AC31 test must confirm no publication occurred."
+      "implementationScope": "The optional CONFIG owner validates the original MFA and proof of possession, the installed bootstrap, the current baseline and the exact preview. It retains the signed approval, audit and bounded projection atomically. An isolated POLICY reader checks a projection against independent trust roots and a current admission. The isolated POLICY owner checks live admission again, verifies the first permit and its issue audit, and refuses changed evidence. Disposable PostgreSQL tests cover rollback and identical replay. These tests do not start a mobile trial or publish a policy. The optional POLICY adapter reopens the authenticated preview and approved baseline before permit issuance or replay. On ordinary issuance, Enrollment independently checks the signed policy floor and the live holder counter. A changed source grant prevents release. Restricted storage checks the original CONFIG clock without creating a missing one. Android verifies a Go-issued permit and records recovery claims in an isolated device journal.",
+      "remainingScope": "Production installation and device-bound delivery, explicit review, preflight through the candidate, native deadlines and restoration during physical loss of panel connectivity still require acceptance. Verify that no publication occurs."
     },
     {
       "id": "EDIT-12",
@@ -3621,7 +3635,7 @@
     {
       "id": "AC31",
       "specRow": " Локальный эксперимент отрезает доступ к панели | Ограниченное восстановление возвращает рабочий разрешённый конфиг; нет ложного статуса опубликовано |",
-      "status": "planned",
+      "status": "partial",
       "evidence": [
         "docs/local-trial-contract.md",
         "internal/localtrial/model_test.go",
@@ -3647,10 +3661,17 @@
         "docs/local-trial-policy-custody.md",
         "internal/deviceprovisioning/local_trial_policy_custody.go",
         "internal/deviceprovisioning/local_trial_policy_custody_test.go",
-        "internal/deviceprovisioning/local_trial_policy_custody_postgres_test.go"
+        "internal/deviceprovisioning/local_trial_policy_custody_postgres_test.go",
+        "docs/local-trial-baseline.md",
+        "internal/deviceprovisioning/local_trial_policy_authority_postgres_test.go#TestLocalTrialPolicyAuthorityOrdinaryPublisherReplaysUntilHolderFloorAdvances",
+        "internal/deviceprovisioning/local_trial_policy_sources_postgres_test.go#TestLocalTrialPolicySourcesRejectStaleReplay",
+        "internal/deviceprovisioning/local_trial_policy_store_postgres_test.go#TestLocalTrialPolicyStoreIssuesAndReplaysOriginalPermit",
+        "internal/deviceprovisioning/local_trial_policy_clock_postgres_test.go#TestLocalTrialPolicyClockRejectsMissingWithoutBackfill",
+        "internal/deviceprovisioning/local_trial_policy_authority_postgres_test.go#TestLocalTrialPolicyAuthorityIssuesFromAuthenticatedV2AndReplaysCold",
+        "internal/policy/local_trial_interop_test.go#TestLocalTrialGoInteropSpecimen"
       ],
-      "implementationScope": "The optional CONFIG owner validates the original MFA and proof of possession, the installed bootstrap, the current baseline and the exact preview. It retains the signed approval, audit and bounded projection atomically. An isolated POLICY reader checks a projection against independent trust roots and a current admission. The isolated POLICY owner checks live admission again, verifies the first permit and its issue audit, and refuses changed evidence. Disposable PostgreSQL tests cover rollback and identical replay. These tests do not start a mobile trial or publish a policy.",
-      "remainingScope": "The live POLICY authority, restricted permit storage, deployment and delivery remain open. Device acceptance requires explicit consent, a single-use encrypted journal, a verified management path, native activation and automatic restoration after loss of access to the panel. The AC31 test must confirm no publication occurred."
+      "implementationScope": "The optional CONFIG owner validates the original MFA and proof of possession, the installed bootstrap, the current baseline and the exact preview. It retains the signed approval, audit and bounded projection atomically. An isolated POLICY reader checks a projection against independent trust roots and a current admission. The isolated POLICY owner checks live admission again, verifies the first permit and its issue audit, and refuses changed evidence. Disposable PostgreSQL tests cover rollback and identical replay. These tests do not start a mobile trial or publish a policy. The optional POLICY adapter reopens the authenticated preview and approved baseline before permit issuance or replay. On ordinary issuance, Enrollment independently checks the signed policy floor and the live holder counter. A changed source grant prevents release. Restricted storage checks the original CONFIG clock without creating a missing one. Android verifies a Go-issued permit and records recovery claims in an isolated device journal.",
+      "remainingScope": "Production installation and device-bound delivery, explicit review, preflight through the candidate, native deadlines and restoration during physical loss of panel connectivity still require acceptance. Verify that no publication occurs."
     },
     {
       "id": "AC32",
@@ -4311,10 +4332,10 @@
     "verified": "All clauses and required acceptance proved for the declared scope."
   },
   "evidenceSnapshot": {
-    "date": "2026-12-12",
+    "date": "2026-12-13",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "32ff10e855021d77b8e400dac2446f8902b6ae66",
-    "controlPlaneSource": "4c0b279296bcc5bd5b7e3eb7569adf349e8e269c",
-    "scope": "Android PR run 48983962753 passed eight jobs on the tree pinned here, including API 29, 35 and 37. The separate main run is 48995714213. Control Plane main run 48979541945 passed eight jobs including PostgreSQL and Keycloak. Deployment and physical acceptance are tracked separately."
+    "androidSource": "eb10f066c9d5b1a7b913fcbc0ed2b2eb5c3b075c",
+    "controlPlaneSource": "adbb8f638c18ff68602d043508ef7c8fa50237d7",
+    "scope": "Android PR Actions 49028137663 (same tree as eb10f066c9d5) and Control Plane Actions 49031003327 each completed all eight jobs. The shared register distinguishes component coverage from a physical handover, production installation or release acceptance."
   }
 }

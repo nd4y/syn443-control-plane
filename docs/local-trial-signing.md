@@ -4,7 +4,7 @@ This source stage extends the [CONFIG compilation owner](local-trial-config-appr
 with a distinct internal signature and an isolated POLICY owner. The
 [POLICY custody component](local-trial-policy-custody.md) implements the permit
 boundary for tests. Production services do not install it. EDIT-03/EDIT-11
-remain partial and AC31 remains planned.
+and AC31 have partial component coverage.
 
 ## Exact signed purposes
 

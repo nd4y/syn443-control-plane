@@ -1,7 +1,7 @@
 {
-  "androidRevision": "32ff10e855021d77b8e400dac2446f8902b6ae66",
-  "versionCode": 169,
-  "versionName": "0.9.141-recovery-reserve",
+  "androidRevision": "eb10f066c9d5b1a7b913fcbc0ed2b2eb5c3b075c",
+  "versionCode": 173,
+  "versionName": "0.9.145-refresh-window",
   "engines": {
     "sing-box": "f4cd71253d9ce90126dcd78d58dd7428a6e622a0",
     "NetBird": "cf017119711184a0661062a0c8ac2043e4e8d411"
