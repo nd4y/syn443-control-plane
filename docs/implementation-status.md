@@ -12,23 +12,44 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
-## Recovery and isolated trial approval, 12 December 2026
+## Recovery and partial trial coverage
 
-The [combined register](product-requirements.md) links partial work for all
-292 requirements. Taking the highest recorded component status once per
-scenario gives 6 verified, 89 partial and 3 planned. A component check
-alone cannot establish cross-device or end-to-end acceptance.
+The [combined register](product-requirements.md) links source evidence
+for all 292 requirements. Taking the highest recorded component status once
+per scenario gives 6 verified, 91 partial and 1 planned. No end-to-end
+acceptance follows solely from a component result.
 
-| Planned case | Remaining evidence |
-| --- | --- |
-| AC13 | A physical 24-hour mixed workload and eight hours of idle or Doze with resource and restart evidence |
-| AC31 | A local trial that loses panel access, then restores the authorized configuration without a publication |
-| AC76 | Diagnostics, peer checks, route search and telemetry competing with handover under shared limits, including a cancellation acknowledgement within two seconds |
+| Scenario | Component status | Remaining evidence |
+| --- | --- | --- |
+| AC13 | Planned | A physical 24-hour mixed workload and eight hours of idle or Doze with resource and restart evidence |
+| AC31 | Partial | Lose panel access during a local trial and restore the authorized configuration without a publication |
+| AC76 | Partial | Run deep diagnostics, peer checks, route search and telemetry during handover under shared limits, with cancellation acknowledged within two seconds |
+
+[Android 173](https://github.com/nd4y/syn443-android/actions/runs/49028137663)
+passed 960 tests per emulator on APIs 29, 35 and 37. Its source tree
+matches the [merged commit](https://github.com/nd4y/syn443-android/commit/eb10f066c9d5b1a7b913fcbc0ed2b2eb5c3b075c).
+The [protected run](https://github.com/nd4y/syn443-android/actions/runs/49039152132)
+checks foreground expiry of an interrupted browser login, exact replay of a lost
+refresh reply initiated from chat and recovery priority.
+The contention fixture keeps prepaid charges after cancellation and gives
+required checks priority over routine peer work. It uses a virtual clock.
+Separate tests cover the one-use journal and the conservative trial deadline
+on three emulator APIs. They do not activate a production trial.
+
+[Control Plane](https://github.com/nd4y/syn443-control-plane/actions/runs/49031003327)
+checks fresh authorization on a cold retry, original clock verification and
+restricted storage of the first permit and issue audit. The PostgreSQL fixture
+starts from the signed publication delivered by the ordinary Publisher. A change
+to the live holder counter prevents replay. Android verifies
+an actual Go-issued specimen independently from its own contract corpus.
+The new authority has no production startup caller.
+
+## Earlier test baselines
 
 [Android 169](https://github.com/nd4y/syn443-android/actions/runs/48983962753)
 passed 905 tests on each of API 29, 35 and 37 in the pull request.
 The merged tree matches that test input. The [main run](https://github.com/nd4y/syn443-android/actions/runs/48995714213)
-tracks the separate build and emulator jobs. Its first API 29 runner stopped
+passed all eight jobs after retrying API 29. The first runner stopped
 during emulator setup before APK installation.
 The suite checks session replacement, cancellation of a peer check and a transient
 pre-request TLS closure. The native test interrupts a separate TLS origin
@@ -65,8 +86,7 @@ covers concurrent requests and a fresh process retrying after a lost
 commit reply. The tests exercise [CONFIG approval](local-trial-config-retention.md) and
 [verification by POLICY](local-trial-policy-reader.md), including the
 [first permit and audit](local-trial-policy-custody.md). The hosted tests
-use synthetic authority and a disposable database owner. Production authority,
-restricted storage, delivery and device recovery remain open for AC31.
+use synthetic authority and a disposable database owner. Production installation, delivery and device recovery remain open for AC31.
 The current client and server source pins identify automated test baselines.
 The mobile pilot below used an earlier deployment.
 

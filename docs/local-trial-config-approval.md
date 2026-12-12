@@ -133,4 +133,4 @@ approval leaves no durable clock and ordinary publication remains unchanged.
 Production installation, independent POLICY custody and delivery, proof of
 management reachability through the candidate, Android foreground consent,
 one-shot apply and restoration, and physical acceptance remain open. EDIT-03
-and EDIT-11 remain partial. AC31 remains planned.
+and EDIT-11 remain partial. AC31 has partial component coverage.
