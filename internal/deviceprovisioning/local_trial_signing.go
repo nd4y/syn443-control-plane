@@ -122,6 +122,7 @@ func localTrialOwnedSigner(kid string, key *ecdsa.PrivateKey, roots map[string]*
 type LocalTrialConfigSigner struct {
 	approver  *LocalTrialConfigApprover
 	retention LocalTrialApprovalRetention
+	project   bool
 	kid       string
 	key       *ecdsa.PrivateKey
 	roots     map[string]*ecdsa.PublicKey
@@ -144,6 +145,21 @@ func NewLocalTrialConfigSigner(approver *LocalTrialConfigApprover, retention Loc
 	return &LocalTrialConfigSigner{approver: approver, retention: retention, kid: kid, key: owned, roots: copied}, nil
 }
 
+// NewProjectedLocalTrialConfigSigner requires both restricted SQL capabilities
+// on the compiler database. It never falls back to an unprojected approval.
+func NewProjectedLocalTrialConfigSigner(ctx context.Context, approver *LocalTrialConfigApprover, kid string, key *ecdsa.PrivateKey, roots map[string]*ecdsa.PublicKey) (*LocalTrialConfigSigner, error) {
+	port, err := projectedTrialRetention(ctx, approver)
+	if err != nil {
+		return nil, err
+	}
+	signer, err := NewLocalTrialConfigSigner(approver, port, kid, key, roots)
+	if err != nil {
+		return nil, err
+	}
+	signer.project = true
+	return signer, nil
+}
+
 func (s *LocalTrialConfigSigner) Approve(ctx context.Context, id string, now time.Time) (LocalTrialSignedApproval, error) {
 	zero := LocalTrialSignedApproval{}
 	if s == nil || s.approver == nil || s.retention == nil || ctx == nil || ctx.Err() != nil {
@@ -163,17 +179,20 @@ func (s *LocalTrialConfigSigner) Approve(ctx context.Context, id string, now tim
 		if err != nil {
 			return err
 		}
-		if row == (LocalTrialFirstCompact{}) && create {
+		insert := row == (LocalTrialFirstCompact{}) && create
+		if insert {
 			at := current().UnixMilli()
 			compact, e := policy.IssueLocalTrialApproval(t, binding, s.kid, s.key, localtrial.Window{LowerMs: at, UpperMs: at})
 			if e != nil {
 				return enrollment.ErrDenied
 			}
 			digest := identity.Hash([]byte(compact))
-			proposed := LocalTrialFirstCompact{compact, digest, artifact, digest, 1}
-			row, err = s.retention.RecordFirst(step, tx, a, proposed, anchor)
-			if err != nil {
-				return err
+			row = LocalTrialFirstCompact{compact, digest, artifact, digest, 1}
+			if !s.project {
+				row, err = s.retention.RecordFirst(step, tx, a, row, anchor)
+				if err != nil {
+					return err
+				}
 			}
 		}
 		if !row.valid(artifact) || step.Err() != nil {
@@ -182,6 +201,11 @@ func (s *LocalTrialConfigSigner) Approve(ctx context.Context, id string, now tim
 		at := current().UnixMilli()
 		if _, err = policy.VerifyLocalTrialApproval(row.Compact, t, binding, localtrial.Window{LowerMs: at, UpperMs: at}, s.roots); err != nil {
 			return enrollment.ErrDenied
+		}
+		if s.project {
+			if err = projectLocalTrialApproval(step, tx, a, t, row, until, insert, anchor); err != nil {
+				return err
+			}
 		}
 		if create {
 			first = row

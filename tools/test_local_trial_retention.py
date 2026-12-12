@@ -8,9 +8,12 @@ from check_local_trial_retention import MARKERS, PREFIX, REQUIRED, verify, verif
 
 def rows(stage):
     result = []
+    packages = {}
     for path, names in REQUIRED[stage].items():
         package = PREFIX + Path(path).parent.as_posix()
         result.extend(dict(Package=package, Test=name, Action=action) for name in names for action in ('run', 'pass'))
+        packages[package] = None
+    for package in packages:
         result.append(dict(Package=package, Action='pass'))
     return result
 
@@ -18,6 +21,16 @@ def rows(stage):
 class TrialRetentionEvidenceTest(unittest.TestCase):
     def check(self, records, stage):
         return verify((json.dumps(row) for row in records), stage)
+
+    def test_a_package_cannot_finish_between_source_files(self):
+        for stage in REQUIRED:
+            records = rows(stage)
+            first = next(iter(REQUIRED[stage].values()))
+            cut = 2 * len(first)
+            self.assertEqual(records[0]["Package"], records[cut]["Package"])
+            early = dict(Package=records[0]["Package"], Action="pass")
+            with self.assertRaisesRegex(AssertionError, "Missing custody root"):
+                self.check(records[:cut] + [early] + records[cut:], stage)
 
     def test_required_exact_roots_and_completion(self):
         for stage in REQUIRED:

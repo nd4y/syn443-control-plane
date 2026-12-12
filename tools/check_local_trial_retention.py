@@ -7,6 +7,9 @@ import re
 PREFIX = 'github.com/nd4y/syn443-control-plane/'
 REQUIRED = {
     'ordinary': {
+        'internal/deviceprovisioning/local_trial_config_authority_test.go': (
+            'TestAuthenticatedTrialScopePreservesOriginalDeadlinesAndIndependentBounds',
+        ),
         'internal/deviceprovisioning/local_trial_config_retention_test.go': (
             'TestLocalTrialRetentionScopeBindsEveryOriginalField',
             'TestLocalTrialRetentionPortsRejectMissingTransactionAndClock',
@@ -16,6 +19,11 @@ REQUIRED = {
         ),
     },
     'postgres': {
+        'internal/deviceprovisioning/local_trial_projection_postgres_test.go': (
+            'TestLocalTrialProjectionRollsBackAuditFailureAndChecksExactFirst',
+            'TestLocalTrialProjectionNeverBackfillsExistingApproval',
+            'TestLocalTrialProjectionConfinesNewCapabilityToPublisher',
+        ),
         'internal/deviceprovisioning/local_trial_config_retention_postgres_test.go': (
             'TestLocalTrialSQLRetentionJoinsActualCompilerAndKeepsFirstWithoutResigning',
             'TestLocalTrialSQLRetentionRejectsScopeAndIdentityCollisions',
@@ -107,7 +115,7 @@ if __name__ == '__main__':
     verify_source(Path(__file__).resolve().parent.parent)
     if args.outcomes is None:
         assert args.stage is None, 'Stage requires real outcomes'
-        print('Local trial custody: 12 exact source roots; Go/PostgreSQL execution not checked')
+        print('Local trial custody: 16 exact source roots; Go/PostgreSQL execution not checked')
     else:
         assert args.stage is not None and 0 < args.outcomes.stat().st_size <= 64 * 1024 * 1024, 'Unbounded evidence'
         count = verify(args.outcomes.read_text(encoding='utf-8').splitlines(), args.stage)
