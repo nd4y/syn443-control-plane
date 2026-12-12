@@ -45,8 +45,12 @@ test tables for permits and audit links. They exercise the projected
 CONFIG signer, independent reader and POLICY issuer together. They
 check rollback after an omitted audit or withdrawn permission, rejection
 of a substituted CONFIG compact, and identical replay with the POLICY
-signing scalar disabled. The ordinary assignment and publication remain
-unchanged.
+signing scalar disabled. Two independent issuers can both observe the same empty slot.
+Only the transaction holding the lock may create the first record. The other
+issuer must return the same bytes and leave one audit. A separate test loses
+the response after a real commit. A fresh owner with no in-memory pin must
+recover the permit without using the signing scalar. The ordinary assignment
+and publication remain unchanged.
 
 There is no runtime installer, production SQL role, delivery endpoint or
 mobile activation in this step. AC31 still requires production authority

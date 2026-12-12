@@ -76,7 +76,7 @@ The signing gate checks 30 exact top-level Go tests in two stages.
 | Stage | Required tests | Total |
 | --- | --- | ---: |
 | Ordinary | 4 approval model, 5 crypto, 5 POLICY issuer, 3 [POLICY reader](local-trial-policy-reader.md), 3 [POLICY custody](local-trial-policy-custody.md) | 20 |
-| PostgreSQL | 4 CONFIG signer, 3 POLICY reader, 3 POLICY custody | 10 |
+| PostgreSQL | 4 CONFIG signer, 3 POLICY reader, 5 POLICY custody | 12 |
 
 In each stage, the three deviceprovisioning test files share a package. Its
 single package pass requires one run and pass for every test in all three

@@ -115,7 +115,7 @@ synthetic capability, not M3 acceptance. No consumer, worker, POLICY owner or
 physical cleanup is installed.
 
 The [local-trial signing owners](local-trial-signing.md) require 20 ordinary
-tests and ten PostgreSQL tests, including [first POLICY permit and issue
+tests and twelve PostgreSQL tests, including [first POLICY permit and issue
 audit](local-trial-policy-custody.md). Seven checker tests protect the
 evidence. Both pure cryptography files require at least 90 percent statement
 coverage. The production authority and runtime installer remain separate.
