@@ -4,8 +4,16 @@
     {
       "id": "ARC-01",
       "text": "Нумерованные требования обязательны в пределах объявленного scope; пример JSON не заменяет нормативную схему. Начальные численные defaults являются reference policy v1 и могут изменяться версионированной policy внутри hard limits. До функциональной реализации поставляются OpenAPI/JSON Schema, transition table и conformance fixtures; противоречие разрешается через ADR с отражением в schema/tests, а не молчаливой трактовкой разработчика.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "contracts/README.md",
+        "contracts/lock.json",
+        "contracts/schema_test.go",
+        "tools/check_documents.py",
+        "docs/support-status-command.md"
+      ],
+      "implementationScope": "The numbered specification, contract digests, shared schemas, vectors and command transitions have repository checks.",
+      "remainingScope": "Complete normative contracts for remaining capabilities and track decisions for every change to reference policy."
     },
     {
       "id": "ARC-02",
@@ -3019,8 +3027,15 @@
     {
       "id": "NFR-06",
       "text": "Native crash, ANR, deadlock, утечка DNS/IPv6, секрет в телеметрии, выдача чужого профиля и цикл массовых reconnect считаются блокирующими релиз. Отказ внешнего сервиса, при котором клиент корректно деградирует и восстанавливается, учитывается отдельно. Нарушение заданного приоритета стабильности, выбор неверного exit, бесконечная маршрутизационная петля, starvation кандидатов из-за постоянного shortlist и ложный успех неподдержанной проверки также блокируют релиз.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/trust-boundaries.md#what-blocks-acceptance",
+        "tools/check_trust_boundaries.py",
+        "internal/policy/delivery_test.go",
+        "internal/telemetry/event_test.go"
+      ],
+      "implementationScope": "Recipient and sensitive telemetry tests have explicit required outcomes. Release blockers and limits of this evidence are recorded.",
+      "remainingScope": "Complete the physical VPN, exit selection, long-running stability and incident decision gates for the same candidate."
     },
     {
       "id": "NFR-07",
@@ -3053,8 +3068,14 @@
     {
       "id": "SEC-01",
       "text": "Trust boundaries: недоверенные сеть, subscription payload, probe response, telemetry/bundle клиента; доверенные в рамках роли IdP, operator control plane и подписанный policy; отдельно защищённые signing/recovery и device keys. Модель покрывает кражу ссылки/токена, злой Wi-Fi, malicious source/check target, parser/worker compromise и replay. Rooted device, полностью скомпрометированный OS или владелец, извлекающий собственные VPN credentials, не считаются границей гарантированной секретности; индивидуальный upstream отзыв остаётся необходимым.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/trust-boundaries.md",
+        "tools/check_trust_boundaries.py",
+        "tools/test_trust_boundaries.py"
+      ],
+      "implementationScope": "The threat model ties device, provider, operator and worker boundaries to explicit regression tests. CI checks actual executed Go and PostgreSQL outcomes.",
+      "remainingScope": "Physical hostile network cases, containment and recovery exercises, production key custody and verified upstream revocation."
     },
     {
       "id": "SEC-02",
