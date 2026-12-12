@@ -36,7 +36,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
     def test_one_package_pass_cannot_replace_any_source_inventory(self):
         for stage in REQUIRED:
             expected = {path: names for path, names in REQUIRED[stage].items() if '/deviceprovisioning/' in path}
-            self.assertEqual({'ordinary': 4, 'postgres': 5}[stage], len(expected))
+            self.assertEqual({'ordinary': 5, 'postgres': 6}[stage], len(expected))
             for omitted in expected.values():
                 source = [row for row in rows(stage) if row.get('Test') not in omitted]
                 with self.assertRaises(AssertionError):
