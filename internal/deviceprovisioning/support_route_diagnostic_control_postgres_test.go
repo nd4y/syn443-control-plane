@@ -218,7 +218,16 @@ func TestRouteDiagnosticControlClockCoversDelayBeforeSQLInvocation(t *testing.T)
 	t.Run("first-row-is-not-future-after-dispatch-delay", func(t *testing.T) {
 		f := newRouteControlFixture(t)
 		f.now = f.owner.now.Add(500 * time.Millisecond)
+		// Simulate a delay before the first control dispatch only. The next
+		// HTTP request still starts at the same allowed catalog second. A
+		// 100ms gap could elapse inside the real race-enabled request, while
+		// rolling the catalog clock back would exercise a different denial.
+		dispatch := f.api.Configurations
+		f.api.Configurations = func(ctx context.Context, token, proof string, body []byte, now time.Time) (any, error) {
+			return dispatch(ctx, token, proof, body, now.Add(20*time.Second))
+		}
 		first := routeControlView(t, f.call(t, f.operation(), f.owner.request))
+		f.api.Configurations = dispatch
 		before := f.snapshot(t)
 		scope, sealed := f.input(t)
 		defer clear(sealed)
@@ -239,7 +248,20 @@ func TestRouteDiagnosticControlClockCoversDelayBeforeSQLInvocation(t *testing.T)
 		if err != nil || !bytes.Equal(candidate.raw, before.command) || candidate.created != first.RequestedAtMs || candidate.admissionUntil != before.until {
 			t.Fatal("pre-SQL elapsed time lost the first command", err)
 		}
-		if err = backend.Revalidate(t.Context(), tx, scope, time.UnixMilli(first.RequestedAtMs).Add(500*time.Millisecond)); err != nil {
+		// At the exact boundary, test the real candidate against a fixed
+		// caller clock, independent of CI load and transaction elapsed time.
+		issued := time.UnixMilli(first.RequestedAtMs)
+		cmd, err := candidateCommand(candidate, scope, issued)
+		if err != nil {
+			t.Fatal("decode persisted command", err)
+		}
+		if _, err = backend.active(t.Context(), candidate, scope, cmd, func() time.Time { return issued.Add(-time.Millisecond) }); !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal("accepted command one millisecond before issuance", err)
+		}
+		if _, err = backend.active(t.Context(), candidate, scope, cmd, func() time.Time { return issued }); err != nil {
+			t.Fatal("command unavailable at issuance", err)
+		}
+		if err = backend.Revalidate(t.Context(), tx, scope, issued.Add(500*time.Millisecond)); err != nil {
 			t.Fatal("same transaction lost its original anchor", err)
 		}
 		if err = tx.Rollback(); err != nil {
@@ -250,7 +272,9 @@ func TestRouteDiagnosticControlClockCoversDelayBeforeSQLInvocation(t *testing.T)
 		}
 		// SQL's conservative elapsed time never replaces the caller's live
 		// publication/command clock or permits an actual future command.
-		f.now = time.UnixMilli(first.RequestedAtMs).Add(-100 * time.Millisecond)
+		if first.RequestedAtMs-f.now.UnixMilli() < 20000 {
+			t.Fatal("initial dispatch did not place the command beyond the HTTP request deadline")
+		}
 		if reply := f.call(t, f.operation(), f.owner.request); reply.Code != http.StatusForbidden {
 			t.Fatal("genuinely future command became usable", reply.Code)
 		}

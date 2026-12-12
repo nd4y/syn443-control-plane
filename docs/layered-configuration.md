@@ -332,6 +332,45 @@ and one catalog HTTP root require exact GitHub Actions evidence. These source
 tests cover explicit-copy semantics and preserve the remaining Android workflow,
 per-device activation and full AC28 acceptance boundary.
 
+### Web review of a phone draft
+
+In **Публикация**, open the same administrator's saved device draft by ID or
+from the list for that device. The **Перенос стратегии DNS** card requires a
+current saved proposal, a positive base revision, one explicit device/local
+DNS strategy SET and an inherited group or template. Select a destination
+explicitly. No arbitrary group name, device list or additional field can be
+supplied. The browser requests both version-one capabilities and sends only
+the bound selection to `configuration.promotion.prepare`. The Control BFF
+permits only these bounded reads with the existing control session and DPoP.
+The server checks fresh assurance, access to every affected object and the
+complete cohort. An older server cannot trigger a plain-save fallback.
+
+The card lists the server's effective before and after values per device,
+including overrides that stay unchanged. It checks source, target, revision,
+recipients and the projected scalar against the returned proposal before
+showing any effects. A target or editor change, expiry, navigation away,
+hidden tab or session loss clears the review. The browser caps this review
+at three minutes or the earlier server deadline. It has no publication power.
+
+The device editor preserves a live assignment's exact approval deadline,
+including when less than an hour remains. A first assignment and a renewal
+of a server-reported expired assignment still propose a one-hour term.
+Before offering confirmation the browser measures the entire guarded request,
+including the request ID and review. The browser and Control BFF enforce
+the Control API's 262144-byte UTF-8 limit on layer draft writes.
+
+Confirming creates a new independent private draft with the exact `promotion`
+review attached to `configuration.layers.draft.put`. An uncertain response
+retains the original guarded bytes for explicit retry. A conflict requires a
+fresh review. Success opens the copy without modifying the phone draft or
+pushing a policy. Use the separate signed preview, recipient and dependency
+review, confirmation and publication controls on that copy. A publication
+receipt alone does not prove activation on a phone.
+
+This covers the browser part of AC28 for one field. It does not establish
+native end-to-end acceptance, general dependency projection or parity of
+the entire UI, ADB and API editing pipeline in EDIT-12.
+
 ## Private SQL network drafts (acceptance pending)
 
 The catalog adds actor-private, encrypted NetworkDraft proposals with an explicit

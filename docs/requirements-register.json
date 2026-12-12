@@ -2176,8 +2176,16 @@
     {
       "id": "EDIT-12",
       "text": "Один и тот же pipeline используется UI, ADB и web API. Обычный пользователь может править только разрешённые локальные поля; административная публикация требует актуальных серверных прав, а не флага в приложении. Обновление подписок не перезаписывается старой полной копией конфига.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "docs/layered-configuration.md#web-review-of-a-phone-draft",
+        "internal/chatweb/control.go",
+        "internal/chatweb/assets/control/app.js",
+        "web-tests/control-promotion.spec.js",
+        "internal/deviceprovisioning/layer_drafts.go"
+      ],
+      "implementationScope": "An administrator can open a saved device draft and use the web console to copy a single DNS strategy through the same authorized Control API preparation, guarded draft, preview and explicit publication path. The browser never supplies membership or publication authority.",
+      "remainingScope": "Full UI, ADB and API parity, ordinary-user local permission handling and concurrent subscription refresh acceptance remain open."
     },
     {
       "id": "OWN-01",
@@ -3512,16 +3520,23 @@
     {
       "id": "AC28",
       "specRow": " Перенос правки с телефона в группу/шаблон | Scope и получатели явные, наследование сохранено, secrets/identity и чужие источники не копируются без прав |",
-      "status": "planned",
+      "status": "partial",
       "evidence": [
         "docs/layered-configuration.md#bounded-scalar-preparation-source",
         "internal/deviceprovisioning/layer_promotion_prepare.go",
         "docs/layered-configuration.md#guarded-scalar-copy-source",
         "internal/deviceprovisioning/layer_promotion_draft.go",
-        "internal/deviceprovisioning/layer_promotion_draft_postgres_test.go"
+        "internal/deviceprovisioning/layer_promotion_draft_postgres_test.go",
+        "docs/layered-configuration.md#web-review-of-a-phone-draft",
+        "internal/chatweb/control.go",
+        "internal/chatweb/assets/control/app.js",
+        "web-tests/control-promotion.spec.js",
+        "console-ui/workspace.jsx",
+        "internal/chatweb/control_test.go",
+        "tools/check_web_evidence.py"
       ],
-      "implementationScope": "Source preparation projects only SET /network/dnsStrategy from an exact current actor-private device draft to an inherited group/template with the complete visible cohort and preserved uniform mode/approval horizons. A separately opted-in guarded new draft save atomically recomputes and compares the selected source/base, current target, exact recipient review and ordinary proposal before creating an independent private snapshot. Exact retained receipt replay and reconciliation preserve that snapshot after later source edits; new copies require current source checks. Four additional ordinary, two contract, five restricted-role provisioning SQL and one catalog HTTP roots require exact GitHub Actions evidence. Ordinary signed preview and explicit publication remain unchanged.",
-      "remainingScope": "Mobile destination-scope editing/review, broader selected portable fields and dependencies, canonical per-device activation and complete AC28 acceptance remain open. Generic denial for guarded stale-MFA requests, rejection of ancestor-object replacements and independent snapshot semantics remain explicit bounded-slice limits."
+      "implementationScope": "Source preparation projects only SET /network/dnsStrategy from an exact current actor-private device draft to an inherited group/template with the complete visible cohort and preserved uniform mode/approval horizons. A separately opted-in guarded new draft save atomically recomputes and compares the selected source/base, current target, exact recipient review and ordinary proposal before creating an independent private snapshot. Exact retained receipt replay and reconciliation preserve that snapshot after later source edits; new copies require current source checks. Four additional ordinary, two contract, five restricted-role provisioning SQL and one catalog HTTP roots require exact GitHub Actions evidence. Ordinary signed preview and explicit publication remain unchanged. The PatternFly console checks both capabilities and shows the complete server-computed per-device DNS effects for an explicitly selected inherited destination before guarded copy. Copy opens a separate draft and preserves exact retry without automatically previewing or publishing. Browser coverage uses synthetic phone drafts and advisory responses.",
+      "remainingScope": "End-to-end native phone and browser acceptance, broader selected portable fields and dependencies and canonical per-device activation remain open. Generic denial for stale MFA, rejected ancestor replacements and independent snapshot semantics remain explicit limits."
     },
     {
       "id": "AC29",

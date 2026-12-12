@@ -352,6 +352,32 @@ test('layer comparison resolves conflict into a draft without silently saving or
  await page.locator('#layer-save').click();await expect(page.locator('#layer-version')).toHaveText('Сохранённая версия слоёв: 2');const s=await state(request);expect(s.operations).toBe(2);expect(s.calls).not.toContain('configuration.publish');
 });
 
+test('device edits preserve short and long active approvals and renew only expired assignments',async({page,request})=>{
+ const now=1800000000000;
+ await page.clock.setFixedTime(new Date(now));
+ await request.post(origin+'/fixture/reset',{data:{}});
+ let until;
+ await page.route('**/control/action',async route=>{
+  if(route.request().postDataJSON().action!=='configuration.inventory.get')return route.continue();
+  const original=await route.fetch(),view=await original.json();
+  view.approvalUntilMs=until;
+  await route.fulfill({response:original,json:view});
+ });
+ for(const remaining of [60001,3599999,3600000,7200000,-1]){
+  until=now+remaining;
+  const id=remaining>0?'device-a':'device-expired';
+  await page.goto(origin);
+  await expect(page.locator('#load-inventory')).toBeEnabled();
+  await page.locator('#inventory-device').fill(id);await page.locator('#load-inventory').click();
+  await page.getByRole('link',{name:'Открыть публикацию'}).click();
+  await expect(page.locator('#layer-from-device')).toBeEnabled();
+  await page.locator('#layer-from-device').click();
+  const proposal=JSON.parse(await page.locator('#layer-proposal').inputValue());
+  expect(proposal).toMatchObject({targetId:id,approvalUntilMs:remaining>0?until:now+3600000});
+ }
+ expect((await state(request)).operations).toBe(0);
+});
+
 test('unassigned device can stage its first layer draft from an explicit plan',async({page,request})=>{
  await request.post(origin+'/fixture/reset',{data:{}});
  await page.goto(origin);
@@ -373,8 +399,11 @@ test('unassigned device can stage its first layer draft from an explicit plan',a
  await page.locator('#plan').fill(JSON.stringify(plan));
  await page.getByRole('link',{name:'Публикация',exact:true}).click();
  await page.locator('#layer-first-mode').selectOption('home_wifi');
+ const before=await page.evaluate(()=>Date.now());
  await first.click();
  const value=JSON.parse(await proposal.inputValue());
+ expect(value.approvalUntilMs).toBeGreaterThanOrEqual(before+3600000);
+ expect(value.approvalUntilMs).toBeLessThanOrEqual(await page.evaluate(()=>Date.now()+3600000));
  expect(value).toMatchObject({draftRevision:1,targetKind:'device',targetId:'device-unassigned',mode:'home_wifi'});
  expect(value.bundles[0]).toMatchObject({device:'device-unassigned',baseRevision:0,baseHash:''});
  const [layer]=value.bundles[0].layers;

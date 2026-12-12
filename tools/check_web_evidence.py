@@ -227,6 +227,17 @@ expected.update({
     'build comparison drops partial or malformed results and erases reports on lost authority',
     'a changed sample and the shared deadline stop unfinished build comparison reads',
 })
+expected.update({
+    'guarded DNS copy measures the complete UTF-8 request before offering confirmation',
+    'device edits preserve short and long active approvals and renew only expired assignments',
+    'phone DNS copy reviews the full group before separate preview and publication',
+    'phone DNS copy reviews the full template before separate preview and publication',
+    'a preparation-only server cannot cause an unguarded copy',
+    'changed source text, target and malformed effects invalidate confirmation before any save',
+    'guarded copy rejection 403 does not downgrade or retain a review',
+    'guarded copy rejection 409 does not downgrade or retain a review',
+    'recipient review expires on the original clock and is cleared when leaving publication',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)
