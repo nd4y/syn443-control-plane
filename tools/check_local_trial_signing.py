@@ -7,6 +7,16 @@ import re
 PREFIX = 'github.com/nd4y/syn443-control-plane/'
 REQUIRED = {
     'ordinary': {
+        'internal/policy/local_trial_interop_test.go': frozenset((
+            'TestLocalTrialGoInteropSpecimen',
+        )),
+        'internal/deviceprovisioning/local_trial_policy_authority_test.go': frozenset((
+            'TestLocalTrialPolicyAuthorityRequiresAuthenticCaptureAndOwnedFence',
+            'TestLocalTrialPolicyAuthorityReopensAndPinsEveryCapture',
+        )),
+        'internal/deviceprovisioning/local_trial_policy_clock_test.go': frozenset((
+            'TestLocalTrialPolicyClockRequiresExactOriginalSnapshotAndPlan',
+        )),
         'internal/localtrial/approval_test.go': frozenset((
             'TestLocalTrialApprovalBindsExactRetainedArtifactAndAdmission',
             'TestLocalTrialApprovalRejectsRenewalAndEveryCutoffEquality',
@@ -39,6 +49,18 @@ REQUIRED = {
         )),
     },
     'postgres': {
+        'internal/deviceprovisioning/local_trial_policy_authority_postgres_test.go': frozenset((
+            'TestLocalTrialPolicyAuthorityIssuesFromAuthenticatedV2AndReplaysCold',
+            'TestLocalTrialPolicyAuthorityNeverCreatesOrRepairsClock',
+            'TestLocalTrialPolicyAuthorityRechecksHolderAfterCapture',
+            'TestLocalTrialPolicyAuthorityRejectsLostProofOrStaleBaseline',
+        )),
+        'internal/deviceprovisioning/local_trial_policy_clock_postgres_test.go': frozenset((
+            'TestLocalTrialPolicyClockRejectsMissingWithoutBackfill',
+            'TestLocalTrialPolicyClockDetectsChangedAdmissionOrCeilings',
+            'TestLocalTrialPolicyClockRechecksDeadlineAfterRowLock',
+            'TestLocalTrialPolicyClockOnlyGrantsPublisherVerification',
+        )),
         'internal/deviceprovisioning/local_trial_policy_store_postgres_test.go': frozenset((
             'TestLocalTrialPolicyStoreRestrictsPublisherAndRawPrivileges',
             'TestLocalTrialPolicyStoreIssuesAndReplaysOriginalPermit',
@@ -88,6 +110,16 @@ def verify_source(root):
         relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding='utf-8')
         # The signer and reader exemptions below do not authorize custody wiring.
+        clock = 'internal/deviceprovisioning/local_trial_policy_clock.go'
+        authority = 'internal/deviceprovisioning/local_trial_policy_authority.go'
+        if relative != clock:
+            assert not re.search(r'\bLocalTrialPolicyClockOwnerDefinitions\b', source), 'Trial policy clock unexpectedly installed'
+        if relative not in (clock, authority):
+            assert not re.search(r'\blockLocalTrialPolicyClockPlan\b', source), 'Trial policy clock unexpectedly installed'
+        if relative != authority:
+            assert not re.search(r'\bNewAuthenticatedLocalTrialPolicyAuthority\b', source), 'Trial authority unexpectedly installed'
+        else:
+            assert not re.search(r'\bretainLocalTrialClockPlan\b|\.\s*(?:LockExact|Open)\s*\(', source), 'POLICY acquired CONFIG operations'
         if relative != 'internal/deviceprovisioning/local_trial_policy_store.go':
             assert not re.search(r'\b(?:NewSQLLocalTrialPolicyStore|LocalTrialPolicyStoreOwnerDefinitions)\b', source), 'Trial policy store unexpectedly installed'
         if relative != 'internal/deviceprovisioning/local_trial_policy_custody.go':

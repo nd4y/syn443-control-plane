@@ -36,7 +36,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
     def test_one_package_pass_cannot_replace_any_source_inventory(self):
         for stage in REQUIRED:
             expected = {path: names for path, names in REQUIRED[stage].items() if '/deviceprovisioning/' in path}
-            self.assertEqual({'ordinary': 3, 'postgres': 4}[stage], len(expected))
+            self.assertEqual({'ordinary': 5, 'postgres': 6}[stage], len(expected))
             for omitted in expected.values():
                 source = [row for row in rows(stage) if row.get('Test') not in omitted]
                 with self.assertRaises(AssertionError):
@@ -133,8 +133,42 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                         verify_source(target)
                     other.unlink()
 
+    def test_only_the_optional_policy_clock_can_declare_its_owner_installation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            package = target / 'internal/deviceprovisioning'
+            for symbol in ('LocalTrialPolicyClockOwnerDefinitions', 'lockLocalTrialPolicyClockPlan'):
+                ref = f'package deviceprovisioning\nvar checkClock = {symbol}\n'
+                (package / 'local_trial_policy_clock.go').write_text(ref, encoding='utf-8')
+                (package / 'clock_test.go').write_text(ref, encoding='utf-8')
+                verify_source(target)
+                other = package / 'local_trial_policy_store.go'
+                other.write_text(ref, encoding='utf-8')
+                with self.assertRaisesRegex(AssertionError, 'Trial policy clock unexpectedly installed'):
+                    verify_source(target)
+                other.unlink()
+
+    def test_policy_authority_can_verify_but_never_create_a_clock_or_install_itself(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            package = target / 'internal/deviceprovisioning'
+            authority = package / 'local_trial_policy_authority.go'
+            body = 'package deviceprovisioning\nvar verify = lockLocalTrialPolicyClockPlan\n'
+            authority.write_text(body, encoding='utf-8')
+            verify_source(target)
+            for bad in ('retainLocalTrialClockPlan', 'a.LockExact(ctx)', 's.Open(ctx)', 'LocalTrialPolicyClockOwnerDefinitions'):
+                authority.write_text(body + 'var forbidden = ' + bad, encoding='utf-8')
+                with self.assertRaises(AssertionError):
+                    verify_source(target)
+            authority.write_text(body, encoding='utf-8')
+            (package / 'startup.go').write_text('var initTrial = NewAuthenticatedLocalTrialPolicyAuthority', encoding='utf-8')
+            with self.assertRaisesRegex(AssertionError, 'Trial authority unexpectedly installed'):
+                verify_source(target)
+
     def test_old_and_new_hosted_invocations_are_additive_and_mandatory(self):
-        self.assertEqual({'ordinary': 20, 'postgres': 16},
+        self.assertEqual({'ordinary': 24, 'postgres': 24},
                          {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()})
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)
