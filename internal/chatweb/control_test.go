@@ -47,6 +47,31 @@ func TestConsoleInvitationActionsAreBoundedAndSeparateFromImport(t *testing.T) {
 	}
 }
 
+func TestConsolePromotionReadsRequireExactScalarAndBothCapabilities(t *testing.T) {
+	const selection = `{"sourceDevice":"device-a","sourceBaseRevision":7,"sourceBaseHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sourceDraftId":"source-a","sourceDraftRevision":3,"targetKind":"group","targetId":"group-a","targetDraftId":"copy-a","field":"/network/dnsStrategy","expectedValue":"ipv4_only"}`
+	const protocol = "configuration.protocol.get"
+	const prepare = "configuration.promotion.prepare"
+	check := func(name, payload string, allowed bool) {
+		t.Helper()
+		raw := []byte(`{"version":1,"action":"` + name + `","requestId":"synthetic-promotion-request","payload":` + payload + `}`)
+		if validConsoleAction(raw, false, consoleActionCapabilities{}) != allowed ||
+			validConsoleAction(raw, true, consoleActionCapabilities{}) ||
+			validConsoleAction(append(raw, []byte(strings.Repeat(" ", 1024))...), false, consoleActionCapabilities{}) {
+			t.Fatal("incorrect promotion read boundary")
+		}
+	}
+	check(protocol, `{"includePromotionPrepare":true,"includePromotionDraftCreate":true}`, true)
+	check(protocol, `{"includePromotionPrepare":true}`, false)
+	check(protocol, `{"includePromotionPrepare":true,"includePromotionDraftCreate":false}`, false)
+	check(protocol, `{"includePromotionPrepare":true,"includePromotionDraftCreate":true,"extra":true}`, false)
+	check(prepare, selection, true)
+	check(prepare, strings.Replace(selection, `"group"`, `"template"`, 1), true)
+	for _, pair := range [][2]string{{"/network/dnsStrategy", "/network"}, {"ipv4_only", "other"}, {"copy-a", "source-a"}, {`"group"`, `"device"`}, {"Revision\":7", "Revision\":0"}, {"aaaaaa", "xxxxxx"}, {"}", `,"credentials":{}}`}} {
+		check(prepare, strings.Replace(selection, pair[0], pair[1], 1), false)
+	}
+	check("configuration.promotion.publish", selection, false)
+}
+
 func TestConsoleSourceMutationsRemainInTheClosedActionAllowlist(t *testing.T) {
 	for _, action := range []string{"source.put", "source.sync", "source.shares.put", "job.get", "job.list", "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.inventory.get", "configuration.devices.list", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.drafts.list", "configuration.layers.draft.discard", "configuration.history.get"} {
 		raw := []byte(`{"version":1,"action":"` + action + `","requestId":"synthetic-request-123","payload":{}}`)

@@ -17,6 +17,8 @@ let layerPublishedEditor=null;
 let pendingGroupPublication=null,groupPublication=null,rolloutRead=null;
 let layerComparison=null;
 let layerDraftInventory=null;
+const promotionField='/network/dnsStrategy',promotionValues=['prefer_ipv4','prefer_ipv6','ipv4_only','ipv6_only'];
+let promotionEditor=null,promotionSource=null,promotionReview=null,promotionTimer=null,promotionEpoch=0;
 let assignmentRequest=null,assignmentChoice=null,assignmentTimer=null,assignmentSourceChoices='';
 let inventoryEpoch=0,cardExpiries=[],cardReceiptTimer;
 let historyRequest=null,historyDecisionRollback=null,historyDeviceRestore=null;
@@ -831,7 +833,7 @@ function controls(){
  if(referenceRecipient){$('target-kind').disabled=true;$('target-id').disabled=true;}
  $('owner').disabled=!authenticated||!!pending||busy&&!sourceDetailLoading;
  $('pending').hidden=!pending;for(const id of ['retry-save','discard-save'])$(id).disabled=busy||!authenticated;
- if(pending&&['layer-preview','layer-publish','layer-discard'].includes(pendingKind))$('discard-save').disabled=true;
+ if(pending&&['layer-preview','layer-publish','layer-discard','layer-copy'].includes(pendingKind))$('discard-save').disabled=true;
  for(const button of $('sources').querySelectorAll('button'))button.disabled=busy||!authenticated||!!pending;
  $('source-dependencies-refresh').disabled=busy||!authenticated||!!pending||!sourceIdentity;
  $('source-secret').disabled=busy||!authenticated||!!pending||$('source-secret-operation').value!=='replace';
@@ -3091,6 +3093,10 @@ async function retry(){
  let result;
  try{result=await request(pendingKind==='import'?sourceImportPath:'/control/action',pending);}
  catch(error){
+  if(pendingKind==='layer-copy'&&error.message==='conflict'){
+   pending=null;resetPromotionReview('Черновик, слой или состав получателей изменились. Откройте актуальную версию и повторите проверку.');
+   status('Перенос отклонён. Проверьте исходный черновик и получателей заново.','danger');return;
+  }
   if(pendingKind==='review'&&error.message==='conflict'){
    pending=null;resetSourceReview(reviewAvailable);
    status('Версии подписки или её зависимости изменились. Сравните версии заново.','danger');return;
@@ -3806,6 +3812,7 @@ void work(async()=>{
 });
 
 function clearLayerReview(){
+ resetPromotionReview();
  clearTimeout(layerReviewTimer);layerReviewTimer=null;layerPreview=null;
  const confirmation=$('layer-confirm');
  confirmation.checked=false;
@@ -3817,7 +3824,7 @@ function clearLayerReview(){
 }
 function clearLayerComparison(){layerComparison=null;$('layer-comparison').hidden=true;$('layer-diff').textContent='';$('layer-conflicts').replaceChildren();}
 function clearDraftInventory(){layerDraftInventory=null;$('layer-saved').replaceChildren();$('layer-list-status').textContent='';}
-function clearLayers(){$('layer-discard-confirm').checked=false;layerInventory=null;layerRevision=0;layerOpened=null;layerSaved=null;layerPublishedEditor=null;layerJob=null;clearGroupPublication();clearDraftInventory();clearLayerReview();clearLayerComparison();for(const id of ['layer-id','layer-proposal'])$(id).value='';$('layer-job').textContent='';$('layer-version').textContent='Черновик слоёв не открыт';$('layer-result').textContent='Результат публикации не является подтверждением активации Android.';}
+function clearLayers(){$('layer-discard-confirm').checked=false;layerInventory=null;layerRevision=0;layerOpened=null;layerSaved=null;layerPublishedEditor=null;layerJob=null;clearGroupPublication();clearDraftInventory();clearLayerReview();clearLayerComparison();for(const id of ['layer-id','layer-proposal'])$(id).value='';promotionControls(true);$('layer-job').textContent='';$('layer-version').textContent='Черновик слоёв не открыт';$('layer-result').textContent='Результат публикации не является подтверждением активации Android.';}
 function currentRolloutBuild(){
  const value=$('layer-rollout-build').value;
  if(!/^[1-9][0-9]{0,9}$/.test(value))return null;
@@ -4092,9 +4099,143 @@ function stageTemplateAssignment(){
  controls();
  $('layer-save').focus();
 }
+// A saved device draft can supply one scalar. Only the server computes the
+// authorized cohort, inheritance and resulting values. No pasted targets.
+function promotionCandidate(saved){
+ const p=saved?.proposal,b=p?.bundles?.[0];
+ if(!p||p.targetKind!=='device'||p.bundles.length!==1||!b||b.device!==p.targetId||
+    !deviceID.test(b.device)||!deviceID.test(saved.id)||!Number.isSafeInteger(b.baseRevision)||b.baseRevision<1||
+    !/^[0-9a-f]{64}$/.test(b.baseHash)||!Array.isArray(b.layers)||b.layers.length>20)return null;
+ const changes=[],targets=new Map();
+ for(const layer of b.layers){
+  if(!layer||typeof layer.id!=='string'||!deviceID.test(layer.id)||!Number.isSafeInteger(layer.revision)||layer.revision<1||
+     layer.changes!==null&&!Array.isArray(layer.changes))return null;
+  const entries=layer.changes||[];
+  if(['device','local'].includes(layer.kind)&&layer.id===b.device){
+   for(const change of entries)if(change?.path===promotionField)changes.push(change);
+  }
+  if(!['template','group'].includes(layer.kind)||entries.some(c=>!c||c.path==='/'||c.path==='/network'))continue;
+  const key=layer.kind+':'+layer.id;
+  if(targets.has(key))return null;
+  targets.set(key,layer);
+ }
+ if(!targets.size||changes.length!==1||changes[0].operation!=='set'||!promotionValues.includes(changes[0].value))return null;
+ return {saved,targets,selection:{sourceDevice:b.device,sourceBaseRevision:b.baseRevision,sourceBaseHash:b.baseHash,
+  sourceDraftId:saved.id,sourceDraftRevision:p.draftRevision,field:promotionField,expectedValue:changes[0].value}};
+}
+function resetPromotionReview(message=''){
+ promotionEpoch++;
+ clearTimeout(promotionTimer);promotionTimer=null;promotionReview=null;
+ $('promotion-review').hidden=true;$('promotion-confirm').checked=false;$('promotion-confirm').disabled=true;
+ $('promotion-effects').replaceChildren();$('promotion-status').textContent=message;
+ $('promotion-copy').disabled=true;
+}
+function promotionSelected(){return !!promotionSource?.targets.has($('promotion-target').value);}
+function promotionOpen(){
+ return promotionReview&&authenticated&&!document.hidden&&location.hash==='#layer-title'&&promotionReview.expires>Date.now()&&promotionReview.deadline>performance.now()&&
+  promotionReview.target===$('promotion-target').value&&promotionReview.saved===layerSaved&&layerUnchanged();
+}
+function promotionControls(disabled){
+ const saved=authenticated&&layerUnchanged()?layerSaved:null,select=$('promotion-target');
+ if(saved!==promotionEditor){
+  resetPromotionReview();promotionEditor=saved;promotionSource=promotionCandidate(saved);
+  select.replaceChildren();$('promotion-source').textContent='';
+  $('layer-promotion').hidden=!promotionSource;
+  if(promotionSource){
+   const {selection,targets}=promotionSource;
+   $('promotion-source').textContent='Устройство '+selection.sourceDevice+' · черновик '+saved.id+' · версия '+selection.sourceDraftRevision+' · '+publicationValueLabels[selection.expectedValue];
+   select.add(new Option('Без переноса (исходный черновик)',''));
+   for(const [key,layer] of targets)select.add(new Option(layerKindLabels[layer.kind]+' '+layer.id,key));
+  }
+ }
+ if(promotionReview&&!promotionOpen())resetPromotionReview('Проверьте получателей заново.');
+ select.disabled=disabled||!promotionSource;
+ $('promotion-prepare').disabled=disabled||!promotionSelected();
+ $('promotion-confirm').disabled=disabled||!promotionReview;
+ $('promotion-copy').disabled=disabled||!promotionReview||!$('promotion-confirm').checked;
+}
+function checkedPromotion(result,input,layer){
+ const fail=()=>{throw Error('invalid');};
+ const digest=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+ const source={device:input.sourceDevice,baseRevision:input.sourceBaseRevision,baseHash:input.sourceBaseHash,
+  draftId:input.sourceDraftId,draftRevision:input.sourceDraftRevision};
+ if(!closedObject(result,['version','observedAtMs','expiresAtMs','field','value','source','target','recipients','proposal'])||
+    result.version!==1||result.field!==input.field||result.value!==input.expectedValue||!equal(result.source,source)||
+    !Number.isSafeInteger(result.observedAtMs)||result.observedAtMs<=0||!Number.isSafeInteger(result.expiresAtMs)||
+    result.expiresAtMs<=Math.max(Date.now(),result.observedAtMs)||!digest(result.target?.hash)||
+    !equal(result.target,{kind:layer.kind,id:layer.id,revision:layer.revision,hash:result.target.hash}))fail();
+ const {proposal:p,recipients}=result;
+ if(!closedObject(p,['draftId','draftRevision','targetKind','targetId','mode','approvalUntilMs','bundles'])||
+    p.draftId!==input.targetDraftId||p.draftRevision!==1||p.targetKind!==layer.kind||p.targetId!==layer.id||
+    p.mode!==layerSaved.proposal.mode||!Object.hasOwn(networkModeLabels,p.mode)||!Number.isSafeInteger(p.approvalUntilMs)||
+    p.approvalUntilMs<result.expiresAtMs||!Array.isArray(recipients)||!recipients.length||recipients.length>64||
+    !Array.isArray(p.bundles)||p.bundles.length!==recipients.length)fail();
+ // Check that every destination contains the same inherited layer with
+ // exactly one projected scalar. The server rechecks the entire draft at save.
+ const projected=structuredClone(layer);
+ projected.revision++;projected.changes??=[];
+ const original=projected.changes.find(c=>c.path===input.field);
+ if(original){
+  if(original.operation!=='set'||original.value===input.expectedValue)fail();
+  original.value=input.expectedValue;
+ }else projected.changes.push({path:input.field,operation:'set',value:input.expectedValue});
+ const seen=new Set();
+ for(const [index,row] of recipients.entries()){
+  const b=p.bundles[index];
+  if(!closedObject(row,['device','before','after','effectiveChanged'])||typeof row.device!=='string'||!deviceID.test(row.device)||
+     seen.has(row.device)||!promotionValues.includes(row.before)||!promotionValues.includes(row.after)||
+     row.effectiveChanged!==(row.before!==row.after)||row.effectiveChanged&&row.after!==input.expectedValue||
+     !closedObject(b,['device','baseRevision','baseHash','layers'])||b.device!==row.device||!digest(b.baseHash)||
+     !Number.isSafeInteger(b.baseRevision)||b.baseRevision<1||!Array.isArray(b.layers)||b.layers.length>20||
+     !equal(b.layers.filter(l=>l?.kind===layer.kind&&l.id===layer.id),[projected]))fail();
+  if(b.device===source.device&&(b.baseHash!==source.baseHash||b.baseRevision!==source.baseRevision))fail();
+  seen.add(row.device);
+ }
+ if(!seen.has(source.device))fail();
+ return {draft:{id:p.draftId,revision:0,proposal:p,savedAtMs:0},
+  promotion:{version:1,source,target:result.target,field:result.field,value:result.value,recipients}};
+}
+async function preparePromotion(){
+ const target=$('promotion-target').value,layer=promotionSource?.targets.get(target),saved=layerSaved;
+ if(!layer||pending||layerJob||!layerUnchanged()||promotionSource.saved!==saved||document.hidden||location.hash!=='#layer-title')throw Error('invalid');
+ clearLayerReview();
+ const epoch=promotionEpoch,current=()=>promotionEpoch===epoch&&authenticated&&!document.hidden&&location.hash==='#layer-title'&&layerSaved===saved&&
+  layerUnchanged()&&target===$('promotion-target').value;
+ const input={...promotionSource.selection,targetKind:layer.kind,targetId:layer.id,targetDraftId:crypto.randomUUID()};
+ const protocol=await action('configuration.protocol.get',{includePromotionPrepare:true,includePromotionDraftCreate:true});
+ if(!current())return;
+ const supported={version:1,fields:[promotionField],targetKinds:['group','template']};
+ if(protocol?.version!==1||!equal(protocol.promotionPrepare,supported)||!equal(protocol.promotionDraftCreate,supported)){
+  resetPromotionReview('Сервер не поддерживает проверенный перенос. Изменений нет.');return;
+ }
+ const started=performance.now(),result=await action('configuration.promotion.prepare',input);
+ if(!current())return;
+ const payload=checkedPromotion(result,input,layer);
+ const deadline=started+Math.min(180000,result.expiresAtMs-result.observedAtMs);
+ const remaining=Math.min(deadline-performance.now(),result.expiresAtMs-Date.now());
+ if(remaining<=0){resetPromotionReview('Срок проверки истёк. Проверьте получателей заново.');return;}
+ promotionReview={payload,target,saved,expires:result.expiresAtMs,deadline};
+ const changes=result.recipients.filter(r=>r.effectiveChanged).length;
+ $('promotion-status').textContent=layerKindLabels[layer.kind]+' '+layer.id+' · получателей '+result.recipients.length+' · изменится у '+changes;
+ for(const row of result.recipients){
+  const effect=row.effectiveChanged?publicationValueLabels[row.before]+' → '+publicationValueLabels[row.after]:'без изменений ('+publicationValueLabels[row.after]+')';
+  textItem($('promotion-effects'),row.device+' · '+effect);
+ }
+ $('promotion-review').hidden=false;
+ promotionTimer=setTimeout(()=>{if(current()){resetPromotionReview('Срок проверки истёк. Проверьте получателей заново.');layerControls();}},remaining);
+}
+async function copyPromotion(){
+ if(pending||layerJob||!$('promotion-confirm').checked||!promotionOpen())throw Error('invalid');
+ // Keep the exact body for an uncertain response. Never retry as a plain save.
+ pendingKind='layer-copy';pending=envelope('configuration.layers.draft.put',promotionReview.payload);
+ resetPromotionReview();
+ await retry();
+}
+
 function layerControls(){
  templateAssignmentControls();
  const disabled=busy||!authenticated||!!pending;
+ promotionControls(disabled||!!layerJob);
  const unsaved=hasUnsavedLayerProposal();
  for(const [id,choice] of [['inventory-history-decision-rollback',historyDecisionRollback],['inventory-history-device-restore',historyDeviceRestore]]){
   const button=$(id);
@@ -4114,9 +4255,9 @@ function layerControls(){
   : `Подготовьте план для устройства ${layerInventory.device}. Для другого получателя создайте отдельный черновик.`):'';
  $('layer-first-mode').disabled=disabled||!!layerJob;
  $('layer-first-from-plan').disabled=disabled||!!layerJob||!matches||!$('plan').value.trim()||unsaved;
- $('layer-preview').disabled=disabled||!layerUnchanged()||!!layerJob;
+ $('layer-preview').disabled=disabled||!layerUnchanged()||!!layerJob||promotionSelected();
  $('layer-poll').disabled=disabled||!layerJob;
- $('layer-publish').disabled=disabled||!!layerJob||!layerUnchanged()||!layerPreview||!$('layer-confirm').checked||layerPreview.preview.expiresAtMs<=Date.now();
+ $('layer-publish').disabled=disabled||!!layerJob||!layerUnchanged()||promotionSelected()||!layerPreview||!$('layer-confirm').checked||layerPreview.preview.expiresAtMs<=Date.now();
  $('layer-compare').disabled=disabled||!!layerJob;
  $('layer-merge').disabled=disabled||!!layerJob||!layerComparison?.result?.ready;
  $('layer-list').disabled=disabled||!!layerJob;$('layer-saved').disabled=disabled||!!layerJob||!layerDraftInventory?.drafts.length;
@@ -4222,6 +4363,14 @@ function setNewLayerDraft(device,mode,layers,approvalUntilMs){
  $('layer-version').textContent='Новый черновик слоёв';$('layer-job').textContent='';
 }
 function acceptLayerMutation(kind,result){
+ if(kind==='layer-copy'){
+  const submitted=JSON.parse(pending).payload.draft;
+  if(!closedObject(result,['id','revision','proposal','savedAtMs'])||result.id!==submitted.id||result.revision!==1||
+     !equal(result.proposal,submitted.proposal))throw Error('invalid');
+  showLayerDraft(result);clearDraftInventory();
+  $('layer-result').textContent='Отдельный черновик открыт. Проверьте его на сервере перед публикацией.';
+  status('Копия создана. Исходный черновик и настройки устройств сохранены без изменений.');return;
+ }
  if(kind==='layer-discard'){
   const submitted=JSON.parse(pending).payload;
   if(!result||Object.keys(result).sort().join(',')!=='discarded,id,revision'||result.discarded!==true||result.id!==submitted.id||result.revision!==submitted.revision)throw Error('invalid');
@@ -4492,11 +4641,15 @@ $('layer-open-target').onclick=()=>work(async()=>{
  await loadInventory();
 });
 window.addEventListener('hashchange',()=>{
- if(location.hash!=='#layer-title'){clearTemplateAssignment('',true);templateAssignmentControls();}
+ if(location.hash!=='#layer-title'){clearTemplateAssignment('',true);templateAssignmentControls();resetPromotionReview();}
 });
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden){clearTemplateAssignment('',true);templateAssignmentControls();}
+ if(document.hidden){clearTemplateAssignment('',true);templateAssignmentControls();resetPromotionReview();}
 });
+$('promotion-target').onchange=()=>{clearLayerReview();layerControls();};
+$('promotion-prepare').onclick=()=>work(preparePromotion);
+$('promotion-confirm').onchange=layerControls;
+$('promotion-copy').onclick=()=>work(copyPromotion);
 $('layer-from-device').onclick=()=>work(async()=>editDeviceLayer());
 $('layer-from-cellular-plan').onclick=()=>work(async()=>transferCellularDetection());
 $('layer-first-plan').addEventListener('click',()=>{
@@ -4515,7 +4668,7 @@ $('layer-discard').onclick=()=>work(async()=>{
  const p=layerSaved.proposal;clearLayerReview();pendingKind='layer-discard';
  pending=envelope('configuration.layers.draft.discard',{id:layerSaved.id,revision:layerRevision,targetKind:p.targetKind,targetId:p.targetId});await retry();
 });
-$('layer-preview').onclick=()=>work(async()=>{if(pending||layerJob||!layerUnchanged())throw Error('invalid');clearLayerReview();pendingKind='layer-preview';pending=envelope('configuration.preview.request',{proposal:layerSaved.proposal});await retry();});
+$('layer-preview').onclick=()=>work(async()=>{if(pending||layerJob||!layerUnchanged()||promotionSelected())throw Error('invalid');clearLayerReview();pendingKind='layer-preview';pending=envelope('configuration.preview.request',{proposal:layerSaved.proposal});await retry();});
 $('layer-poll').onclick=()=>work(pollLayerJob);
 $('layer-publish').onclick=()=>{
  const field=$('layer-publish-comment'),comment=field.value.trim();

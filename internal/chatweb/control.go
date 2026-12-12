@@ -80,6 +80,8 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 		return len(raw) <= 8192
 	case "telemetry.summary.get":
 		return true
+	case "configuration.protocol.get", "configuration.promotion.prepare":
+		return len(raw) <= 1024 && supportConsoleRequestID.MatchString(request.RequestID) && validPromotionRead(request.Action, request.Payload)
 	case "diagnostics.window.create", "diagnostics.window.get", "diagnostics.window.cancel", "diagnostics.window.result.read", "configuration.rollout.preflight":
 		return len(raw) <= 1024
 	case "source.list", "source.get", "source.snapshot", "source.shares.get", "source.shares.put", "source.put", "source.sync", "job.get", "job.list", "resource.get", "configuration.draft.get", "configuration.draft.put", "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.drafts.list", "configuration.layers.draft.discard", "configuration.history.get":
@@ -87,6 +89,45 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 	}
 	return false
 }
+
+func validPromotionRead(action string, payload json.RawMessage) bool {
+	if action == "configuration.protocol.get" {
+		var flags struct {
+			Prepare bool `json:"includePromotionPrepare"`
+			Create  bool `json:"includePromotionDraftCreate"`
+		}
+		return identity.Decode(payload, &flags, true) == nil && flags.Prepare && flags.Create
+	}
+	var selection struct {
+		Device        string `json:"sourceDevice"`
+		BaseRevision  int64  `json:"sourceBaseRevision"`
+		BaseHash      string `json:"sourceBaseHash"`
+		Draft         string `json:"sourceDraftId"`
+		DraftRevision int64  `json:"sourceDraftRevision"`
+		TargetKind    string `json:"targetKind"`
+		Target        string `json:"targetId"`
+		Copy          string `json:"targetDraftId"`
+		Field         string `json:"field"`
+		Value         string `json:"expectedValue"`
+	}
+	if identity.Decode(payload, &selection, true) != nil || selection.Field != "/network/dnsStrategy" ||
+		(selection.TargetKind != "template" && selection.TargetKind != "group") ||
+		!promotionObjectID.MatchString(selection.Device) || !promotionObjectID.MatchString(selection.Target) ||
+		!promotionObjectID.MatchString(selection.Draft) || !promotionObjectID.MatchString(selection.Copy) ||
+		selection.Draft == selection.Copy || !promotionBaseHash.MatchString(selection.BaseHash) ||
+		selection.BaseRevision < 1 || selection.BaseRevision > 9007199254740991 ||
+		selection.DraftRevision < 1 || selection.DraftRevision > 9007199254740991 {
+		return false
+	}
+	switch selection.Value {
+	case "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only":
+		return true
+	}
+	return false
+}
+
+var promotionObjectID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var promotionBaseHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 var resourceEditID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,48}$`)
 var snapshotReviewID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)

@@ -1,5 +1,15 @@
 # Testing and release gates
 
+The web DNS copy adds a bounded BFF allowlist test in
+`internal/chatweb/control_test.go` and seven mandatory Playwright outcomes
+in `web-tests/control-promotion.spec.js`. The web evidence gate checks both
+destination kinds, explicit preview and publication, an exact lost-response
+retry, missing capability, invalid or expired reviews, selection changes,
+navigation, access denial and conflicts. The fixture supplies synthetic
+phone drafts and advisory replies. The SQL, MFA and DPoP boundaries remain
+covered by the independent server tests below. Actual phone acceptance is
+separate.
+
 Guarded scalar draft creation adds four ordinary provisioning roots, two closed
 contract roots, five actual API-role PostgreSQL provisioning roots and one catalog
 HTTP proof/replay root. Run the existing ordinary/race and restricted PostgreSQL

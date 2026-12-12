@@ -1299,6 +1299,30 @@ function Publication() {
       <Button id="layer-save" variant="primary" isDisabled>
         Сохранить черновик слоёв
       </Button>
+      <Card id="layer-promotion" hidden aria-labelledby="promotion-title">
+        <CardTitle component="h2" id="promotion-title">Перенос стратегии DNS</CardTitle>
+        <CardBody>
+          <p id="promotion-source"></p>
+          <p>Переносится только стратегия DNS. Сервер проверит доступ ко всем получателям. Исходный черновик сохранится.</p>
+          <label htmlFor="promotion-target">Куда перенести настройку</label>
+          <Select id="promotion-target" disabled></Select>
+          <Button id="promotion-prepare" type="button" variant="secondary" isDisabled>
+            Проверить получателей
+          </Button>
+          <p id="promotion-status" role="status"></p>
+          <div id="promotion-review" hidden>
+            <ul id="promotion-effects" className="pf-v6-c-content"></ul>
+            <p>Копия будет независимой. Перед публикацией потребуется отдельно проверить новый черновик на сервере.</p>
+            <label>
+              <input id="promotion-confirm" type="checkbox" disabled />{' '}
+              Проверил получателей и изменения DNS
+            </label>
+            <Button id="promotion-copy" type="button" variant="primary" isDisabled>
+              Создать отдельный черновик
+            </Button>
+          </div>
+        </CardBody>
+      </Card>
       <Button id="layer-preview" variant="secondary" isDisabled>
         Проверить предложение на сервере
       </Button>
