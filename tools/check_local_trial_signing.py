@@ -43,6 +43,8 @@ REQUIRED = {
             'TestLocalTrialPolicyCustodyIssuesOnceAndReplaysFirst',
             'TestLocalTrialPolicyCustodyRollsBackIncompleteOrRevokedWrite',
             'TestLocalTrialPolicyCustodyRejectsDamagedPermitAndChangedAuthority',
+            'TestLocalTrialPolicyCustodyReplaysAfterLostCommitReply',
+            'TestLocalTrialPolicyCustodySerializesConcurrentFirstIssues',
         )),
         'internal/deviceprovisioning/local_trial_policy_reader_postgres_test.go': frozenset((
             'TestLocalTrialPolicyReaderVerifiesProjectedFirstWithoutConfigKeys',
