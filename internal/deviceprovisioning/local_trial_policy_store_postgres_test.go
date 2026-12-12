@@ -210,8 +210,16 @@ func TestLocalTrialPolicyStoreIssuesAndReplaysOriginalPermit(t *testing.T) {
 func TestLocalTrialPolicyStoreRejectsStaleScopeAndCorruptAudits(t *testing.T) {
 	f := newSQLTrialPolicyFixture(t)
 	a := f.authority.admission
-	if _, err := f.issuer.Issue(t.Context(), a.ID, f.now); err != nil {
+	started := time.Now()
+	first, err := f.issuer.Issue(t.Context(), a.ID, f.now)
+	if err != nil || first == "" {
 		t.Fatal("first permit", err)
+	}
+	// Issuance includes time spent reading the approval. All corruption
+	// checks must use a window in which the original permit is valid.
+	f.now = f.now.Add(time.Since(started) + time.Second)
+	if got, err := f.issuer.Issue(t.Context(), a.ID, f.now); err != nil || got != first {
+		t.Fatal("original permit not valid at replay time", err)
 	}
 	wrong := a
 	different, err := configuration.PreviewCapabilitiesHash([]string{"ssh", "socks"})
@@ -250,7 +258,7 @@ func TestLocalTrialPolicyStoreRejectsStaleScopeAndCorruptAudits(t *testing.T) {
 	if _, err := fixtureOwner.Exec(`UPDATE catalog_audit q SET after_hash=j.trial_hash FROM managed_local_trial_approval_projections j WHERE q.id=j.audit_id`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.issuer.Issue(t.Context(), a.ID, f.now); err != nil {
+	if got, err := f.issuer.Issue(t.Context(), a.ID, f.now); err != nil || got != first {
 		t.Fatal("restored exact audit failed", err)
 	}
 	if _, err := fixtureOwner.Exec(`UPDATE catalog_acl SET expires=expires+1 WHERE actor=$1 AND action=$2 AND target_kind='device' AND target_id=$3`, a.Actor, a.Action, a.Binding.OwnDevice); err != nil {
