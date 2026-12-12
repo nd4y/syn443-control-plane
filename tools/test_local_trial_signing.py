@@ -36,7 +36,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
     def test_one_package_pass_cannot_replace_any_source_inventory(self):
         for stage in REQUIRED:
             expected = {path: names for path, names in REQUIRED[stage].items() if '/deviceprovisioning/' in path}
-            self.assertEqual(3, len(expected))
+            self.assertEqual({'ordinary': 3, 'postgres': 4}[stage], len(expected))
             for omitted in expected.values():
                 source = [row for row in rows(stage) if row.get('Test') not in omitted]
                 with self.assertRaises(AssertionError):
@@ -116,8 +116,25 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                         verify_source(target)
                     path.unlink()
 
+    def test_policy_store_installation_and_construction_stay_isolated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            package = target / 'internal/deviceprovisioning'
+            for symbol in ('NewSQLLocalTrialPolicyStore', 'LocalTrialPolicyStoreOwnerDefinitions'):
+                reference = f'package deviceprovisioning\nvar install = {symbol}\n'
+                (package / 'local_trial_policy_store.go').write_text(reference, encoding='utf-8')
+                (package / 'caller_test.go').write_text(reference, encoding='utf-8')
+                verify_source(target)
+                for other in (package / 'local_trial_policy_custody.go', target / 'cmd/app/local_trial_policy_store.go'):
+                    other.parent.mkdir(parents=True, exist_ok=True)
+                    other.write_text(reference, encoding='utf-8')
+                    with self.assertRaisesRegex(AssertionError, 'Trial policy store unexpectedly installed'):
+                        verify_source(target)
+                    other.unlink()
+
     def test_old_and_new_hosted_invocations_are_additive_and_mandatory(self):
-        self.assertEqual({'ordinary': 20, 'postgres': 12},
+        self.assertEqual({'ordinary': 20, 'postgres': 16},
                          {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()})
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)

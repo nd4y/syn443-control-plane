@@ -40,7 +40,7 @@ attribute each audit to the actual restricted service.
 
 ## Test and deployment boundary
 
-The PostgreSQL tests use a disposable owner, synthetic authorization and
+The original five PostgreSQL tests use a disposable owner, synthetic authorization and
 test tables for permits and audit links. They exercise the projected
 CONFIG signer, independent reader and POLICY issuer together. They
 check rollback after an omitted audit or withdrawn permission, rejection
@@ -52,7 +52,22 @@ the response after a real commit. A fresh owner with no in-memory pin must
 recover the permit without using the signing scalar. The ordinary assignment
 and publication remain unchanged.
 
-There is no runtime installer, production SQL role, delivery endpoint or
-mobile activation in this step. AC31 still requires production authority
-and storage, candidate-path verification and a device that restores its
-previous authorized configuration after losing panel access.
+## Restricted PostgreSQL store
+
+Four additional PostgreSQL tests install the optional owner definitions after
+the CONFIG projection in a disposable database. The existing restricted
+publisher calls two functions to read the projection and read or retain the
+first permit. It has no direct access to the permit table. Both operations
+lock the original admission and use its original deadline. A transaction
+that adds a permit also adds its issue audit. A missing audit or a late
+withdrawal of authority prevents the caller from receiving a permit.
+
+The independent reader checks the projection and the first three audit links.
+The POLICY owner verifies the signed permit on readback. The restricted store
+alone cannot authenticate an admission. The tests supply synthetic authority
+and check role drift, stale scope, damaged audit links, replay and rollback.
+
+The application does not install this schema or connect a worker to it.
+AC31 still requires production authority, installation, delivery, candidate
+path verification and a device that restores its previous authorized
+configuration after losing panel access.

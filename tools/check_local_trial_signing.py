@@ -39,6 +39,12 @@ REQUIRED = {
         )),
     },
     'postgres': {
+        'internal/deviceprovisioning/local_trial_policy_store_postgres_test.go': frozenset((
+            'TestLocalTrialPolicyStoreRestrictsPublisherAndRawPrivileges',
+            'TestLocalTrialPolicyStoreIssuesAndReplaysOriginalPermit',
+            'TestLocalTrialPolicyStoreRejectsStaleScopeAndCorruptAudits',
+            'TestLocalTrialPolicyStoreRollsBackMissingAuditAndLateAuthority',
+        )),
         'internal/deviceprovisioning/local_trial_policy_custody_postgres_test.go': frozenset((
             'TestLocalTrialPolicyCustodyIssuesOnceAndReplaysFirst',
             'TestLocalTrialPolicyCustodyRollsBackIncompleteOrRevokedWrite',
@@ -82,6 +88,8 @@ def verify_source(root):
         relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding='utf-8')
         # The signer and reader exemptions below do not authorize custody wiring.
+        if relative != 'internal/deviceprovisioning/local_trial_policy_store.go':
+            assert not re.search(r'\b(?:NewSQLLocalTrialPolicyStore|LocalTrialPolicyStoreOwnerDefinitions)\b', source), 'Trial policy store unexpectedly installed'
         if relative != 'internal/deviceprovisioning/local_trial_policy_custody.go':
             assert not re.search(r'\bNewLocalTrialPolicyCustody\b', source), 'Trial policy custody unexpectedly installed'
         if relative != 'internal/deviceprovisioning/local_trial_policy_reader.go':
