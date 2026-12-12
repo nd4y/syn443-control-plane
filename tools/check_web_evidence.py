@@ -219,6 +219,14 @@ expected.update({
     'assignment choice expires and never overwrites an unsaved proposal or extends approval',
     'published target refresh uses the captured recipient and distinguishes application outcomes',
 })
+expected.update({
+    'mobile build comparison keeps the full baseline and separates stale unknown and missing reports',
+    'build comparison limits the sample and reads only matching favorites without background work',
+    'build comparison ages reports at the original deadline without inventing healthy devices',
+    'an absent runtime report stays unknown and session expiry clears a previously visible build',
+    'build comparison drops partial or malformed results and erases reports on lost authority',
+    'a changed sample and the shared deadline stop unfinished build comparison reads',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)
