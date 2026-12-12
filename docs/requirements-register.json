@@ -3495,8 +3495,12 @@
     {
       "id": "AC22",
       "specRow": " Отзыв устройства и источника | Control plane доступ закрыт; состояние отзыва реальных proxy/peer показано отдельно |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/enrollment/store_postgres_test.go#TestRefreshRotationReuseAndRevoke",
+        "internal/deviceprovisioning/adaptive_network_postgres_test.go#TestSQLAdaptiveAuthorityRejectsDowngradesForeignKeysAndLateSourceChanges"
+      ],
+      "implementationScope": "A revoked device loses policy and session refresh access. A revoked source fails the final SQL check even after compilation and cannot supply a fallback publication. These tests do not establish remote proxy or peer revocation."
     },
     {
       "id": "AC23",
@@ -3529,14 +3533,24 @@
     {
       "id": "AC26",
       "specRow": " Свой конфиг: скачать, изменить на телефоне, проверить, опубликовать | Сервер получает scoped patch и новую ревизию; телефон подтверждает каноническую активацию; локальный тест не меняет других |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "integration/keycloak/native_publication_test.go#TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce",
+        "internal/deviceprovisioning/layer_http_postgres_test.go#TestConfigurationHTTPPublishedPolicyRollbackAppearsOnScopedDeviceCard",
+        "internal/enrollment/activation_status_postgres_test.go#TestActivationReportRequiresCurrentPublicationAndBoundProof"
+      ],
+      "implementationScope": "The native Keycloak client fixture submits a device-scoped layer change, previews it and reconciles one publication after a lost reply. Separate HTTP tests bind signed policy delivery and activation reports to the current device and revision. They do not exercise the phone UI or a local trial."
     },
     {
       "id": "AC27",
       "specRow": " Параллельная правка web/телефон и обновление подписки | Конфликт выявлен, тройное сравнение корректно, чужие/новые поля не перезаписаны старой копией |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/deviceprovisioning/layer_conflict_http_postgres_test.go#TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot",
+        "internal/configuration/rebase_test.go#TestThreeWayRebasePreservesIndependentChangesAndReportsTriples",
+        "cmd/layer-fixture/main_test.go#TestLayerProjectionRebaseChosenLayersAreExplicitAndCurrentRestrictionsStillApply"
+      ],
+      "implementationScope": "The SQL-backed HTTP test rejects a stale native publication after a web edit or subscription snapshot change and preserves the draft and current head. Three-way rebase tests preserve independent changes, expose conflicting base, local and server values and enforce current permissions."
     },
     {
       "id": "AC28",
@@ -3622,8 +3636,11 @@
     {
       "id": "AC34",
       "specRow": " Неподдерживаемая URI-схема, чужой origin, истёкшее/повторное приглашение, поддельная роль | Привязка отклонена без выдачи VPN/admin секретов и изменения действующего аккаунта |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/invitation/store_postgres_test.go#TestSQLInvitationWrongKeyExpiryMFAAndRevocation"
+      ],
+      "implementationScope": "Invitation claims reject replacement of the original key and reuse after expiry. Issuance requires fresh MFA and a revoked invitation cannot be approved. Mobile link handling is outside this test."
     },
     {
       "id": "AC35",
@@ -3671,8 +3688,12 @@
     {
       "id": "AC40",
       "specRow": " Один подключаемый Remnawave API-ресурс и независимость control plane | Выдача/метаданные получены через API-адаптер, служебные credentials не в APK; недоступность Remnawave не ломает вход/редактор SYN443 и разрешённый локальный VPN |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/deviceprovisioning/mixed_sources_postgres_test.go#TestSQLRemnawaveAndTwoIndependentFeedsPublishOneBoundPolicy",
+        "internal/catalog/resource_postgres_test.go#TestSQLWorkerRemnawaveCredentialFailureIsNotUserRevocation"
+      ],
+      "implementationScope": "The SQL worker combines a Remnawave 3.4 API resource and two independent feeds in a key-bound policy without exposing provider access material. It distinguishes an API credential failure from user revocation. Login, editing and offline VPN during a provider outage remain untested here."
     },
     {
       "id": "AC41",
@@ -3705,8 +3726,13 @@
     {
       "id": "AC44",
       "specRow": " Restricted LTE, доступный RU ingress и раздельные RU/NON_RU exit | Выбраны корректные конечные выходы и проверенные полные цепочки; неверная география/неподдержанный переход отвергнуты |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/configuration/check_plan_test.go#TestCheckPlanV2AdaptiveCompilerAndIndependentIssuerRequireUnconditionalCountryGate",
+        "internal/configuration/graph_expansion_test.go#TestGraphNestedLaterChainAndURLTestMeasureTheCompletePrefix",
+        "internal/configuration/network_test.go#TestNetworkCompilerChecksEveryDNSTransportAndProtocolCapability"
+      ],
+      "implementationScope": "The network compiler and independent issuer enforce the expected RU or NON_RU country check. Graph tests keep the entry prefix through nested exit probes and reject unsupported UDP traversal. They do not establish physical reachability on restricted LTE."
     },
     {
       "id": "AC45",
@@ -3735,8 +3761,13 @@
     {
       "id": "AC49",
       "specRow": " Равностабильные пути при idle, metered и низком заряде | Более дешёвый план выбран до оптимизации скорости; точность повышается только в обоснованном бюджете |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/decision/decision_test.go#TestConformance",
+        "internal/decision/decision_test.go#TestEnergyWorstDimension",
+        "contracts/v1/decision-vectors.json"
+      ],
+      "implementationScope": "The server decision evaluator ranks energy cost ahead of latency at equal stability in the energy-before-latency vector. Tests also charge the worst of traffic, handshake and backup costs. Device power states and actual battery use are outside this evaluation."
     },
     {
       "id": "AC50",
@@ -3752,14 +3783,22 @@
     {
       "id": "AC51",
       "specRow": " Поддельный/несовместимый DSL bundle, бесконечная ветка, запрещённое действие | Policy отклонена до активации, hard invariants сохранены; исполняемый код не загружается |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/policy/decision_bundle_test.go#TestFailoverProgramHasIndependentSignatureExactScopeAndConservativeBounds",
+        "internal/policy/adaptive_policy_test.go#TestAdaptivePolicyRequiresExactEnvelopeCapabilitySchemaAndConfigureScope"
+      ],
+      "implementationScope": "Failover program tests reject foreign signatures, mismatched policy bindings and unsafe thresholds at issuance or verification. Adaptive policy tests reject incompatible evaluator revisions and capability sets. Coverage is limited to the supported declarative programs."
     },
     {
       "id": "AC52",
       "specRow": " Деградация после algorithm rollout, control plane недоступен | Gates останавливают rollout при доступном сервере; локальный watchdog возвращает разрешённую стабильную совместимую пару |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/deviceprovisioning/rollout_preflight_postgres_test.go#TestSQLRolloutPreflightRequiresExactApprovedCohortsAndComparableRuntime",
+        "internal/configuration/control_cohort_test.go#TestExplicitPausePreservesRolloutSharesAndControlMembership"
+      ],
+      "implementationScope": "The rollout preflight reports activation failure for a recorded treatment rollback and distinguishes incomplete coverage. An explicit pause retains cohort assignments and treatment shares. Preflight is advisory and does not automatically halt rollout or perform device recovery."
     },
     {
       "id": "AC53",
@@ -3782,8 +3821,13 @@
     {
       "id": "AC56",
       "specRow": " Смена networkEpoch при параллельных пробах RU/NON_RU и overlay | Старые результаты не переключают новый путь, потоки закреплены по правилам, исправные классы сохраняются |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/decision/decision_test.go#TestCoordinatorStaleAndStop",
+        "internal/decision/decision_test.go#TestConformance",
+        "contracts/v1/decision-vectors.json"
+      ],
+      "implementationScope": "The Go coordinator rejects an old network token after NetworkChanged. The decision evaluator rejects a stale networkEpoch in the shared vectors. Concurrent Android probes, flow pinning and continuity of healthy traffic classes are outside these tests."
     },
     {
       "id": "AC57",
@@ -3893,14 +3937,23 @@
     {
       "id": "AC68",
       "specRow": " Одновременные secret rotation/apply/mode switch/probes и native hang | Activation context/CAS соблюдены, late jobs не меняют active; UI/supervisor живы, один identity owner, bounded restart |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/decision/decision_test.go#TestCoordinatorAllContextFields",
+        "internal/decision/decision_test.go#TestCoordinatorStaleAndStop",
+        "internal/enrollment/publisher_migration_postgres_test.go#TestConfigurationCanaryIsolatesLegacyDevicesAndFencesStalePublishers"
+      ],
+      "implementationScope": "The Go coordinator rejects mismatches in all six activation context fields and ignores concurrent completions after Stop. SQL blocks an obsolete publisher from replacing a managed policy. These checks do not simulate concurrent Android rotation, mode changes or a native hang."
     },
     {
       "id": "AC69",
       "specRow": " Evil twin home Wi-Fi и plain credentials в недоверенном первом hop | SSID/BSSID не повышают доверие; прямые/нешифрованные запрещённые пути не активируются; crypto home proof проверен |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/policy/adaptive_policy_test.go#TestHomeProofRequiresAddressedAdaptivePolicyAndExactPinnedEndpoint",
+        "internal/enrollment/configuration_authority_postgres_test.go#TestSQLDeviceDownloadsKeyBoundHomeProofOnlyAfterApprovedCapabilityChange"
+      ],
+      "implementationScope": "The issuer requires a device capability for home proof and validates the pinned private service endpoint. SQL delivery preserves the approved endpoint and key. These checks do not simulate a rogue access point or a live first-hop credential exchange."
     },
     {
       "id": "AC70",
@@ -3918,8 +3971,13 @@
     {
       "id": "AC71",
       "specRow": " Повтор старого config/policy, reboot/clock rollback, expiry dependencies | Lease не продлевается, revocation floor сохранён, отозванные секреты не возвращаются; bounded management recovery без общего direct |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/deviceprovisioning/configuration_worker_runtime_test.go#TestConfigurationWorkerClockAnchorsFutureFloorAndContinuesAcrossWallAndDBRollback",
+        "internal/enrollment/configuration_authority_test.go#TestPreparedConfigurationCannotChangeRecipientOrExtendGrantLease",
+        "internal/enrollment/restore_device_postgres_test.go#TestRestoredDeviceRevocationMatchesBindingAndFencesSameKeyEnrollment"
+      ],
+      "implementationScope": "The configuration worker keeps trusted time monotonic across wall and database clock rollback. Preparation cannot extend the grant lease. Restored device revocation blocks policy access, refresh and same-key re-enrollment. Android reboot and offline replay remain outside these tests."
     },
     {
       "id": "AC72",
@@ -3983,8 +4041,12 @@
     {
       "id": "AC78",
       "specRow": " Общий CDN IP, IP literal, app encryptedDNS и конфликт rules | UNKNOWN/priority/destination classification воспроизводимы, нет молчаливого RU/direct или утечки внутренних назначений |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/configuration/route_explanation_test.go#TestUnavailableDomainOnSharedIPPreservesOrderedUncertainty",
+        "internal/configuration/route_explanation_test.go#TestIdenticalDNSSelectorsConflictWithoutChangingOrderedOverlaps"
+      ],
+      "implementationScope": "The route explanation test retains an incomplete result when a missing domain could change the first matching rule on a shared IP. Literal addresses and explicit prefix matches remain distinguishable. DNS rules reject identical selectors and preserve ordered overlaps. The tests do not observe encrypted DNS or live traffic."
     },
     {
       "id": "AC79",
@@ -3998,8 +4060,13 @@
     {
       "id": "AC80",
       "specRow": " Перегрузка общей telemetry DB/очереди и выпуск групповой правки с admin/home зависимостями | Provisioning SLO соблюдён за счёт quotas/backpressure, typed errors/ack корректны; private recipients/step-up и scope не обходятся |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/enrollment/telemetry_admission_postgres_test.go#TestTelemetryAddressBudgetLeavesPolicyAccessible",
+        "internal/enrollment/telemetry_postgres_test.go#TestTelemetryRetryAdviceEndsAtTheActualSQLQuotaWindow",
+        "internal/deviceprovisioning/layer_promotion_prepare_postgres_test.go#TestSQLPromotionPrepareRejectsStaleSourceHiddenRecipientsAndUnfreshMfaWithoutDisclosure"
+      ],
+      "implementationScope": "Exhausting the telemetry address budget returns a retry interval while authenticated policy retrieval still succeeds. SQL tests check the retry boundary and durable receipt. Group preparation denies hidden recipients and stale MFA without disclosing a partial cohort. These tests do not measure the provisioning SLO under simultaneous database load."
     },
     {
       "id": "AC81",
