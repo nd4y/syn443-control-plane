@@ -12,6 +12,23 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Mobile administration and history restore
+
+On 11 December 2026 a physical administrator phone signed in through Keycloak
+with fresh MFA and used the responsive panel to assign two policies to one
+separate enrolled Android emulator. Restoring the original assignment through
+History created a new revision. All three signed reports matched the active
+configuration on the recipient. Each phase returned HTTP 204 through its VPN.
+After restoration one interim check lacked a fresh result. The next check
+succeeded without reconnecting. Continuous traffic was not measured.
+
+The administrator phone retained its key, enrollment and VPN intent. Temporary
+access was revoked after the run. This covers the browser workflow of AC29.
+Native quick actions and acceptance across two physical clients remain open.
+The later toolchain updates have their own hosted evidence.
+[Android checks](https://github.com/nd4y/syn443-android/actions/runs/48768778888) ·
+[Control Plane checks](https://github.com/nd4y/syn443-control-plane/actions/runs/48748950383)
+
 ## Adaptive XHTTP, legacy enrollment and database recovery
 
 The protected Control Plane source compiles optional adaptive XHTTP XMUX and

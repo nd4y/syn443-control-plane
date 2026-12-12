@@ -99,3 +99,18 @@ under the active session before preparing the draft. Explicitly save, review
 and publish it against the current base. The same server checks reject stale
 templates, incompatible policy and revoked authority. The normal device
 activation report confirms or rejects the newly issued revision.
+
+## Comparing Android builds
+
+Open **Состояние VPN по сборкам Android** on the Devices page. Use search or
+favorites to select up to 32 loaded devices, then choose **Сравнить сборки**.
+Filtering for application failures preserves the full comparison group, so the
+denominator still includes devices that applied their settings successfully.
+
+The console reads one authorized report at a time under a shared 15-second
+deadline. It discards incomplete comparisons. Only reports with known phases
+that are less than three minutes old contribute to the observed count. The
+table separates blocked or recovering VPNs from devices without a network.
+Stale and unknown reports have separate counts. Missing reports have no
+reliable build number and appear only in the summary. The sample describes the
+selected devices and cannot establish the cause of a failure.
