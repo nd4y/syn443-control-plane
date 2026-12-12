@@ -30,6 +30,25 @@ attempt. A returned network allows normal reads within the existing backoff.
 An unconfirmed message still needs the administrator's explicit retry. Pending
 web content lives on that page until the session or page ends.
 
+## Cancel attachments before publication
+
+In both the console and standalone web chat, **Убрать файлы** clears the
+selected files while keeping the reply text. **Отменить загрузку** stops
+the entire unsent batch, including any remaining chunks and publication.
+The browser tries to cancel each known, unlinked reservation through the
+current authenticated session within one shared five-second deadline. If
+the initial reservation response was lost, the connection is down or cleanup
+cannot be confirmed, the browser reports that limitation. The existing
+owner cleanup command handles expired unlinked uploads. Revoked access
+ends cleanup and clears the conversation and draft.
+
+Once the browser dispatches the message, cancellation is unavailable even
+if the response is lost. An explicit retry uses the original client IDs.
+The browser suite checks both surfaces with a pending chunk response, revoked
+access and a lost publication receipt. No API or SQL migration is required.
+
+## Attachment previews
+
 An administrator can preview static PNG and baseline JPEG attachments up to
 1 MiB. PNG is limited to 1024 pixels on each side. JPEG accepts the Android
 photo encoder's 1600-pixel limit and displays at up to 1024 pixels per side.

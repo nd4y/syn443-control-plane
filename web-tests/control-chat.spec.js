@@ -627,3 +627,124 @@ test('late incident lookup cannot disclose the previous query on the phone',asyn
  await expect(page.locator('#support-incident-result')).toBeHidden();
  await expect(page.locator('#support-incident-result')).toHaveText('');
 });
+
+for(const surface of ['standalone','console']){
+ async function compose(page){
+  const el=name=>page.locator('#'+(surface==='console'?'support-':'')+name);
+  await page.setViewportSize({width:390,height:840});
+  await page.goto(surface==='console'?origin+'/#support-title':chatOrigin+'/');
+  await el('inbox').getByRole('button',{name:/Пользователь/}).click();
+  await expect(el('file')).toBeEnabled();
+  await el('text').fill('Keep this reply');
+  return el;
+ }
+ const file=name=>({name,mimeType:'text/plain',buffer:Buffer.from('Synthetic attachment')});
+ const stored=async request=>(await request.post(chatOrigin+'/fixture/state',{data:{}})).json();
+
+ test(`cancelling a partially uploaded reply preserves text and retires its files on ${surface}`,async({page,request})=>{
+  const el=await compose(page),cancel=el('cancel-files');
+  const calls=[],published=[];
+  let holding=false,release,settled=false;
+  const barrier=new Promise(resolve=>{release=resolve;});
+  await page.route('**/chat/uploads/*',async route=>{
+   const action=route.request().url().split('/').at(-1);
+   const body=route.request().postDataJSON();
+   calls.push({action,id:body.upload||body.clientId});
+   const response=await route.fetch();
+   if(action==='part'&&calls.filter(c=>c.action==='part').length===2){
+    holding=true;
+    await barrier;
+    // The browser can already have aborted its side of this request.
+    try{await route.fulfill({response});}catch{}
+    settled=true;
+    return;
+   }
+   await route.fulfill({response});
+  });
+  await page.route('**/chat/send',async route=>{
+   published.push(route.request().postDataJSON());
+   await route.continue();
+  });
+  await el('file').setInputFiles(file('choose-again.txt'));
+  await expect(cancel).toHaveText('Убрать файлы');
+  await cancel.click();
+  await expect(el('text')).toHaveValue('Keep this reply');
+  await expect(el('file')).toHaveValue('');
+  expect(calls).toHaveLength(0);
+
+  const second={...file('second.txt'),buffer:Buffer.alloc(256*1024+1,65)};
+  await el('file').setInputFiles([file('first.txt'),second]);
+  await el('send').click();
+  try{
+   await expect.poll(()=>holding).toBe(true);
+   await expect(cancel).toHaveText('Отменить загрузку');
+   await cancel.click();
+  }finally{release();}
+  await expect.poll(()=>settled).toBe(true);
+  await expect(el('status')).toContainText('Загрузка отменена');
+  await expect(el('file')).toBeEnabled();
+  expect(calls.map(c=>c.action)).toEqual(['begin','part','complete','begin','part','cancel','cancel']);
+  expect(calls.slice(-2).map(c=>c.id)).toEqual([calls[1].id,calls[4].id]);
+  expect(calls[1].id).not.toBe(calls[0].id);
+  expect(calls[4].id).not.toBe(calls[3].id);
+  expect(await stored(request)).toMatchObject({uploads:0,messages:0});
+  expect(published).toHaveLength(0);
+  await expect(el('text')).toHaveValue('Keep this reply');
+  await expect(el('progress')).toBeHidden();
+  await expect(el('attachment')).toBeEmpty();
+  await expect(el('file')).toHaveValue('');
+  await el('send').click();
+  await expect(el('messages').locator('li')).toHaveCount(1);
+  expect(published).toHaveLength(1);
+  expect(published[0]).toMatchObject({attachments:[],text:'Keep this reply'});
+ });
+
+ test(`cancellation respects loss of chat authority before cleanup on ${surface}`,async({page,request})=>{
+  const el=await compose(page);
+  const actions=[];
+  await page.route('**/chat/uploads/*',async route=>{
+   const action=route.request().url().split('/').at(-1);
+   actions.push(action);
+   if(action==='part'&&actions.filter(a=>a==='part').length===2){
+    await route.fulfill({status:503,json:{}});
+   }else await route.continue();
+  });
+  await el('file').setInputFiles([file('one.txt'),file('two.txt')]);
+  await el('send').click();
+  await expect(el('status')).toContainText('Не удалось завершить операцию');
+  expect(await stored(request)).toMatchObject({uploads:2,messages:0});
+  expect((await request.post(chatOrigin+'/fixture/revoke',{data:{}})).status()).toBe(200);
+  await el('cancel-files').click();
+  await expect(el('status')).toContainText('Доступ к чату не разрешён');
+  await expect(el('text')).toHaveValue('');
+  await expect(el('inbox').locator('li')).toHaveCount(0);
+  await expect(el('send')).toBeDisabled();
+  expect(actions.filter(a=>a==='cancel')).toHaveLength(1);
+  expect(await stored(request)).toMatchObject({uploads:2,messages:0});
+ });
+
+ test(`an unconfirmed publication cannot be cancelled as an upload on ${surface}`,async({page,request})=>{
+  expect((await request.post(chatOrigin+'/fixture/reset',{data:{failSend:true}})).status()).toBe(200);
+  const el=await compose(page),attempts=[],cancelled=[];
+  await page.route('**/chat/send',async route=>{
+   attempts.push(route.request().postDataJSON());
+   await route.continue();
+  });
+  await page.route('**/chat/uploads/cancel',async route=>{
+   cancelled.push(route.request().postDataJSON());
+   await route.continue();
+  });
+  await el('file').setInputFiles(file('published.txt'));
+  await el('send').click();
+  await expect(el('status')).toContainText('Не удалось завершить операцию');
+  await expect(el('cancel-files')).toBeHidden();
+  await el('cancel-files').dispatchEvent('click');
+  await expect(el('file')).toBeDisabled();
+  await el('send').click();
+  await expect(el('messages').locator('li')).toHaveCount(1);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(cancelled).toHaveLength(0);
+  expect(await stored(request)).toMatchObject({uploads:1,messages:1});
+ });
+}

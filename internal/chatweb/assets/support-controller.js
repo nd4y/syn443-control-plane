@@ -132,7 +132,7 @@ function releasePreview(){
  previewRegion.replaceChildren();previewRegion.hidden=true;
 }
 let authenticated=false,thread='',messages=[],inbox=[],pending=null,busy=false,epoch=0,nextPoll=0;
-let composing=false;
+let composing=false,uploadOwner=null;
 let historyPage=null,olderEnd=false,newerEnd=false,inboxPage=null,moreInbox=false,inboxEnd=null;
 let workEpoch=null,authorityRequired=false,failures=0,manualAt=0,destroyed=false;
 const requests=new Set();
@@ -159,6 +159,10 @@ function clearLookup(clearField=false){
  $('incident-result').hidden=true;
 }
 function forget(){clearLookup(true);if(embedded)$('empty').hidden=true;releasePrepared();releasePreview();epoch++;authenticated=false;thread='';resetHistory();inbox=[];inboxPage=null;inboxEnd=null;moreInbox=false;pending=null;composing=false;$('text').value='';$('file').value='';$('attachment').textContent='';$('messages').replaceChildren();$('inbox').replaceChildren();$('thread-title').textContent='Выберите диалог';}
+function canRemoveFiles(){
+ return !!(authenticated&&thread&&$('file').files.length&&!pending?.dispatched&&
+  (!busy||pending&&uploadOwner===pending&&workEpoch===epoch));
+}
 function controls(){
  const offline=!networkAvailable();
  $('incident-find').disabled=offline||!authenticated||busy||!refPattern.test($('incident-ref').value);
@@ -166,6 +170,10 @@ function controls(){
  if(embedded)$('retry').disabled=offline||busy||Date.now()<manualAt;
  for(const name of ['text','file','send'])$(name).disabled=!authenticated||!thread||busy||!!pending&&name!=='send';
  $('send').disabled||=offline||composing||!pending&&!$('text').value.trim()&&!$('file').files.length;
+ const cancel=$('cancel-files');
+ cancel.hidden=!$('file').files.length||!!pending?.dispatched;
+ cancel.disabled=!canRemoveFiles();
+ cancel.textContent=pending?'Отменить загрузку':'Убрать файлы';
  $('discard').disabled=busy||!pending;$('login').disabled=offline||authenticated||busy;$('logout').disabled=offline||!authenticated||busy;
  $('older').disabled=offline||busy||!messages.length||olderEnd;
  $('newer').hidden=$('latest').hidden=!historyPage;
@@ -173,11 +181,11 @@ function controls(){
  $('more').disabled=offline||!authenticated||busy||!moreInbox;
  $('inbox-first').hidden=!inboxPage;$('inbox-first').disabled=offline||busy;
 }
-async function request(path,body={}){
+async function request(path,body={},timeout=25000){
  if(destroyed||workEpoch!==epoch||!visible())throw Error('stale');
  if(!networkAvailable())throw Error('offline');
  const current=epoch,controller=new AbortController();requests.add(controller);
- const timer=setTimeout(()=>controller.abort(),25000);
+ const timer=setTimeout(()=>controller.abort(),timeout);
  try{
  const response=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json','X-Syn443-CSRF':'1'},body:JSON.stringify(body),signal:controller.signal});
  if(current!==epoch)throw Error('stale');
@@ -193,7 +201,7 @@ async function request(path,body={}){
  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
  }finally{clearTimeout(timer);requests.delete(controller);}
 }
-const api=(action,body)=>{if(!actions.has(action))throw Error('invalid');return request('/chat/'+action,body);};
+const api=(action,body,timeout)=>{if(!actions.has(action))throw Error('invalid');return request('/chat/'+action,body,timeout);};
 async function work(fn){
  if(busy||destroyed||!visible())return;
  if(!networkAvailable()){reportOffline();controls();return;}
@@ -334,6 +342,42 @@ function composition(event){composing=event.type==='compositionstart';controls()
 composer.addEventListener('compositionstart',composition);
 composer.addEventListener('compositionend',composition);
 $('file').onchange=()=>{$('attachment').textContent=Array.from($('file').files).map(f=>f.name+' ('+Math.ceil(f.size/1024)+' КБ)').join(', ');controls();};
+const localCancellation='Загрузка остановлена. Удаление файлов на сервере не подтверждено.';
+async function releaseUploads(attempt){
+ // Cancel only reservations from this unsent attempt. The server independently
+ // verifies the current grant and rejects deletion of linked files.
+ const deadline=performance.now()+5000;
+ let confirmed=!attempt.awaitingBegin;
+ for(const item of attempt.files){
+  if(!item.upload)continue;
+  const remaining=Math.ceil(deadline-performance.now());
+  if(remaining<=0){confirmed=false;break;}
+  try{
+   const reply=await api('uploads/cancel',{upload:item.upload},remaining);
+   if(reply?.ok!==true)confirmed=false;
+  }catch(error){
+   if(['auth','denied','stale','rate','offline'].includes(error.message)||workEpoch!==epoch)throw error;
+   confirmed=false;
+  }
+ }
+ if(workEpoch===epoch&&visible())status(confirmed?'Загрузка отменена. Сообщение не отправлено.':localCancellation);
+}
+$('cancel-files').onclick=()=>{
+ if(!canRemoveFiles()||!visible())return;
+ const attempt=pending;
+ $('file').value='';$('attachment').textContent='';$('progress').hidden=true;
+ if(!attempt){status('Вложения убраны.');controls();return;}
+ attempt.cancelled=true;pending=null;
+ status(localCancellation);
+ if(uploadOwner===attempt){
+  // work() owns exactly one active transfer. Its catch block finishes cleanup
+  // under the original session, even if the aborted fetch returns late.
+  for(const controller of requests)controller.abort();
+ }else if(networkAvailable()){
+  void work(()=>releaseUploads(attempt));
+ }
+ controls();
+};
 $('discard').onclick=()=>{pending=null;status('Локальная попытка удалена. Уже доставленное сообщение остаётся у собеседника.');controls();};
 $('compose').onsubmit=event=>event.preventDefault();
 $('send').onclick=()=>{
@@ -343,31 +387,56 @@ $('send').onclick=()=>{
  if([...draft].length>4096||new TextEncoder().encode(draft).length>16384){status('Сократите сообщение до 4096 символов.');return;}
  work(async()=>{
  if(!pending){const text=draft,files=Array.from($('file').files);if(!text.trim()&&!files.length||files.length>4||files.some(f=>!f.size||f.size>MAX))throw Error('invalid');pending={clientId:id(),conversation:thread,text,files:files.map(file=>({file,clientId:id(),sha256:null}))};}
- const uploaded=new Map();
- for(const item of pending.files) {
-  const file=item.file;
-  if(!item.sha256)item.sha256=await hash(await file.arrayBuffer());
-  const metadata={name:file.name,mime:fileTypes.has(file.type)?file.type:'application/octet-stream',kind:'file',size:file.size,sha256:item.sha256};
-  const result=await api('uploads/begin',{conversation:pending.conversation,clientId:item.clientId,...metadata});
-  const upload=result?.attachment?.id;
-  if(typeof upload!=='string'||!wireId.test(upload)||uploaded.has(upload))throw Error('invalid');
-  if(!result.complete) {
-   const parts=new Set(result.parts),count=Math.ceil(file.size/CHUNK);
-   $('progress').hidden=false;
-   for(let part=0;part<count;part++) {
-    if(!parts.has(part)) {
-     const data=new Uint8Array(await file.slice(part*CHUNK,(part+1)*CHUNK).arrayBuffer());
-     await api('uploads/part',{upload,part,data:base64(data),sha256:await hash(data)});
+ const attempt=pending,uploaded=new Map();
+ const check=()=>{
+  if(attempt.cancelled||attempt!==pending||workEpoch!==epoch||!visible()||!authenticated||
+     attempt.conversation!==thread)throw Error('stale');
+ };
+ uploadOwner=attempt;controls();
+ try{
+  for(const item of attempt.files) {
+   const file=item.file;
+   if(!item.sha256)item.sha256=await hash(await file.arrayBuffer());
+   check();
+   const metadata={name:file.name,mime:fileTypes.has(file.type)?file.type:'application/octet-stream',kind:'file',size:file.size,sha256:item.sha256};
+   attempt.awaitingBegin=true;
+   const result=await api('uploads/begin',{conversation:attempt.conversation,clientId:item.clientId,...metadata});
+   const upload=result?.attachment?.id;
+   if(typeof upload!=='string'||!wireId.test(upload)||uploaded.has(upload)||
+      ['name','mime','kind','size','sha256'].some(field=>result.attachment[field]!==metadata[field]))throw Error('invalid');
+   item.upload=upload;attempt.awaitingBegin=false;
+   check();
+   if(!result.complete) {
+    const parts=new Set(result.parts),count=Math.ceil(file.size/CHUNK);
+    $('progress').value=0;$('progress').hidden=false;
+    for(let part=0;part<count;part++) {
+     if(!parts.has(part)) {
+      const data=new Uint8Array(await file.slice(part*CHUNK,(part+1)*CHUNK).arrayBuffer());
+      const sha256=await hash(data);
+      check();
+      await api('uploads/part',{upload,part,data:base64(data),sha256});
+      check();
+     }
+     $('progress').value=(part+1)*100/count;
     }
-    $('progress').value=(part+1)*100/count;
+    await api('uploads/complete',{upload});
+    check();
    }
-   await api('uploads/complete',{upload});
+   uploaded.set(upload,metadata);
   }
-  uploaded.set(upload,metadata);
+  check();
+  // A missing receipt is ambiguous. Never cancel or replace its attachment IDs.
+  attempt.dispatched=true;controls();
+  const reply=await api('send',{conversation:attempt.conversation,clientId:attempt.clientId,text:attempt.text,attachments:[...uploaded.keys()]});
+  check();
+  if(!confirmsMessage(reply,attempt,uploaded))throw Error('invalid');
+  pending=null;$('text').value='';$('file').value='';$('attachment').textContent='';status('Отправлено.');await refresh(historyPage?'latest':'poll');
+ }catch(error){
+  if(!attempt.cancelled||workEpoch!==epoch||!authenticated||!visible())throw error;
+  await releaseUploads(attempt);
+ }finally{
+  if(uploadOwner===attempt)uploadOwner=null;
  }
- const reply=await api('send',{conversation:pending.conversation,clientId:pending.clientId,text:pending.text,attachments:[...uploaded.keys()]});
- if(!confirmsMessage(reply,pending,uploaded))throw Error('invalid');
- pending=null;$('text').value='';$('file').value='';$('attachment').textContent='';status('Отправлено.');await refresh(historyPage?'latest':'poll');
  });};
 function requireAttachmentContext(started,conversation){
  if(destroyed||!authenticated||!visible()||started!==epoch||thread!==conversation)throw Error('stale');

@@ -40,6 +40,7 @@ export function Support() {
             <progress id="support-progress" max="100" value="0" aria-label="Передача файла" hidden />
             <div className="support-actions">
               <Button id="support-send" type="button" variant="primary" isDisabled>Отправить</Button>
+              <Button id="support-cancel-files" type="button" variant="secondary" hidden isDisabled>Убрать файлы</Button>
               <Button id="support-discard" type="button" variant="secondary" isDisabled>Удалить локальную попытку</Button>
             </div>
           </form>
