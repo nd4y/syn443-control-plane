@@ -220,14 +220,17 @@ func checkJoinedTrialBaselineDomains(t *testing.T, base *joinedTrialAuthority, n
 	}
 }
 
-func checkJoinedTrialConfigSigning(t *testing.T, approver *LocalTrialConfigApprover, retention *SQLLocalTrialConfigRetention,
+func checkJoinedTrialConfigSigning(t *testing.T, approver *LocalTrialConfigApprover,
 	base *joinedTrialAuthority, now func() time.Time) {
 	t.Helper()
 	ctx := t.Context()
 	a := base.admission
 	key := trialOwnerKey(t)
 	roots := map[string]*ecdsa.PublicKey{"joined-trial-config": &key.PublicKey}
-	signer, err := NewLocalTrialConfigSigner(approver, retention, "joined-trial-config", key, roots)
+	if _, err := fixtureOwner.ExecContext(ctx, localTrialProjectionSchema); err != nil {
+		t.Fatal("install the optional projection after CONFIG custody", err)
+	}
+	signer, err := NewProjectedLocalTrialConfigSigner(ctx, approver, "joined-trial-config", key, roots)
 	if err != nil {
 		t.Fatal("open the existing distinct CONFIG signer", err)
 	}
@@ -269,6 +272,10 @@ func checkJoinedTrialConfigSigning(t *testing.T, approver *LocalTrialConfigAppro
 		return row
 	}
 	retained := read()
+	snapshot := readProjectedTrial(t, a, roots, now())
+	if snapshot.Trial != first.Trial || snapshot.Approval.Compact != first.Compact {
+		t.Fatal("the independent projection did not reproduce signed CONFIG")
+	}
 	binding, err := localTrialApprovalBinding(a, first.Trial, retained.artifactHash, min(retained.previewExpires, first.Trial.TrialUntilMs))
 	if err != nil {
 		t.Fatal("reconstruct the signed approval's exact binding", err)
@@ -292,7 +299,7 @@ func checkJoinedTrialConfigSigning(t *testing.T, approver *LocalTrialConfigAppro
 	if got, err := signer.Approve(ctx, a.ID, now()); !errors.Is(err, enrollment.ErrUnavailable) || got != (LocalTrialSignedApproval{}) || base.locked != locked+1 {
 		t.Fatal("withdrawn bootstrap authority still released a retained signature", err)
 	}
-	if read() != retained {
+	if read() != retained || readProjectedTrial(t, a, roots, now()) != snapshot {
 		t.Fatal("the denied re-read changed first-record CONFIG custody")
 	}
 }
@@ -488,7 +495,7 @@ func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *te
 				checkJoinedTrialBaselineDomains(t, base, f.now)
 				clockCount(0)
 			case "signed-first-retry-and-registry-withdrawal":
-				checkJoinedTrialConfigSigning(t, approver, retention, base, f.now)
+				checkJoinedTrialConfigSigning(t, approver, base, f.now)
 				clockCount(1)
 			case "registry-replaced-after-capture":
 				base.afterCapture = func() { replaceJoinedTrialRegistry(t, m.device) }

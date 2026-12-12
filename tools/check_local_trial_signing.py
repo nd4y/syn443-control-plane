@@ -58,7 +58,7 @@ def verify_source(root):
         for path in (root / folder).rglob('*.go'):
             if path.name.endswith('_test.go') or path.relative_to(root).as_posix() in allowed:
                 continue
-            assert not re.search(r'\bNewLocalTrial(?:ConfigSigner|PolicyIssuer)\s*\(', path.read_text(encoding='utf-8')), 'Trial signing unexpectedly installed'
+            assert not re.search(r'\bNew(?:ProjectedLocalTrialConfigSigner|LocalTrialConfigSigner|LocalTrialPolicyIssuer)\b', path.read_text(encoding='utf-8')), 'Trial signing unexpectedly installed'
     workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
     for marker in (
         'python3 tools/check_local_trial_signing.py exit-country-core-tests.jsonl --stage ordinary --coverage coverage.out',

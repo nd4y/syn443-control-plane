@@ -129,6 +129,11 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		defer cancel()
 		return upgradeControlPlaneDefinitions(ctx, store.DB, deviceprovisioning.LocalTrialConfigOwnerDefinitions())
 	}
+	if command == "upgrade-local-trial-projection" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		return upgradeControlPlaneDefinitions(ctx, store.DB, deviceprovisioning.LocalTrialProjectionOwnerDefinitions())
+	}
 	if command == "upgrade-local-trial-config-bootstrap-fence" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()

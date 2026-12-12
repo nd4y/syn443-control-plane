@@ -72,7 +72,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                         verify_source(target)
                     path.write_text(original, encoding='utf-8')
             injected = target / 'internal/unsafe.go'
-            for name in ('NewLocalTrialConfigSigner', 'NewLocalTrialPolicyIssuer'):
+            for name in ('NewLocalTrialConfigSigner', 'NewLocalTrialPolicyIssuer', 'NewProjectedLocalTrialConfigSigner'):
                 injected.write_text('package unsafe\nfunc install(){'+name+'()}\n', encoding='utf-8')
                 with self.assertRaises(AssertionError):
                     verify_source(target)

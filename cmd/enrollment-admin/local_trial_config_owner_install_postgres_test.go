@@ -16,6 +16,7 @@ import (
 func TestLocalTrialConfigOwnerUpgradePreservesAuthorityAndRollsBackLateDDL(t *testing.T) {
 	db, ordinary := newControlPlaneUpgradeFixture(t, "syn443_ci_trial_owner_upgrade")
 	upgrade := func() error { return runArguments([]string{"upgrade-local-trial-config"}, nil, nil) }
+	project := func() error { return runArguments([]string{"upgrade-local-trial-projection"}, nil, nil) }
 	if err := upgrade(); err == nil {
 		t.Fatal("unrecognized database installed trial custody")
 	}
@@ -26,6 +27,9 @@ func TestLocalTrialConfigOwnerUpgradePreservesAuthorityAndRollsBackLateDDL(t *te
 	}
 	if err := ordinary(); err != nil {
 		t.Fatal(err)
+	}
+	if err := project(); err == nil {
+		t.Fatal("projection installation before CONFIG custody")
 	}
 	if _, err := db.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires)
  VALUES('fixture-trial-actor','configuration.local-trial.v1','device','fixture-trial-device',1)`); err != nil {
@@ -97,5 +101,32 @@ func TestLocalTrialConfigOwnerUpgradePreservesAuthorityAndRollsBackLateDDL(t *te
  OR has_any_column_privilege(roles.name,'public.managed_local_trial_config_'||part.name,'SELECT,INSERT,UPDATE,REFERENCES')
  OR has_sequence_privilege(roles.name,'public.managed_local_trial_config_incarnation_sequence','USAGE,SELECT,UPDATE'))`).Scan(&entries, &widened); err != nil || entries != 3 || widened {
 		t.Fatal("owner grant boundary", err)
+	}
+	// Run the separate optional upgrade through the real owner entry point.
+	if err = runArguments([]string{"upgrade-local-trial-projection", "--enable"}, nil, nil); err == nil {
+		t.Fatal("owner upgrade accepted extra arguments")
+	}
+	lateProjection := append(deviceprovisioning.LocalTrialProjectionOwnerDefinitions(), `SELECT syn443_synthetic_missing_trial_upgrade_tail()`)
+	if err = upgradeControlPlaneDefinitions(t.Context(), db, lateProjection); !errors.As(err, &pg) || pg.Code != "42883" {
+		t.Fatal("late projection rollback fixture", err)
+	}
+	checkProjection := func(installed bool) {
+		t.Helper()
+		var table, fn bool
+		var incarnation int64
+		err := db.QueryRow(`SELECT to_regclass('public.managed_local_trial_approval_projections') IS NOT NULL,
+ to_regprocedure('public.managed_local_trial_project(bytea,text,text,text,text,bigint,boolean,bigint)') IS NOT NULL,
+ (SELECT incarnation FROM managed_local_trial_config_incarnations WHERE actor='fixture-trial-actor')`).Scan(&table, &fn, &incarnation)
+		if err != nil || table != installed || fn != installed || incarnation != original {
+			t.Fatal("optional projection installation or existing incarnation changed", err)
+		}
+		check(true)
+	}
+	checkProjection(false)
+	for range 2 {
+		if err = project(); err != nil {
+			t.Fatal("explicit projection upgrade", err)
+		}
+		checkProjection(true)
 	}
 }

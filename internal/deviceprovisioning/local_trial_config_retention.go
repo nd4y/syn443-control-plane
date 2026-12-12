@@ -58,6 +58,21 @@ func NewSQLLocalTrialConfigRetention(ctx context.Context, db *sql.DB) (*SQLLocal
 	return &SQLLocalTrialConfigRetention{}, nil
 }
 
+func projectedTrialRetention(ctx context.Context, approver *LocalTrialConfigApprover) (*SQLLocalTrialConfigRetention, error) {
+	if approver == nil || approver.compiler == nil || approver.compiler.Store == nil {
+		return nil, enrollment.ErrDenied
+	}
+	port, ok := approver.retention.(*SQLLocalTrialConfigRetention)
+	if !ok || port == nil {
+		return nil, enrollment.ErrDenied
+	}
+	db := approver.compiler.Store.DB
+	if _, err := NewSQLLocalTrialConfigRetention(ctx, db); err != nil || !localTrialProjectionAvailable(ctx, db) {
+		return nil, enrollment.ErrDenied
+	}
+	return port, nil
+}
+
 // Explicit private encoding: the public owner type intentionally has json:"-"
 // fields. This is a custody fingerprint, not a remotely accepted authority.
 // Candidate bytes/hash belong to the sealed artifact and first approval.

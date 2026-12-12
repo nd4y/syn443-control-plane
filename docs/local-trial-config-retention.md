@@ -59,6 +59,31 @@ Physical garbage collection, retained tombstones, bounded storage quotas and
 the production authority/consumer remain open release requirements. This slice
 does not claim completed retention cleanup or an end-to-end M3 trial.
 
+## Optional first-approval projection
+
+After CONFIG custody, `enrollment-admin upgrade-local-trial-projection`
+installs a separate owner migration under the same protected transaction.
+It adds a private table keyed by the original approval ID and one
+`managed_local_trial_project` EXECUTE for the existing restricted publisher.
+No service receives table access, additional device grants or a POLICY key.
+Ordinary startup and the original CONFIG upgrade leave this option disabled.
+
+`NewProjectedLocalTrialConfigSigner` verifies the first compact in the
+existing compiler transaction. The definer stores it with the candidate
+content hash, trial hash, compact and artifact hashes, and original approval
+deadline. A third required audit links the compact hash to the trial hash.
+All three records and audits commit together on first issuance. Retry and
+post-commit readback check the exact projection, its original audit and the
+current CONFIG fences. Missing, replaced or expired projections fail closed.
+No historical approval is backfilled. Removal of an approval cascades to
+its projection under the same owner custody rules.
+
+The PostgreSQL fixture reconstructs the signed trial from an independently
+supplied admission and this projection without opening the CONFIG artifact.
+A production POLICY reader still needs independent current authority, signature
+verification and first-permit custody. This migration provides no such reader,
+runtime signer, delivery path or permission to start a trial.
+
 ## Installed-bootstrap requirement
 
 `enrollment-admin upgrade-local-trial-config-bootstrap-fence` installs the
@@ -74,9 +99,19 @@ denies the operation before retention, commit or readback.
 The publisher receives one Boolean check. Raw witnesses, descriptors and
 anchors remain private. The optional installer adds no runtime consumer.
 
-`tools/check_local_trial_retention.py` requires three ordinary roots and nine
-real PostgreSQL roots, including actual restricted LOGINs, first-byte/no-resign,
+`tools/check_local_trial_retention.py` requires four ordinary roots and twelve
+real PostgreSQL roots, including exact projection checks, restricted LOGINs, first-byte/no-resign,
 collisions, revoke/regrant, exclusive deadlines, audit rollback/corruption,
 concurrent first writers, elapsed pre-dispatch time and repeat/failed owner
 installation. They run only in the existing hosted Go/PostgreSQL jobs. Source
 and Python evidence checks do not establish that those runtime tests passed.
+
+
+### Switching CONFIG writers
+
+Use a single writer mode for each admission. Drain the existing signer before
+enabling the projection writer for new admissions. A legacy writer can commit
+a first approval without a projection. The projection signer will then reject
+that admission, including after a retry. Finish existing trials with the
+original flow or let them expire. Never derive a missing projection from an
+unverified request. Installing the SQL extension alone does not switch writers.
