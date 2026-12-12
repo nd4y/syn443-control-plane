@@ -29,6 +29,9 @@ REQUIRED = {
         ),
     },
     'postgres': {
+        'cmd/enrollment-api/local_trial_witness_startup_postgres_test.go': (
+            'TestEnrollmentLocalTrialWitnessStartupPostgres',
+        ),
         'internal/deviceprovisioning/local_trial_bootstrap_witness_postgres_test.go': (
             'TestLocalTrialBootstrapWitnessJoinsExactDPoPAndFirstRegistryVersion',
             'TestLocalTrialBootstrapWitnessDeniesForeignOrUnsignedInstalledEvidence',
@@ -83,6 +86,39 @@ MARKERS = (
     'python3 tools/check_local_trial_retention.py exit-country-core-tests.jsonl --stage ordinary',
     'python3 tools/check_local_trial_retention.py exit-country-postgres-tests.jsonl --stage postgres',
 )
+ENROLLMENT_STARTUP = Path('cmd/enrollment-api/local_trial_witness_startup.go')
+ENROLLMENT_MAIN = Path('cmd/enrollment-api/main.go')
+WITNESS_INSTALLER = re.compile(r'\b(InstallLocalTrialWitness|InstallLocalTrialBootstrapWitness|NewLocalTrialAdmissionControl)\s*\(')
+ENROLLMENT_ENTRY = re.compile(r'\binstallEnrollmentLocalTrialWitness\s*\(')
+
+
+def verify_startup(root):
+    main = (root / ENROLLMENT_MAIN).read_text(encoding='utf-8')
+    entry = 'installEnrollmentLocalTrialWitness(ctx, api, os.Getenv(localTrialWitnessEpochEnvironment))'
+    assert len(ENROLLMENT_ENTRY.findall(main)) == main.count(entry) == 1, 'Missing exact Enrollment entry point'
+    assert main.index(entry) < main.index('server := &http.Server'), 'Late Enrollment entry point'
+    startup = (root / ENROLLMENT_STARTUP).read_text(encoding='utf-8')
+    markers = (
+        'const localTrialWitnessEpochEnvironment = "SYN443_LOCAL_TRIAL_WITNESS_EPOCH_FILE"',
+        'if epochPath == "" {\n\t\treturn nil\n\t}',
+        'head, err := supportstatusauthority.FileEpochHead(epochPath)',
+        'context.WithTimeout(ctx, 5*time.Second)',
+        'if err := api.InstallLocalTrialBootstrapWitness(check, head); err != nil {',
+    )
+    assert all(startup.count(marker) == 1 for marker in markers), 'Enrollment startup lost an opt-in guard'
+    assert [startup.index(marker) for marker in markers] == sorted(startup.index(marker) for marker in markers)
+    assert WITNESS_INSTALLER.findall(startup) == ['InstallLocalTrialBootstrapWitness'], 'Unexpected Enrollment startup authority'
+    for folder in ('internal', 'cmd'):
+        for path in (root / folder).rglob('*.go'):
+            if path.name.endswith('_test.go') or path.name in {'local_trial_device_admission.go', 'local_trial_admission.go'}:
+                continue
+            relative = path.relative_to(root)
+            if relative == ENROLLMENT_STARTUP:
+                continue
+            text = path.read_text(encoding='utf-8')
+            assert not WITNESS_INSTALLER.search(text), 'Unexpected runtime installation'
+            if relative != ENROLLMENT_MAIN:
+                assert not ENROLLMENT_ENTRY.search(text), 'Unexpected Enrollment entry point'
 
 
 def verify_source(root):
@@ -92,12 +128,10 @@ def verify_source(root):
             assert len(names) == len(set(names)) == len(expected) and set(names) == set(expected), 'Admission roots changed'
     workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
     assert all(workflow.count(marker) == 1 for marker in MARKERS), 'Admission or prior gate missing'
-    assert (root / 'tools/test_invitations.sh').read_text(encoding='utf-8').count('LocalTrialAdmissionOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1
-    for folder in ('internal', 'cmd'):
-        for path in (root / folder).rglob('*.go'):
-            if path.name.endswith('_test.go') or path.name in {'local_trial_device_admission.go', 'local_trial_admission.go'}:
-                continue
-            assert not re.search(r'\b(?:InstallLocalTrialWitness|InstallLocalTrialBootstrapWitness|NewLocalTrialAdmissionControl)\s*\(', path.read_text(encoding='utf-8')), 'Unexpected runtime installation'
+    invitations = (root / 'tools/test_invitations.sh').read_text(encoding='utf-8')
+    assert invitations.count('LocalTrialAdmissionOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1
+    assert invitations.count('TestEnrollment(Archive|RouteDiagnostic|LocalTrialWitness)Startup.*Postgres$') == 1
+    verify_startup(root)
 
 
 def pairs(items):

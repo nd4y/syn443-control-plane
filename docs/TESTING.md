@@ -87,8 +87,10 @@ it does not establish network availability or change CHK-12 from partial.
 The [local-trial device witness](local-trial-device-witness.md) adds four
 required PostgreSQL roots to the actual enrollment suite. They verify the
 purpose-bound device proof against an existing signed and acknowledged
-publication. Joined administrative admission and native trial acceptance
-still have separate gates.
+publication. The Enrollment startup root exercises the default-disabled
+route, prior owner migration, restricted PostgreSQL login and explicit epoch
+file. Joined administrative admission and native trial acceptance still have
+separate gates.
 
 The source-pending [CONFIG custody provider](local-trial-config-retention.md)
 adds 3 ordinary and 9 PostgreSQL roots required by
