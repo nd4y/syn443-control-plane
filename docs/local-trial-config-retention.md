@@ -3,8 +3,8 @@
 This source adds an explicit owner installation and an uninstalled CONFIG
 retention provider. It does not enable a trial, authenticate a cross-realm
 own-device request, install a signer/worker, issue a POLICY permit, or publish
-an ordinary device configuration. The real `LocalTrialConfigAuthority` remains
-a separate required capability. The PostgreSQL authority fixture is synthetic.
+an ordinary device configuration. The [authenticated CONFIG authority](local-trial-config-approval.md#authenticated-config-authority)
+is a separate explicit capability. PostgreSQL fixtures use synthetic accounts.
 
 `enrollment-admin upgrade-local-trial-config` installs only
 `LocalTrialConfigOwnerDefinitions()` using the existing protected owner

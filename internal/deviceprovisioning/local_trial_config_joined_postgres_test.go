@@ -21,14 +21,12 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
-// The adapter belongs to one synthetic admission. The real OIDC/DPoP proof
-// reader, Enrollment mTLS verifier and SQL fences own all checked evidence.
-// It installs no production capture implementation or authority defaults.
+// Compare the production authority with independently assembled fixture
+// evidence. Only call counting and fault injection belong to the test.
 type joinedTrialAuthority struct {
-	read         func(context.Context, time.Time) (localTrialAdmissionMetadata, error)
+	authority    LocalTrialConfigAuthority
 	baseline     *LocalTrialBaselineClient
 	metadata     localTrialAdmissionMetadata
-	clockPolicy  localTrialClockPolicy
 	plan         localTrialClockPlan
 	expect       enrollment.LocalTrialBaselineEvidence
 	verified     enrollment.LocalTrialBaselineResult
@@ -41,34 +39,23 @@ func (a *joinedTrialAuthority) Capture(ctx context.Context, id string, at time.T
 	if id != a.admission.ID {
 		return LocalTrialConfigAdmission{}, enrollment.ErrDenied
 	}
-	current, err := a.read(ctx, at)
-	if err != nil || current != a.metadata {
-		return LocalTrialConfigAdmission{}, enrollment.ErrDenied
-	}
-	baseline, err := a.baseline.VerifyLocalTrialBaseline(ctx, a.expect, at)
-	if err != nil || baseline != a.verified {
+	got, err := a.authority.Capture(ctx, id, at)
+	if err != nil || got != a.admission {
 		return LocalTrialConfigAdmission{}, enrollment.ErrDenied
 	}
 	if change := a.afterCapture; change != nil {
 		a.afterCapture = nil
 		change()
 	}
-	return a.admission, nil
+	return got, nil
 }
 
 func (a *joinedTrialAuthority) LockExact(ctx context.Context, tx *sql.Tx, admission LocalTrialConfigAdmission, anchor time.Time) error {
 	if admission != a.admission {
 		return enrollment.ErrDenied
 	}
-	plan, err := retainLocalTrialClockPlan(ctx, tx, a.metadata, a.clockPolicy, anchor)
-	if err != nil || plan != a.plan {
-		return enrollment.ErrDenied
-	}
-	if err := lockLocalTrialBaselineSnapshot(ctx, tx, a.metadata, plan, a.verified, anchor); err != nil {
-		return err
-	}
 	a.locked++
-	return nil
+	return a.authority.LockExact(ctx, tx, admission, anchor)
 }
 
 // Use a genuinely signed ordinary fixture policy with the private Enrollment
@@ -142,6 +129,25 @@ func checkJoinedTrialBaselineDomains(t *testing.T, base *joinedTrialAuthority, n
 	t.Helper()
 	ctx := t.Context()
 	m := base.metadata
+	if got, err := base.authority.Capture(ctx, m.admission, now()); err != nil || got != base.admission {
+		t.Fatal("capture independent signed and support bounds", err)
+	}
+	lockCaptured := func(a LocalTrialConfigAdmission) error {
+		tx, err := fixtureSigner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		return base.authority.LockExact(ctx, tx, a, now())
+	}
+	if err := lockCaptured(base.admission); err != nil {
+		t.Fatal("current capture did not pass transaction checks", err)
+	}
+	changed := base.admission
+	changed.Binding.ProposalHash = identity.Hash([]byte("a different reviewed proposal"))
+	if err := lockCaptured(changed); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("authority accepted a different proposal after capture", err)
+	}
 	lock := func(expected localTrialAdmissionMetadata, plan localTrialClockPlan) error {
 		t.Helper()
 		tx, err := fixtureSigner.BeginTx(ctx, nil)
@@ -205,6 +211,12 @@ func checkJoinedTrialBaselineDomains(t *testing.T, base *joinedTrialAuthority, n
 	}
 	if err := lock(m, base.plan); !errors.Is(err, enrollment.ErrDenied) {
 		t.Fatal("stale independent support floor passed the original holder fence", err)
+	}
+	if err := lockCaptured(base.admission); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("authority accepted a changed holder floor with the same maximum", err)
+	}
+	if got, err := base.authority.Capture(ctx, m.admission, now()); err == nil || got != (LocalTrialConfigAdmission{}) {
+		t.Fatal("capture revived a stale holder after a floor change")
 	}
 }
 
@@ -285,6 +297,69 @@ func checkJoinedTrialConfigSigning(t *testing.T, approver *LocalTrialConfigAppro
 	}
 }
 
+func checkRetainedTrialAuthority(t *testing.T, f *trialAdmissionFixture, authority LocalTrialConfigAuthority, a LocalTrialConfigAdmission) {
+	t.Helper()
+	ctx := t.Context()
+	denied := func() {
+		t.Helper()
+		if got, err := authority.Capture(ctx, a.ID, f.now()); err == nil || got != (LocalTrialConfigAdmission{}) {
+			t.Fatal("retained admission bypassed fresh authorization")
+		}
+		tx, err := fixtureSigner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := authority.LockExact(ctx, tx, a, f.now()); !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal("stale capture still authorized an in-transaction read", err)
+		}
+	}
+	f.head.Store(a.Binding.SecurityEpoch + 1)
+	denied()
+	f.head.Store(a.Binding.SecurityEpoch)
+	// Advance only the independent external head after all SQL checks. The
+	// database is unchanged, so an entry-time check alone would still pass.
+	owner := authority.(*authenticatedTrialAuthority)
+	original := owner.head
+	reads := 0
+	owner.head = func(context.Context) (int64, error) {
+		reads++
+		if reads == 1 {
+			return a.Binding.SecurityEpoch, nil
+		}
+		return a.Binding.SecurityEpoch + 1, nil
+	}
+	check, err := fixtureSigner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := authority.LockExact(ctx, check, a, f.now())
+	owner.head = original
+	if check.Rollback() != nil || reads != 2 || !errors.Is(late, enrollment.ErrDenied) {
+		t.Fatal("epoch changed while checking the retained admission", late)
+	}
+	// Recreate the same text grant with a new incarnation. The original
+	// receipt must cease to authorize both capture and retained readback.
+	tx, err := fixtureOwner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var expiration int64
+	if err := tx.QueryRowContext(ctx, `DELETE FROM catalog_acl WHERE actor=$1 AND action=$2 AND target_kind='device'
+ AND target_id=$3 RETURNING expires`, a.Actor, a.Action, a.Binding.OwnDevice).Scan(&expiration); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires)
+ VALUES($1,$2,'device',$3,$4)`, a.Actor, a.Action, a.Binding.OwnDevice, expiration); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	denied()
+}
+
 func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *testing.T) {
 	for _, name := range []string{"exact", "registry-replaced-after-capture", "signed-first-retry-and-registry-withdrawal", "independent-policy-and-support-bounds"} {
 		t.Run(name, func(t *testing.T) {
@@ -315,10 +390,24 @@ func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *te
 				t.Fatal("authenticate the exact v2 admission and current ordinary security bounds", err)
 			}
 			clockPolicy := trialClockPolicyForTest(1, 30000, 10000)
-			plan, err := trialClockCommit(ctx, fixtureSigner, m, clockPolicy, f.now())
+			// Project the expected plan independently, then discard it. Only
+			// the real CONFIG transaction can create a durable first clock.
+			projection, err := fixtureSigner.BeginTx(ctx, nil)
 			if err != nil {
-				t.Fatal("retain the original bounded disposable clock plan", err)
+				t.Fatal(err)
 			}
+			plan, err := retainLocalTrialClockPlan(ctx, projection, m, clockPolicy, f.now())
+			if projection.Rollback() != nil || err != nil {
+				t.Fatal("project original clock independently", err)
+			}
+			clockCount := func(want int) {
+				t.Helper()
+				var n int
+				if err := fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM managed_local_trial_clocks WHERE admission_id=$1`, m.admission).Scan(&n); err != nil || n != want {
+					t.Fatal("unexpected durable CONFIG clock count", n, err)
+				}
+			}
+			clockCount(0)
 			baselineOwner, err := enrollment.NewStoredLocalTrialBaselineVerifier(ctx, f.n.deviceStore, f.epoch,
 				func(context.Context) (time.Time, error) { return f.now(), nil }, f.device.Roots)
 			if err != nil {
@@ -373,26 +462,34 @@ func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *te
 					BaselineNotBeforeMs: m.baselineNotBefore, BaselineOfflineUntilMs: m.baselineOffline, BaselineAuthorityUntilMs: verified.UntilMs,
 				},
 			}
-			base := &joinedTrialAuthority{read: read, baseline: client, metadata: m, clockPolicy: clockPolicy,
-				plan: plan, expect: expect, verified: verified, admission: a}
-			authority, err := NewLocalTrialConfigBootstrapAuthority(ctx, fixtureSigner, base)
+			scope := LocalTrialConfigScope{AdmissionID: m.admission, ServiceAuthority: service, ClockPolicyHash: clockPolicy.hash,
+				ClockVersion: clockPolicy.version, TrialMs: clockPolicy.trialMs, ReserveMs: clockPolicy.reserveMs}
+			authority, err := NewAuthenticatedLocalTrialConfigAuthority(ctx, store, f.control.Verifier, f.epoch,
+				f.control.Origin, f.control.AssuranceACR, f.configRoots, client, scope)
 			if err != nil {
-				t.Fatal("set up the exact installed-bootstrap transaction fence", err)
+				t.Fatal("set up original proof, clock, bootstrap and Enrollment verification", err)
 			}
+			base := &joinedTrialAuthority{authority: authority, baseline: client, metadata: m,
+				plan: plan, expect: expect, verified: verified, admission: a}
 			retention, err := NewSQLLocalTrialConfigRetention(ctx, fixtureSigner)
 			if err != nil {
 				t.Fatal("use the existing restricted CONFIG retention", err)
 			}
-			approver, err := NewLocalTrialConfigApprover(ctx, store, f.n.authority.Sources, f.control.Origin, f.configRoots, authority, retention)
+			approver, err := NewLocalTrialConfigApprover(ctx, store, f.n.authority.Sources, f.control.Origin, f.configRoots, base, retention)
 			if err != nil {
-				t.Fatal("use the actual CONFIG approver with the disposable adapter", err)
+				t.Fatal("construct CONFIG approver with the authenticated authority", err)
 			}
 			before := joinedTrialOrdinarySnapshot(t, m.device)
+			if got, err := authority.Capture(ctx, identity.Hash([]byte("other admission")), f.now()); err == nil || got != (LocalTrialConfigAdmission{}) {
+				t.Fatal("different operation obtained the current admission")
+			}
 			switch name {
 			case "independent-policy-and-support-bounds":
 				checkJoinedTrialBaselineDomains(t, base, f.now)
+				clockCount(0)
 			case "signed-first-retry-and-registry-withdrawal":
 				checkJoinedTrialConfigSigning(t, approver, retention, base, f.now)
+				clockCount(1)
 			case "registry-replaced-after-capture":
 				base.afterCapture = func() { replaceJoinedTrialRegistry(t, m.device) }
 				if got, err := approver.Approve(ctx, m.admission, f.now()); !errors.Is(err, enrollment.ErrDenied) || got != (LocalTrialConfigApproval{}) || base.locked != 1 {
@@ -402,6 +499,7 @@ func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *te
 				if err := fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM managed_local_trial_config_retentions WHERE id=$1`, m.admission).Scan(&count); err != nil || count != 0 {
 					t.Fatal("stale bootstrap created a retained CONFIG effect", err)
 				}
+				clockCount(0)
 			default:
 				approved, err := approver.Approve(ctx, m.admission, f.now())
 				if err != nil || approved.ApprovalHash == "" || approved.Trial.TrialID != m.trial || base.locked < 3 {
@@ -419,6 +517,8 @@ func TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline(t *te
 				if again, err := approver.Approve(ctx, m.admission, f.now()); err != nil || again != approved || retained != retainedHash() {
 					t.Fatal("exact retry changed CONFIG approval or the first ciphertext", err)
 				}
+				clockCount(1)
+				checkRetainedTrialAuthority(t, f, authority, a)
 			}
 			if after := joinedTrialOrdinarySnapshot(t, m.device); after != before {
 				t.Fatal("trial CONFIG altered ordinary publication or activation state")

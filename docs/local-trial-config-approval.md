@@ -4,12 +4,12 @@ The separate [signed approval extension](local-trial-signing.md) reuses this
 actual path through an explicit private transaction hook. The original unsigned
 API below remains unchanged and is never accepted as POLICY authority.
 
-This source-pending component recompiles one exact retained device preview and
+This component recompiles one exact retained device preview and
 retains a CONFIG-encrypted candidate under an independently supplied current
 trial admission. It returns unsigned private metadata. It does not issue a
 POLICY permit, publish an ordinary configuration, install an endpoint or run a
-trial. No production authority provider, storage migration, SQL grant or caller
-is installed by this slice.
+trial. Owners must explicitly install the storage and configure the
+[authenticated authority](#authenticated-config-authority).
 
 `NewLocalTrialConfigApprover` requires the actual restricted CONFIG publisher
 login, existing CONFIG store/source reader, copied public preview roots and two
@@ -87,17 +87,50 @@ incarnation/epoch/floor and same-revision baseline drift, source/capability chan
 cancel/late fences, uncertain post-commit authority, foreign retained bytes and
 unchanged ordinary heads/assignments/activation/publication.
 
-The test-only authority capability uses its own exact-action row, separate from
-the preview ACL, and current enrollment/baseline SQL checks. It is not the missing
-real cross-realm own-device admission or an actual device activation ACK. Only
+The original isolated approver tests use a fixture authority with its own
+exact-action row, separate from the preview ACL. The joined test below checks
+the full authority including the original receipt and activation report. Only
 disposable fixture tables receive test grants; runtime SQL and privilege checks
 are unchanged. Seven Python checker tests require exact source roots and reject
 missing, duplicate, foreign, reordered, failed/skipped or incomplete actual
 outcomes. Existing race/coverage/role gates remain mandatory. Go/PostgreSQL
 execution is required in Actions and is not established by local source checks.
 
-Production own-device admission and original receipt verification, compatible
-current authority fencing, durable retention/audit, independent CONFIG signing
-and POLICY issuance, delivery, management-path proof, Android foreground consent,
-native application/restoration and physical acceptance remain open. EDIT-03 and
-EDIT-11 remain partial, AC31 remains planned, and M3 is not complete.
+## Authenticated CONFIG authority
+
+`NewAuthenticatedLocalTrialConfigAuthority` in
+`internal/deviceprovisioning/local_trial_config_authority.go` constructs an
+authority for one admission. Its owner supplies the restricted CONFIG store,
+admin verifier, local epoch head, preview roots, pinned Enrollment client,
+expected installed service authority and versioned duration policy hash.
+The constructor enables no listener, role or background worker.
+
+Each capture reopens the original admin proof, checks current MFA and scope,
+and verifies the v2 installed-bootstrap registry under the admission locks.
+CONFIG checks its own signed single-device preview and exact retained proposal.
+The locks are released before calling the pinned Enrollment service. Approval
+and post-commit readback must agree on the original proof, holder, proposal,
+clock and verified publication ciphertext. The first accepted capture is
+immutable for the lifetime of this authority.
+
+The private v2 Enrollment request carries one epoch and floor pair. It can
+represent a baseline only when the signed epoch matches the deployment epoch
+and the signed floor matches the maximum of the two holder floors. CONFIG
+rejects all other combinations before requesting verification. The signed
+policy, current deployment epoch and **each** original holder floor are still
+checked independently. Supporting other combinations requires a versioned
+private protocol that authenticates both domains.
+
+The CONFIG transaction retains the first clock plan from the original request
+time, compares the complete metadata, checks the verified ciphertext and locks
+the same v2 bootstrap revision. Registry replacement or ACL withdrawal prevents
+release of the retained approval. The joined PostgreSQL test
+`TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline`
+exercises these checks with the real authority, mTLS client, compiler, signer
+and SQL retention in an isolated fixture. It also checks that a rejected first
+approval leaves no durable clock and ordinary publication remains unchanged.
+
+Production installation, independent POLICY custody and delivery, proof of
+management reachability through the candidate, Android foreground consent,
+one-shot apply and restoration, and physical acceptance remain open. EDIT-03
+and EDIT-11 remain partial. AC31 remains planned.
