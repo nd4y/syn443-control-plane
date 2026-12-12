@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/localtrial"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
@@ -14,11 +15,12 @@ import (
 // Only this read capability crosses the owner boundary. In particular a POLICY
 // transaction cannot use CONFIG's clock-creating fence, opener or signing key.
 type authenticatedTrialPolicyAuthority struct {
-	id      string
-	clock   localTrialClockPolicy
-	head    supportstatusauthority.EpochHead
-	capture func(context.Context, string, time.Time) (authenticatedTrialSnapshot, error)
-	first   atomic.Pointer[authenticatedTrialSnapshot]
+	id          string
+	clock       localTrialClockPolicy
+	head        supportstatusauthority.EpochHead
+	capture     func(context.Context, string, time.Time) (authenticatedTrialSnapshot, error)
+	lockSources func(context.Context, *sql.Tx, LocalTrialConfigAdmission, time.Time) (localTrialSourceDigests, error)
+	first       atomic.Pointer[authenticatedTrialSnapshot]
 }
 
 var _ LocalTrialPolicyReadAuthority = (*authenticatedTrialPolicyAuthority)(nil)
@@ -29,17 +31,24 @@ func (*authenticatedTrialPolicyAuthority) String() string {
 func (s *authenticatedTrialPolicyAuthority) GoString() string { return s.String() }
 
 // NewAuthenticatedLocalTrialPolicyAuthority is called on the authentication
-// owner's side. Accept only the concrete authenticated source, never an
-// arbitrary implementation or a caller-supplied approval. This is an in-process
+// owner's side. Require the concrete authenticated source together with
+// CONFIG's private catalog reader. This is an in-process
 // capability boundary, not a separate database login or a network transport.
-func NewAuthenticatedLocalTrialPolicyAuthority(source LocalTrialConfigAuthority) (LocalTrialPolicyReadAuthority, error) {
+func NewAuthenticatedLocalTrialPolicyAuthority(source LocalTrialConfigAuthority, sources *catalog.Store) (LocalTrialPolicyReadAuthority, error) {
+	if sources == nil || sources.DB == nil {
+		return nil, enrollment.ErrDenied
+	}
 	owner, ok := source.(*authenticatedTrialAuthority)
-	if !ok || owner == nil || owner.head == nil || owner.verifier == nil || owner.baseline == nil ||
+	if !ok || owner == nil || owner.store == nil || owner.store.DB == nil || sources.DB != owner.store.DB ||
+		owner.head == nil || owner.verifier == nil || owner.baseline == nil ||
 		len(owner.scope.AdmissionID) != 43 || !archiveAdmissionDigest(owner.scope.AdmissionID) {
 		return nil, enrollment.ErrDenied
 	}
+	checks := &localTrialSourceOwner{auth: owner, compiler: &ConfigurationPublisher{
+		Store: owner.store, Sources: sources, Origin: owner.origin, Roots: owner.roots,
+	}}
 	return &authenticatedTrialPolicyAuthority{id: owner.scope.AdmissionID, clock: owner.clock, head: owner.head,
-		capture: owner.reauthenticateTrialForPolicy}, nil
+		capture: checks.capture, lockSources: checks.lock}, nil
 }
 
 // A previous pin can only constrain a fresh result. Even a cold retry of a
@@ -94,13 +103,17 @@ func (s *authenticatedTrialPolicyAuthority) LockPolicyAdmission(ctx context.Cont
 		return enrollment.ErrDenied
 	}
 	proof := s.first.Load()
-	if proof == nil || proof.admission != a {
+	if proof == nil || proof.admission != a || s.lockSources == nil {
 		return enrollment.ErrDenied
 	}
 	step, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	epoch, err := localtrial.AdmissionEpoch(step, s.head)
 	if err != nil || epoch != proof.metadata.epoch {
+		return enrollment.ErrDenied
+	}
+	digests, err := s.lockSources(step, tx, a, anchor)
+	if err != nil {
 		return enrollment.ErrDenied
 	}
 	if err = lockLocalTrialPolicyClockPlan(step, tx, proof.metadata, s.clock, proof.plan, anchor); err != nil {
@@ -111,6 +124,9 @@ func (s *authenticatedTrialPolicyAuthority) LockPolicyAdmission(ctx context.Cont
 	}
 	if err = lockLocalTrialInstalledBootstrap(step, tx, a, anchor); err != nil {
 		return err
+	}
+	if !digests.matchesProjection(step, tx, a, anchor) {
+		return enrollment.ErrDenied
 	}
 	after, err := localtrial.AdmissionEpoch(step, s.head)
 	if err != nil || after != epoch || step.Err() != nil {

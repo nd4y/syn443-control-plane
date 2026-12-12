@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
@@ -17,7 +18,7 @@ import (
 func TestLocalTrialPolicyAuthorityRequiresAuthenticCaptureAndOwnedFence(t *testing.T) {
 	var typedNil *authenticatedTrialAuthority
 	for _, source := range []LocalTrialConfigAuthority{nil, typedNil, &authenticatedTrialAuthority{}, &localTrialConfigBootstrapAuthority{}} {
-		if auth, err := NewAuthenticatedLocalTrialPolicyAuthority(source); auth != nil || !errors.Is(err, enrollment.ErrDenied) {
+		if auth, err := NewAuthenticatedLocalTrialPolicyAuthority(source, &catalog.Store{DB: &sql.DB{}}); auth != nil || !errors.Is(err, enrollment.ErrDenied) {
 			t.Fatal("unverified source or alternate authority supplied a POLICY capability")
 		}
 	}

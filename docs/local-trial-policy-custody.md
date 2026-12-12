@@ -94,6 +94,20 @@ tests revoke that capability before replay and require rejection on a missing
 clock or lost authority. This boundary is in-process. Independent deployment
 and isolation of the owner are still outstanding.
 
+## Current source access
+
+CONFIG supplies the authenticated admission and its catalog reader backed by
+the same database. Before each issuance and replay it recompiles the exact
+preview outside the transaction. It clears candidate bytes and retains only
+the locks and digests needed for the transaction. Selected profiles are
+excluded from the retained catalog selection.
+
+Before committing, the owner rechecks layer permissions, assignments and
+source dependencies under lock and compares the candidate and artifact with
+the original audited projection. Withdrawal or a changed share revision
+invalidates the request even when the rendered engine bytes would match.
+This check does not renew a grant, create a clock or publish a new policy.
+
 The application does not install this schema or connect a worker to it.
 AC31 still requires production authority, installation, delivery, candidate
 path verification and a device that restores its previous authorized

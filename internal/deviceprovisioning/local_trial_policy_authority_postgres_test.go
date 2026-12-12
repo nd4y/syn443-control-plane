@@ -104,7 +104,7 @@ func (x *authenticatedTrialPolicyFixture) approve(t *testing.T) LocalTrialSigned
 
 func (x *authenticatedTrialPolicyFixture) issuer(t *testing.T, verifier invitation.Verifier) (*LocalTrialPolicyIssuer, LocalTrialPolicyReadAuthority) {
 	t.Helper()
-	auth, err := NewAuthenticatedLocalTrialPolicyAuthority(x.source(verifier))
+	auth, err := NewAuthenticatedLocalTrialPolicyAuthority(x.source(verifier), x.f.n.authority.Sources)
 	if err != nil {
 		t.Fatal("authenticated POLICY authority", err)
 	}
