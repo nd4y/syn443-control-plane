@@ -9,24 +9,24 @@ const inherited=[
  {kind:'template',id:'template-a',revision:2,priority:0,changes:[],permissions:null},
  {kind:'group',id:'group-a',revision:4,priority:12,changes:[],permissions:[]},
 ];
-function phoneDraft(){
+function phoneDraft(now){
  const own={kind:'device',id:source.device,revision:5,priority:0,changes:[dns('ipv4_only')],permissions:[]};
- return {id:source.draftId,revision:3,savedAtMs:Date.now(),proposal:{
-  draftId:source.draftId,draftRevision:3,targetKind:'device',targetId:source.device,mode:'wifi',approvalUntilMs:Date.now()+3600000,
+ return {id:source.draftId,revision:3,savedAtMs:now,proposal:{
+  draftId:source.draftId,draftRevision:3,targetKind:'device',targetId:source.device,mode:'wifi',approvalUntilMs:now+3600000,
   bundles:[{device:source.device,baseRevision:7,baseHash:source.baseHash,layers:[...inherited,own]}],
  }};
 }
-function prepared(input){
+function prepared(input,now){
  const layers=structuredClone(inherited),selected=layers.find(l=>l.kind===input.targetKind);
  const target={kind:selected.kind,id:selected.id,revision:selected.revision,hash:'c'.repeat(64)};
  selected.revision++;selected.changes.push(dns('ipv4_only'));
  const override={kind:'device',id:'device-b',revision:5,priority:0,changes:[dns('prefer_ipv6')],permissions:[]};
- return {version:1,observedAtMs:Date.now(),expiresAtMs:Date.now()+60000,source:{...source},target,
+ return {version:1,observedAtMs:now,expiresAtMs:now+60000,source:{...source},target,
   field,value:'ipv4_only',recipients:[
    {device:source.device,before:'prefer_ipv4',after:'ipv4_only',effectiveChanged:true},
    {device:'device-b',before:'prefer_ipv6',after:'prefer_ipv6',effectiveChanged:false},
   ],proposal:{draftId:input.targetDraftId,draftRevision:1,targetKind:target.kind,targetId:target.id,mode:'wifi',
-   approvalUntilMs:Date.now()+3600000,bundles:[
+   approvalUntilMs:now+3600000,bundles:[
     {device:source.device,baseRevision:7,baseHash:source.baseHash,layers},
     {device:'device-b',baseRevision:4,baseHash:'b'.repeat(64),layers:[...layers,override]},
    ]}};
@@ -41,7 +41,7 @@ async function open(page,request,options={}){
   const {action,payload}=route.request().postDataJSON();
   switch(action){
   case 'configuration.layers.draft.get':
-   if(payload.id===source.draftId)return route.fulfill({json:phoneDraft()});
+   if(payload.id===source.draftId)return route.fulfill({json:phoneDraft(await page.evaluate(()=>Date.now()))});
    break;
   case 'configuration.protocol.get':
    seen.protocols.push(payload);
@@ -49,7 +49,8 @@ async function open(page,request,options={}){
     ...(!options.legacy&&{promotionDraftCreate:capability})}});
   case 'configuration.promotion.prepare':{
    seen.reads.push(payload);
-   const result=prepared(payload);
+   // The synthetic server shares the browser clock across fastForward and retries.
+   const result=prepared(payload,await page.evaluate(()=>Date.now()));
    options.alter?.(result);
    seen.prepared=structuredClone(result);
    return route.fulfill({json:result});
@@ -82,9 +83,15 @@ async function prepare(page,kind='group'){
  await page.locator('#promotion-prepare').click();
  await expect(page.locator('#promotion-prepare')).toBeEnabled();
 }
+async function confirmEffects(page){
+ const confirm=page.locator('#promotion-confirm');
+ await expect(confirm).toBeEnabled();
+ await expect(confirm).not.toBeChecked();
+ await confirm.check();
+}
 async function copy(page){
  await expect(page.locator('#promotion-copy')).toBeDisabled();
- await page.locator('#promotion-confirm').check();
+ await confirmEffects(page);
  await page.locator('#promotion-copy').click();
 }
 
@@ -138,7 +145,7 @@ test('a preparation-only server cannot cause an unguarded copy',async({page,requ
 
 test('changed source text, target and malformed effects invalidate confirmation before any save',async({page,request})=>{
  const options={},seen=await open(page,request,options);await prepare(page);
- await page.locator('#promotion-confirm').check();
+ await confirmEffects(page);
  await page.locator('#promotion-target').selectOption('template:template-a');
  await expect(page.locator('#promotion-confirm')).not.toBeChecked();
  await expect(page.locator('#promotion-effects li')).toHaveCount(0);
@@ -152,7 +159,7 @@ test('changed source text, target and malformed effects invalidate confirmation 
   await expect(page.locator('#promotion-effects li')).toHaveCount(0);
   await expect(page.locator('#promotion-copy')).toBeDisabled();
  }
- options.alter=null;await prepare(page);await page.locator('#promotion-confirm').check();
+ options.alter=null;await prepare(page);await confirmEffects(page);
  const editor=page.locator('#layer-proposal');
  await editor.fill((await editor.inputValue())+' ');
  await expect(page.locator('#layer-promotion')).toBeHidden();
@@ -176,14 +183,53 @@ for(const reject of [403,409]){
 test('recipient review expires on the original clock and is cleared when leaving publication',async({page,request})=>{
  await page.clock.install();
  const seen=await open(page,request);await prepare(page);
- await page.locator('#promotion-confirm').check();
+ const first=seen.prepared;
+ await confirmEffects(page);
  await page.clock.fastForward(61000);
  await expect(page.locator('#promotion-status')).toContainText('Срок проверки истёк');
  await expect(page.locator('#promotion-effects li')).toHaveCount(0);
  await expect(page.locator('#promotion-copy')).toBeDisabled();
- await prepare(page);await page.locator('#promotion-confirm').check();
+ await prepare(page);
+ await expect(page.locator('#promotion-review')).toBeVisible();
+ expect(seen.reads).toHaveLength(2);
+ expect(seen.prepared.observedAtMs).toBeGreaterThanOrEqual(first.expiresAtMs);
+ expect(seen.prepared.proposal.draftId).not.toBe(first.proposal.draftId);
+ await confirmEffects(page);
+ await expect(page.locator('#promotion-copy')).toBeEnabled();
  await page.evaluate(()=>{location.hash='#inventory-title';});
  await expect(page.locator('#promotion-effects li')).toHaveCount(0);
  await expect(page.locator('#promotion-confirm')).not.toBeChecked();
  expect(seen.writes).toHaveLength(0);
+});
+
+// The prepare reply can fit while the larger guarded write exceeds the
+// receipt limit. Pad a non-target fixture layer with multibyte text so a
+// character-count check cannot pass the over-limit case.
+function fitGuardedWrite(result,bytes){
+ const {version,source,target,field,value,recipients,proposal}=result;
+ const extra={path:'/graph/profiles',operation:'set',value:''};
+ proposal.bundles[1].layers.at(-1).changes.push(extra);
+ const raw=JSON.stringify({version:1,action:'configuration.layers.draft.put',requestId:'0'.repeat(36),
+  payload:{draft:{id:proposal.draftId,revision:0,proposal,savedAtMs:0},promotion:{version,source,target,field,value,recipients}}});
+ const remaining=bytes-Buffer.byteLength(raw);
+ extra.value=bytes>262144?'я'.repeat(Math.floor(remaining/2))+'x'.repeat(remaining%2):'x'.repeat(remaining);
+}
+
+test('guarded DNS copy measures the complete UTF-8 request before offering confirmation',async({page,request})=>{
+ let bytes=262145;
+ const seen=await open(page,request,{alter:result=>fitGuardedWrite(result,bytes)});
+ await prepare(page);
+ expect(Buffer.byteLength(JSON.stringify(seen.prepared))).toBeLessThanOrEqual(262144);
+ await expect(page.locator('#promotion-status')).toContainText('превышает 256 КиБ');
+ await expect(page.locator('#promotion-review')).toBeHidden();
+ await expect(page.locator('#promotion-confirm')).toBeDisabled();
+ await expect(page.locator('#promotion-copy')).toBeDisabled();
+ await expect(page.locator('#layer-id')).toHaveValue(source.draftId);
+ expect(seen.writes).toHaveLength(0);
+ bytes=262144;
+ await prepare(page);await copy(page);
+ await expect(page.locator('#layer-id')).toHaveValue(seen.prepared.proposal.draftId);
+ expect(seen.writes).toHaveLength(1);
+ expect(Buffer.byteLength(seen.writes[0])).toBe(bytes);
+ expect(seen.previews).toBe(0);expect(seen.publishes).toBe(0);
 });

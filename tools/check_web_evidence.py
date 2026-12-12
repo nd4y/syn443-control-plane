@@ -228,6 +228,8 @@ expected.update({
     'a changed sample and the shared deadline stop unfinished build comparison reads',
 })
 expected.update({
+    'guarded DNS copy measures the complete UTF-8 request before offering confirmation',
+    'device edits preserve short and long active approvals and renew only expired assignments',
     'phone DNS copy reviews the full group before separate preview and publication',
     'phone DNS copy reviews the full template before separate preview and publication',
     'a preparation-only server cannot cause an unguarded copy',

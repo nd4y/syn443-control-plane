@@ -15,6 +15,7 @@ import (
 )
 
 const consoleActionLimit = 278528
+const consoleLayerDraftLimit = 262144 // Entire envelope, as in verifyConfigurationReceipt.
 const consoleImportLimit = 14*1024*1024 + 65536
 
 type consoleActionCapabilities struct{ status, reconnect, archive, routeDiagnostic bool }
@@ -80,11 +81,13 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 		return len(raw) <= 8192
 	case "telemetry.summary.get":
 		return true
+	case "configuration.layers.draft.put":
+		return len(raw) <= consoleLayerDraftLimit
 	case "configuration.protocol.get", "configuration.promotion.prepare":
 		return len(raw) <= 1024 && supportConsoleRequestID.MatchString(request.RequestID) && validPromotionRead(request.Action, request.Payload)
 	case "diagnostics.window.create", "diagnostics.window.get", "diagnostics.window.cancel", "diagnostics.window.result.read", "configuration.rollout.preflight":
 		return len(raw) <= 1024
-	case "source.list", "source.get", "source.snapshot", "source.shares.get", "source.shares.put", "source.put", "source.sync", "job.get", "job.list", "resource.get", "configuration.draft.get", "configuration.draft.put", "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.drafts.list", "configuration.layers.draft.discard", "configuration.history.get":
+	case "source.list", "source.get", "source.snapshot", "source.shares.get", "source.shares.put", "source.put", "source.sync", "job.get", "job.list", "resource.get", "configuration.draft.get", "configuration.draft.put", "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", "configuration.layers.draft.get", "configuration.layers.drafts.list", "configuration.layers.draft.discard", "configuration.history.get":
 		return true
 	}
 	return false

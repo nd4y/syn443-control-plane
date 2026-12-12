@@ -17,6 +17,7 @@ let layerPublishedEditor=null;
 let pendingGroupPublication=null,groupPublication=null,rolloutRead=null;
 let layerComparison=null;
 let layerDraftInventory=null;
+const layerDraftBytes=262144;
 const promotionField='/network/dnsStrategy',promotionValues=['prefer_ipv4','prefer_ipv6','ipv4_only','ipv6_only'];
 let promotionEditor=null,promotionSource=null,promotionReview=null,promotionTimer=null,promotionEpoch=0;
 let assignmentRequest=null,assignmentChoice=null,assignmentTimer=null,assignmentSourceChoices='';
@@ -4195,6 +4196,12 @@ function checkedPromotion(result,input,layer){
  return {draft:{id:p.draftId,revision:0,proposal:p,savedAtMs:0},
   promotion:{version:1,source,target:result.target,field:result.field,value:result.value,recipients}};
 }
+// Match verifyConfigurationReceipt's byte limit for the whole signed body.
+// Retain exactly the reviewed bytes, including the request ID, across retries.
+function layerDraftEnvelope(payload){
+ const raw=envelope('configuration.layers.draft.put',payload);
+ return new TextEncoder().encode(raw).length<=layerDraftBytes?raw:null;
+}
 async function preparePromotion(){
  const target=$('promotion-target').value,layer=promotionSource?.targets.get(target),saved=layerSaved;
  if(!layer||pending||layerJob||!layerUnchanged()||promotionSource.saved!==saved||document.hidden||location.hash!=='#layer-title')throw Error('invalid');
@@ -4210,11 +4217,12 @@ async function preparePromotion(){
  }
  const started=performance.now(),result=await action('configuration.promotion.prepare',input);
  if(!current())return;
- const payload=checkedPromotion(result,input,layer);
+ const body=layerDraftEnvelope(checkedPromotion(result,input,layer));
+ if(!body){resetPromotionReview('Запрос на создание копии превышает 256 КиБ. Черновик не отправлен.');return;}
  const deadline=started+Math.min(180000,result.expiresAtMs-result.observedAtMs);
  const remaining=Math.min(deadline-performance.now(),result.expiresAtMs-Date.now());
  if(remaining<=0){resetPromotionReview('Срок проверки истёк. Проверьте получателей заново.');return;}
- promotionReview={payload,target,saved,expires:result.expiresAtMs,deadline};
+ promotionReview={body,target,saved,expires:result.expiresAtMs,deadline};
  const changes=result.recipients.filter(r=>r.effectiveChanged).length;
  $('promotion-status').textContent=layerKindLabels[layer.kind]+' '+layer.id+' · получателей '+result.recipients.length+' · изменится у '+changes;
  for(const row of result.recipients){
@@ -4227,7 +4235,7 @@ async function preparePromotion(){
 async function copyPromotion(){
  if(pending||layerJob||!$('promotion-confirm').checked||!promotionOpen())throw Error('invalid');
  // Keep the exact body for an uncertain response. Never retry as a plain save.
- pendingKind='layer-copy';pending=envelope('configuration.layers.draft.put',promotionReview.payload);
+ pendingKind='layer-copy';pending=promotionReview.body;
  resetPromotionReview();
  await retry();
 }
@@ -4323,7 +4331,10 @@ function editDeviceLayer(){
  let own=ownDeviceLayer(v);
  if(own){if(own.revision>=Number.MAX_SAFE_INTEGER)throw Error('invalid');own.revision++;}
  else{own={id:v.device,kind:'device',priority:0,revision:1,changes:[],permissions:[]};layers.push(own);}
- setNewLayerDraft(v,v.mode,layers,Math.max(v.approvalUntilMs,Date.now()+3600000));
+ // Only a server-confirmed expired assignment gets a proposed renewal.
+ // A live source draft must never outlast its current approval, even by 1 ms.
+ const until=v.state==='expired'?Math.max(v.approvalUntilMs,Date.now()+3600000):v.approvalUntilMs;
+ setNewLayerDraft(v,v.mode,layers,until);
  status('Наследованные слои сохранены. Внесите изменения в changes слоя device и сохраните черновик.');
 }
 function transferCellularDetection(){
@@ -4400,7 +4411,9 @@ async function saveLayerDraft(){
  if(proposal?.draftRevision===layerRevision&&layerRevision>0)proposal.draftRevision++;
  const prior=$('layer-proposal').value;$('layer-proposal').value=JSON.stringify(proposal,null,2);
  try{proposal=layerProposal();}catch(error){$('layer-proposal').value=prior;throw error;}
- clearLayerReview();pendingKind='layer-save';pending=envelope('configuration.layers.draft.put',{draft:{id:$('layer-id').value.trim(),revision:layerRevision,proposal,savedAtMs:0}});await retry();
+ const body=layerDraftEnvelope({draft:{id:$('layer-id').value.trim(),revision:layerRevision,proposal,savedAtMs:0}});
+ if(!body){$('layer-proposal').value=prior;throw Error('size');}
+ clearLayerReview();pendingKind='layer-save';pending=body;await retry();
 }
 function checkedLayerPreview(result){
  const p=result&&result.preview,saved=layerSaved?.proposal;

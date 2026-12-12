@@ -1,8 +1,11 @@
 # Testing and release gates
 
-The web DNS copy adds a bounded BFF allowlist test in
-`internal/chatweb/control_test.go` and seven mandatory Playwright outcomes
-in `web-tests/control-promotion.spec.js`. The web evidence gate checks both
+The web DNS copy checks the BFF allowlist and complete request size in
+`internal/chatweb/control_test.go`. Eight mandatory Playwright outcomes in
+`web-tests/control-promotion.spec.js` cover the UTF-8 byte boundary and
+repeat preparation after expiry using the same browser and fixture clock.
+`web-tests/control-layer.spec.js` checks short, one-hour, longer, expired
+and first-assignment draft deadlines. The web evidence gate checks both
 destination kinds, explicit preview and publication, an exact lost-response
 retry, missing capability, invalid or expired reviews, selection changes,
 navigation, access denial and conflicts. The fixture supplies synthetic

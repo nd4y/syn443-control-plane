@@ -352,6 +352,13 @@ showing any effects. A target or editor change, expiry, navigation away,
 hidden tab or session loss clears the review. The browser caps this review
 at three minutes or the earlier server deadline. It has no publication power.
 
+The device editor preserves a live assignment's exact approval deadline,
+including when less than an hour remains. A first assignment and a renewal
+of a server-reported expired assignment still propose a one-hour term.
+Before offering confirmation the browser measures the entire guarded request,
+including the request ID and review. The browser and Control BFF enforce
+the Control API's 262144-byte UTF-8 limit on layer draft writes.
+
 Confirming creates a new independent private draft with the exact `promotion`
 review attached to `configuration.layers.draft.put`. An uncertain response
 retains the original guarded bytes for explicit retry. A conflict requires a

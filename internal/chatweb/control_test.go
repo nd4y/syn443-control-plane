@@ -47,6 +47,18 @@ func TestConsoleInvitationActionsAreBoundedAndSeparateFromImport(t *testing.T) {
 	}
 }
 
+func TestConsoleLayerDraftLimitIncludesEnvelopeAndUTF8(t *testing.T) {
+	for _, suffix := range []string{`}}`, `,"promotion":{}}}`} {
+		const prefix = `{"version":1,"action":"configuration.layers.draft.put","requestId":"synthetic-promotion-request","payload":{"draft":{"label":"тест"}`
+		raw := []byte(prefix + strings.Repeat(" ", 262144-len(prefix)-len(suffix)) + suffix)
+		if !validConsoleAction(raw, false, consoleActionCapabilities{}) ||
+			validConsoleAction(append(raw, ' '), false, consoleActionCapabilities{}) ||
+			validConsoleAction(raw, true, consoleActionCapabilities{}) {
+			t.Fatal("draft write must respect the complete control receipt byte limit")
+		}
+	}
+}
+
 func TestConsolePromotionReadsRequireExactScalarAndBothCapabilities(t *testing.T) {
 	const selection = `{"sourceDevice":"device-a","sourceBaseRevision":7,"sourceBaseHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sourceDraftId":"source-a","sourceDraftRevision":3,"targetKind":"group","targetId":"group-a","targetDraftId":"copy-a","field":"/network/dnsStrategy","expectedValue":"ipv4_only"}`
 	const protocol = "configuration.protocol.get"
