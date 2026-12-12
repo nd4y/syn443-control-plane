@@ -1,6 +1,7 @@
 package deviceprovisioning
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -10,14 +11,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
 
 func TestLocalTrialPolicyAuthorityRequiresAuthenticCaptureAndOwnedFence(t *testing.T) {
+	reader, err := catalog.NewStore(&sql.DB{}, bytes.Repeat([]byte{81}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var typedNil *authenticatedTrialAuthority
 	for _, source := range []LocalTrialConfigAuthority{nil, typedNil, &authenticatedTrialAuthority{}, &localTrialConfigBootstrapAuthority{}} {
-		if auth, err := NewAuthenticatedLocalTrialPolicyAuthority(source); auth != nil || !errors.Is(err, enrollment.ErrDenied) {
+		if auth, err := NewAuthenticatedLocalTrialPolicyAuthority(source, reader); auth != nil || !errors.Is(err, enrollment.ErrDenied) {
 			t.Fatal("unverified source or alternate authority supplied a POLICY capability")
 		}
 	}

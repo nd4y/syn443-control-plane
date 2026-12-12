@@ -36,7 +36,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
     def test_one_package_pass_cannot_replace_any_source_inventory(self):
         for stage in REQUIRED:
             expected = {path: names for path, names in REQUIRED[stage].items() if '/deviceprovisioning/' in path}
-            self.assertEqual({'ordinary': 5, 'postgres': 6}[stage], len(expected))
+            self.assertEqual({'ordinary': 6, 'postgres': 7}[stage], len(expected))
             for omitted in expected.values():
                 source = [row for row in rows(stage) if row.get('Test') not in omitted]
                 with self.assertRaises(AssertionError):
@@ -168,7 +168,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                 verify_source(target)
 
     def test_old_and_new_hosted_invocations_are_additive_and_mandatory(self):
-        self.assertEqual({'ordinary': 24, 'postgres': 24},
+        self.assertEqual({'ordinary': 26, 'postgres': 28},
                          {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()})
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)

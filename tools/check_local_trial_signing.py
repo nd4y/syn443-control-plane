@@ -7,8 +7,14 @@ import re
 PREFIX = 'github.com/nd4y/syn443-control-plane/'
 REQUIRED = {
     'ordinary': {
+        'internal/catalog/local_trial_policy_sources_test.go': frozenset((
+            'TestLocalTrialSelectionFenceDropsProfilesAndPreservesDependencies',
+        )),
         'internal/policy/local_trial_interop_test.go': frozenset((
             'TestLocalTrialGoInteropSpecimen',
+        )),
+        'internal/deviceprovisioning/local_trial_policy_sources_test.go': frozenset((
+            'TestLocalTrialPolicySourcesRequireAuthenticatedOwner',
         )),
         'internal/deviceprovisioning/local_trial_policy_authority_test.go': frozenset((
             'TestLocalTrialPolicyAuthorityRequiresAuthenticCaptureAndOwnedFence',
@@ -49,6 +55,12 @@ REQUIRED = {
         )),
     },
     'postgres': {
+        'internal/deviceprovisioning/local_trial_policy_sources_postgres_test.go': frozenset((
+            'TestLocalTrialPolicySourcesRejectWithdrawalAfterApproval',
+            'TestLocalTrialPolicySourcesRejectWithdrawalBeforeCommitFirst',
+            'TestLocalTrialPolicySourcesFenceCapturedDependencies',
+            'TestLocalTrialPolicySourcesRejectStaleReplay',
+        )),
         'internal/deviceprovisioning/local_trial_policy_authority_postgres_test.go': frozenset((
             'TestLocalTrialPolicyAuthorityIssuesFromAuthenticatedV2AndReplaysCold',
             'TestLocalTrialPolicyAuthorityNeverCreatesOrRepairsClock',

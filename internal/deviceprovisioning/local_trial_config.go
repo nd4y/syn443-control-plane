@@ -169,55 +169,12 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 	if err != nil || ctx.Err() != nil || a.ID != id || a.Action != localtrial.Action || !configurationRequestID.MatchString(a.Actor) || !configurationRequestID.MatchString(a.PreviewID) || a.GrantIncarnation < 1 || a.GrantIncarnation > localtrial.MaxInteger || a.Binding.CandidateContentHash != "" || a.CreatedAtMs > current().UnixMilli() || a.TrialUntilMs <= current().UnixMilli() {
 		return zero, enrollment.ErrDenied
 	}
-	var encrypted []byte
-	var ticket, hash string
-	var issued, expires int64
-	err = s.compiler.Store.DB.QueryRowContext(ctx, `SELECT CASE WHEN octet_length(body) BETWEEN 29 AND 524316 THEN body ELSE NULL END,ticket,body_hash,issued_at_ms,expires_at_ms FROM managed_configuration_previews WHERE id=$1 AND actor=$2`, a.PreviewID, a.Actor).Scan(&encrypted, &ticket, &hash, &issued, &expires)
-	defer clear(encrypted)
-	if err != nil || len(encrypted) == 0 || len(ticket) > 90000 || identity.Hash([]byte(ticket)) != a.PreviewHash {
-		return zero, enrollment.ErrDenied
+	prepared, err := s.compiler.prepareLocalTrial(ctx, a, current)
+	if err != nil {
+		return zero, err
 	}
-	preview, err := configuration.VerifyPreview(ctx, ticket, s.compiler.Roots, s.compiler.Origin, a.Actor, current())
-	if err != nil || preview.IssuedAtMs != issued || preview.ExpiresAtMs != expires || preview.DraftHash != hash || preview.TargetKind != "device" || preview.TargetID != a.Binding.OwnDevice || len(preview.Recipients) != 1 {
-		return zero, enrollment.ErrDenied
-	}
-	r := preview.Recipients[0]
-	if r.Owner != a.Owner || r.Device != a.Binding.OwnDevice || r.Thumbprint != a.Binding.KeyThumbprint || r.GrantHash != a.GrantHash || r.CapabilitiesHash != a.CapabilitiesHash {
-		return zero, enrollment.ErrDenied
-	}
-	raw, err := s.compiler.Store.Open(encrypted, layerProposalAAD(a.PreviewID))
-	defer clear(raw)
-	var proposal LayerProposal
-	if err != nil || len(raw) > 262144 || configurationHash(raw) != hash || identity.Hash(raw) != a.Binding.ProposalHash || identity.DecodeConfiguration(raw, &proposal) != nil || proposal.TargetKind != "device" || proposal.TargetID != a.Binding.OwnDevice || len(proposal.Bundles) != 1 {
-		return zero, enrollment.ErrDenied
-	}
-	var candidate []byte
-	defer func() { clear(candidate) }()
-	compiled, err := s.compiler.compileCaptured(ctx, a.Actor, "configuration.preview", proposal, current(), func(target enrollment.ConfigurationTarget, p *enrollment.PreparedConfiguration) error {
-		defer clear(p.EngineConfig)
-		caps, e := configuration.PreviewCapabilitiesHash(target.Capabilities)
-		if candidate != nil || e != nil || target.Device != a.Binding.OwnDevice || target.Owner != a.Owner || target.Thumbprint != a.Binding.KeyThumbprint || target.GrantHash != a.GrantHash || target.CurrentRevision != a.Binding.BaselinePolicyRevision || caps != a.CapabilitiesHash || len(p.EngineConfig) < 1 || len(p.EngineConfig) > localtrial.MaxCandidateBytes {
-			return enrollment.ErrDenied
-		}
-		candidate = append([]byte(nil), p.EngineConfig...)
-		return nil
-	})
-	if err != nil || compiled == nil || len(candidate) == 0 {
-		return zero, enrollment.ErrDenied
-	}
-	if compiled.draftHash != preview.DraftHash || compiled.dependencyHash != preview.DependencyHash || compiled.effectiveHash != preview.EffectiveHash || proposal.DraftID != preview.DraftID || proposal.DraftRevision != preview.DraftRevision || proposal.Mode != preview.Mode || !slices.Equal(compiled.snapshot.Recipients, preview.Recipients) {
-		return zero, enrollment.ErrConflict
-	}
-	trial := a.trial(configurationHash(candidate))
-	if a.current(trial, current()) != nil || localtrial.MatchCompiledCandidate(trial, candidate) != nil {
-		return zero, enrollment.ErrDenied
-	}
-	artifact := localTrialConfigArtifact{SchemaVersion: 1, AdmissionID: a.ID, Actor: a.Actor, PreviewID: a.PreviewID, PreviewHash: a.PreviewHash, Owner: a.Owner, GrantHash: a.GrantHash, CapabilitiesHash: a.CapabilitiesHash, GrantIncarnation: a.GrantIncarnation, DependencyHash: compiled.dependencyHash, EffectiveHash: compiled.effectiveHash, Trial: trial, Candidate: candidate}
-	plain, err := json.Marshal(artifact)
+	plain, compiled, trial, expires := prepared.plain, prepared.compiled, prepared.trial, prepared.expires
 	defer clear(plain)
-	if err != nil || len(plain) > localTrialConfigArtifactLimit {
-		return zero, enrollment.ErrDenied
-	}
 	sealed := s.compiler.Store.Seal(plain, localTrialConfigAAD(id))
 	defer clear(sealed)
 	fence := func(tx *sql.Tx, anchor time.Time) error {
@@ -289,4 +246,73 @@ func (s *LocalTrialConfigApprover) approve(ctx context.Context, id string, now t
 		return zero, enrollment.ErrUnavailable
 	}
 	return LocalTrialConfigApproval{Trial: trial, ApprovalHash: identity.Hash(plain)}, nil
+}
+
+// This result stays with CONFIG. The caller owns and clears the serialized
+// artifact. No candidate buffer or plaintext crosses the POLICY boundary.
+type localTrialCompilation struct {
+	compiled *compiledLayerProposal
+	trial    localtrial.Trial
+	plain    []byte
+	expires  int64
+}
+
+func (localTrialCompilation) String() string     { return "LocalTrialCompilation([redacted])" }
+func (v localTrialCompilation) GoString() string { return v.String() }
+
+// Reuse exactly the same preview, recipient, layer, source, capability and
+// candidate checks for first approval and for current-source revalidation.
+// This step cannot retain, sign or publish anything.
+func (p *ConfigurationPublisher) prepareLocalTrial(ctx context.Context, a LocalTrialConfigAdmission, current func() time.Time) (localTrialCompilation, error) {
+	var zero localTrialCompilation
+	var encrypted []byte
+	var ticket, hash string
+	var issued, expires int64
+	err := p.Store.DB.QueryRowContext(ctx, `SELECT CASE WHEN octet_length(body) BETWEEN 29 AND 524316 THEN body ELSE NULL END,ticket,body_hash,issued_at_ms,expires_at_ms FROM managed_configuration_previews WHERE id=$1 AND actor=$2`, a.PreviewID, a.Actor).Scan(&encrypted, &ticket, &hash, &issued, &expires)
+	defer clear(encrypted)
+	if err != nil || len(encrypted) == 0 || len(ticket) > 90000 || identity.Hash([]byte(ticket)) != a.PreviewHash {
+		return zero, enrollment.ErrDenied
+	}
+	preview, err := configuration.VerifyPreview(ctx, ticket, p.Roots, p.Origin, a.Actor, current())
+	if err != nil || preview.IssuedAtMs != issued || preview.ExpiresAtMs != expires || preview.DraftHash != hash || preview.TargetKind != "device" || preview.TargetID != a.Binding.OwnDevice || len(preview.Recipients) != 1 {
+		return zero, enrollment.ErrDenied
+	}
+	r := preview.Recipients[0]
+	if r.Owner != a.Owner || r.Device != a.Binding.OwnDevice || r.Thumbprint != a.Binding.KeyThumbprint || r.GrantHash != a.GrantHash || r.CapabilitiesHash != a.CapabilitiesHash {
+		return zero, enrollment.ErrDenied
+	}
+	raw, err := p.Store.Open(encrypted, layerProposalAAD(a.PreviewID))
+	defer clear(raw)
+	var proposal LayerProposal
+	if err != nil || len(raw) > 262144 || configurationHash(raw) != hash || identity.Hash(raw) != a.Binding.ProposalHash || identity.DecodeConfiguration(raw, &proposal) != nil || proposal.TargetKind != "device" || proposal.TargetID != a.Binding.OwnDevice || len(proposal.Bundles) != 1 {
+		return zero, enrollment.ErrDenied
+	}
+	var candidate []byte
+	defer func() { clear(candidate) }()
+	compiled, err := p.compileCaptured(ctx, a.Actor, "configuration.preview", proposal, current(), func(target enrollment.ConfigurationTarget, p *enrollment.PreparedConfiguration) error {
+		defer clear(p.EngineConfig)
+		caps, e := configuration.PreviewCapabilitiesHash(target.Capabilities)
+		if candidate != nil || e != nil || target.Device != a.Binding.OwnDevice || target.Owner != a.Owner || target.Thumbprint != a.Binding.KeyThumbprint || target.GrantHash != a.GrantHash || target.CurrentRevision != a.Binding.BaselinePolicyRevision || caps != a.CapabilitiesHash || len(p.EngineConfig) < 1 || len(p.EngineConfig) > localtrial.MaxCandidateBytes {
+			return enrollment.ErrDenied
+		}
+		candidate = append([]byte(nil), p.EngineConfig...)
+		return nil
+	})
+	if err != nil || compiled == nil || len(candidate) == 0 {
+		return zero, enrollment.ErrDenied
+	}
+	if compiled.draftHash != preview.DraftHash || compiled.dependencyHash != preview.DependencyHash || compiled.effectiveHash != preview.EffectiveHash || proposal.DraftID != preview.DraftID || proposal.DraftRevision != preview.DraftRevision || proposal.Mode != preview.Mode || !slices.Equal(compiled.snapshot.Recipients, preview.Recipients) {
+		return zero, enrollment.ErrConflict
+	}
+	trial := a.trial(configurationHash(candidate))
+	if a.current(trial, current()) != nil || localtrial.MatchCompiledCandidate(trial, candidate) != nil {
+		return zero, enrollment.ErrDenied
+	}
+	artifact := localTrialConfigArtifact{SchemaVersion: 1, AdmissionID: a.ID, Actor: a.Actor, PreviewID: a.PreviewID, PreviewHash: a.PreviewHash, Owner: a.Owner, GrantHash: a.GrantHash, CapabilitiesHash: a.CapabilitiesHash, GrantIncarnation: a.GrantIncarnation, DependencyHash: compiled.dependencyHash, EffectiveHash: compiled.effectiveHash, Trial: trial, Candidate: candidate}
+	plain, err := json.Marshal(artifact)
+	if err != nil || len(plain) > localTrialConfigArtifactLimit {
+		clear(plain)
+		return zero, enrollment.ErrDenied
+	}
+	return localTrialCompilation{compiled: compiled, trial: trial, plain: plain, expires: expires}, nil
 }
