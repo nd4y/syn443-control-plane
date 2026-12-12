@@ -4,8 +4,8 @@ Specification 0.9. Each item appears once. The columns show which component regi
 
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Requirements | 292 | 137 | 55 | 94 | 6 |
-| Acceptance scenarios | 98 | 22 | 17 | 47 | 12 |
+| Requirements | 292 | 137 | 61 | 94 | 0 |
+| Acceptance scenarios | 98 | 37 | 26 | 32 | 3 |
 
 ## Component acceptance
 
@@ -13,9 +13,9 @@ Each cell counts items at that exact status in the component register. Scenarios
 
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Requirements | Android | 100 | 192 | 0 | 0 |
+| Requirements | Android | 94 | 198 | 0 | 0 |
 | Requirements | Control Plane | 61 | 231 | 0 | 0 |
-| Acceptance scenarios | Android | 59 | 38 | 0 | 1 |
+| Acceptance scenarios | Android | 35 | 62 | 0 | 1 |
 | Acceptance scenarios | Control Plane | 29 | 64 | 0 | 5 |
 
 ## Requirement families
@@ -34,9 +34,9 @@ Each cell counts items at that exact status in the component register. Scenarios
 | NB | 7 | 5 | 0 | 2 | 0 |
 | OVL | 7 | 2 | 0 | 5 | 0 |
 | MODE | 5 | 3 | 2 | 0 | 0 |
-| AUTO | 10 | 0 | 9 | 0 | 1 |
+| AUTO | 10 | 0 | 10 | 0 | 0 |
 | REC | 6 | 6 | 0 | 0 | 0 |
-| ALG | 24 | 4 | 16 | 2 | 2 |
+| ALG | 24 | 4 | 18 | 2 | 0 |
 | BAD | 10 | 2 | 8 | 0 | 0 |
 | RLP | 10 | 4 | 1 | 5 | 0 |
 | ROUTE | 6 | 1 | 2 | 3 | 0 |
@@ -52,8 +52,8 @@ Each cell counts items at that exact status in the component register. Scenarios
 | SRV | 4 | 0 | 0 | 4 | 0 |
 | SVC | 10 | 0 | 0 | 10 | 0 |
 | ADB | 4 | 4 | 0 | 0 | 0 |
-| BOOT | 15 | 5 | 2 | 6 | 2 |
-| NFR | 8 | 1 | 3 | 3 | 1 |
+| BOOT | 15 | 5 | 4 | 6 | 0 |
+| NFR | 8 | 1 | 4 | 3 | 0 |
 | SEC | 12 | 5 | 1 | 6 | 0 |
 | ENG | 8 | 6 | 1 | 1 | 0 |
 
@@ -62,7 +62,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 Download `product-requirements` from the CI run for this Control Plane revision. The CSV lists every requirement and acceptance scenario with both original status values. Look up the item ID in its component register for evidence and remaining scope.
 
 - [Control Plane register](requirements-register.json)
-- [Android register at 30216c41460b](https://github.com/nd4y/syn443-android/blob/30216c41460ba0994eb07143656126ce340eefe0/docs/requirements-register.json)
+- [Android register at 32ff10e85502](https://github.com/nd4y/syn443-android/blob/32ff10e855021d77b8e400dac2446f8902b6ae66/docs/requirements-register.json)
 - [Technical specification](spec/TECHNICAL_SPEC_RU.md)
 - [Live and release acceptance records](implementation-status.md)
 

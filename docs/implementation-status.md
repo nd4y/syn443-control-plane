@@ -12,6 +12,64 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Recovery and isolated trial approval, 12 December 2026
+
+The [combined register](product-requirements.md) links partial work for all
+292 requirements. Taking the highest recorded component status once per
+scenario gives 6 verified, 89 partial and 3 planned. A component check
+alone cannot establish cross-device or end-to-end acceptance.
+
+| Planned case | Remaining evidence |
+| --- | --- |
+| AC13 | A physical 24-hour mixed workload and eight hours of idle or Doze with resource and restart evidence |
+| AC31 | A local trial that loses panel access, then restores the authorized configuration without a publication |
+| AC76 | Diagnostics, peer checks, route search and telemetry competing with handover under shared limits, including a cancellation acknowledgement within two seconds |
+
+[Android 169](https://github.com/nd4y/syn443-android/actions/runs/48983962753)
+passed 905 tests on each of API 29, 35 and 37 in the pull request.
+The merged tree matches that test input. The [main run](https://github.com/nd4y/syn443-android/actions/runs/48995714213)
+tracks the separate build and emulator jobs. Its first API 29 runner stopped
+during emulator setup before APK installation.
+The suite checks session replacement, cancellation of a peer check and a transient
+pre-request TLS closure. The native test interrupts a separate TLS origin
+behind a VLESS member and verifies the next transaction with a fresh request.
+The Android health check can retry a qualifying closed handshake once within
+its original deadline. Only the health check owns that retry.
+
+Session renewal starts its replay clock just before the first possible HTTP
+write. A connection failure before that point leaves the full replay window available.
+Losing a reply or restarting the app preserves the original deadline. A
+previously expired operation still requires interactive sign-in.
+
+The cross-UID DNS and IPv6 test checks both apps and waits for two normal
+health results in one network epoch. It sends each sample once.
+An earlier API 35 run timed out on DNS A while AAAA and IPv6 succeeded.
+The fixture recorded no matching A request. Reports now separate the stage,
+outcomes and receipts without exposing challenge values. The observed
+timeout does not establish where the packet was lost.
+
+Manual checks of static routes in mixed policies now use routine slots.
+The required recovery test fills 96 routine starts and confirms that an
+unverified required route can still run. USB resource collection checks
+both processes and the session. Its three-point trial cannot qualify for
+endurance acceptance.
+
+On an earlier physical build, a successful health check with a handshake retry
+was followed by a separate application TLS failure on the same network.
+A second control destination responded. Passing the automated checks does
+not establish uninterrupted service, a cause for the failure, or the two-device
+AC12 handover target. AC13 still requires real load and idle measurements.
+
+[Control Plane](https://github.com/nd4y/syn443-control-plane/actions/runs/48979541945)
+covers concurrent requests and a fresh process retrying after a lost
+commit reply. The tests exercise [CONFIG approval](local-trial-config-retention.md) and
+[verification by POLICY](local-trial-policy-reader.md), including the
+[first permit and audit](local-trial-policy-custody.md). The hosted tests
+use synthetic authority and a disposable database owner. Production authority,
+restricted storage, delivery and device recovery remain open for AC31.
+The current client and server source pins identify automated test baselines.
+The mobile pilot below used an earlier deployment.
+
 ## Mobile administration and history restore
 
 On 11 December 2026 a physical administrator phone signed in through Keycloak
