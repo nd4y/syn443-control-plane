@@ -293,3 +293,188 @@ test('policy incidence groups use observed denominators across an attention filt
  await expect(summary).toContainText('0 из 1');await expect(groups).toHaveCount(1);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(reads).toBe(1);
 });
+
+const compareBuildsButton=page=>page.getByRole('button',{name:'Сравнить сборки',exact:true});
+async function openBuildComparison(page){
+ await page.goto(origin);
+ await page.locator('#build-incidents > summary').click();
+ await expect(page.locator('#build-incidents-scope')).toBeVisible();
+}
+test('mobile build comparison keeps the full baseline and separates stale unknown and missing reports',async({page,request})=>{
+ await reset(request,{devicePages:true,runtime:'recent'});
+ await page.setViewportSize({width:360,height:800});
+ const reads=[];
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action!=='configuration.runtime.get')return route.continue();
+  reads.push(op.payload);
+  const id=op.payload.id;
+  const response=await route.fetch(),view=await response.json();
+  const index=Number(id.slice(-2));
+  if(index===9)return route.fulfill({json:{device:id,observedAtMs:view.observedAtMs,state:'none'}});
+  view.report.build=index<5?81:74;
+  view.report.phase=['online','recovering','blocked','no_network','unknown','starting','off','online','recovering'][index];
+  if(view.report.phase==='off')view.report.engineActive=false;
+  if(index===8){
+   view.state='stale';
+   view.report.sampledAtMs=view.report.receivedAtMs=view.observedAtMs-180000;
+  }
+  return route.fulfill({response,json:view});
+ });
+ await openBuildComparison(page);
+ await page.locator('#device-search').fill('device-0');
+ await page.locator('#device-filter').selectOption('attention');
+ await expect(page.locator('#device-rows tr:visible')).toHaveCount(0);
+ await expect(page.locator('#build-incidents-scope')).toContainText('10.');
+ expect(reads).toEqual([]);
+ await compareBuildsButton(page).click();
+ const rows=page.locator('#build-incidents-rows tr');
+ await expect(rows).toHaveCount(2);
+ expect(await rows.nth(0).locator('th,td').allTextContents()).toEqual(['81','5','4','2','1','1','0']);
+ expect(await rows.nth(1).locator('th,td').allTextContents()).toEqual(['74','4','3','0','0','0','1']);
+ await expect(page.locator('#build-incidents-status')).toHaveText('Блокировка или восстановление VPN: 2 из 7 устройств с известным статусом. Устаревших отчётов: 1. Без отчёта: 1.');
+ expect(reads).toEqual(Array.from({length:10},(_,i)=>({id:'device-0'+i})));
+ const region=page.getByRole('region',{name:'Состояние VPN по сборкам'});
+ await region.focus();await expect(region).toBeFocused();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.operations).toBe(0);
+ expect(state.calls.every(name=>['configuration.devices.list','configuration.runtime.get'].includes(name))).toBe(true);
+ await page.locator('#device-search').fill('device-01');
+ await expect(rows).toHaveCount(0);await expect(page.locator('#build-incidents-status')).toBeEmpty();
+});
+test('build comparison limits the sample and reads only matching favorites without background work',async({page,request})=>{
+ await reset(request,{devicePages:true,runtime:'recent'});
+ const reads=[];
+ page.on('request',req=>{
+  if(!req.url().endsWith('/control/action'))return;
+  const op=req.postDataJSON();
+  if(op.action==='configuration.runtime.get')reads.push(op.payload.id);
+ });
+ await openBuildComparison(page);
+ const button=compareBuildsButton(page),rows=page.locator('#build-incidents-rows');
+ await expect(button).toBeEnabled();
+ await expect(page.locator('#build-incidents-scope')).toContainText('32.');
+ await page.getByRole('button',{name:'Ещё устройства'}).click();
+ await expect(button).toBeDisabled();
+ await expect(page.locator('#build-incidents-scope')).toContainText('до 32');
+ await page.getByRole('button',{name:'Избранное для device-a',exact:true}).click();
+ await page.locator('#device-filter').selectOption('favorites');
+ await expect(button).toBeEnabled();expect(reads).toEqual([]);
+ await button.click();
+ await expect(rows.locator('th')).toHaveText('74');
+ expect(reads).toEqual(['device-a']);
+ await page.locator('#build-incidents > summary').click();
+ await expect(rows).toBeEmpty();
+ await page.locator('#build-incidents > summary').click();
+ await expect(page.locator('#build-incidents-view')).toBeHidden();
+ await page.getByRole('button',{name:'Избранное для device-a',exact:true}).click();
+ await expect(page.locator('#build-incidents')).toBeHidden();
+ expect(reads).toEqual(['device-a']);
+});
+test('build comparison ages reports at the original deadline without inventing healthy devices',async({page,request})=>{
+ await reset(request,{runtime:'recent'});
+ await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
+ await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
+ let reads=0;
+ await page.route('**/control/action',async route=>{
+  if(route.request().postDataJSON().action!=='configuration.runtime.get')return route.continue();
+  reads++;
+  const response=await route.fetch(),view=await response.json();
+  view.report.phase='blocked';
+  view.report.receivedAtMs=view.observedAtMs-170000;
+  view.report.sampledAtMs=view.observedAtMs-175000;
+  return route.fulfill({response,json:view});
+ });
+ await openBuildComparison(page);
+ await compareBuildsButton(page).click();
+ const status=page.locator('#build-incidents-status'),cells=page.locator('#build-incidents-rows td');
+ await expect(status).toContainText('1 из 1');
+ await page.clock.fastForward(4999);await expect(status).toContainText('1 из 1');
+ await page.clock.fastForward(1);await expect(status).toContainText('Актуальных данных о состоянии VPN нет.');
+ await expect(cells).toHaveText(['1','0','Нет данных','Нет данных','0','1']);
+ await page.clock.setSystemTime(new Date('2027-01-01T11:59:00Z'));
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await expect(cells).toHaveText(['1','0','Нет данных','Нет данных','0','1']);
+ expect(reads).toBe(1);
+});
+test('an absent runtime report stays unknown and session expiry clears a previously visible build',async({page,request})=>{
+ await reset(request,{runtime:'none'});
+ await openBuildComparison(page);
+ const button=compareBuildsButton(page),status=page.locator('#build-incidents-status');
+ await button.click();
+ await expect(status).toContainText('Актуальных данных о состоянии VPN нет.');
+ await expect(status).toContainText('Без отчёта: 1.');
+ await expect(page.locator('#build-incidents-view')).toBeHidden();
+ await request.post(origin+'/fixture/runtime-update',{data:{device:'device-a',phase:'recovering'}});
+ await button.click();await expect(status).toContainText('1 из 1');
+ await request.post(origin+'/fixture/expire',{data:{}});
+ await button.click();await expect(page.locator('#workspace')).toBeHidden();
+ await expect(page.locator('#build-incidents-rows')).toBeEmpty();
+ await expect(status).toBeEmpty();
+});
+test('build comparison drops partial or malformed results and erases reports on lost authority',async({page,request})=>{
+ await reset(request,{runtime:'recent',devicePages:true});
+ let fault='';
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action!=='configuration.runtime.get'||op.payload.id!=='device-01')return route.continue();
+  if(fault==='unavailable')return route.fulfill({status:503,json:{}});
+  if(fault==='denied')return route.fulfill({status:403,json:{}});
+  const response=await route.fetch(),view=await response.json();
+  if(fault==='foreign')view.device='device-00';
+  if(fault==='extra')view.report.extra='synthetic-hidden';
+  if(fault==='stale')view.state='stale';
+  if(fault==='build')view.report.build=2100000001;
+  return route.fulfill({response,json:view});
+ });
+ await openBuildComparison(page);
+ await page.locator('#device-search').fill('device-0');
+ const button=compareBuildsButton(page),rows=page.locator('#build-incidents-rows'),status=page.locator('#build-incidents-status');
+ await button.click();await expect(rows.locator('th')).toHaveText('74');
+ for(fault of ['foreign','extra','stale','build','unavailable']){
+  await button.click();
+  await expect(status).toContainText(fault==='unavailable'?'Не удалось получить всю выборку':'некорректный отчёт');
+  await expect(rows).toBeEmpty();await expect(page.locator('#build-incidents-view')).toBeHidden();
+  await expect(page.locator('body')).not.toContainText('synthetic-hidden');
+ }
+ fault='denied';await button.click();
+ await expect(page.locator('#workspace')).toBeHidden();
+ await expect(rows).toBeEmpty();await expect(status).toBeEmpty();
+ await expect(page.locator('#build-incidents-scope')).toBeEmpty();
+ await expect(page.locator('#device-rows')).toBeEmpty();
+});
+test('a changed sample and the shared deadline stop unfinished build comparison reads',async({page,request})=>{
+ await reset(request,{runtime:'recent',devicePages:true});
+ await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
+ await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
+ await openBuildComparison(page);
+ const button=compareBuildsButton(page),status=page.locator('#build-incidents-status');
+ for(const scenario of ['filter','deadline']){
+  let signalStarted,release,reads=0;
+  const started=new Promise(resolve=>{signalStarted=resolve;});
+  const gate=new Promise(resolve=>{release=resolve;});
+  const hold=async route=>{
+   if(route.request().postDataJSON().action!=='configuration.runtime.get')return route.continue();
+   reads++;
+   const response=await route.fetch();
+   signalStarted();await gate;
+   try{await route.fulfill({response});}catch{/* The browser cancelled its fetch. */}
+  };
+  await page.route('**/control/action',hold);
+  try{
+   await button.click();await started;
+   if(scenario==='filter'){
+    await page.locator('#device-search').fill('device-0');
+    await expect(status).toBeEmpty();
+   }else{
+    await page.clock.fastForward(15000);
+    await expect(status).toContainText('Не удалось получить всю выборку');
+   }
+   await expect(button).toBeEnabled();
+  }finally{release();await page.unroute('**/control/action',hold);}
+  await expect(page.locator('#build-incidents-rows')).toBeEmpty();
+  expect(reads).toBe(1);
+ }
+});

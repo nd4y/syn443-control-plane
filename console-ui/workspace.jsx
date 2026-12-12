@@ -139,6 +139,25 @@ function Devices() {
           </table>
         </div>
       </details>
+      <details id="build-incidents" hidden>
+        <summary>Состояние VPN по сборкам Android</summary>
+        <p id="build-incidents-scope"></p>
+        <Button id="build-incidents-load" type="button" variant="secondary" isDisabled>
+          Сравнить сборки
+        </Button>
+        <p id="build-incidents-status" role="status" aria-atomic="true"></p>
+        <div id="build-incidents-view" className="device-list-scroll" role="region" aria-label="Состояние VPN по сборкам" tabIndex={0} hidden>
+          <table className="pf-v6-c-table pf-m-compact">
+            <caption>Последняя известная сборка. Статусы VPN показаны по отчётам за последние 3 минуты.</caption>
+            <thead><tr>
+              <th scope="col">Сборка</th><th scope="col">Устройств</th><th scope="col">С известным статусом</th>
+              <th scope="col">Блокировка или восстановление</th><th scope="col">Без сети</th>
+              <th scope="col">Статус неизвестен</th><th scope="col">Устарели</th>
+            </tr></thead>
+            <tbody id="build-incidents-rows"></tbody>
+          </table>
+        </div>
+      </details>
       <div id="devices-region" className="device-list-scroll" role="region" aria-label="Доступные устройства" tabIndex={0} hidden>
         <table className="pf-v6-c-table pf-m-compact">
           <caption>Доступные устройства. Отчёт об активации не подтверждает текущее подключение.</caption>

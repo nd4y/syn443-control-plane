@@ -2230,10 +2230,11 @@
       "evidence": [
         "docs/device-inventory.md",
         "internal/deviceprovisioning/device_inventory_postgres_test.go",
-        "web-tests/control-devices.spec.js"
+        "web-tests/control-devices.spec.js",
+        "docs/device-inventory.md#comparing-android-builds"
       ],
-      "implementationScope": "Applied-policy issues are counted for the authorized loaded scope and can be inspected by per-device issuance ordinal, with separate observed, affected, historical, waiting, unissued and legacy unknown counts.",
-      "remainingScope": "Cross-device identification of a common policy release, fleet-scale source, entry, check-target, application and engine incident grouping, common-cause attribution and bounded rollout from the incident remain open."
+      "implementationScope": "The console compares policy application outcomes by issuance ordinal and recent VPN phases by reported Android build. Each manually requested sample covers at most 32 authorized devices. Unknown, missing and stale data stay separate from observed failures.",
+      "remainingScope": "Fleet-wide grouping by source, entry, check target, engine and common release, causal attribution and bounded rollout from an incident."
     },
     {
       "id": "OWN-06",
@@ -2269,10 +2270,12 @@
         "internal/enrollment/runtime_observation_postgres_test.go",
         "internal/deviceprovisioning/runtime_observation_postgres_test.go",
         "web-tests/control-runtime.spec.js",
-        "docs/runtime-console-refresh.md"
+        "docs/runtime-console-refresh.md",
+        "docs/implementation-status.md#mobile-administration-and-history-restore",
+        "web-tests/control-devices.spec.js"
       ],
-      "implementationScope": " Authorized web device discovery with the existing per-device read ACL, bounded metadata and explicit selection. Exact Actions acceptance pending. Bounded current-key runtime observation ingestion and scoped audited web readback with explicit sample/receipt age and no inferred online attestation. New64-browser/SQL/fuzz Actions evidence pending.",
-      "remainingScope": "Complete normative requirement including native administration and all remaining workflows stays open. Android durable sender, actual phone/server runtime readback and full normative telemetry/native administration remain open."
+      "implementationScope": "The mobile web console supports scoped search, device selection, runtime freshness, build comparisons, assignments, publication history, restoration and activation readback. A paired pilot confirmed application and restoration on one separate client.",
+      "remainingScope": "Complete native mobile operations, all diagnostic actions and physical readback of the runtime comparisons."
     },
     {
       "id": "MOB-03",
@@ -3137,8 +3140,17 @@
     {
       "id": "SEC-09",
       "text": "Секреты/token/key запрещены в telemetry/remote diagnostic при любом level. Расширенный сбор требует локального согласия: категории, размер, время, получатель и возможность отзыва. Consent на сбор, upload и повышение чувствительности различаются; неявный remote job их не заменяет. Бандлы encrypted at rest, скачивание по короткому object-scoped grant с аудитом; archive/HTML/log payload недоверен, не исполняется при просмотре и имеет unpack/size limits. Полный локальный ADB export с явным include-secrets и правом администратора - отдельная операция, не telemetry upload.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/supportarchive/authorization_test.go",
+        "internal/supportarchive/ciphertext_test.go",
+        "internal/supportarchive/remote_projection_test.go",
+        "internal/enrollment/support_archive_device_test.go",
+        "internal/deviceprovisioning/support_archive_download_postgres_test.go",
+        "internal/chatweb/support_archive_download_test.go"
+      ],
+      "implementationScope": "Remote diagnostic archives require a bounded permit and a matching confirmation. Stored encrypted content and its preview are verified. The authorized reader needs fresh MFA and a device-specific grant. Failed audit prevents release of plaintext.",
+      "remainingScope": "Physical consent withdrawal across all stages, production retention and complete coverage of secret-bearing categories and privileged local exports."
     },
     {
       "id": "SEC-10",
@@ -3163,14 +3175,27 @@
     {
       "id": "SEC-11",
       "text": "Служебные webhook/job callbacks аутентифицируются, имеют nonce/replay guard, ограничение payload и correlation; callback от provider не публикует policy напрямую. Обычный пользователь/источник не может создать произвольный target probe, повысить retention или назначить чужие секреты. Логи аудита защищены от изменения обычными worker и отделяют автора, инициирующее устройство и service actor.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/deviceprovisioning/support_archive_config_worker_postgres_test.go",
+        "internal/deviceprovisioning/support_archive_policy_worker_postgres_test.go",
+        "internal/deviceprovisioning/support_archive_admission_postgres_test.go"
+      ],
+      "implementationScope": "The restricted diagnostic job path verifies original authorization, exact replay semantics, current grants, worker purpose and retained audit lineage. Missing or substituted approvals cannot issue a valid permit.",
+      "remainingScope": "All provider callback origins, replay boundaries and operator, device and service attribution across the remaining job families."
     },
     {
       "id": "SEC-12",
       "text": "Безопасность при компрометации источника/worker проверяется на тестовых секретах и synthetic metadata endpoints: нет утечки, подписи fleet policy, повышенных scope и скрытого direct. Полностью авторизованный оператор всё равно управляет маршрутизацией; клиент показывает владельца сервиса и активные ограничения, не обещая защиту от его злонамеренной политики.",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/egress/transport_test.go",
+        "internal/subscriptions/fetch_test.go",
+        "internal/catalog/resource_postgres_test.go",
+        "internal/deviceprovisioning/support_archive_policy_worker_postgres_test.go"
+      ],
+      "implementationScope": "Synthetic fetch tests deny metadata destinations, revalidate DNS answers and prevent cross-origin credential transfer. Restricted archive tests reject missing CONFIG authority and substituted roots.",
+      "remainingScope": "Complete compromised-worker isolation exercise, fleet signing denial and on-device owner and active-restriction visibility."
     },
     {
       "id": "ENG-01",
@@ -3506,10 +3531,12 @@
         "docs/device-inventory.md#mobile-assignment-and-restoration",
         "web-tests/mvp-device-restore.spec.js",
         "web-tests/mvp-device-assignment.spec.js",
-        "internal/deviceprovisioning/layer_publisher_postgres_test.go"
+        "internal/deviceprovisioning/layer_publisher_postgres_test.go",
+        "docs/implementation-status.md#mobile-administration-and-history-restore",
+        "web-tests/control-devices.spec.js"
       ],
-      "implementationScope": "Scoped responsive web assignment and restore drafts use exact current target, an existing approved template, normal preview, explicit publication and separate activation readback. Browser evidence does not verify a physical administrator phone.",
-      "remainingScope": "Physical mobile admin acceptance with a second enrolled client and current Keycloak roles, full native operations and all remaining normative AC29 clauses."
+      "implementationScope": "A physical administrator phone used Keycloak with fresh MFA in the responsive console. A separate enrolled Android client applied two assignments and the restoration of the first through History. Signed reports matched client state. The administrator phone retained its identity and VPN intent.",
+      "remainingScope": "Full native quick actions, their physical use and complete ordinary-user denial coverage across all administrative operations."
     },
     {
       "id": "AC30",
@@ -3873,14 +3900,28 @@
     {
       "id": "AC73",
       "specRow": " Компрометация synthetic fetch/diagnostic worker и незаконный publication job | Нет signing key/authority и подписанного fleet artifact; signer проверяет независимый grant/scope/CAS |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/deviceprovisioning/support_archive_config_worker_postgres_test.go",
+        "internal/deviceprovisioning/support_archive_policy_worker_postgres_test.go"
+      ],
+      "implementationScope": "The restricted diagnostic worker tests check separate CONFIG and POLICY authorities and denial of substituted keys, missing approvals and direct proof access.",
+      "remainingScope": "Exercise a compromised fetch worker and unauthorized fleet publication against an operationally isolated signer."
     },
     {
       "id": "AC74",
       "specRow": " Расширенная remote диагностика без/с истёкшим consent и попытка скрыть секрет | Сбор/загрузка/чувствительность разделены, секреты не отправлены; object access/download и audit проверены |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/supportarchive/authorization_test.go",
+        "internal/supportarchive/ciphertext_test.go",
+        "internal/supportarchive/remote_projection_test.go",
+        "internal/enrollment/support_archive_device_test.go",
+        "internal/deviceprovisioning/support_archive_download_postgres_test.go",
+        "internal/chatweb/support_archive_download_test.go"
+      ],
+      "implementationScope": "Restricted fixtures reject expired or foreign approval, preview changes, invalid projection and ciphertext. PostgreSQL exercises revocation and audit failure before archive release.",
+      "remainingScope": "Physical end-to-end collection and upload with withdrawal during transfer, and all configured sensitivity levels."
     },
     {
       "id": "AC75",
@@ -4131,10 +4172,10 @@
     "verified": "All clauses and required acceptance proved for the declared scope."
   },
   "evidenceSnapshot": {
-    "date": "2026-12-01",
+    "date": "2026-12-12",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "9404ecd763cfd90d36de35ba3b298ec6667942d4",
-    "controlPlaneSource": "12b7367f539770ae572f1a70adfe003b89c88a7b",
-    "scope": "Protected Android run https://github.com/nd4y/syn443-android/actions/runs/46536285975 completed on 2026-12-01 UTC with all eight jobs successful, 587 JVM tests and 752 outcomes on each of API 29, 35 and 37.0, including actualAlwaysOnLockdownRespectsNewerStop. The Control Plane source names the pre-checkpoint baseline; its requirement and acceptance statuses are unchanged. Physical and live acceptance remain separate."
+    "androidSource": "30216c41460ba0994eb07143656126ce340eefe0",
+    "controlPlaneSource": "52ecf39667001e39667f90a7a3ef9f3be5798082",
+    "scope": "Both protected baselines passed eight hosted jobs each. Android https://github.com/nd4y/syn443-android/actions/runs/48768778888 includes API 29, 35 and 37. Control Plane https://github.com/nd4y/syn443-control-plane/actions/runs/48748950383 includes PostgreSQL and Keycloak. The prior paired pilot is recorded separately under mobile administration."
   }
 }

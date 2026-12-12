@@ -4,8 +4,8 @@ Specification 0.9. Each item appears once. The columns show which component regi
 
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Requirements | 292 | 137 | 55 | 87 | 13 |
-| Acceptance scenarios | 98 | 21 | 16 | 30 | 31 |
+| Requirements | 292 | 137 | 55 | 90 | 10 |
+| Acceptance scenarios | 98 | 22 | 17 | 31 | 28 |
 
 ## Component acceptance
 
@@ -14,9 +14,9 @@ Each cell counts items at that exact status in the component register. Scenarios
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Requirements | Android | 100 | 192 | 0 | 0 |
-| Requirements | Control Plane | 68 | 224 | 0 | 0 |
-| Acceptance scenarios | Android | 61 | 36 | 0 | 1 |
-| Acceptance scenarios | Control Plane | 47 | 46 | 0 | 5 |
+| Requirements | Control Plane | 65 | 227 | 0 | 0 |
+| Acceptance scenarios | Android | 59 | 38 | 0 | 1 |
+| Acceptance scenarios | Control Plane | 45 | 48 | 0 | 5 |
 
 ## Requirement families
 
@@ -54,7 +54,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | ADB | 4 | 4 | 0 | 0 | 0 |
 | BOOT | 15 | 5 | 2 | 6 | 2 |
 | NFR | 8 | 1 | 3 | 2 | 2 |
-| SEC | 12 | 5 | 1 | 2 | 4 |
+| SEC | 12 | 5 | 1 | 5 | 1 |
 | ENG | 8 | 6 | 1 | 1 | 0 |
 
 ## Trace an item
@@ -62,7 +62,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 Download `product-requirements` from the CI run for this Control Plane revision. The CSV lists every requirement and acceptance scenario with both original status values. Look up the item ID in its component register for evidence and remaining scope.
 
 - [Control Plane register](requirements-register.json)
-- [Android register at 9404ecd763cf](https://github.com/nd4y/syn443-android/blob/9404ecd763cfd90d36de35ba3b298ec6667942d4/docs/requirements-register.json)
+- [Android register at 30216c41460b](https://github.com/nd4y/syn443-android/blob/30216c41460ba0994eb07143656126ce340eefe0/docs/requirements-register.json)
 - [Technical specification](spec/TECHNICAL_SPEC_RU.md)
 - [Live and release acceptance records](implementation-status.md)
 

@@ -36,6 +36,8 @@ let devicesNext='',devicePrefix='',deviceIds=new Set(),devicesEpoch=0;
 const reportExpiries=new Map();
 let reportExpiryTimer;
 const deviceFavorites=new Set();
+const buildComparisonLimit=32;
+let buildTargets=[],buildComparison=null,buildExpiryTimer;
 let reauthenticationAvailable=false,reauthenticationNeeded=false,reauthenticationIssuer='',reauthenticationFocus=false;
 let runtimeReport=null,runtimeClock=null,runtimeTimer=null,runtimeEpoch=0;
 let legacyRuntimeRead=false;
@@ -83,7 +85,7 @@ function updateSectionNav(focus=false){
   window.scrollTo(0,0);
  }
  syncRuntimeVisibility();
- if(heading.id!=='inventory-title'){clearSupportStatus();clearSupportReconnect();clearSupportArchive();clearAssignedRoute();}
+ if(heading.id!=='inventory-title'){clearBuildComparison();clearSupportStatus();clearSupportReconnect();clearSupportArchive();clearAssignedRoute();}
  else {supportStatusControls();supportReconnectControls();supportArchiveControls();assignedRouteControls();}
  if(heading.id!=='layer-title')clearRolloutRead();
 }
@@ -1403,6 +1405,10 @@ function showInventory(view,startMono,startWall){
 }
 function clearDevices(dropPreferences=false){
  devicesEpoch++;clearTimeout(reportExpiryTimer);reportExpiries.clear();
+ clearBuildComparison();
+ buildTargets=[];
+ $('build-incidents').hidden=true;$('build-incidents').open=false;
+ $('build-incidents-scope').textContent='';
  $('policy-incidents').hidden=true;$('policy-incidents').open=false;
  $('policy-incidents-title').textContent='Применение политик';$('policy-incidents-scope').textContent='';$('policy-incidents-rows').replaceChildren();
  devicesNext='';deviceIds=new Set();$('device-rows').replaceChildren();$('devices-status').textContent='';$('devices-region').hidden=true;$('more-devices').hidden=true;
@@ -1417,6 +1423,7 @@ function clearDevices(dropPreferences=false){
 }
 function deviceSearchControls(){
  const query=$('device-search').value.trim(),blocked=busy||!authenticated||!!pending;
+ $('build-incidents-load').disabled=blocked||!buildTargets.length||buildTargets.length>buildComparisonLimit;
  $('search-all-devices').disabled=blocked||!deviceID.test(query)||query.toLowerCase()===devicePrefix.toLowerCase();
  $('clear-device-prefix').hidden=!devicePrefix;
  $('clear-device-prefix').disabled=blocked;
@@ -1443,8 +1450,98 @@ function renderPolicyIncidents(groups,unissued){
   'Применение политик: актуальных отчётов нет';
  $('policy-incidents-scope').textContent=`Среди загруженных устройств в выборке: ${issued+unissued}. Выдана политика: ${issued}. Без выданной политики: ${unissued}.`;
 }
+function clearBuildComparison(){
+ clearTimeout(buildExpiryTimer);
+ buildComparison?.controller.abort();
+ buildComparison=null;
+ $('build-incidents-status').textContent='';
+ $('build-incidents-view').hidden=true;
+ $('build-incidents-rows').replaceChildren();
+}
+function setBuildScope(targets,mode){
+ if(targets.length!==buildTargets.length||targets.some((id,index)=>id!==buildTargets[index]))clearBuildComparison();
+ buildTargets=targets;
+ $('build-incidents').hidden=!targets.length;
+ // Application trouble is an outcome filter. Keep the same baseline as the policy table.
+ const scope=mode==='attention'?' Фильтр проблем применения не сужает выборку.':'';
+ const limit=targets.length>buildComparisonLimit?
+  ` Уточните поиск или выберите избранное, чтобы осталось до ${buildComparisonLimit} устройств.`:'';
+ $('build-incidents-scope').textContent=`В выборке из загруженного списка: ${targets.length}.${scope}${limit}`;
+}
+function renderBuildComparison(){
+ clearTimeout(buildExpiryTimer);
+ if(!buildComparison?.complete)return;
+ const groups=new Map();
+ let next=Infinity,missing=0,known=0,affected=0,stale=0;
+ for(const sample of buildComparison.samples){
+  if(!sample){missing++;continue;}
+  const group=groups.get(sample.build)??{total:0,known:0,affected:0,offline:0,unknown:0,stale:0};
+  groups.set(sample.build,group);
+  group.total++;
+  const remaining=Math.min(sample.mono-performance.now(),sample.wall-Date.now());
+  if(sample.expired||remaining<=0){
+   sample.expired=true;
+   stale++;group.stale++;
+   continue;
+  }
+  next=Math.min(next,remaining);
+  if(sample.phase==='unknown'){group.unknown++;continue;}
+  known++;group.known++;
+  if(sample.phase==='blocked'||sample.phase==='recovering'){affected++;group.affected++;}
+  if(sample.phase==='no_network')group.offline++;
+ }
+ const rows=document.createDocumentFragment();
+ for(const [build,group] of [...groups].sort(([a],[b])=>b-a)){
+  const row=document.createElement('tr'),heading=document.createElement('th');
+  heading.scope='row';heading.textContent=String(build);row.append(heading);
+  for(const value of [group.total,group.known,group.known?group.affected:'Нет данных',group.known?group.offline:'Нет данных',group.unknown,group.stale]){
+   const cell=document.createElement('td');cell.textContent=String(value);row.append(cell);
+  }
+  rows.append(row);
+ }
+ $('build-incidents-rows').replaceChildren(rows);
+ $('build-incidents-view').hidden=!groups.size;
+ const summary=known?`Блокировка или восстановление VPN: ${affected} из ${known} устройств с известным статусом.`:'Актуальных данных о состоянии VPN нет.';
+ $('build-incidents-status').textContent=`${summary} Устаревших отчётов: ${stale}. Без отчёта: ${missing}.`;
+ if(Number.isFinite(next)&&!document.hidden)buildExpiryTimer=setTimeout(renderBuildComparison,Math.max(1,Math.ceil(next)));
+}
+async function compareBuilds(){
+ const targets=buildTargets;
+ if(!authenticated||pending||!targets.length||targets.length>buildComparisonLimit||!$('build-incidents').open)return;
+ clearBuildComparison();
+ const owner={controller:new AbortController(),samples:[],complete:false};
+ buildComparison=owner;
+ const statusNode=$('build-incidents-status');
+ // One audited read at a time, with one shared time budget for the whole sample.
+ const deadline=setTimeout(()=>owner.controller.abort(),15000);
+ try{
+  for(const id of targets){
+   statusNode.textContent=`Получаем отчёт ${owner.samples.length+1} из ${targets.length}…`;
+   const mono=performance.now(),wall=Date.now();
+   const view=await action('configuration.runtime.get',{id},owner.controller.signal);
+   if(buildComparison!==owner||!authenticated)return;
+   if(owner.controller.signal.aborted)throw Error('timeout');
+   const checked=checkedRuntime(view,id);
+   if(checked&&checked.report.version!==1)throw Error('invalid');
+   owner.samples.push(checked?{
+    build:checked.report.build,phase:checked.report.phase,
+    mono:mono+checked.remaining,wall:wall+checked.remaining,expired:checked.remaining===0
+   }:null);
+  }
+  owner.complete=true;
+  renderBuildComparison();
+ }catch(error){
+  if(error.message==='reauth')clearBuildComparison();
+  if(['login','denied','reauth'].includes(error.message))throw error;
+  if(buildComparison!==owner)return;
+  clearBuildComparison();
+  statusNode.textContent=error.message==='invalid'?'Получен некорректный отчёт. Сравнение отменено.':
+   'Не удалось получить всю выборку. Попробуйте ещё раз или уточните поиск.';
+ }finally{clearTimeout(deadline);}
+}
 function filterDevices(){
  const query=$('device-search').value.trim().toLowerCase(),mode=$('device-filter').value;
+ const targets=[];
  const policyGroups=new Map();let unissued=0,visible=0;
  for(const row of $('device-rows').children){
   const id=row.dataset.id;
@@ -1452,6 +1549,7 @@ function filterDevices(){
   const matchesQuery=id.toLowerCase().includes(query);
   row.hidden=!matchesMode||!matchesQuery;
   if(matchesQuery&&(mode!=='favorites'||deviceFavorites.has(id))){
+   targets.push(id);
    const version=Number(row.dataset.policyRevision);
    if(!version)unissued++;
    else{
@@ -1468,6 +1566,7 @@ function filterDevices(){
   if(!row.hidden)visible++;
  }
  renderPolicyIncidents(policyGroups,unissued);
+ setBuildScope(targets,mode);
  $('devices-region').hidden=visible===0;
  $('device-filters').hidden=!deviceIds.size&&!devicePrefix;
  deviceSearchControls();
@@ -1520,6 +1619,7 @@ function expireDeviceReports(){
 }
 async function loadDevices(more=false,prefix=devicePrefix){
  if(prefix&&!deviceID.test(prefix))throw Error('invalid');
+ clearBuildComparison();
  const after=more?devicesNext:'';
  if(more&&!after)throw Error('invalid');
  if(!more){clearDevices();devicePrefix=prefix;}
@@ -3288,6 +3388,15 @@ $('clear-device-prefix').onclick=()=>work(async()=>{
  $('device-search').value='';await loadDevices(false,'');if(authenticated)$('device-search').focus();
 });
 $('device-filter').onchange=filterDevices;
+$('build-incidents-load').onclick=()=>work(compareBuilds);
+for(const id of ['devices-disclosure','build-incidents']){
+ $(id).addEventListener('toggle',()=>{if(!$(id).open)clearBuildComparison();});
+}
+window.addEventListener('pagehide',clearBuildComparison);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&!buildComparison?.complete)clearBuildComparison();
+ else renderBuildComparison();
+});
 $('policy-incidents').ontoggle=()=>{if(authenticated&&deviceIds.size)filterDevices();};
 $('refresh-devices').onclick=()=>work(()=>loadDevices());
 $('invite-reauth').onclick=()=>{
