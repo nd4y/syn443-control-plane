@@ -71,25 +71,26 @@ advancing the trusted owner clock with local monotonic elapsed time.
 
 ## Mandatory hosted evidence and remaining boundaries
 
-The signing gate checks 30 exact top-level Go tests in two stages.
+The signing gate checks 36 exact top-level Go tests in two stages.
 
 | Stage | Required tests | Total |
 | --- | --- | ---: |
 | Ordinary | 4 approval model, 5 crypto, 5 POLICY issuer, 3 [POLICY reader](local-trial-policy-reader.md), 3 [POLICY custody](local-trial-policy-custody.md) | 20 |
-| PostgreSQL | 4 CONFIG signer, 3 POLICY reader, 5 POLICY custody | 12 |
+| PostgreSQL | 4 CONFIG signer, 3 POLICY reader, 5 POLICY custody, 4 restricted store | 16 |
 
-In each stage, the three deviceprovisioning test files share a package. Its
-single package pass requires one run and pass for every test in all three
-files. Both pure crypto files retain their separate 90 percent statement
+The deviceprovisioning package includes three ordinary test files and four
+PostgreSQL test files. The checker requires a single package pass plus one
+run and pass for every required test in the relevant stage. Both pure crypto files retain their separate 90 percent statement
 coverage thresholds. Contract and CONFIG gates, race runs, role assertions
 and privacy checks remain mandatory.
 
-Seven Python checker tests cover missing, duplicate, foreign, skipped, failed,
+Eight Python checker tests cover missing, duplicate, foreign, skipped, failed,
 reordered and unbound outcomes, missing coverage, weakened workflow invocations
 and unexpected installation. The checker rejects references to
 `NewLocalTrialPolicyCustody` in any non-test Go file outside
 `internal/deviceprovisioning/local_trial_policy_custody.go`, including the
-signer and reader implementations.
+signer and reader implementations. It also confines the optional SQL store
+constructor and owner definitions to the store itself and test code.
 
 The CONFIG PostgreSQL tests use the existing preview, compiler, restricted
 publisher and disposable transaction tables. They pass the actual approval to
