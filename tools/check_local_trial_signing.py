@@ -27,6 +27,11 @@ REQUIRED = {
             'TestLocalTrialPolicyConcurrentFirstWritersReturnOneAuditedCompact',
             'TestLocalTrialOwnersCopyKeysRejectMissingCapabilitiesAndRedact',
         )),
+        'internal/deviceprovisioning/local_trial_policy_custody_test.go': frozenset((
+            'TestLocalTrialPolicyCustodyPinsIndependentRoots',
+            'TestLocalTrialPolicyCustodyRejectsForeignOrIncompletePermit',
+            'TestLocalTrialPolicyCustodyRejectsUnobservedAndStaleInputs',
+        )),
         'internal/deviceprovisioning/local_trial_policy_reader_test.go': frozenset((
             'TestLocalTrialPolicyReaderRequiresPinnedPublicRootsAndPrivateInputs',
             'TestLocalTrialPolicyReaderRejectsEverySubstitutedBindingAndAudit',
@@ -34,6 +39,11 @@ REQUIRED = {
         )),
     },
     'postgres': {
+        'internal/deviceprovisioning/local_trial_policy_custody_postgres_test.go': frozenset((
+            'TestLocalTrialPolicyCustodyIssuesOnceAndReplaysFirst',
+            'TestLocalTrialPolicyCustodyRollsBackIncompleteOrRevokedWrite',
+            'TestLocalTrialPolicyCustodyRejectsDamagedPermitAndChangedAuthority',
+        )),
         'internal/deviceprovisioning/local_trial_policy_reader_postgres_test.go': frozenset((
             'TestLocalTrialPolicyReaderVerifiesProjectedFirstWithoutConfigKeys',
             'TestLocalTrialPolicyReaderRequiresCurrentOriginalAuthority',
@@ -64,15 +74,18 @@ def verify_source(root):
             names = re.findall(r'^func (Test\w+)\(t \*testing\.T\)', (root / path).read_text(encoding='utf-8'), re.M)
             assert len(names) == len(set(names)) == len(expected) and set(names) == expected, 'Trial signing source roots changed'
     allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
-    for folder in ('internal', 'cmd'):
-        for path in (root / folder).rglob('*.go'):
-            if path.name.endswith('_test.go'):
-                continue
-            if path.relative_to(root).as_posix() != 'internal/deviceprovisioning/local_trial_policy_reader.go':
-                assert not re.search(r'\bNewLocalTrialPolicyReader\b', path.read_text(encoding='utf-8')), 'Trial reader unexpectedly installed'
-            if path.relative_to(root).as_posix() in allowed:
-                continue
-            assert not re.search(r'\bNew(?:ProjectedLocalTrialConfigSigner|LocalTrialConfigSigner|LocalTrialPolicyIssuer)\b', path.read_text(encoding='utf-8')), 'Trial signing unexpectedly installed'
+    for path in root.rglob('*.go'):
+        if path.name.endswith('_test.go'):
+            continue
+        relative = path.relative_to(root).as_posix()
+        source = path.read_text(encoding='utf-8')
+        # The signer and reader exemptions below do not authorize custody wiring.
+        if relative != 'internal/deviceprovisioning/local_trial_policy_custody.go':
+            assert not re.search(r'\bNewLocalTrialPolicyCustody\b', source), 'Trial policy custody unexpectedly installed'
+        if relative != 'internal/deviceprovisioning/local_trial_policy_reader.go':
+            assert not re.search(r'\bNewLocalTrialPolicyReader\b', source), 'Trial reader unexpectedly installed'
+        if relative not in allowed:
+            assert not re.search(r'\bNew(?:ProjectedLocalTrialConfigSigner|LocalTrialConfigSigner|LocalTrialPolicyIssuer)\b', source), 'Trial signing unexpectedly installed'
     workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
     for marker in (
         'python3 tools/check_local_trial_signing.py exit-country-core-tests.jsonl --stage ordinary --coverage coverage.out',
@@ -148,7 +161,9 @@ if __name__ == '__main__':
     verify_source(Path(__file__).resolve().parent.parent)
     if args.outcomes is None:
         assert args.stage is None and args.coverage is None, 'Outcome stage requires actual report'
-        print('Trial signing: 18 exact source roots; Go/PostgreSQL execution not checked')
+        counts = {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()}
+        print(f"Trial signing: {sum(counts.values())} exact source roots "
+              f"({counts['ordinary']} ordinary, {counts['postgres']} PostgreSQL). Go/PostgreSQL execution not checked")
     else:
         assert args.stage is not None and 0 < args.outcomes.stat().st_size <= 64 * 1024 * 1024, 'Unbounded or unstaged signing evidence'
         count = verify(args.outcomes.read_text(encoding='utf-8').splitlines(), args.stage)
