@@ -27,8 +27,18 @@ REQUIRED = {
             'TestLocalTrialPolicyConcurrentFirstWritersReturnOneAuditedCompact',
             'TestLocalTrialOwnersCopyKeysRejectMissingCapabilitiesAndRedact',
         )),
+        'internal/deviceprovisioning/local_trial_policy_reader_test.go': frozenset((
+            'TestLocalTrialPolicyReaderRequiresPinnedPublicRootsAndPrivateInputs',
+            'TestLocalTrialPolicyReaderRejectsEverySubstitutedBindingAndAudit',
+            'TestLocalTrialPolicyReaderRejectsExpiredAndReplacedFirst',
+        )),
     },
     'postgres': {
+        'internal/deviceprovisioning/local_trial_policy_reader_postgres_test.go': frozenset((
+            'TestLocalTrialPolicyReaderVerifiesProjectedFirstWithoutConfigKeys',
+            'TestLocalTrialPolicyReaderRequiresCurrentOriginalAuthority',
+            'TestLocalTrialPolicyReaderRejectsMissingOrDamagedCustody',
+        )),
         'internal/deviceprovisioning/local_trial_signing_postgres_test.go': frozenset((
             'TestLocalTrialSignedConfigActualCompilerAndPolicyUseDistinctFirstCompacts',
             'TestLocalTrialSignedConfigRollbackKeepsArtifactApprovalAndAuditAtomic',
@@ -56,7 +66,11 @@ def verify_source(root):
     allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
     for folder in ('internal', 'cmd'):
         for path in (root / folder).rglob('*.go'):
-            if path.name.endswith('_test.go') or path.relative_to(root).as_posix() in allowed:
+            if path.name.endswith('_test.go'):
+                continue
+            if path.relative_to(root).as_posix() != 'internal/deviceprovisioning/local_trial_policy_reader.go':
+                assert not re.search(r'\bNewLocalTrialPolicyReader\b', path.read_text(encoding='utf-8')), 'Trial reader unexpectedly installed'
+            if path.relative_to(root).as_posix() in allowed:
                 continue
             assert not re.search(r'\bNew(?:ProjectedLocalTrialConfigSigner|LocalTrialConfigSigner|LocalTrialPolicyIssuer)\b', path.read_text(encoding='utf-8')), 'Trial signing unexpectedly installed'
     workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
@@ -73,8 +87,14 @@ def verify_source(root):
 
 def verify(lines, stage):
     assert stage in REQUIRED, 'Unknown trial signing stage'
-    expected = {PREFIX + str(Path(path).parent).replace('\\', '/'): names for path, names in REQUIRED[stage].items()}
+    expected = {}
+    for path, names in REQUIRED[stage].items():
+        package = PREFIX + Path(path).parent.as_posix()
+        roots = expected.setdefault(package, set())
+        assert not roots.intersection(names), 'Repeated trial signing root'
+        roots.update(names)
     all_owners = {name: PREFIX + str(Path(path).parent).replace('\\', '/') for group in REQUIRED.values() for path, names in group.items() for name in names}
+    assert len(all_owners) == sum(len(names) for group in REQUIRED.values() for names in group.values()), 'Ambiguous trial signing root'
     states = {package: {name: [] for name in names} for package, names in expected.items()}
     completed = {package: [] for package in expected}
     for line in lines:
