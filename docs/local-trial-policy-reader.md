@@ -39,6 +39,8 @@ verifier and do not establish production role isolation or live admission.
 
 No migration, runtime installer, production authority provider, restricted
 POLICY database login or endpoint is included. The returned snapshot omits
-permit custody. A future owner must read any existing first permit and recheck
-authority transactionally before committing one. This reader cannot issue a
-permit, publish a policy, start a trial or restore a running VPN.
+permit custody. A separate
+[POLICY owner](local-trial-policy-custody.md) locks any existing first permit
+and checks fresh authority in the same transaction before committing a new
+record. The reader alone cannot issue a permit, publish a policy, start a
+trial or restore a running VPN.

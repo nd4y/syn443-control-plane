@@ -33,10 +33,10 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     self.check(altered, stage)
 
-    def test_one_package_pass_cannot_replace_either_source_inventory(self):
+    def test_one_package_pass_cannot_replace_any_source_inventory(self):
         for stage in REQUIRED:
             expected = {path: names for path, names in REQUIRED[stage].items() if '/deviceprovisioning/' in path}
-            self.assertEqual(2, len(expected))
+            self.assertEqual(3, len(expected))
             for omitted in expected.values():
                 source = [row for row in rows(stage) if row.get('Test') not in omitted]
                 with self.assertRaises(AssertionError):
@@ -67,14 +67,19 @@ class TrialSigningEvidenceTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 verify_coverage(bad)
 
-    def test_source_inventory_and_no_installation_cannot_silently_change(self):
+    def copy_sources(self, target):
         root = Path(__file__).resolve().parent.parent
-        verify_source(root)
+        paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml']
+        for name in paths:
+            path = target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((root / name).read_bytes())
+
+    def test_source_inventory_and_no_installation_cannot_silently_change(self):
+        verify_source(Path(__file__).resolve().parent.parent)
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)
-            paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml']
-            for name in paths:
-                path = target / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes((root / name).read_bytes())
+            self.copy_sources(target)
             verify_source(target)
             for group in REQUIRED.values():
                 for name, methods in group.items():
@@ -89,15 +94,34 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     verify_source(target)
 
+    def test_policy_custody_constructor_is_confined_to_its_owner_and_tests(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            package = target / 'internal/deviceprovisioning'
+            (package / 'local_trial_policy_custody.go').write_text(
+                'package deviceprovisioning\nfunc NewLocalTrialPolicyCustody() {}\n', encoding='utf-8')
+            (package / 'caller_test.go').write_text(
+                'package deviceprovisioning\nfunc fixture() { NewLocalTrialPolicyCustody() }\n', encoding='utf-8')
+            verify_source(target)
+            for path in (package / 'local_trial_policy.go', package / 'local_trial_signing.go',
+                         package / 'local_trial_policy_reader.go', package / 'other.go',
+                         target / 'cmd/other/local_trial_policy_custody.go', target / 'tools/other.go',
+                         target / 'main.go'):
+                with self.subTest(path=path.relative_to(target)):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text('package other\nvar install = deviceprovisioning.NewLocalTrialPolicyCustody\n',
+                                    encoding='utf-8')
+                    with self.assertRaisesRegex(AssertionError, 'Trial policy custody unexpectedly installed'):
+                        verify_source(target)
+                    path.unlink()
+
     def test_old_and_new_hosted_invocations_are_additive_and_mandatory(self):
-        root = Path(__file__).resolve().parent.parent
-        self.assertEqual({'ordinary': 17, 'postgres': 7},
+        self.assertEqual({'ordinary': 20, 'postgres': 10},
                          {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()})
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)
-            paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml']
-            for name in paths:
-                path = target / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes((root / name).read_bytes())
+            self.copy_sources(target)
             path = target / '.github/workflows/ci.yml'; original = path.read_text(encoding='utf-8')
             for marker in ('check_local_trial_signing.py', 'check_local_trial_config.py', 'check_local_trial_contract.py', 'test_local_trial_signing.py'):
                 path.write_text(original.replace(marker, 'removed.py', 1), encoding='utf-8')

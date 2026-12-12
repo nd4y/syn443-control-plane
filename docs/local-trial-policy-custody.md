@@ -1,0 +1,54 @@
+# First POLICY permit for a local trial
+
+An approved [CONFIG projection](local-trial-policy-reader.md) identifies
+one local trial. The projected approval cannot authorize a second trial
+or extend the first one. The issuer signs a permit only after checking the
+original admission and finding an empty slot. The
+[signing process](local-trial-signing.md) performs a fresh read before
+returning the first signed bytes, including on retry.
+
+## Ownership and transaction
+
+The constructor `NewLocalTrialPolicyCustody` takes the independent reader
+and a separate set of POLICY public keys. The store behind the reader must
+also support first-permit retention. The owner has neither signing key.
+It does not need the proposed configuration or the original credentials.
+
+1. `Current` authenticates the original request before obtaining database
+   locks. The transaction holds the current enrollment, grant, revocation
+   floors and baseline together with the first CONFIG projection. It checks
+   the three existing audit records and both signature purposes if a permit
+   already exists.
+2. `CommitFirst` requires a matching empty slot observed by this owner.
+   It repeats the authorization checks inside a new transaction, verifies
+   the proposed signature and locks the slot. An earlier winner takes
+   precedence. The store must serialize attempts even if no row exists.
+3. The first insert and its unique issue audit share that transaction.
+   Readback checks the exact bytes, admission, user, device, issuer action,
+   outcome and approval-to-permit hashes. The audit ID must be distinct
+   from all three earlier audit IDs. A partial record or an unrelated
+   compact rejects the entire write.
+4. The original authority is checked again before commit. Each attempt
+   consumes the caller's remaining deadline, capped at five seconds.
+   A canceled, late or uncertain result returns no permit. A later
+   authorized retry can recover the retained bytes without signing again.
+
+The in-memory comparison detects a change to previously observed evidence.
+It cannot establish current permission or protect another process. The
+database must enforce immutable first records across owner instances and
+attribute each audit to the actual restricted service.
+
+## Test and deployment boundary
+
+The PostgreSQL tests use a disposable owner, synthetic authorization and
+test tables for permits and audit links. They exercise the projected
+CONFIG signer, independent reader and POLICY issuer together. They
+check rollback after an omitted audit or withdrawn permission, rejection
+of a substituted CONFIG compact, and identical replay with the POLICY
+signing scalar disabled. The ordinary assignment and publication remain
+unchanged.
+
+There is no runtime installer, production SQL role, delivery endpoint or
+mobile activation in this step. AC31 still requires production authority
+and storage, candidate-path verification and a device that restores its
+previous authorized configuration after losing panel access.
