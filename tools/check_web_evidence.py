@@ -238,6 +238,14 @@ expected.update({
     'guarded copy rejection 409 does not downgrade or retain a review',
     'recipient review expires on the original clock and is cleared when leaving publication',
 })
+expected.update({
+    'cancelling a partially uploaded reply preserves text and retires its files on standalone',
+    'cancelling a partially uploaded reply preserves text and retires its files on console',
+    'cancellation respects loss of chat authority before cleanup on standalone',
+    'cancellation respects loss of chat authority before cleanup on console',
+    'an unconfirmed publication cannot be cancelled as an upload on standalone',
+    'an unconfirmed publication cannot be cancelled as an upload on console',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)

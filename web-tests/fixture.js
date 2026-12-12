@@ -24,8 +24,22 @@ const server=http.createServer(async(req,res)=>{
  case '/chat/inbox':send(200,[{id:conversation,owner,lastSeq:messages.length,readSeq:0,updatedAt:1800000000}]);break;
  case '/chat/messages':send(200,{messages:messages.filter(m=>m.sequence>body.after&&(!body.before||m.sequence<body.before)).slice(-20),peerRead:messages.length});break;
  case '/chat/read':send(200,{ok:true});break;
- case '/chat/uploads/begin':{let u=uploads.get(body.clientId);if(!u){u={attachment:{id:body.clientId,name:body.name,mime:body.mime,size:body.size,sha256:body.sha256,kind:body.kind},parts:new Map(),complete:false};uploads.set(body.clientId,u);}send(200,{attachment:u.attachment,complete:u.complete,parts:[...u.parts.keys()]});break;}
+ case '/chat/uploads/begin':{
+  let u=[...uploads.values()].find(row=>row.clientId===body.clientId);
+  if(!u){
+   const id=crypto.randomBytes(16).toString('hex');
+   u={clientId:body.clientId,attachment:{id,name:body.name,mime:body.mime,size:body.size,sha256:body.sha256,kind:body.kind},parts:new Map(),complete:false};
+   uploads.set(id,u);
+  }
+  send(200,{attachment:u.attachment,complete:u.complete,parts:[...u.parts.keys()]});break;
+ }
  case '/chat/uploads/part':{const u=uploads.get(body.upload),bytes=Buffer.from(body.data,'base64');if(!u||hash(bytes)!==body.sha256){send(400,{});break;}u.parts.set(body.part,bytes);send(200,{ok:true});break;}
+ case '/chat/uploads/cancel':{
+  const linked=messages.some(message=>message.attachments.some(file=>file.id===body.upload));
+  if(linked){send(409,{});break;}
+  if(!uploads.delete(body.upload)){send(404,{});break;}
+  send(200,{ok:true});break;
+ }
  case '/chat/uploads/complete':{const u=uploads.get(body.upload),bytes=Buffer.concat([...u.parts.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]));if(bytes.length!==u.attachment.size||hash(bytes)!==u.attachment.sha256){send(409,{});break;}u.complete=true;send(200,{attachment:u.attachment,complete:true,parts:[...u.parts.keys()]});break;}
  case '/chat/send':{let message=messages.find(m=>m.clientId===body.clientId);if(!message){message={id:body.clientId,clientId:body.clientId,conversation,sequence:messages.length+1,sender:owner,senderRole:'admin',text:body.text,createdAt:1800000000,attachments:body.attachments.map(id=>uploads.get(id).attachment)};messages.push(message);}if(failSend){failSend=false;send(503,{});}else send(200,message);break;}
  case '/chat/download':{const data=uploads.get(body.attachment).parts.get(body.part);send(200,{data:data.toString('base64'),sha256:hash(data)});break;}
