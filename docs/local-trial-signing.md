@@ -70,10 +70,13 @@ advancing the trusted owner clock with local monotonic elapsed time.
 
 ## Mandatory hosted evidence and remaining boundaries
 
-The additive gate requires 14 ordinary roots (four approval model, five crypto,
-five POLICY owner) and four PostgreSQL roots. The two new pure crypto files each
+The additive gate requires 17 ordinary roots (four approval model, five crypto,
+five POLICY owner and three [POLICY reader](local-trial-policy-reader.md)) and
+seven PostgreSQL roots (four CONFIG signer and three reader). The reader
+and signer share a package. Its single package pass requires every root in
+both source files. The two pure crypto files each
 require at least 90 percent statement coverage. All prior contract/CONFIG gates,
-race runs, role assertions and privacy checks remain mandatory. Five Python
+race runs, role assertions and privacy checks remain mandatory. Six Python
 checker tests reject missing, duplicate, foreign, skipped/failed, reordered and
 unbound evidence, missing coverage, weakened invocations or an installed caller.
 

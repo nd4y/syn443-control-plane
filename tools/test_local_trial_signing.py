@@ -8,8 +8,11 @@ from check_local_trial_signing import COVERAGE, PREFIX, REQUIRED, verify, verify
 
 def rows(stage):
     out = []
+    packages = {}
     for path, names in REQUIRED[stage].items():
         package = PREFIX + str(Path(path).parent).replace('\\', '/')
+        packages.setdefault(package, []).extend(sorted(names))
+    for package, names in packages.items():
         out += [dict(Package=package, Test=name, Action=action) for name in sorted(names) for action in ('run', 'pass')]
         out.append(dict(Package=package, Action='pass'))
     return out
@@ -29,6 +32,15 @@ class TrialSigningEvidenceTest(unittest.TestCase):
             for altered in (source + source[-1:], source[:2] + source, source[1:2] + source[:1] + source[2:]):
                 with self.assertRaises(AssertionError):
                     self.check(altered, stage)
+
+    def test_one_package_pass_cannot_replace_either_source_inventory(self):
+        for stage in REQUIRED:
+            expected = {path: names for path, names in REQUIRED[stage].items() if '/deviceprovisioning/' in path}
+            self.assertEqual(2, len(expected))
+            for omitted in expected.values():
+                source = [row for row in rows(stage) if row.get('Test') not in omitted]
+                with self.assertRaises(AssertionError):
+                    self.check(source, stage)
 
     def test_foreign_renamed_failed_skipped_or_unbound_reports(self):
         for stage in REQUIRED:
@@ -72,14 +84,15 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                         verify_source(target)
                     path.write_text(original, encoding='utf-8')
             injected = target / 'internal/unsafe.go'
-            for name in ('NewLocalTrialConfigSigner', 'NewLocalTrialPolicyIssuer', 'NewProjectedLocalTrialConfigSigner'):
+            for name in ('NewLocalTrialConfigSigner', 'NewLocalTrialPolicyIssuer', 'NewProjectedLocalTrialConfigSigner', 'NewLocalTrialPolicyReader'):
                 injected.write_text('package unsafe\nfunc install(){'+name+'()}\n', encoding='utf-8')
                 with self.assertRaises(AssertionError):
                     verify_source(target)
 
     def test_old_and_new_hosted_invocations_are_additive_and_mandatory(self):
         root = Path(__file__).resolve().parent.parent
-        self.assertEqual(18, sum(len(names) for group in REQUIRED.values() for names in group.values()))
+        self.assertEqual({'ordinary': 17, 'postgres': 7},
+                         {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()})
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)
             paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml']
