@@ -306,7 +306,27 @@ func TestChatResumeAfterUnlinkedUploadExpires(t *testing.T) {
 	put(replacement)
 	chatCall(t, f, client, "uploads/complete", map[string]string{"upload": replacement}, http.StatusOK)
 	message := supportchat.SendRequest{Conversation: conversation, ClientID: chatID("b"), Attachments: []string{replacement}}
+	// A process may have sealed a draft just before losing connectivity.
+	// Only the specific missing-upload response permits explicit reacquisition.
+	setExpiryBoundary(replacement)
+	missing := chatCall(t, f, client, "send", message, http.StatusConflict)
+	if missing.Header().Get("Content-Type") != "text/plain; charset=utf-8" || missing.Body.String() != "chat_upload_incomplete\n" {
+		t.Fatal("expired upload no longer has a distinct, unambiguous refusal")
+	}
+	stale := message
+	renewed := begin()
+	if renewed == old || renewed == replacement {
+		t.Fatal("manual retry reused an expired upload")
+	}
+	put(renewed)
+	chatCall(t, f, client, "uploads/complete", map[string]string{"upload": renewed}, http.StatusOK)
+	replacement = renewed
+	message.Attachments = []string{replacement}
 	receipt := chatCall(t, f, client, "send", message, http.StatusOK)
+	conflict := chatCall(t, f, client, "send", stale, http.StatusConflict)
+	if conflict.Body.String() == missing.Body.String() {
+		t.Fatal("a committed message conflict must not authorize reacquisition")
+	}
 
 	setExpiryBoundary(replacement)
 	if got := begin(); got != replacement {
