@@ -1,9 +1,9 @@
 # Original CONFIG trial clock storage
 
-This private, uninstalled storage port retains one immutable clock plan per
-original authenticated admission. It is not `LocalTrialConfigAuthority`, a
-permit, baseline verification, consent, execution or restoration. No caller,
-wire contract, startup or deployment is added. The existing explicit
+This private storage port retains one immutable clock plan per original
+authenticated admission. The [authenticated CONFIG authority](local-trial-config-approval.md#authenticated-config-authority)
+uses it inside the existing approval and readback transactions. A failed
+transaction rolls back any first clock created there. The existing explicit
 `upgrade-local-trial-admission` owner transaction gains the optional schema;
 ordinary startup does not install it.
 

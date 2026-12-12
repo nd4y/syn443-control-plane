@@ -47,7 +47,8 @@ func (v LocalTrialConfigAdmission) GoString() string { return v.String() }
 // SQL adds the transaction elapsed time once, including time spent on locks.
 // It must acquire no incompatible lock through another connection. A provider
 // for a cross-process baseline must supply a compatible owned fence, not trust
-// a stale lookup. No production implementation or fallback is installed here.
+// a stale lookup. NewAuthenticatedLocalTrialConfigAuthority supplies these
+// checks for one explicitly configured admission. There is no fallback.
 type LocalTrialConfigAuthority interface {
 	Capture(context.Context, string, time.Time) (LocalTrialConfigAdmission, error)
 	LockExact(ctx context.Context, tx *sql.Tx, admission LocalTrialConfigAdmission, anchor time.Time) error

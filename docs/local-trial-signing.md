@@ -86,8 +86,9 @@ invalidate the private scalar after the first successful record and require the
 same compact. This proves the source path's intended retry behavior only after
 the actual hosted tests pass; no local Go/PostgreSQL execution is claimed.
 
-The original CONFIG authority provider still must prove real cross-realm
-own-device admission, exact MFA/DPoP receipt and current acknowledged baseline.
+The [authenticated CONFIG authority](local-trial-config-approval.md#authenticated-config-authority)
+checks the exact MFA/DPoP receipt, installed bootstrap and current acknowledged
+baseline on a scoped admission. Its installation remains a deployment step.
 Production retention/audit grants, POLICY current-authority owner, trusted clock
 installation, delivery, explicit Android consent, single-use execution, candidate
 management-path checks and native rollback are separate unimplemented boundaries.
