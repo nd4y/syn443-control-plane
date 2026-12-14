@@ -322,7 +322,14 @@ are unknown. The API cannot tell why a device did not send an observation.
 
 `snapshot_ready` requires at least two comparable devices in each arm, no
 coverage gaps among the eligible devices and approval at least 15 minutes
-earlier. The age measures elapsed time since approval. Each runtime row gives
+earlier. The age measures elapsed time since approval. The panel requests
+`detail: "health"` to split comparable devices by online, recovering and
+other phases. It also counts reports received within that same 15-minute
+interval after device activation, using server timestamps for both receipts.
+This last count overlaps the phase counts. A report received before activation
+is unknown even when the device clock leads the server. Older callers omitting
+the detail field retain the previous response shape. The panel warns about
+non-online devices even when coverage is sufficient. Each runtime row gives
 one point in time. `activation_failure` reports a degraded activation or a
 rollback; `insufficient_coverage` means the coverage checks were unmet. These
 states leave activation, rollout progression and policy unchanged. Rollout

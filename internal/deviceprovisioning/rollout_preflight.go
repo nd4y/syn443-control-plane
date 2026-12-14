@@ -25,24 +25,35 @@ type rolloutPreflightInput struct {
 	Revision int64  `json:"revision"`
 	Hash     string `json:"hash"`
 	Build    int    `json:"build"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 func (r rolloutPreflightInput) valid() bool {
-	return configurationObjectID.MatchString(r.Device) && r.Revision > 0 && r.Revision <= 9007199254740991 &&
+	return (r.Detail == "" || r.Detail == "health") && configurationObjectID.MatchString(r.Device) && r.Revision > 0 && r.Revision <= 9007199254740991 &&
 		configurationBodyHash.MatchString(r.Hash) && r.Build > 0 && r.Build <= 2100000000
 }
 
+// The health breakdown describes a single fresh observation per comparable
+// recipient. It never grants rollout authority or reports continuous uptime.
+type rolloutHealth struct {
+	Online           int `json:"online"`
+	Recovering       int `json:"recovering"`
+	Other            int `json:"other"`
+	RecentActivation int `json:"recentActivation"`
+}
+
 type rolloutCoverage struct {
-	Eligible          int `json:"eligible"`
-	Issued            int `json:"issued"`
-	Committed         int `json:"committed"`
-	Degraded          int `json:"degraded"`
-	RolledBack        int `json:"rolledBack"`
-	MissingActivation int `json:"missingActivation"`
-	Comparable        int `json:"comparable"`
-	DifferentBuild    int `json:"differentBuild"`
-	DifferentNetwork  int `json:"differentNetwork"`
-	UnknownRuntime    int `json:"unknownRuntime"`
+	Health            *rolloutHealth `json:"health,omitempty"`
+	Eligible          int            `json:"eligible"`
+	Issued            int            `json:"issued"`
+	Committed         int            `json:"committed"`
+	Degraded          int            `json:"degraded"`
+	RolledBack        int            `json:"rolledBack"`
+	MissingActivation int            `json:"missingActivation"`
+	Comparable        int            `json:"comparable"`
+	DifferentBuild    int            `json:"differentBuild"`
+	DifferentNetwork  int            `json:"differentNetwork"`
+	UnknownRuntime    int            `json:"unknownRuntime"`
 }
 
 type rolloutPreflightReport struct {
@@ -141,6 +152,10 @@ func (c *ConfigurationControl) rolloutPreflight(ctx context.Context, actor, requ
 		return rolloutPreflightReport{}, enrollment.ErrDenied
 	}
 	out := rolloutPreflightReport{Build: input.Build, MinSamplesPerArm: minimumRolloutSamples, MinApprovalAgeMs: minimumRolloutAge.Milliseconds()}
+	if input.Detail == "health" {
+		out.Control.Health = &rolloutHealth{}
+		out.Treatment.Health = &rolloutHealth{}
+	}
 	var comparablePlan string
 	for i, bundle := range proposal.Bundles {
 		effective, plan, err := configuration.MergeNetworkPlan(ctx, bundle.Layers)
@@ -221,7 +236,7 @@ type rolloutRecipient struct {
 	request, issued                                                                        []byte
 	activationRevision, activationActive, activationAt                                     int64
 	activation                                                                             string
-	reportKey, network                                                                     string
+	reportKey, network, phase                                                              string
 	reportRevision, sampledAt, receivedAt                                                  int64
 	build                                                                                  int
 	engineKnown, engineActive                                                              bool
@@ -233,7 +248,7 @@ func loadRolloutRecipient(ctx context.Context, tx *sql.Tx, bundle LayerBundle, p
  h.revision,h.body_hash,d.revision,d.offline_until,d.publication_source_policy_revision,d.publication_source_revision,d.publication_source_hash,
  CASE WHEN d.publication_view->>'envelopeHash'=encode(sha256(d.publication),'hex') THEN d.publication_view->'settings' END,
  COALESCE(p.policy_revision,0),COALESCE(p.active_policy_revision,0),COALESCE(p.received_at_ms,0),COALESCE(p.outcome,''),
- COALESCE(r.key_thumbprint,''),COALESCE(r.policy_revision,0),COALESCE(r.build,0),COALESCE(r.network,''),
+ COALESCE(r.key_thumbprint,''),COALESCE(r.policy_revision,0),COALESCE(r.build,0),COALESCE(r.network,''),COALESCE(r.phase,''),
  COALESCE(r.sampled_at_ms,0),COALESCE(r.received_at_ms,0),COALESCE(r.engine_known,false),COALESCE(r.engine_active,false)
  FROM managed_configuration_versions v JOIN managed_configuration_heads h ON h.device=v.device
  JOIN identity_devices d ON d.id=v.device AND d.owner=v.owner AND d.jkt=v.jkt
@@ -246,7 +261,7 @@ func loadRolloutRecipient(ctx context.Context, tx *sql.Tx, bundle LayerBundle, p
 		&f.key, &f.grant, &f.publicationGrant, &f.request, &f.accountUntil,
 		&f.headRevision, &f.headHash, &f.policyRevision, &f.offlineUntil, &f.sourcePolicy, &f.sourceRevision, &f.sourceHash, &f.issued,
 		&f.activationRevision, &f.activationActive, &f.activationAt, &f.activation,
-		&f.reportKey, &f.reportRevision, &f.build, &f.network, &f.sampledAt, &f.receivedAt, &f.engineKnown, &f.engineActive)
+		&f.reportKey, &f.reportRevision, &f.build, &f.network, &f.phase, &f.sampledAt, &f.receivedAt, &f.engineKnown, &f.engineActive)
 	if err == sql.ErrNoRows {
 		return rolloutRecipient{}, enrollment.ErrDenied
 	}
@@ -303,7 +318,7 @@ func (f rolloutRecipient) count(arm *rolloutCoverage, approvedRevision, approved
 		return
 	}
 	if f.reportKey != f.key || f.reportRevision != f.policyRevision || !f.engineKnown || !f.engineActive ||
-		f.sampledAt < f.activationAt || f.receivedAt > now.UnixMilli() || f.sampledAt > f.receivedAt+30_000 ||
+		f.sampledAt < f.activationAt || f.receivedAt < f.activationAt || f.receivedAt > now.UnixMilli() || f.sampledAt > f.receivedAt+30_000 ||
 		f.sampledAt < f.receivedAt-120_000 || now.UnixMilli()-min(f.sampledAt, f.receivedAt) >= rolloutRuntimeAge.Milliseconds() ||
 		f.network == "unknown" || f.network == "none" || f.network == "" {
 		arm.UnknownRuntime++
@@ -313,5 +328,20 @@ func (f rolloutRecipient) count(arm *rolloutCoverage, approvedRevision, approved
 		arm.DifferentNetwork++
 	} else {
 		arm.Comparable++
+		if h := arm.Health; h != nil {
+			// Count unhealthy observations too: excluding them would bias the comparison.
+			switch f.phase {
+			case "online":
+				h.Online++
+			case "recovering":
+				h.Recovering++
+			default:
+				h.Other++
+			}
+			// Both times are server receipts. Approval age is not device exposure.
+			if f.receivedAt-f.activationAt < minimumRolloutAge.Milliseconds() {
+				h.RecentActivation++
+			}
+		}
 	}
 }

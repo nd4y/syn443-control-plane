@@ -705,7 +705,9 @@ async function publishRolloutGroup(page,request,options={}){
  return panel;
 }
 function cohortCoverage(overrides={}){
- return {eligible:2,issued:2,committed:2,degraded:0,rolledBack:0,missingActivation:0,comparable:2,
+ const comparable=overrides.comparable??2;
+ return {health:{online:comparable,recovering:0,other:0,recentActivation:0},
+  eligible:2,issued:2,committed:2,degraded:0,rolledBack:0,missingActivation:0,comparable:2,
   differentBuild:0,differentNetwork:0,unknownRuntime:0,...overrides};
 }
 function rolloutReport(state,build,control,treatment){
@@ -724,6 +726,8 @@ test('group Wi-Fi rollout coverage uses the exact confirmed receipt and neutral 
    cohortCoverage({comparable:1,differentBuild:1}),cohortCoverage({comparable:1,unknownRuntime:1}))});
   if(build===204)return route.fulfill({json:rolloutReport('activation_failure',build,
    cohortCoverage(),cohortCoverage({committed:1,comparable:1,rolledBack:1}))});
+  if(build===207||build===208)return route.fulfill({json:rolloutReport('snapshot_ready',build,cohortCoverage(),
+   cohortCoverage({health:{online:build===207?1:2,recovering:1,other:0,recentActivation:2}}))});
   if(build===206)return route.fulfill({json:rolloutReport('insufficient_coverage',build,cohortCoverage(),cohortCoverage())});
   return route.fulfill({json:rolloutReport('snapshot_ready',build,cohortCoverage(),cohortCoverage())});
  });
@@ -736,7 +740,7 @@ test('group Wi-Fi rollout coverage uses the exact confirmed receipt and neutral 
  await expect(panel.getByRole('status')).toHaveText('Недостаточно сопоставимых наблюдений');
  await expect(panel.getByRole('row',{name:/Другая сборка/}).getByRole('cell')).toHaveText(['1','0']);
  await expect(panel.getByRole('row',{name:/Состояние неизвестно/}).getByRole('cell')).toHaveText(['0','1']);
- expect(payloads).toEqual([{device:'device-a',revision:8,hash:'d'.repeat(64),build:203}]);
+ expect(payloads).toEqual([{device:'device-a',revision:8,hash:'d'.repeat(64),build:203,detail:'health'}]);
  await expect(panel).not.toContainText(/device-a|device-b|synthetic-wifi-rollout/);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  await build.fill('204');await expect(panel.getByRole('table')).toHaveCount(0);await read.click();
@@ -750,6 +754,14 @@ test('group Wi-Fi rollout coverage uses the exact confirmed receipt and neutral 
  await expect(panel).toContainText('после утверждения должно пройти не менее 900 с');
  await expect(panel).toContainText('Это условие может ещё не выполняться.');
  await expect(panel.getByRole('row',{name:/Сопоставимые наблюдения/}).getByRole('cell')).toHaveText(['2','2']);
+ await build.fill('207');await read.click();
+ await expect(panel.getByRole('status')).toContainText('без подтверждённого подключения VPN');
+ await expect(panel.getByRole('row',{name:/Восстановление VPN/}).getByRole('cell')).toHaveText(['0','1']);
+ await expect(panel.getByRole('row',{name:/вскоре после применения/}).getByRole('cell')).toHaveText(['0','2']);
+ await expect(panel).toContainText('15 мин после подтверждения применения');
+ await build.fill('208');await read.click();
+ await expect(panel.getByRole('status')).toHaveText('Наблюдения для этой конфигурации недоступны.');
+ await expect(panel.getByRole('table')).toHaveCount(0);
 });
 test('group Wi-Fi rollout coverage rejects an unmatched publication receipt',async({page,request})=>{
  const panel=await publishRolloutGroup(page,request,{badRolloutReceipt:true});
@@ -803,7 +815,7 @@ test('group Wi-Fi rollout coverage discards a late response after an editor chan
  await page.evaluate(()=>new Promise(requestAnimationFrame));
  await expect(page.locator('#layer-save')).toBeEnabled();
  await expect(panel.getByRole('table')).toHaveCount(0);
- expect(payloads).toEqual([{device:'device-a',revision:8,hash:'d'.repeat(64),build:203}]);
+ expect(payloads).toEqual([{device:'device-a',revision:8,hash:'d'.repeat(64),build:203,detail:'health'}]);
  await expect(editor).toHaveValue(JSON.stringify(proposal));
 });
 test('group Wi-Fi rollout publication cannot restore coverage after an editor change',async({page,request})=>{

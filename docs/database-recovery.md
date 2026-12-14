@@ -117,6 +117,46 @@ and external provider state against a trusted record newer than the backup
 before admitting clients. Closing old sessions cannot identify a withdrawn
 account or device whose binding still appears eligible in the backup.
 
+### Reconciling a confirmed enrollment account withdrawal
+
+Keep the restored database isolated with application traffic and workers
+stopped. Check the trusted post-backup withdrawal record against the
+[original grant fingerprint](owner-grant-fingerprint.md). Use the SYN443
+`owner` and the exact previous `grantHash` from that record. Both values
+are canonical unpadded base64url SHA-256 strings. Put only these two string
+fields in an owner-only JSON file and set `SYN443_RESTORE_ACCOUNT_WITHDRAWAL`
+to its path. Use the restored database's owner configuration through
+`SYN443_ENROLLMENT_CONFIG`.
+
+Remove this owner from the grant sources used for cutover, including any
+automated owner authorization step. Point `SYN443_ENROLLMENT_GRANTS` at the
+reviewed private source to check it during the command. If set, the command
+rejects a source that still contains the owner, even with a different grant.
+Without this variable the command checks only the restored database.
+Review all deployment copies separately. The publisher checks the enabled
+flag. A later `enrollment-admin authorize` can enable the account again.
+Reissuing a byte-identical grant leaves the same fingerprint. Resolve that
+case against the external operation history before replaying a withdrawal.
+
+```sh
+enrollment-admin revoke-restored-account "$restore_database"
+```
+
+The login must own the exact named database and the three identity tables.
+One transaction disables only the matching enrollment account and retires
+active sessions of all its devices. Device IDs, keys, approvals, policies,
+other owners and chat data are preserved. An exact retry after a lost reply
+returns `already_revoked` for the disabled account. The only successful
+outcomes are `revoked` and `already_revoked`. A missing owner returns
+`not_found`. A different grant, inconsistent owner binding or web-only
+account returns `binding_mismatch`. Both return a nonzero status without
+changing data. Stop and reconcile any mismatch before restarting services.
+
+Web-only operators, console grants, invitation credentials, external
+providers and separately withdrawn devices require their own reconciliation.
+An account withdrawal does not revoke a cached signed offline lease on
+a disconnected handset.
+
 ### Reconciling a confirmed device withdrawal
 
 A device withdrawal recorded after the backup can be replayed against the

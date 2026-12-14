@@ -3871,9 +3871,16 @@ function acceptRolloutPublication(context,result){
  groupPublication={anchor:context.heads[0],size:context.heads.length,until:context.until};
  rolloutReadControls();
 }
+const rolloutHealthColumns={
+ online:'VPN работает',recovering:'Восстановление VPN',other:'Другие состояния VPN',
+ recentActivation:'Наблюдение вскоре после применения'
+};
 function rolloutCounts(arm){
  const names=Object.keys(rolloutColumns);
- return closedObject(arm,names)&&names.every(name=>Number.isSafeInteger(arm[name])&&arm[name]>=0&&arm[name]<=64)&&
+ const health=Object.keys(rolloutHealthColumns);
+ return closedObject(arm,[...names,'health'])&&closedObject(arm.health,health)&&
+  health.every(k=>Number.isSafeInteger(arm.health[k])&&arm.health[k]>=0&&arm.health[k]<=arm.comparable)&&
+  arm.health.online+arm.health.recovering+arm.health.other===arm.comparable&&names.every(name=>Number.isSafeInteger(arm[name])&&arm[name]>=0&&arm[name]<=64)&&
   arm.issued<=arm.eligible&&arm.issued===arm.committed+arm.degraded+arm.rolledBack+arm.missingActivation&&
   arm.committed===arm.comparable+arm.differentBuild+arm.differentNetwork+arm.unknownRuntime;
 }
@@ -3908,6 +3915,11 @@ function renderRolloutReport(report,build,size){
   const name=document.createElement('th');name.scope='row';name.textContent=label;row.append(name);
   for(const arm of arms)row.insertCell().textContent=String(arm[key]);
  }
+ for(const [key,label] of Object.entries(rolloutHealthColumns)){
+  const row=rows.insertRow();
+  const name=document.createElement('th');name.scope='row';name.textContent=label;row.append(name);
+  for(const arm of arms)row.insertCell().textContent=String(arm.health[key]);
+ }
  const scroll=document.createElement('div');
  scroll.className='table-scroll';scroll.tabIndex=0;
  scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Сравнение контрольной и тестовой групп');
@@ -3915,8 +3927,16 @@ function renderRolloutReport(report,build,size){
  const scope=document.createElement('p');
  scope.textContent='Вне сравнения: '+report.ineligible+' несовместимых, '+report.unselected+
   ' вне двух групп. Более новая версия назначена: '+report.superseded+'.';
- $('layer-rollout-status').textContent=states[report.state];
- $('layer-rollout-report').replaceChildren(caption,scroll,scope);
+ const unsettled=arms.some(arm=>arm.health.recovering+arm.health.other>0);
+ const recent=arms.some(arm=>arm.health.recentActivation>0);
+ const summary=document.createElement('p');
+ summary.textContent='Для каждого сопоставимого устройства показано последнее наблюдение. '+
+  'Оно не подтверждает непрерывную работу VPN.'+
+  (recent?' Последняя строка учитывает наблюдения, полученные раньше чем через '+
+   Math.ceil(report.minApprovalAgeMs/60000)+' мин после подтверждения применения. Эти устройства уже учтены в строках выше.':'');
+ $('layer-rollout-status').textContent=states[report.state]+
+  (unsettled?'. Есть устройства без подтверждённого подключения VPN.':'');
+ $('layer-rollout-report').replaceChildren(caption,scroll,summary,scope);
  if(report.state==='insufficient_coverage'&&!report.superseded&&
     arms.every(arm=>arm.comparable>=report.minSamplesPerArm&&arm.eligible===arm.comparable)){
   const age=document.createElement('p');
@@ -3938,7 +3958,7 @@ $('layer-rollout-load').onclick=async()=>{
   location.hash==='#layer-title'&&currentRolloutBuild()===build;
  statusLine.textContent='Загружаем наблюдения…';
  try{
-  const report=await action('configuration.rollout.preflight',{...selected.anchor,build},controller.signal);
+  const report=await action('configuration.rollout.preflight',{...selected.anchor,build,detail:'health'},controller.signal);
   if(!current())return;
   if(Date.now()>=selected.until){statusLine.textContent='Срок утверждённой версии истёк.';return;}
   renderRolloutReport(report,build,selected.size);
