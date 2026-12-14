@@ -178,9 +178,14 @@ func TestSQLRolloutPreflightRequiresExactApprovedCohortsAndComparableRuntime(t *
 		*result.Treatment.Health != (rolloutHealth{Recovering: 1, RecentActivation: 1}) {
 		t.Fatal("report received before activation contributed to health")
 	}
-	for i, offset := range []int64{0, 15, 999, 1000} {
+	// Each offset describes a separate first observation. Consecutive
+	// observations of one device must be at least 30 seconds apart.
+	for _, offset := range []int64{0, 15, 999, 1000} {
 		sec := now.Add(-90*time.Second).Unix() * 1000
-		ownerExec(`UPDATE identity_runtime_observations SET sequence=$2,received_at_ms=$3 WHERE device=$1`, treatment[1], i+2, sec+offset)
+		ownerExec(`DELETE FROM identity_runtime_observations WHERE device=$1`, treatment[1])
+		ownerExec(`INSERT INTO identity_runtime_observations(device,key_thumbprint,sequence,report_hash,build,phase,policy_revision,engine_known,engine_active,network,sampled_at_ms,received_at_ms)
+ SELECT id,jkt,1,$2,203,'online',1,true,true,'wifi',$3,$4 FROM identity_devices WHERE id=$1`, treatment[1], identity.Hash([]byte("boundary sample")),
+			now.Add(-75*time.Second).UnixMilli(), sec+offset)
 		result = call(detail, fmt.Sprintf("server receipt offset %d", offset), 200)
 		if offset < 1000 {
 			if result.Treatment.UnknownRuntime != 1 || result.Treatment.Comparable != 1 {
