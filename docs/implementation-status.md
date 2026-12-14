@@ -12,6 +12,20 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Android 177 and concurrent Wi-Fi
+
+[Android 177](https://github.com/nd4y/syn443-android/actions/runs/49300623037)
+passed the three named Wi-Fi selection tests and 973 emulator tests on
+each of API 29, 35 and 37. The [merged source](https://github.com/nd4y/syn443-android/commit/e8522e189c8a30e33a37f0a1268aa829895e9911)
+has the same tree. [Control Plane baseline](https://github.com/nd4y/syn443-control-plane/actions/runs/49279942493)
+passed all eight jobs.
+
+When two validated Wi-Fi paths coexist on API 31 or later, the client
+uses Android's preferred physical network to break the tie. Missing or
+ineligible hints leave the previous tie-break in place. An observation
+still requires a verified VPN path over the expected active network
+before and after the HTTPS response. AC12 and AC13 remain open.
+
 ## Android 176 and network handover
 
 [Android 176](https://github.com/nd4y/syn443-android/actions/runs/49256967520)
