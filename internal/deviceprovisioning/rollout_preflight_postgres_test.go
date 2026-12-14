@@ -107,7 +107,11 @@ func TestSQLRolloutPreflightRequiresExactApprovedCohortsAndComparableRuntime(t *
  publication_view=jsonb_build_object('envelopeHash',encode(sha256($2::bytea),'hex'),'settings',
  jsonb_build_object('revision',1,'algorithmRevision',$5::text,'offlineUntilMs',$3::bigint*1000))
  FROM identity_accounts a WHERE d.id=$1 AND a.owner=d.owner`, id, publication, now.Unix()+3600, hash, algorithm)
-			ownerExec(`INSERT INTO identity_policy_activation VALUES($1,1,$2,1,'committed',1,$3)`, id, identity.Hash(publication), now.Add(-90*time.Second).UnixMilli())
+			activationAt := now.Add(-90 * time.Second)
+			if id == control[0] {
+				activationAt = now.Add(-16 * time.Minute)
+			}
+			ownerExec(`INSERT INTO identity_policy_activation VALUES($1,1,$2,1,'committed',1,$3)`, id, identity.Hash(publication), activationAt.UnixMilli())
 			ownerExec(`INSERT INTO identity_runtime_observations(device,key_thumbprint,sequence,report_hash,build,phase,policy_revision,engine_known,engine_active,network,sampled_at_ms,received_at_ms)
  SELECT id,jkt,1,$2,203,'online',1,true,true,'wifi',$3,$3 FROM identity_devices WHERE id=$1`, id, identity.Hash([]byte("synthetic runtime")), now.Add(-time.Minute).UnixMilli())
 		}
@@ -140,10 +144,55 @@ func TestSQLRolloutPreflightRequiresExactApprovedCohortsAndComparableRuntime(t *
 	if result.State != "snapshot_ready" || result.Control != want || result.Treatment != want {
 		t.Fatal("ready snapshot did not count both arms")
 	}
+	legacy, _ := json.Marshal(result)
+	if bytes.Contains(legacy, []byte(`"health"`)) {
+		t.Fatal("legacy report changed shape")
+	}
+	detail := input
+	detail.Detail = "unsupported"
+	call(detail, "unsupported observation detail", 400)
+	detail.Detail = "health"
+	// Change only the observations. The earlier group approval remains unchanged.
+	for id, phase := range map[string]string{treatment[0]: "recovering", control[1]: "starting"} {
+		ownerExec(`UPDATE identity_runtime_observations SET sequence=2,phase=$2,received_at_ms=$3,sampled_at_ms=$3 WHERE device=$1`,
+			id, phase, now.Add(-15*time.Second).UnixMilli())
+	}
+	result = call(detail, "coverage includes unhealthy and recent recipients", 200)
+	if result.State != "snapshot_ready" || result.Control.Health == nil || result.Treatment.Health == nil ||
+		*result.Control.Health != (rolloutHealth{Online: 1, Other: 1, RecentActivation: 1}) ||
+		*result.Treatment.Health != (rolloutHealth{Online: 1, Recovering: 1, RecentActivation: 2}) {
+		t.Fatal("approval age or a live engine hid unsettled observations")
+	}
 	serialized, _ := json.Marshal(result)
 	for _, id := range append(slices.Clone(control), treatment...) {
 		if bytes.Contains(serialized, []byte(id)) || bytes.Contains(serialized, []byte(p.TargetID)) || bytes.Contains(serialized, []byte(hash)) {
 			t.Fatal("aggregate exposed internal identity")
+		}
+	}
+	ownerExec(`DELETE FROM identity_runtime_observations WHERE device=$1`, treatment[1])
+	ownerExec(`INSERT INTO identity_runtime_observations(device,key_thumbprint,sequence,report_hash,build,phase,policy_revision,engine_known,engine_active,network,sampled_at_ms,received_at_ms)
+ SELECT id,jkt,1,$2,203,'online',1,true,true,'wifi',$3,$4 FROM identity_devices WHERE id=$1`, treatment[1], identity.Hash([]byte("skewed sample")),
+		now.Add(-75*time.Second).UnixMilli(), now.Add(-91*time.Second).UnixMilli())
+	result = call(detail, "clock skew cannot move preactivation report forward", 200)
+	if result.State != "insufficient_coverage" || result.Treatment.UnknownRuntime != 1 || result.Treatment.Health == nil ||
+		*result.Treatment.Health != (rolloutHealth{Recovering: 1, RecentActivation: 1}) {
+		t.Fatal("report received before activation contributed to health")
+	}
+	// Each offset describes a separate first observation. Consecutive
+	// observations of one device must be at least 30 seconds apart.
+	for _, offset := range []int64{0, 15, 999, 1000} {
+		sec := now.Add(-90*time.Second).Unix() * 1000
+		ownerExec(`DELETE FROM identity_runtime_observations WHERE device=$1`, treatment[1])
+		ownerExec(`INSERT INTO identity_runtime_observations(device,key_thumbprint,sequence,report_hash,build,phase,policy_revision,engine_known,engine_active,network,sampled_at_ms,received_at_ms)
+ SELECT id,jkt,1,$2,203,'online',1,true,true,'wifi',$3,$4 FROM identity_devices WHERE id=$1`, treatment[1], identity.Hash([]byte("boundary sample")),
+			now.Add(-75*time.Second).UnixMilli(), sec+offset)
+		result = call(detail, fmt.Sprintf("server receipt offset %d", offset), 200)
+		if offset < 1000 {
+			if result.Treatment.UnknownRuntime != 1 || result.Treatment.Comparable != 1 {
+				t.Fatal("same-second receipt was treated as proof of activation order")
+			}
+		} else if result.Treatment.UnknownRuntime != 0 || result.Treatment.Comparable != 2 {
+			t.Fatal("receipt after the activation second was lost")
 		}
 	}
 	ownerExec(`DELETE FROM identity_runtime_observations WHERE device=$1`, treatment[1])

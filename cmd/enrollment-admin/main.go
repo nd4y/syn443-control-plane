@@ -67,6 +67,11 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 			return identity.ErrInvalid
 		}
 		return runRestoreSessionRetirement(args[1], args[2])
+	case "revoke-restored-account":
+		if len(args) != 2 {
+			return identity.ErrInvalid
+		}
+		return runRestoredAccountRevocation(args[1])
 	case "revoke-restored-device":
 		if len(args) != 2 {
 			return identity.ErrInvalid
