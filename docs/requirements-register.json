@@ -4332,10 +4332,10 @@
     "verified": "All clauses and required acceptance proved for the declared scope."
   },
   "evidenceSnapshot": {
-    "date": "2026-12-13",
+    "date": "2026-12-14",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "eb10f066c9d5b1a7b913fcbc0ed2b2eb5c3b075c",
-    "controlPlaneSource": "adbb8f638c18ff68602d043508ef7c8fa50237d7",
-    "scope": "Android PR Actions 49028137663 (same tree as eb10f066c9d5) and Control Plane Actions 49031003327 each completed all eight jobs. The shared register distinguishes component coverage from a physical handover, production installation or release acceptance."
+    "androidSource": "e83bd65c7e899328e4b520a9ff38155cb282ca6a",
+    "controlPlaneSource": "f129ad424039846c43a44fd1b88640b888eebc00",
+    "scope": "Android PR Actions 49256967520 (same tree as e83bd65c7e89) and Control Plane Actions 49041010932 each completed all eight jobs. The shared register distinguishes component coverage from a physical handover, production installation or release acceptance."
   }
 }

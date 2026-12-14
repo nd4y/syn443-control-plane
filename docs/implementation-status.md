@@ -12,6 +12,28 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Android 176 and network handover
+
+[Android 176](https://github.com/nd4y/syn443-android/actions/runs/49256967520)
+passed 973 tests on each emulator API 29, 35 and 37, including a lost
+refresh response followed by a pre-write failure, expiry, mobile DNS
+draft recovery and the camera permission denial. The [merged source](https://github.com/nd4y/syn443-android/commit/e83bd65c7e899328e4b520a9ff38155cb282ca6a)
+has the same tree as the tested pull request. The preceding
+[Control Plane checks](https://github.com/nd4y/syn443-control-plane/actions/runs/49041010932)
+provide the server baseline for this register.
+
+An interrupted refresh may retry once on a different network in the same
+VPN generation if waiting for the next ordinary retry would exhaust the
+original replay window. The authorization deadline stays fixed. A validated
+Wi-Fi path can use its existing early health confirmation after a TLS
+handshake timeout. Each failed mandatory check must qualify independently.
+The USB observer verifies the connected underlying network before and after
+a response. It keeps the original start time even if the tunnel changes
+networks later than Android's default route.
+
+These results cover the Android components. AC12 requires a physical
+two-device campaign. AC13 still requires the endurance and idle runs.
+
 ## Recovery and partial trial coverage
 
 The [combined register](product-requirements.md) links source evidence
