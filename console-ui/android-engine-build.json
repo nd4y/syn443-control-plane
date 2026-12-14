@@ -1,7 +1,7 @@
 {
-  "androidRevision": "e83bd65c7e899328e4b520a9ff38155cb282ca6a",
-  "versionCode": 176,
-  "versionName": "0.9.148-handover-confirmation",
+  "androidRevision": "e8522e189c8a30e33a37f0a1268aa829895e9911",
+  "versionCode": 177,
+  "versionName": "0.9.149-wifi-handover",
   "engines": {
     "sing-box": "f4cd71253d9ce90126dcd78d58dd7428a6e622a0",
     "NetBird": "cf017119711184a0661062a0c8ac2043e4e8d411"

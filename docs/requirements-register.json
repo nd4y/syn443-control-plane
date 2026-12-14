@@ -4334,8 +4334,8 @@
   "evidenceSnapshot": {
     "date": "2026-12-14",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "e83bd65c7e899328e4b520a9ff38155cb282ca6a",
-    "controlPlaneSource": "f129ad424039846c43a44fd1b88640b888eebc00",
-    "scope": "Android PR Actions 49256967520 (same tree as e83bd65c7e89) and Control Plane Actions 49041010932 each completed all eight jobs. The shared register distinguishes component coverage from a physical handover, production installation or release acceptance."
+    "androidSource": "e8522e189c8a30e33a37f0a1268aa829895e9911",
+    "controlPlaneSource": "1bb04c8c625b18cd5cc44d94cf5fdee7b5961282",
+    "scope": "Android PR Actions 49300623037 (same tree as e8522e189c8a) and Control Plane Actions 49279942493 each completed all eight jobs. The shared register distinguishes component coverage from a physical handover, production installation or release acceptance."
   }
 }
