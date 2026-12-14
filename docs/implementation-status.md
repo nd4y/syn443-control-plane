@@ -12,6 +12,24 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Android 178 and confirmation of network changes
+
+[Android 178](https://github.com/nd4y/syn443-android/actions/runs/49364376855)
+passed 986 instrumented tests on each of API 29, 35 and 37. The
+[merged source](https://github.com/nd4y/syn443-android/commit/7cc53ab2a658695ccbeef71356ba91371570a7f2)
+has the same tree. The controller waits for the current engine to confirm
+the new path before admitting checks. The confirmation works without
+diagnostic consent. Stale or late receipts cannot authorize a new path.
+The mobile inventory distinguishes current activation problems from old
+reports. Invitation review survives rotation and is revalidated on use.
+
+[Control Plane](https://github.com/nd4y/syn443-control-plane/actions/runs/49371718142)
+passed all eight jobs, including the PostgreSQL checks for rollout
+observations and the [restore exercise](database-recovery.md). The
+[rollout report](control-catalog.md) treats observations from the activation
+second as unknown. The data cannot establish which arrived first.
+AC12 and AC13 still require physical evidence.
+
 ## Android 177 and concurrent Wi-Fi
 
 [Android 177](https://github.com/nd4y/syn443-android/actions/runs/49300623037)
