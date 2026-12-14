@@ -317,8 +317,10 @@ func (f rolloutRecipient) count(arm *rolloutCoverage, approvedRevision, approved
 		arm.MissingActivation++
 		return
 	}
+	// Activation is recorded with second precision. Inside that second the
+	// server cannot prove that the observation followed activation.
 	if f.reportKey != f.key || f.reportRevision != f.policyRevision || !f.engineKnown || !f.engineActive ||
-		f.sampledAt < f.activationAt || f.receivedAt < f.activationAt || f.receivedAt > now.UnixMilli() || f.sampledAt > f.receivedAt+30_000 ||
+		f.sampledAt < f.activationAt || f.receivedAt/1000 <= f.activationAt/1000 || f.receivedAt > now.UnixMilli() || f.sampledAt > f.receivedAt+30_000 ||
 		f.sampledAt < f.receivedAt-120_000 || now.UnixMilli()-min(f.sampledAt, f.receivedAt) >= rolloutRuntimeAge.Milliseconds() ||
 		f.network == "unknown" || f.network == "none" || f.network == "" {
 		arm.UnknownRuntime++

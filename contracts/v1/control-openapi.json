@@ -2810,6 +2810,9 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 2100000000
+                  },
+                  "detail": {
+                    "const": "health"
                   }
                 },
                 "required": ["device", "revision", "hash", "build"]

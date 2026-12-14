@@ -150,7 +150,7 @@ func TestSQLRolloutPreflightRequiresExactApprovedCohortsAndComparableRuntime(t *
 	}
 	detail := input
 	detail.Detail = "unsupported"
-	call(detail, "unsupported observation detail", 403)
+	call(detail, "unsupported observation detail", 400)
 	detail.Detail = "health"
 	// Change only the observations. The earlier group approval remains unchanged.
 	for id, phase := range map[string]string{treatment[0]: "recovering", control[1]: "starting"} {
@@ -177,6 +177,18 @@ func TestSQLRolloutPreflightRequiresExactApprovedCohortsAndComparableRuntime(t *
 	if result.State != "insufficient_coverage" || result.Treatment.UnknownRuntime != 1 || result.Treatment.Health == nil ||
 		*result.Treatment.Health != (rolloutHealth{Recovering: 1, RecentActivation: 1}) {
 		t.Fatal("report received before activation contributed to health")
+	}
+	for i, offset := range []int64{0, 15, 999, 1000} {
+		sec := now.Add(-90*time.Second).Unix() * 1000
+		ownerExec(`UPDATE identity_runtime_observations SET sequence=$2,received_at_ms=$3 WHERE device=$1`, treatment[1], i+2, sec+offset)
+		result = call(detail, fmt.Sprintf("server receipt offset %d", offset), 200)
+		if offset < 1000 {
+			if result.Treatment.UnknownRuntime != 1 || result.Treatment.Comparable != 1 {
+				t.Fatal("same-second receipt was treated as proof of activation order")
+			}
+		} else if result.Treatment.UnknownRuntime != 0 || result.Treatment.Comparable != 2 {
+			t.Fatal("receipt after the activation second was lost")
+		}
 	}
 	ownerExec(`DELETE FROM identity_runtime_observations WHERE device=$1`, treatment[1])
 	ownerExec(`DELETE FROM identity_runtime_observations WHERE device=$1`, control[1])

@@ -316,9 +316,10 @@ The report covers a single internal Wi-Fi decision rollout with identical
 effective plans, a permanent control cohort and no separate probe-cooldown
 rollout. Each arm counts eligible devices, confirmed issuances and reported
 activation outcomes. Comparable runtime observations must follow the same
-current policy's committed activation, be at most three minutes old, and
+current policy's committed activation by server receipt order, be at most three minutes old, and
 report Wi-Fi and the requested build. Older, missing or inactive observations
-are unknown. The API cannot tell why a device did not send an observation.
+are unknown. A receipt in the activation second is also unknown because the
+server cannot establish the order. The API cannot tell why a device did not send an observation.
 
 `snapshot_ready` requires at least two comparable devices in each arm, no
 coverage gaps among the eligible devices and approval at least 15 minutes
