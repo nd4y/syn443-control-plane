@@ -33,6 +33,7 @@ expected = {
     'source permission withdrawal erases unsent credentials and disables mutation',
     'desired device view keeps revision provenance and hostile content separate from activation',
     'desired device view distinguishes unassigned expired and mismatched responses',
+    'phone distinguishes issued policy from historical receipts in the list and card',
     'unassigned device can stage its first layer draft from an explicit plan',
     'mobile device card compares two bound publications without saving or publishing',
     'first published configuration shows its attribution without a fabricated predecessor',
