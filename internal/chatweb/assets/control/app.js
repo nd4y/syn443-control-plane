@@ -1296,6 +1296,14 @@ function showDesiredApplication(view,startMono,startWall){
  });
  watchCardExpiry(startMono,startWall,view.approvalUntilMs-observed,()=>{output.textContent='Срок назначения истёк.';});
 }
+// The receipt identifies the attempted policy. A rollback can name a different
+// active revision, and an archived receipt can even match the issued number.
+function historicalPolicyReport(issued,report){
+ const pending=issued>0&&issued!==report.policyRevision?`Применение политики ${issued} не подтверждено. `:'';
+ const result=report.outcome==='rolled_back'?`Откат политики ${report.policyRevision}`:
+  `Политика ${report.policyRevision} ${deviceOutcomes[report.outcome].toLowerCase()}`;
+ return pending+deviceReportStates.historical+' · '+result;
+}
 function showInventory(view,startMono,startWall){
  if(!view||typeof view!=='object'||Array.isArray(view)||view.historical)throw Error('invalid');
  const {device,owner,state,revision,hash,policyRevision,layers,effective}=view;
@@ -1325,11 +1333,10 @@ function showInventory(view,startMono,startWall){
  if(report){
   if(!['not_issued','awaiting_report','reported','historical'].includes(report.state))throw Error('invalid');
   if(['reported','historical'].includes(report.state)){
-   const outcomes={committed:'Применена',degraded:'Применена с ограничениями',rolled_back:'Откат'};
-   if(!Object.hasOwn(outcomes,report.outcome)||!Number.isSafeInteger(report.policyRevision)||report.policyRevision<1||!Number.isSafeInteger(report.activePolicyRevision)||report.activePolicyRevision<0||!Number.isSafeInteger(report.receivedAtMs)||report.receivedAtMs<1)throw Error('invalid');
+   if(!Object.hasOwn(deviceOutcomes,report.outcome)||!Number.isSafeInteger(report.policyRevision)||report.policyRevision<1||!Number.isSafeInteger(report.activePolicyRevision)||report.activePolicyRevision<0||!Number.isSafeInteger(report.receivedAtMs)||report.receivedAtMs<1)throw Error('invalid');
    if(report.state==='reported'&&report.policyRevision!==policyRevision)throw Error('invalid');
-   const result=`${outcomes[report.outcome]} · политика ${report.policyRevision}`;
-   const historical=result+' · предыдущая или истёкшая выдача';
+   const result=`${deviceOutcomes[report.outcome]} · политика ${report.policyRevision}`;
+   const historical=historicalPolicyReport(policyRevision,report);
    const summary=report.state==='historical'?historical:timing?result:result+' · при загрузке карточки';
    const tone=report.state==='historical'?'warning':{committed:'success',degraded:'warning',rolled_back:'danger'}[report.outcome];
    inventoryBadge('inventory-report',summary,tone);
@@ -1346,7 +1353,7 @@ function showInventory(view,startMono,startWall){
      detail.textContent=historical;
     });
    }
-   inventoryPair(meta,'Версия по отчёту',report.activePolicyRevision?String(report.activePolicyRevision):'Нет');
+   inventoryPair(meta,'Активная политика на момент отчёта',report.activePolicyRevision?String(report.activePolicyRevision):'Нет');
    inventoryPair(meta,'Получен',inventoryDate(report.receivedAtMs));
   }else{
    const label=report.state==='not_issued'?'Политика ещё не выдана':'Ожидаем результат применения';
@@ -1603,7 +1610,7 @@ function favoriteButton(id){
  return button;
 }
 const deviceReportStates={not_issued:'Политика не выдана',awaiting_report:'Ожидается отчёт',historical:'Архивный отчёт',reported:'Отчёт о выданной политике'};
-const deviceOutcomes={committed:'Применена',degraded:'Применена частично',rolled_back:'Откат'};
+const deviceOutcomes={committed:'Применена',degraded:'Применена с ограничениями',rolled_back:'Откат'};
 const closedObject=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
 const safeRevision=v=>Number.isSafeInteger(v)&&v>=0;
 // Both clocks are anchored before the request. A slow reply or a sleeping tab
@@ -1614,7 +1621,7 @@ function expireDeviceReports(){
  for(const [tr,receipt] of reportExpiries){
   const remaining=Math.min(receipt.mono-performance.now(),receipt.wall-Date.now());
   if(remaining>0){next=Math.min(next,remaining);continue;}
-  tr.cells[3].textContent=deviceReportStates.historical+' · '+deviceOutcomes[receipt.outcome];
+  tr.cells[3].textContent=receipt.historical;
   tr.dataset.attention='false';tr.dataset.reportState='historical';reportExpiries.delete(tr);changed=true;
  }
  if(changed)filterDevices();
@@ -1667,11 +1674,12 @@ async function loadDevices(more=false,prefix=devicePrefix){
    tr.dataset.policyRevision=String(row.policyRevision);
    tr.dataset.reportState=row.report.state==='reported'&&!page.reportExpiry?'snapshot':row.report.state;
    const report=row.report;const snapshot=report.state==='reported'&&!page.reportExpiry?' · при загрузке '+inventoryDate(page.observedAtMs):'';
-   const label=report.outcome?`${deviceReportStates[report.state]} · ${deviceOutcomes[report.outcome]}${snapshot}`:deviceReportStates[report.state];
+   const label=report.state==='historical'?historicalPolicyReport(row.policyRevision,report):
+    report.state==='reported'?`${deviceReportStates.reported} ${report.policyRevision} · ${deviceOutcomes[report.outcome]}${snapshot}`:deviceReportStates[report.state];
    for(const value of [row.desiredRevision?String(row.desiredRevision):'Слои не назначены',row.policyRevision?String(row.policyRevision):'Не выдана',label,report.receivedAtMs?inventoryDate(report.receivedAtMs):'—']){const td=document.createElement('td');td.textContent=value;tr.append(td);}
    if(row.reportValidUntilMs){
     const duration=row.reportValidUntilMs-page.observedAtMs;
-    reportExpiries.set(tr,{mono:startMono+duration,wall:startWall+duration,outcome:report.outcome});
+    reportExpiries.set(tr,{mono:startMono+duration,wall:startWall+duration,historical:historicalPolicyReport(row.policyRevision,report)});
    }
    fragment.append(tr);
   }

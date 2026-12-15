@@ -32,12 +32,56 @@ test('an opened phone card ages its report at the policy deadline without anothe
  await page.goto(origin+'/#device=device-a');const badge=page.locator('#inventory-report');
  await expect(badge).toHaveText('Откат · политика 23');
  await page.clock.fastForward(5999);await expect(badge).toHaveAttribute('data-tone','danger');
- await page.clock.fastForward(1);await expect(badge).toContainText('истёкшая выдача');
- await expect(badge).toHaveAttribute('data-tone','warning');await expect(page.locator('#inventory-meta')).toContainText('истёкшая выдача');
+ await page.clock.fastForward(1);await expect(badge).toHaveText('Архивный отчёт · Откат политики 23');
+ await expect(badge).toHaveAttribute('data-tone','warning');await expect(page.locator('#inventory-meta')).toContainText('Архивный отчёт · Откат политики 23');
  expect(reads).toBe(1);
  await page.locator('#load-inventory').click();await expect(badge).toHaveText('Откат · политика 23');
  await page.clock.setSystemTime(new Date('2027-01-02T12:00:00Z'));await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
- await expect(badge).toContainText('истёкшая выдача');expect(reads).toBe(2);
+ await expect(badge).toHaveText('Архивный отчёт · Откат политики 23');expect(reads).toBe(2);
+});
+
+test('phone distinguishes issued policy from historical receipts in the list and card',async({page,request})=>{
+ await reset(request);await page.setViewportSize({width:320,height:720});
+ const now=1800000000000;
+ const historical=(revision,outcome)=>({state:'historical',policyRevision:revision,activePolicyRevision:revision,outcome,receivedAtMs:now-1000});
+ const reports={
+  'device-a':historical(22,'committed'),
+  'device-b':historical(23,'degraded'),
+  'device-c':{state:'awaiting_report',activePolicyRevision:0},
+ };
+ let denied=false;
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action==='configuration.devices.list'){
+   const devices=Object.entries(reports).map(([device,report])=>({device,desiredRevision:0,policyRevision:23,report}));
+   return route.fulfill({json:{devices,next:'',observedAtMs:now,reportExpiry:true}});
+  }
+  if(action!=='configuration.inventory.get')return route.continue();
+  if(denied)return route.fulfill({status:403,json:{}});
+  return route.fulfill({json:{device:payload.id,owner:'synthetic-user',state:'unassigned',revision:0,hash:'',layers:[],
+   policyRevision:23,publicationSource:'unlinked',activation:reports[payload.id]}});
+ });
+ await page.goto(origin);
+ const stale='Применение политики 23 не подтверждено. Архивный отчёт · Политика 22 применена';
+ const same='Архивный отчёт · Политика 23 применена с ограничениями';
+ const rows=page.locator('#device-rows tr');
+ await expect(rows.locator('td:nth-child(3)')).toHaveText(['23','23','23']);
+ await expect(rows.locator('td:nth-child(4)')).toHaveText([stale,same,'Ожидается отчёт']);
+ await page.getByRole('button',{name:'Открыть устройство device-a',exact:true}).click();
+ const badge=page.locator('#inventory-report'),meta=page.locator('#inventory-meta'),input=page.locator('#inventory-device');
+ await expect(page.locator('#inventory-issued')).toHaveText('Версия 23');
+ await expect(badge).toHaveText(stale);await expect(badge).toHaveAttribute('data-tone','warning');
+ await expect(meta).toContainText(stale);await expect(meta).toContainText('Активная политика на момент отчёта22');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await input.fill('device-b');await input.press('Enter');
+ await expect(badge).toHaveText(same);await expect(badge).toHaveAttribute('data-tone','warning');
+ await expect(meta).not.toContainText(stale);
+ await input.fill('device-c');await input.press('Enter');
+ await expect(badge).toHaveText('Ожидаем результат применения');
+ await expect(meta).not.toContainText('Активная политика на момент отчёта');
+ await expect(page.locator('#inventory-report-time')).toBeHidden();
+ denied=true;await page.locator('#load-inventory').click();
+ await expect(badge).toBeEmpty();await expect(meta).toBeEmpty();await expect(rows).toHaveCount(0);
 });
 
 test('legacy device card attributes a snapshot and clears it after denial without retry',async({page,request})=>{
@@ -918,7 +962,7 @@ test('desired device view keeps revision provenance and hostile content separate
  await expect(page.locator('#inventory-meta')).toContainText('Источник выданной политикиСоответствует желаемой');
  await expect(page.locator('#inventory-issued-algorithm')).toHaveText('Алгоритм m4-confirmed-v1');
  await expect(page.locator('#inventory-report')).toHaveText('Откат · политика 23');
- await expect(page.locator('#inventory-meta')).toContainText('Откат · политика 23');await expect(page.locator('#inventory-meta')).toContainText('Версия по отчёту21');
+ await expect(page.locator('#inventory-meta')).toContainText('Откат · политика 23');await expect(page.locator('#inventory-meta')).toContainText('Активная политика на момент отчёта21');
  await expect(page.locator('#inventory-meta')).toContainText('a'.repeat(64));
  await expect(page.locator('#inventory-layers')).toContainText('template-a');await expect(page.locator('#inventory-fields')).toContainText('/network/dnsStrategy');await expect(page.locator('#inventory-fields')).toContainText('template-a');
  await expect(page.locator('#inventory-restrictions')).toContainText('choice');await expect(page.locator('#inventory-effective')).toContainText('<img src=x');
@@ -939,7 +983,7 @@ test('desired device view distinguishes unassigned expired and mismatched respon
  await expect(page.locator('#inventory-meta')).toContainText('Ожидаем результат применения');
  await expect(page.locator('#inventory-meta')).toContainText('Источник не зафиксирован');
  await page.locator('#inventory-device').fill('device-expired');await page.locator('#load-inventory').click();await expect(page.locator('#inventory-state')).toHaveText('Срок назначения истёк · версия 7');
- await expect(page.locator('#inventory-meta')).toContainText('Откат · политика 22 · предыдущая или истёкшая выдача');
+ await expect(page.locator('#inventory-meta')).toContainText('Применение политики 23 не подтверждено. Архивный отчёт · Откат политики 22');
  await expect(page.locator('#inventory-meta')).toContainText('Выдана из другой ревизии');
  await expect(page.locator('#inventory-issued-algorithm')).toBeHidden();
  await expect(page.locator('#inventory-issued-algorithm')).toHaveText('');
