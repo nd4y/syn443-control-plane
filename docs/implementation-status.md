@@ -12,6 +12,20 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Checking an assignment from a phone
+
+After a single-device publication or a history restore, the panel checks
+the returned device, revision and draft hash against the reviewed change.
+It uses that receipt only in the same authenticated session. A newer
+configuration on the same device cannot confirm the earlier operation.
+If the publication response cannot be verified, the administrator can
+still open the device card manually. An archived report describes the
+device at the time it reported. Only a current matching activation
+confirms application of the desired revision.
+
+Browser checks use synthetic assignments. AC29 also requires a physical
+administrator phone and a separate enrolled device on the deployed release.
+
 ## Private DNS answers in the route preview
 
 For ROUTE-02, an operator can enter a domain and its resolved IP together.

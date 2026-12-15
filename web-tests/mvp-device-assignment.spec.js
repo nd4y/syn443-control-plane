@@ -23,10 +23,10 @@ function snapshots(now) {
  return {target, source};
 }
 
-async function install(page, request, {manyDevices = false, visibleSource = true} = {}) {
+async function install(page, request, {manyDevices = false, visibleSource = true, failPublish = false} = {}) {
  await page.goto('about:blank');
  await page.unroute('**/control/action');
- await request.post(origin + '/fixture/reset', {data: {}});
+ await request.post(origin + '/fixture/reset', {data: {failPublish}});
  const now = Date.now(), {target, source} = snapshots(now);
  const context = {target, source, requests: [], sourceReads: 0, sourceCompleted: 0,
   currentTarget: clone(target), sourceReply: async () => clone(source)};
@@ -89,7 +89,7 @@ async function choose(page) {
  await expect(page.locator('#assignment-source-template')).toHaveText('template-b · версия 3');
 }
 
-async function publish(page) {
+async function publish(page, {retry = false, invalidReceipt = false} = {}) {
  await page.locator('#layer-save').click();
  await expect(page.locator('#layer-version')).toHaveText('Сохранённая версия слоёв: 1');
  await page.locator('#layer-preview').click();
@@ -99,8 +99,18 @@ async function publish(page) {
  await expect(page.locator('#layer-publish')).toBeDisabled();
  await page.locator('#layer-confirm').check();
  await page.locator('#layer-publish').click();
+ if (retry) {
+  await expect(page.locator('#pending')).toBeVisible();
+  await page.locator('#retry-save').click();
+ }
  await expect(page.locator('#layer-poll')).toBeEnabled();
  await page.locator('#layer-poll').click();
+ if (invalidReceipt) {
+  await expect(page.locator('#layer-result')).toContainText('Не удалось сверить результат публикации.');
+  await expect(page.locator('#layer-open-target')).toBeHidden();
+  await expect(page.locator('#layer-publish')).toBeDisabled();
+  return;
+ }
  await expect(page.locator('#layer-result')).toContainText('Активация Android ещё не подтверждена.');
  await expect(page.locator('#layer-open-target')).toBeEnabled();
 }
@@ -255,7 +265,7 @@ test('published target refresh uses the captured recipient and distinguishes app
  await navigate(page, 'Устройства');
  await page.locator('#inventory-device').fill('different-device');
  await navigate(page, 'Публикация');
- context.currentTarget = {...clone(context.target), revision: 8, hash: 'c'.repeat(64), publicationSource: 'different_revision'};
+ context.currentTarget = {...clone(context.target), revision: 8, currentRevision: 8, hash: 'd'.repeat(64), publicationSource: 'different_revision'};
  const before = context.requests.length;
  await page.getByRole('button', {name: 'Проверить применение · device-a', exact: true}).click();
  await expect(page.locator('#inventory-device')).toHaveValue('device-a');
@@ -297,4 +307,152 @@ test('published target refresh uses the captured recipient and distinguishes app
  await expect(page.locator('#inventory-application')).toHaveText('Срок назначения истёк.');
  expect((await state(request)).calls.filter(action => action === 'configuration.publish')).toHaveLength(1);
  expect(context.requests.some(row => row.action === 'configuration.inventory.get' && row.payload.id === 'different-device')).toBe(false);
+});
+
+function appliedTarget(context) {
+ const now = Date.now();
+ return {...clone(context.target), revision: 8, currentRevision: 8, hash: 'd'.repeat(64), policyRevision: 24,
+  activation: {state: 'reported', policyRevision: 24, activePolicyRevision: 24, outcome: 'committed', receivedAtMs: now - 1},
+  reportTiming: {observedAtMs: now, validUntilMs: now + 120000}};
+}
+
+const unverified = 'Не удалось сверить публикацию версии 8 с текущей конфигурацией. Применение этой версии не подтверждено.';
+
+test('phone checks the exact published device revision and hash before attributing activation', async ({page, request}) => {
+ const context = await install(page, request);
+ await page.setViewportSize({width: 320, height: 800});
+ await openPicker(page);
+ await choose(page);
+ await page.locator('#assignment-stage').click();
+ await publish(page);
+ const application = page.locator('#inventory-application'), read = page.locator('#load-inventory');
+ const active = appliedTarget(context);
+ context.currentTarget = {...active, revision: 9, currentRevision: 9};
+ await page.locator('#layer-open-target').click();
+ await expect(application).toHaveText(unverified);
+ await expect(page.locator('#inventory-report')).toHaveText('Применена · политика 24');
+ expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+ for (const other of [{hash: 'c'.repeat(64)}, {currentRevision: 9}, {currentRevision: undefined}]) {
+  context.currentTarget = {...active, ...other};
+  await read.click();
+  await expect(read).toBeEnabled();
+  await expect(application).toHaveText(unverified);
+ }
+ await page.locator('#inventory-device').fill('device-b');
+ await read.click();
+ await expect(application).toHaveText('Актуальное подтверждение применения ещё не получено.');
+ await page.locator('#inventory-device').fill('device-a');
+ context.currentTarget = active;
+ await read.click();
+ await expect(application).toHaveText('Желаемая конфигурация применена.');
+ context.currentTarget = {...active, owner: 'different-owner'};
+ await read.click();
+ await expect(page.locator('#inventory-status')).toContainText('Карточка не соответствует выбранному устройству.');
+ await expect(application).toBeEmpty();
+ await navigate(page, 'Публикация');
+ await expect(page.locator('#layer-open-target')).toBeHidden();
+ expect((await state(request)).calls.filter(action => action === 'configuration.publish')).toHaveLength(1);
+});
+
+test('unmatched single device publication receipts leave manual lookup without automatic verification', async ({page, request}) => {
+ for (const fault of ['device', 'revision', 'hash', 'duplicate', 'missing', 'extra', 'error']) {
+  await install(page, request);
+  await page.route('**/control/action', async route => {
+   if (route.request().postDataJSON().action !== 'configuration.request.get') return route.fallback();
+   const response = await route.fetch(), job = await response.json();
+   if (job.state === 'published') {
+    const head = job.result.heads[0];
+    if (fault === 'device') head.device = 'device-b';
+    if (fault === 'revision') head.revision++;
+    if (fault === 'hash') head.hash = 'c'.repeat(64);
+    if (fault === 'duplicate') job.result.heads.push({...head});
+    if (fault === 'missing') delete job.result;
+    if (fault === 'extra') head.unexpected = true;
+    if (fault === 'error') job.error = 'configuration_conflict';
+   }
+   return route.fulfill({response, json: job});
+  });
+  await openPicker(page);
+  await choose(page);
+  await page.locator('#assignment-stage').click();
+  await publish(page, {invalidReceipt: true});
+  await navigate(page, 'Устройства');
+  await expect(page.locator('#inventory-view')).toBeHidden();
+  await page.locator('#load-inventory').click();
+  await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
+  await expect(page.locator('#inventory-application')).toHaveText('Актуальное подтверждение применения ещё не получено.');
+  expect((await state(request)).calls.filter(action => action === 'configuration.publish')).toHaveLength(1);
+ }
+});
+
+test('phone verifies a restored device against the new publication after retry and erases it on denial', async ({page, request}) => {
+ const context = await install(page, request, {failPublish: true});
+ const head = {...clone(context.target), currentRevision: 7, historical: true};
+ const prior = {...clone(head), revision: 6, hash: 'f'.repeat(64)};
+ prior.layers[0] = clone(context.source.layers[0]);
+ head.previous = {revision: prior.revision, hash: prior.hash};
+ context.currentTarget.currentRevision = 7;
+ let denied = false;
+ await page.route('**/control/action', async route => {
+  const {action, payload} = route.request().postDataJSON();
+  if (action === 'configuration.history.get') return route.fulfill({json: payload.revision === 7 ? head : prior});
+  if (denied && action === 'configuration.inventory.get') return route.fulfill({status: 403, json: {}});
+  return route.fallback();
+ });
+ await page.locator('#inventory-device').fill(head.device);
+ const read = page.locator('#load-inventory');
+ await read.click();
+ await page.locator('#inventory-history summary').click();
+ await page.locator('#inventory-history-load').click();
+ await page.getByRole('button', {name: 'Вернуть настройки устройства'}).click();
+ await publish(page, {retry: true});
+ const active = appliedTarget(context);
+ context.currentTarget = {...active, hash: prior.hash};
+ await page.locator('#layer-open-target').click();
+ await expect(page.locator('#inventory-application')).toHaveText(unverified);
+ context.currentTarget = active;
+ await read.click();
+ await expect(page.locator('#inventory-application')).toHaveText('Желаемая конфигурация применена.');
+ denied = true;
+ await read.click();
+ await expect(page.locator('#workspace')).toBeHidden();
+ await expect(page.locator('#inventory-application')).toBeEmpty();
+ await expect(page.locator('#layer-open-target')).toHaveText('Проверить применение на устройстве');
+ const sends = context.requests.filter(row => row.action === 'configuration.publish');
+ expect(sends).toHaveLength(2);
+ expect(sends[1]).toEqual(sends[0]);
+ expect((await state(request)).operations).toBe(3);
+});
+
+test('late publication check cannot refill the card after its selection has changed', async ({page, request}) => {
+ const context = await install(page, request);
+ await openPicker(page);
+ await choose(page);
+ await page.locator('#assignment-stage').click();
+ await publish(page);
+ let release;
+ const gate = new Promise(resolve => { release = resolve; });
+ let intercepted = false;
+ await page.route('**/control/action', async route => {
+  if (route.request().postDataJSON().action !== 'configuration.inventory.get') return route.fallback();
+  intercepted = true;
+  await gate;
+  return route.fulfill({json: appliedTarget(context)});
+ }, {times: 1});
+ try {
+  await page.locator('#layer-open-target').click();
+  await expect.poll(() => intercepted).toBe(true);
+  // Simulate a host-driven selection change during the outstanding request.
+  await page.locator('#inventory-device').evaluate(input => {
+   input.value = 'device-b';
+   input.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+ } finally { release(); }
+ await expect(page.locator('#load-inventory')).toBeEnabled();
+ await expect(page.locator('#inventory-device')).toHaveValue('device-b');
+ await expect(page.locator('#inventory-view')).toBeHidden();
+ await expect(page.locator('#inventory-application')).toBeEmpty();
+ await navigate(page, 'Публикация');
+ await page.locator('#layer-proposal').fill('{}');
+ await expect(page.locator('#layer-open-target')).toBeHidden();
 });
