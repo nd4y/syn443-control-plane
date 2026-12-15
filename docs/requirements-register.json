@@ -2326,9 +2326,11 @@
         "web-tests/control-runtime.spec.js",
         "docs/runtime-console-refresh.md",
         "docs/implementation-status.md#mobile-administration-and-history-restore",
-        "web-tests/control-devices.spec.js"
+        "web-tests/control-devices.spec.js",
+        "web-tests/mvp-device-assignment.spec.js",
+        "web-tests/control.spec.js"
       ],
-      "implementationScope": "The mobile web console supports scoped search, device selection, runtime freshness, build comparisons, assignments, publication history, restoration and activation readback. A paired pilot confirmed application and restoration on one separate client.",
+      "implementationScope": "The mobile web console supports scoped search, device selection, runtime freshness, build comparisons, assignments, publication history, restoration and activation readback. A paired pilot confirmed application and restoration on one separate client. Browser tests verify that confirmation follows the reviewed device, owner, revision and hash and distinguish archived reports from current activation.",
       "remainingScope": "Complete native mobile operations, all diagnostic actions and physical readback of the runtime comparisons."
     },
     {
@@ -3624,7 +3626,7 @@
         "web-tests/control-devices.spec.js"
       ],
       "implementationScope": "A physical administrator phone used Keycloak with fresh MFA in the responsive console. A separate enrolled Android client applied two assignments and the restoration of the first through History. Signed reports matched client state. The administrator phone retained its identity and VPN intent.",
-      "remainingScope": "Full native quick actions, their physical use and complete ordinary-user denial coverage across all administrative operations."
+      "remainingScope": "Repeat the physical assignment and restore checks on the release with exact publication matching. Full native quick actions, their physical use and complete ordinary-user denial coverage across all administrative operations."
     },
     {
       "id": "AC30",
@@ -4332,10 +4334,10 @@
     "verified": "All clauses and required acceptance proved for the declared scope."
   },
   "evidenceSnapshot": {
-    "date": "2026-12-14",
+    "date": "2026-12-15",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "38b045a94153419356029726d992a5f31df69001",
-    "controlPlaneSource": "616b09a1c3b240f66c67ab9154d9e207e6a59e1f",
-    "scope": "Android PR Actions 49444175214 (same tree as 38b045a94153) and Control Plane Actions 49391072195 each completed all eight jobs. The shared register distinguishes component coverage from a physical handover, production installation or release acceptance."
+    "androidSource": "a82965c4a9e9fff6622a86e5b4a1ea675a685fe4",
+    "controlPlaneSource": "c127a7c48de1487339479409c6bdc9f45c37f2d3",
+    "scope": "Android PR Actions 49519840383 (same tree as a82965c4a9e9) and Control Plane main Actions 49516283826 each completed all eight jobs. The shared register distinguishes component coverage from a physical handover, production installation or release acceptance."
   }
 }
