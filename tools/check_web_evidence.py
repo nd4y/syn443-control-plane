@@ -219,6 +219,10 @@ expected.update({
     'assignment picker rejects foreign expired historical ambiguous and unchanged sources',
     'assignment choice expires and never overwrites an unsaved proposal or extends approval',
     'published target refresh uses the captured recipient and distinguishes application outcomes',
+    'phone checks the exact published device revision and hash before attributing activation',
+    'unmatched single device publication receipts leave manual lookup without automatic verification',
+    'phone verifies a restored device against the new publication after retry and erases it on denial',
+    'late publication check cannot refill the card after its selection has changed',
 })
 expected.update({
     'mobile build comparison keeps the full baseline and separates stale unknown and missing reports',

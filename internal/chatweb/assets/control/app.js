@@ -14,7 +14,7 @@ let reviewEpoch=0,reviewAvailable=false,sourceReview=null,reviewChanges=[],revie
 let sourceSnapshotEpoch=0,sourceDetailLoading=false;
 let layerInventory=null,layerRevision=0,layerOpened=null,layerSaved=null,layerJob=null,layerPreview=null,layerReviewTimer=null;
 let layerPublishedEditor=null;
-let pendingGroupPublication=null,groupPublication=null,rolloutRead=null;
+let pendingPublication=null,groupPublication=null,rolloutRead=null;
 let layerComparison=null;
 let layerDraftInventory=null;
 const layerDraftBytes=262144;
@@ -1267,8 +1267,14 @@ function showDecisionPause(meta,view,startMono,startWall){
   application.textContent='Действующего подтверждения паузы нет.';
  });
 }
-function showDesiredApplication(view,startMono,startWall){
+function showDesiredApplication(view,startMono,startWall,publication){
  const output=$('inventory-application'),report=view.activation,timing=view.reportTiming;
+ // A fresh activation receipt belongs to the current desired revision. A later
+ // publication for this same device cannot confirm the operator's earlier one.
+ if(publication&&(view.revision!==publication.revision||view.currentRevision!==publication.revision||view.hash!==publication.hash)){
+  output.textContent=`Не удалось сверить публикацию версии ${publication.revision} с текущей конфигурацией. Применение этой версии не подтверждено.`;
+  return;
+ }
  if(view.state==='unassigned'){output.textContent='Управляемые слои не назначены.';return;}
  const observed=timing?.observedAtMs??startWall;
  const elapsed=Math.max(0,performance.now()-startMono,Date.now()-startWall);
@@ -1304,7 +1310,7 @@ function historicalPolicyReport(issued,report){
   `Политика ${report.policyRevision} ${deviceOutcomes[report.outcome].toLowerCase()}`;
  return pending+deviceReportStates.historical+' · '+result;
 }
-function showInventory(view,startMono,startWall){
+function showInventory(view,startMono,startWall,publication){
  if(!view||typeof view!=='object'||Array.isArray(view)||view.historical)throw Error('invalid');
  const {device,owner,state,revision,hash,policyRevision,layers,effective}=view;
  if(typeof device!=='string'||!device||device.length>64||typeof owner!=='string'||!['assigned','unassigned','expired'].includes(state)||!Number.isSafeInteger(revision)||revision<0||typeof hash!=='string'||hash.length>64||!Number.isSafeInteger(policyRevision)||policyRevision<0||!Array.isArray(layers)||effective!==undefined&&effective!==null&&(typeof effective!=='object'||Array.isArray(effective)))throw Error('invalid');
@@ -1361,7 +1367,7 @@ function showInventory(view,startMono,startWall){
    inventoryPair(meta,'Отчёт устройства',label);
   }
  }
-  showDesiredApplication(view,startMono,startWall);
+  showDesiredApplication(view,startMono,startWall,publication);
   if(assigned){inventoryPair(meta,'Режим сети',view.mode);if(view.approvalUntilMs>0)inventoryPair(meta,'Подтверждение действительно до',inventoryDate(view.approvalUntilMs));}
  const layerList=$('inventory-layers');layerList.replaceChildren();
  for(const layer of layers){
@@ -2812,7 +2818,8 @@ async function loadInventory(){
  const device=$('inventory-device').value.trim();
  if(!deviceID.test(device))throw Error('invalid');
  clearInventory();
- const epoch=inventoryEpoch;
+ const epoch=inventoryEpoch,receipt=layerPublishedEditor?.receipt;
+ const publication=receipt?.device===device?receipt:null;
  $('inventory-status').textContent='Загружаем конфигурацию…';
  try{
   const startMono=performance.now(),startWall=Date.now();
@@ -2824,7 +2831,14 @@ async function loadInventory(){
   }
   if(epoch!==inventoryEpoch||!authenticated||$('inventory-device').value.trim()!==device)return;
   if(view?.device!==device)throw Error('invalid');
-  showInventory(view,startMono,startWall);
+  if(publication){
+   if(publication!==layerPublishedEditor?.receipt||publication.session!==sessionEpoch)throw Error('invalid');
+   if(view.owner!==publication.owner){
+    layerPublishedEditor.receipt=null;
+    throw Error('invalid');
+   }
+  }
+  showInventory(view,startMono,startWall,publication);
   $('devices-disclosure').open=false;
   $('inventory-view').focus({preventScroll:true});
   layerInventory=structuredClone(view);
@@ -3846,7 +3860,7 @@ function clearLayerReview(){
 }
 function clearLayerComparison(){layerComparison=null;$('layer-comparison').hidden=true;$('layer-diff').textContent='';$('layer-conflicts').replaceChildren();}
 function clearDraftInventory(){layerDraftInventory=null;$('layer-saved').replaceChildren();$('layer-list-status').textContent='';}
-function clearLayers(){$('layer-discard-confirm').checked=false;layerInventory=null;layerRevision=0;layerOpened=null;layerSaved=null;layerPublishedEditor=null;layerJob=null;clearGroupPublication();clearDraftInventory();clearLayerReview();clearLayerComparison();for(const id of ['layer-id','layer-proposal'])$(id).value='';promotionControls(true);$('layer-job').textContent='';$('layer-version').textContent='Черновик слоёв не открыт';$('layer-result').textContent='Результат публикации не является подтверждением активации Android.';}
+function clearLayers(){$('layer-discard-confirm').checked=false;layerInventory=null;layerRevision=0;layerOpened=null;layerSaved=null;layerPublishedEditor=null;layerJob=null;clearPublicationContext();clearDraftInventory();clearLayerReview();clearLayerComparison();for(const id of ['layer-id','layer-proposal'])$(id).value='';promotionControls(true);$('layer-job').textContent='';$('layer-version').textContent='Черновик слоёв не открыт';$('layer-result').textContent='Результат публикации не является подтверждением активации Android.';}
 function currentRolloutBuild(){
  const value=$('layer-rollout-build').value;
  if(!/^[1-9][0-9]{0,9}$/.test(value))return null;
@@ -3864,11 +3878,21 @@ function clearRolloutRead(){
  $('layer-rollout-report').replaceChildren();
  rolloutReadControls();
 }
-function clearGroupPublication(){
- groupPublication=null;pendingGroupPublication=null;
+function clearPublicationContext(){
+ if(layerPublishedEditor)layerPublishedEditor.receipt=null;
+ groupPublication=null;pendingPublication=null;
  if(layerJob?.kind==='layer-publish')layerJob.publication=null;
  $('layer-rollout-build').value='';
  clearRolloutRead();
+}
+// Capture the exact reviewed target before sending the publish envelope. A
+// restore also creates a new head, never a replay of its predecessor's hash.
+function devicePublicationContext(preview){
+ const {targetId,recipients,draftHash}=preview,recipient=recipients[0];
+ if(recipients.length!==1||typeof targetId!=='string'||!deviceID.test(targetId)||recipient.device!==targetId||
+    !safeRevision(recipient.baseRevision)||!Number.isSafeInteger(recipient.baseRevision+1)||
+    typeof draftHash!=='string'||!/^[0-9a-f]{64}$/.test(draftHash))throw Error('invalid');
+ return {session:sessionEpoch,owner:recipient.owner,heads:[{device:targetId,revision:recipient.baseRevision+1,hash:draftHash}]};
 }
 function groupPublicationContext(approved){
  const p=approved.preview,proposal=layerSaved.proposal,hash=p.draftHash;
@@ -3879,16 +3903,19 @@ function groupPublicationContext(approved){
  if(heads.some(head=>!deviceID.test(head.device)||!Number.isSafeInteger(head.revision)||head.revision<1))return null;
  return {heads,until:proposal.approvalUntilMs};
 }
-function acceptRolloutPublication(context,result){
- if(!context||!closedObject(result,['heads'])||!Array.isArray(result.heads)||result.heads.length!==context.heads.length||
-    context.until<=Date.now())return;
+function publishedHeadsMatch(context,result){
+ if(!context||!closedObject(result,['heads'])||!Array.isArray(result.heads)||result.heads.length!==context.heads.length)return false;
  const expected=new Map(context.heads.map(head=>[head.device,head]));
  for(const head of result.heads){
-  if(!closedObject(head,['device','revision','hash']))return;
+  if(!closedObject(head,['device','revision','hash']))return false;
   const wanted=expected.get(head.device);
-  if(!wanted||head.revision!==wanted.revision||head.hash!==wanted.hash)return;
+  if(!wanted||head.revision!==wanted.revision||head.hash!==wanted.hash)return false;
   expected.delete(head.device);
  }
+ return expected.size===0;
+}
+function acceptRolloutPublication(context,result){
+ if(!context||context.until<=Date.now()||!publishedHeadsMatch(context,result))return;
  groupPublication={anchor:context.heads[0],size:context.heads.length,until:context.until};
  rolloutReadControls();
 }
@@ -4087,7 +4114,7 @@ function templateAssignmentControls(){
  $('assignment-source-load').disabled=disabled||!!assignmentRequest||!deviceID.test(source)||source===target?.device;
  $('assignment-source-cancel').disabled=!authenticated||(!assignmentRequest&&!assignmentChoice);
  $('assignment-stage').disabled=disabled||!assignmentChoice||!assignmentOwnerCurrent(assignmentChoice)||assignmentRemaining(assignmentChoice)<=0;
- const published=layerPublishedEditor?.device;
+ const published=layerPublishedEditor?.receipt?.device;
  $('layer-open-target').hidden=!authenticated||!published;
  $('layer-open-target').disabled=!authenticated||!published||busy||!!pending||!!layerJob;
  $('layer-open-target').textContent=published?`Проверить применение · ${published}`:'Проверить применение на устройстве';
@@ -4322,7 +4349,7 @@ function layerProposal(){
  return proposal;
 }
 function showLayerDraft(draft){
- clearGroupPublication();
+ clearPublicationContext();
  const p=draft&&draft.proposal;
  if(!draft||typeof draft.id!=='string'||!Number.isSafeInteger(draft.revision)||draft.revision<1||!Number.isSafeInteger(draft.savedAtMs)||draft.savedAtMs<1||!p||p.draftId!==draft.id||p.draftRevision!==draft.revision||!Array.isArray(p.bundles))throw Error('invalid');
  $('layer-discard-confirm').checked=false;layerRevision=draft.revision;layerOpened={id:draft.id,kind:p.targetKind,target:p.targetId};
@@ -4408,7 +4435,7 @@ function firstDeviceLayer(){
  status('Первый черновик создан в редакторе. Сохраните его и запросите предварительную проверку.');
 }
 function setNewLayerDraft(device,mode,layers,approvalUntilMs){
- clearGroupPublication();
+ clearPublicationContext();
  layerRevision=0;layerOpened=null;layerSaved=null;layerPublishedEditor=null;layerJob=null;clearLayerReview();clearLayerComparison();
  const id=crypto.randomUUID();$('layer-id').value=id;
  $('layer-proposal').value=JSON.stringify({draftId:id,draftRevision:1,targetKind:'device',targetId:device.device,mode,approvalUntilMs,bundles:[{device:device.device,baseRevision:device.revision,baseHash:device.hash,layers}]},null,2);
@@ -4439,8 +4466,8 @@ function acceptLayerMutation(kind,result){
   showLayerDraft(result);status('Личный черновик слоёв сохранён. Желаемые конфигурации не изменены.');return;
  }
  if(!result||typeof result.id!=='string'||!['queued','running','ready','published','rejected','expired','cancelled'].includes(result.state))throw Error('invalid');
- const publication=kind==='layer-publish'&&pendingGroupPublication?.request===pending?pendingGroupPublication.context:null;
- pendingGroupPublication=null;
+ const publication=kind==='layer-publish'&&pendingPublication?.request===pending?pendingPublication.context:null;
+ pendingPublication=null;
  layerJob={id:result.id,kind,publication};clearLayerReview();$('layer-job').textContent=JSON.stringify(result,null,2);
  status(kind==='layer-preview'?'Предварительная проверка поставлена в очередь.':'Публикация поставлена в очередь. Проверьте результат задания.');
 }
@@ -4460,6 +4487,7 @@ function checkedLayerPreview(result){
  const p=result&&result.preview,saved=layerSaved?.proposal;
  if(!saved||!result||!p||!Object.hasOwn(layerKindLabels,p.targetKind)||!Object.hasOwn(networkModeLabels,p.mode)||typeof result.previewId!=='string'||typeof result.ticket!=='string'||result.ticket.length<24||p.schemaVersion!==1||p.draftId!==saved.draftId||p.draftRevision!==saved.draftRevision||p.targetKind!==saved.targetKind||p.targetId!==saved.targetId||p.mode!==saved.mode||!Number.isSafeInteger(p.expiresAtMs)||p.expiresAtMs<=Date.now()||p.expiresAtMs>Date.now()+180000||!Array.isArray(p.recipients)||p.recipients.length!==saved.bundles.length||!/^([0-9a-f]{64})$/.test(p.effectiveHash)||!/^([0-9a-f]{64})$/.test(p.dependencyHash))throw Error('invalid');
  const seen=new Set();for(const r of p.recipients){const bundle=saved.bundles.find(b=>b.device===r.device);if(!bundle||seen.has(r.device)||typeof r.owner!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(r.owner)||r.baseRevision!==bundle.baseRevision||r.baseHash!==bundle.baseHash)throw Error('invalid');seen.add(r.device);}
+ if(p.targetKind==='device')devicePublicationContext(p);
  if(result.review!==undefined)checkPublicationReview(result.review,saved);
  return result;
 }
@@ -4664,13 +4692,23 @@ async function pollLayerJob(){
  }
  layerJob=null;
  if(view.state==='published'&&job.kind==='layer-publish'){
-  if(location.hash==='#layer-title')acceptRolloutPublication(job.publication,view.result);
-  // Compare the displayed editor with its saved text without retaining preview authority.
-   const published=layerSaved?.proposal;
-   const device=published?.targetKind==='device'&&typeof published.targetId==='string'&&deviceID.test(published.targetId)&&
-    published.bundles?.length===1&&published.bundles[0]?.device===published.targetId?published.targetId:'';
-   layerPublishedEditor=layerSaved&&{id:layerSaved.id,text:layerSaved.text,device};
-  layerInventory=null;layerSaved=null;$('layer-result').textContent='Желаемая конфигурация опубликована. Активация Android ещё не подтверждена. Перед следующей правкой загрузите актуальную конфигурацию устройства.';status('Желаемые версии опубликованы атомарно. Подтверждение активации устройства проверяется отдельно.');return;
+  const single=layerSaved?.proposal.targetKind==='device',context=job.publication;
+  if(!single&&location.hash==='#layer-title')acceptRolloutPublication(context,view.result);
+  const receipt=single&&layerUnchanged()&&context?.session===sessionEpoch&&
+   (view.error===undefined||view.error==='')&&publishedHeadsMatch(context,view.result)
+   ?{...context.heads[0],owner:context.owner,session:context.session}:null;
+  // Keep the editor baseline even with a malformed receipt. Never replay a
+  // completed publication or attribute its result to the old device card.
+  layerPublishedEditor=layerSaved&&{id:layerSaved.id,text:layerSaved.text,receipt};
+  if(single&&layerInventory?.device===layerSaved.proposal.targetId){
+   clearInventory();$('inventory-status').textContent='';
+  }
+  layerInventory=null;layerSaved=null;
+  if(single&&!receipt){
+   const message='Не удалось сверить результат публикации. Откройте карточку устройства вручную и проверьте конфигурацию.';
+   $('layer-result').textContent=message;status(message,'warning');return;
+  }
+  $('layer-result').textContent='Желаемая конфигурация опубликована. Активация Android ещё не подтверждена. Перед следующей правкой загрузите актуальную конфигурацию устройства.';status('Желаемые версии опубликованы атомарно. Подтверждение активации устройства проверяется отдельно.');return;
  }
  status(view.error==='configuration_conflict'?'Конфликт исходной версии. Сохранённый черновик сохранён; загрузите актуальную конфигурацию и сравните изменения.':'Задание отклонено или истекло. Изменения не подтверждены; проверьте права, источники и исходные версии.');
 }
@@ -4689,8 +4727,8 @@ $('assignment-stage').onclick=()=>{
  }
 };
 $('layer-open-target').onclick=()=>work(async()=>{
- const device=layerPublishedEditor?.device;
- if(!device||!deviceID.test(device))throw Error('invalid');
+ const receipt=layerPublishedEditor?.receipt,device=receipt?.device;
+ if(!authenticated||pending||layerJob||!device||!deviceID.test(device)||receipt.session!==sessionEpoch)throw Error('invalid');
  $('inventory-device').value=device;location.hash='#inventory-title';updateSectionNav();
  await loadInventory();
 });
@@ -4715,7 +4753,7 @@ $('layer-first-plan').addEventListener('click',()=>{
 });
 $('layer-first-from-plan').onclick=()=>work(async()=>firstDeviceLayer());
 $('layer-load').onclick=()=>work(loadLayerDraft);$('layer-save').onclick=()=>work(saveLayerDraft);
-$('layer-id').oninput=$('layer-proposal').oninput=()=>{clearGroupPublication();clearLayerReview();clearLayerComparison();layerControls();};
+$('layer-id').oninput=$('layer-proposal').oninput=()=>{clearPublicationContext();clearLayerReview();clearLayerComparison();layerControls();};
 $('layer-confirm').onchange=$('layer-discard-confirm').onchange=layerControls;
 $('layer-discard').onclick=()=>work(async()=>{
  if(pending||layerJob||!layerSaved||!$('layer-discard-confirm').checked)throw Error('invalid');
@@ -4731,12 +4769,13 @@ $('layer-publish').onclick=()=>{
  }
  return work(async()=>{
   if(pending||layerJob||!layerUnchanged()||!$('layer-confirm').checked)throw Error('invalid');
-  const result=checkedLayerPreview(layerPreview),context=groupPublicationContext(result);
-  clearGroupPublication();
+  const result=checkedLayerPreview(layerPreview);
+  const context=result.preview.targetKind==='device'?devicePublicationContext(result.preview):groupPublicationContext(result);
+  clearPublicationContext();
   const payload={previewId:result.previewId,ticket:result.ticket};
   if(comment)payload.comment=comment;
   pendingKind='layer-publish';pending=envelope('configuration.publish',payload);
-  if(context)pendingGroupPublication={request:pending,context};
+  if(context)pendingPublication={request:pending,context};
   await retry();
  });
 };
