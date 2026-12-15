@@ -92,6 +92,15 @@ publishing. Check the target card for the matching issued policy and current
 activation report. A successful publisher response confirms the desired
 revision only.
 
+In the same session, use **Проверить применение** after publishing or restoring.
+The console checks the single returned head against the reviewed device,
+next revision and draft hash. The device card must still belong to the same
+owner and show that exact head. If another change superseded it, read the
+new revision and its own report separately. A historical report records
+the active policy at the time of the report. It cannot confirm a new issue.
+If the publication result could not be verified, reopen the device manually
+and compare its history before making another change.
+
 The target's publication history offers a new restore draft when the previous
 assignment can be restored without changing independent layers or device
 restrictions. The browser rereads the exact current and previous revisions

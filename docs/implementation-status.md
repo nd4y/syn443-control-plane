@@ -12,6 +12,20 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Android 180 and mobile activation checks
+
+[Android PR 406](https://github.com/nd4y/syn443-android/actions/runs/49519840383)
+passed 990 instrumented tests per API on Android 29, 35 and 37. The
+[merge](https://github.com/nd4y/syn443-android/commit/a82965c4a9e9fff6622a86e5b4a1ea675a685fe4)
+has the same source tree. Network changes cancel stale physical DNS requests.
+A Wi-Fi follow-up can align with the normal probe boundary. The emulator
+waits for two ordinary checks on the original path before timing its first
+DNS query. It neither retries that query nor extends its timeout.
+
+[Control Plane main](https://github.com/nd4y/syn443-control-plane/actions/runs/49516283826)
+passed eight jobs including 303 browser tests. AC12, AC13 and AC29 retain
+separate physical acceptance requirements.
+
 ## Checking an assignment from a phone
 
 After a single-device publication or a history restore, the panel checks
