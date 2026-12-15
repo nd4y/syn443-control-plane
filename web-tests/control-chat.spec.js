@@ -568,7 +568,9 @@ test('console chat has a narrow empty state and rejects oversize attachments loc
  await request.post(origin+'/fixture/reset',{data:{}});await page.reload();
  await page.locator('#support-inbox').getByRole('button',{name:/Пользователь/}).click();await expect(page.locator('#support-text')).toBeEnabled();
  await page.locator('#support-file').setInputFiles({name:'synthetic-too-large.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(25*1024*1024+1)});
- await page.locator('#support-send').click();await expect(page.locator('#support-status')).toContainText('повторить');
+ await page.locator('#support-send').click();await expect(page.locator('#support-status')).toContainText('25 МБ');
+ await expect(page.locator('#support-cancel-files')).toBeEnabled();
+ await expect(page.locator('#support-discard')).toBeDisabled();
  expect((await (await request.post(chatOrigin+'/fixture/state',{data:{}})).json()).uploads).toBe(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
 });
@@ -640,6 +642,49 @@ for(const surface of ['standalone','console']){
  }
  const file=name=>({name,mimeType:'text/plain',buffer:Buffer.from('Synthetic attachment')});
  const stored=async request=>(await request.post(chatOrigin+'/fixture/state',{data:{}})).json();
+
+ test(`local attachment errors preserve the draft and polling on ${surface}`,async({page,request})=>{
+  await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
+  await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
+  const el=await compose(page),writes=[];
+  page.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(path==='/chat/send'||path.startsWith('/chat/uploads/'))writes.push(path);
+  });
+  const valid=Array.from({length:4},(_,i)=>file('part-'+i+'.txt'));
+  for(const [selection,problem] of [
+   [[...valid,file('extra.txt')],'не больше 4 файлов'],
+   [[valid[0],{...file('empty.txt'),buffer:Buffer.alloc(0)}],'пустой файл']
+  ]){
+   await el('file').setInputFiles(selection);
+   await el('send').click();
+   await expect(el('status')).toContainText(problem);
+   await expect(el('text')).toBeEnabled();
+   await expect(el('text')).toHaveValue('Keep this reply');
+   await expect(el('file')).toBeEnabled();
+   expect(await el('file').evaluate(input=>input.files.length)).toBe(selection.length);
+   await expect(el('cancel-files')).toHaveText('Убрать файлы');
+   await expect(el('cancel-files')).toBeEnabled();
+   await expect(el('discard')).toBeDisabled();
+   await expect(el('progress')).toBeHidden();
+  }
+  const poll=page.waitForResponse(r=>r.url().endsWith('/chat/messages'));
+  await page.clock.fastForward(20000);
+  expect((await poll).ok()).toBe(true);
+  await expect(el('file')).toBeEnabled();
+  await el('cancel-files').click();
+  await expect(el('file')).toHaveValue('');
+  await expect(el('text')).toHaveValue('Keep this reply');
+  await expect(el('cancel-files')).toBeHidden();
+  expect(writes).toEqual([]);
+
+  await el('file').setInputFiles(valid);
+  await el('send').click();
+  await expect(el('messages').getByRole('button',{name:/^Скачать:/})).toHaveCount(4);
+  await expect(el('text')).toHaveValue('');
+  expect(writes.filter(path=>path==='/chat/send')).toHaveLength(1);
+  expect(await stored(request)).toMatchObject({uploads:4,messages:1});
+ });
 
  test(`cancelling a partially uploaded reply preserves text and retires its files on ${surface}`,async({page,request})=>{
   const el=await compose(page),cancel=el('cancel-files');

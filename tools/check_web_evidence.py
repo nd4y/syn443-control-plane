@@ -244,6 +244,8 @@ expected.update({
     'recipient review expires on the original clock and is cleared when leaving publication',
 })
 expected.update({
+    'local attachment errors preserve the draft and polling on standalone',
+    'local attachment errors preserve the draft and polling on console',
     'cancelling a partially uploaded reply preserves text and retires its files on standalone',
     'cancelling a partially uploaded reply preserves text and retires its files on console',
     'cancellation respects loss of chat authority before cleanup on standalone',
