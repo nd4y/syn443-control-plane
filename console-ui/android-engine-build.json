@@ -1,7 +1,7 @@
 {
-  "androidRevision": "7cc53ab2a658695ccbeef71356ba91371570a7f2",
-  "versionCode": 178,
-  "versionName": "0.9.150-native-handover",
+  "androidRevision": "38b045a94153419356029726d992a5f31df69001",
+  "versionCode": 179,
+  "versionName": "0.9.151-network-dns",
   "engines": {
     "sing-box": "f4cd71253d9ce90126dcd78d58dd7428a6e622a0",
     "NetBird": "cf017119711184a0661062a0c8ac2043e4e8d411"
