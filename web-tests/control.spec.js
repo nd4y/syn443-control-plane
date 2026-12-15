@@ -305,6 +305,41 @@ test('manual route preview sends only on request and shows DNS and proxy dial or
  await page.locator('#target-id').fill('other-device');
  await expect(result).toBeEmpty();await expect(page.locator('#explain-domain')).toHaveValue('');await expect(run).toBeDisabled();
 });
+test('manual route preview warns only for a private resolution sent through a proxy on a phone',async({page,request})=>{
+ await reset(request);await page.setViewportSize({width:393,height:852});
+ await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);
+ const editor=page.locator('#plan'),original=await editor.inputValue();
+ await page.getByText('Как сработают правила черновика',{exact:true}).click();
+ const domain='service.example.invalid',address=page.getByLabel('IP-адрес назначения');
+ const run=page.locator('#explain-run'),result=page.locator('#explain-result'),queries=[];
+ const warning='Проверьте доступ к частному адресу';
+ const cases=[
+  ['fd00:1::10',{privateResolution:true,route:{status:'default',target:'proxy'}},'По умолчанию · proxy'],
+  ['192.0.2.11',{route:{status:'default',target:'proxy'}},'По умолчанию · proxy'],
+  ['fd00:1::12',{privateResolution:true,route:{status:'matched',rule:'local-rule',target:'direct'}},'Прямое соединение'],
+  ['fd00:1::13',{privateResolution:true,route:{status:'matched',rule:'deny-rule'}},'Блокировка'],
+ ];
+ await page.route('**/control/route-explanation',async route=>{
+  const response=cases[queries.length][1];
+  queries.push(route.request().postDataJSON().query);
+  await route.fulfill({json:{...response,dns:{status:'default',target:'system'}}});
+ });
+ await page.getByLabel('Домен',{exact:true}).fill(domain);
+ for(const [index,[ip,,choice]] of cases.entries()){
+  await address.fill(ip);await expect(result).toBeEmpty();expect(queries).toHaveLength(index);
+  await run.click();await expect(result).toContainText(choice);await expect(result).toContainText('По умолчанию · system');
+  expect(queries[index]).toEqual({domain,address:ip});
+  if(index===0){
+   await expect(result.getByText(warning)).toBeVisible();
+   await expect(result).toContainText('Системный резолвер текущей сети');
+  }
+  else await expect(result).not.toContainText(warning);
+  await expect(result).not.toContainText(domain);await expect(result).not.toContainText(ip);
+  await expect(editor).toHaveValue(original);
+ }
+ expect(queries).toHaveLength(cases.length);
+ expect((await(await request.post(origin+'/fixture/state',{data:{}})).json()).operations).toBe(0);
+});
 test('manual route preview explains identical DNS conflicts and keeps the draft editable',async({page,request})=>{
  await reset(request);await page.setViewportSize({width:393,height:852});
  await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);

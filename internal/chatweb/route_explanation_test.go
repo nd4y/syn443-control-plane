@@ -1,6 +1,7 @@
 package chatweb
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -24,6 +25,28 @@ func TestManualRouteExplanationDoesNotForwardOrRetainTheDestination(t *testing.T
 	response := webCall(s, path, raw, cookie)
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"rule":"deny"`) || strings.Contains(response.Body.String(), "manual.example.invalid") || !strings.Contains(response.Header().Get("Cache-Control"), "no-store") {
 		t.Fatal("expected a noncacheable, destination-free result")
+	}
+	for _, tc := range []struct {
+		dnsType string
+		want    bool
+	}{
+		{"AAAA", true},
+		{"A", false},
+	} {
+		const address = "fd00:1::53"
+		input := strings.Replace(raw, `"dnsType":"A"`, `"address":"`+address+`","dnsType":"`+tc.dnsType+`"`, 1)
+		w := webCall(s, path, input, cookie)
+		var result map[string]json.RawMessage
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil ||
+			!strings.Contains(w.Header().Get("Cache-Control"), "no-store") ||
+			!strings.Contains(w.Body.String(), `"rule":"deny"`) ||
+			strings.Contains(w.Body.String(), "manual.example.invalid") || strings.Contains(w.Body.String(), address) {
+			t.Fatalf("%s: expected a noncacheable reject decision without the supplied destination", tc.dnsType)
+		}
+		flag, present := result["privateResolution"]
+		if present != tc.want || present && string(flag) != "true" {
+			t.Fatalf("%s: privateResolution must be true for a matching private address and omitted otherwise", tc.dnsType)
+		}
 	}
 	hiddenDomain := strings.Replace(raw, `"domain":"manual.example.invalid"`, `"address":"2001:db8::a","domainUnavailable":true`, 1)
 	observed := webCall(s, path, hiddenDomain, cookie)
