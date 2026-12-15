@@ -380,13 +380,27 @@ $('cancel-files').onclick=()=>{
 };
 $('discard').onclick=()=>{pending=null;status('Локальная попытка удалена. Уже доставленное сообщение остаётся у собеседника.');controls();};
 $('compose').onsubmit=event=>event.preventDefault();
+function draftProblem(text,files){
+ if(!text.isWellFormed()||text.includes('\0'))return 'Исправьте недопустимый символ в сообщении.';
+ if([...text].length>4096||new TextEncoder().encode(text).length>16384)return 'Сократите сообщение до 4096 символов.';
+ if(!text.trim()&&!files.length)return 'Напишите сообщение или добавьте файл.';
+ if(files.length>4)return 'Выберите не больше 4 файлов.';
+ for(const file of files){
+  if(!file.size)return 'Уберите пустой файл или выберите другой.';
+  if(file.size>MAX)return 'Размер каждого файла не должен превышать 25 МБ.';
+ }
+ return '';
+}
 $('send').onclick=()=>{
  if(composing||$('send').disabled)return;
- const draft=$('text').value;
- if(!draft.isWellFormed()||draft.includes('\0')){status('Исправьте недопустимый символ в сообщении.');return;}
- if([...draft].length>4096||new TextEncoder().encode(draft).length>16384){status('Сократите сообщение до 4096 символов.');return;}
+ const text=$('text').value,files=$('file').files;
+ // A local correction must not postpone polling or replace an unconfirmed attempt.
+ if(!pending){
+  const problem=draftProblem(text,files);
+  if(problem){status(problem);return;}
+ }
  work(async()=>{
- if(!pending){const text=draft,files=Array.from($('file').files);if(!text.trim()&&!files.length||files.length>4||files.some(f=>!f.size||f.size>MAX))throw Error('invalid');pending={clientId:id(),conversation:thread,text,files:files.map(file=>({file,clientId:id(),sha256:null}))};}
+ if(!pending)pending={clientId:id(),conversation:thread,text,files:Array.from(files,file=>({file,clientId:id(),sha256:null}))};
  const attempt=pending,uploaded=new Map();
  const check=()=>{
   if(attempt.cancelled||attempt!==pending||workEpoch!==epoch||!visible()||!authenticated||
