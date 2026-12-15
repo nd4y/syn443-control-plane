@@ -12,6 +12,16 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Private DNS answers in the route preview
+
+For ROUTE-02, an operator can enter a domain and its resolved IP together.
+The preview flags a private IPv4 or IPv6 answer when the draft selects a
+named outbound. It distinguishes the system resolver from a configured DNS
+path. An internal address can be intentional on a private network. The
+preview does not look up the domain, test reachability, change the selected
+route or suggest a public fallback. Compare each network separately.
+A device probe is still required to establish reachability.
+
 ## Android 179 and network-specific DNS
 
 [Android 179](https://github.com/nd4y/syn443-android/actions/runs/49444175214)

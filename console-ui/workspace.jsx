@@ -1137,7 +1137,7 @@ function Drafts() {
       </form>
       <details id="route-explanation" hidden>
         <summary>Как сработают правила черновика</summary>
-        <p>Введите домен, IP-адрес или пакет приложения. Панель проверит правила без сетевого соединения с адресатом. История запросов не сохраняется.</p>
+        <p>Введите домен, IP-адрес или пакет приложения. Чтобы проверить результат DNS, укажите домен и полученный для него IP-адрес вместе. Панель не подключается к адресату и не хранит историю запросов.</p>
         <form id="route-explanation-form" autoComplete="off">
           <label htmlFor="explain-domain">Домен</label>
           <TextInput id="explain-domain" maxLength={254} spellCheck={false} autoCapitalize="none" autoComplete="off" />

@@ -3,6 +3,7 @@ package configuration
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -94,6 +95,47 @@ func TestManualTrafficExplanationMatchesOrderedDNSAndDestinationGroups(t *testin
 	q.Domain = ""
 	q.DNSType = ""
 	assert(q, deny, RuleDecision{Status: "incomplete"})
+}
+
+func TestManualTrafficExplanationPrivateResolution(t *testing.T) {
+	const host = "manual.example.invalid"
+	const ula = "fd00:1::53"
+	ipv4 := netip.AddrFrom4([4]byte{10, 0, 0, 1})
+	mapped := netip.AddrFrom16(ipv4.As16()).String()
+	s := NetworkSettings{SchemaVersion: 1, DNSFinal: "system"}
+	for _, tc := range []struct {
+		name, domain, address, dnsType string
+		want                           bool
+	}{
+		{"ipv4-no-type", host, ipv4.String(), "", true},
+		{"ipv4-a", host, ipv4.String(), "A", true},
+		{"ipv4-172", host, netip.AddrFrom4([4]byte{172, 31, 255, 254}).String(), "A", true},
+		{"ipv4-192", host, netip.AddrFrom4([4]byte{192, 168, 0, 1}).String(), "A", true},
+		{"ula-no-type", host, ula, "", true},
+		{"ula-aaaa", host, ula, "AAAA", true},
+		{"mapped-a", host, mapped, "A", true},
+		{"mapped-aaaa", host, mapped, "AAAA", false},
+		{"ipv4-aaaa", host, ipv4.String(), "AAAA", false},
+		{"ula-a", host, ula, "A", false},
+		{"non-address-query", host, ipv4.String(), "TXT", false},
+		{"literal-only", "", ipv4.String(), "A", false},
+		{"domain-only", host, "", "A", false},
+		{"outside-rfc1918", host, netip.AddrFrom4([4]byte{172, 32, 0, 1}).String(), "A", false},
+		{"shared-network", host, netip.AddrFrom4([4]byte{100, 64, 0, 1}).String(), "A", false},
+		{"loopback", host, "127.0.0.1", "A", false},
+		{"link-local", host, "fe80::1", "AAAA", false},
+		{"global-ipv6", host, "2001:db8::1", "AAAA", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := TrafficQuery{Domain: tc.domain, Address: tc.address, DNSType: tc.dnsType}
+			for _, target := range []string{"direct", "work-chain"} {
+				got, err := ExplainTraffic(s, target, q)
+				if err != nil || got.PrivateResolution != tc.want || got.Route != (RuleDecision{Status: "default", Target: target}) {
+					t.Fatalf("target %s: got %#v, %v, want privateResolution=%t", target, got, err, tc.want)
+				}
+			}
+		})
+	}
 }
 
 func TestManualTrafficExplanationValidatesAllRulesAndKeepsTargetsPrivate(t *testing.T) {

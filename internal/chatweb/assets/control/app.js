@@ -3507,6 +3507,19 @@ function showExplanation(report,plan){
   const choice=key==='route'?(item.target?plannedSteps(plan,item.target).join(' → '):'Блокировка'):item.target;
   inventoryPair(list,title,policy+' · '+choice);
  }
+ if(report.privateResolution!==undefined&&typeof report.privateResolution!=='boolean')throw Error('invalid');
+ const resolved=report.dns.status==='matched'||report.dns.status==='default';
+ const routed=report.route.status==='matched'||report.route.status==='default';
+ if(report.privateResolution&&resolved&&routed&&report.route.target&&report.route.target!=='direct'){
+  const tag=report.dns.target,servers=plan.network.dnsServers||{};
+  const resolver=Object.hasOwn(servers,tag)?servers[tag]:null;
+  if(tag==='system'||resolver?.transport==='local'){
+   inventoryPair(list,'Путь DNS','Системный резолвер текущей сети');
+  }else if(['https','tls','tcp','udp','quic','h3','netbird'].includes(resolver?.transport)){
+   inventoryPair(list,'Путь DNS',plannedSteps(plan,resolver.outbound||'direct').join(' → '));
+  }
+  inventoryPair(list,'Проверьте доступ к частному адресу','Убедитесь, что выбранный маршрут ведёт в сеть, где доступен этот IP. Если ответы DNS в разных сетях отличаются, проверьте каждый адрес отдельно.');
+ }
  $('explain-result').replaceChildren(list);
 }
 $('route-explanation-form').addEventListener('input',()=>{resetExplanation(false);drawRouteChecks();});

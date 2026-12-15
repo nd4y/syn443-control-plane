@@ -27,8 +27,9 @@ type RuleDecision struct {
 }
 
 type TrafficExplanation struct {
-	Route RuleDecision `json:"route"`
-	DNS   RuleDecision `json:"dns"`
+	Route             RuleDecision `json:"route"`
+	DNS               RuleDecision `json:"dns"`
+	PrivateResolution bool         `json:"privateResolution,omitempty"`
 }
 
 // A missing connection fact cannot promote a lower-priority route over an
@@ -200,6 +201,14 @@ func ExplainTraffic(s NetworkSettings, final string, q TrafficQuery) (TrafficExp
 	}
 	if result.DNS.Status == "" {
 		result.DNS = RuleDecision{Status: "default", Target: s.DNSFinal}
+	}
+	// Only describe the operator-supplied answer. No lookup, destination
+	// echo or inference about connectivity from a private address alone.
+	ip := address.Unmap()
+	if q.Domain != "" && ip.IsPrivate() {
+		result.PrivateResolution = q.DNSType == "" ||
+			(q.DNSType == "A" && ip.Is4()) ||
+			(q.DNSType == "AAAA" && ip.Is6())
 	}
 	return result, nil
 }
