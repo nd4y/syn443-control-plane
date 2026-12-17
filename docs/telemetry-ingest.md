@@ -262,6 +262,33 @@ and `SYN443_TELEMETRY_READER_DSN_FILE`. This role can read only the
 aggregate table. An hour without aggregate rows reports
 `available: false`; it does not claim that no events were received.
 
+For a side-by-side comparison of two settled UTC hours, run
+
+```sh
+enrollment-admin telemetry-compare 2026-01-12T08:00Z 2026-01-19T08:00Z
+```
+
+Choose two hour starts within the last 180 days, in increasing order.
+The later hour must have ended at least one hour ago. Only those two
+hours are read. The command validates the dedicated reader and reads
+both summaries in one read-only repeatable-read transaction with a
+ten-second deadline. The local and database clocks must agree within
+two minutes. Supply `SYN443_TELEMETRY_READER_DSN_FILE` as a private
+file with an explicit PostgreSQL URL for `syn443_telemetry_reader`.
+Use an explicit port and database, `sslmode=verify-full` and
+`sslrootcert=system` for remote access. Clear ambient libpq settings.
+
+The JSON output pairs groups by event kind, code and network mode.
+`eventDelta` and `p95DeltaMs` are signed differences (current minus
+baseline). Compare `timed` with `events` on each side to see measurement
+coverage. The counts describe events. Multiple events may come from a
+single device. Each percentile describes just its own hour and group.
+A missing group and its deltas are null. Legacy rows without a stored
+percentile and untimed rows have a null percentile and null percentile
+delta. A missing hour sets `baselineAvailable` or `currentAvailable`
+to false. These flags indicate the presence of aggregate rows only.
+A failed read or validation of either hour aborts the whole report.
+
 The administrative web console can request the same aggregate for one UTC hour
 via `telemetry.summary.get`. Set `SYN443_TELEMETRY_READER_DSN_FILE` for
 `control-api` to a private file containing a DSN for the dedicated reader. The
@@ -287,6 +314,17 @@ while a report is loading. Changing it discards the earlier response, including
 when the operator returns to the original hour. Repeated buckets and totals
 above the 100,000-event hourly limit invalidate the entire report. Missing
 data stays unknown. The table contains no device-level success rate.
+
+In the web console, open **Телеметрия** and select **Сравнить с более ранним
+часом**. Set two different UTC hour starts in chronological order. The browser
+reads the baseline and then the selected hour with two separately authorized
+and audited `telemetry.summary.get` requests. The summaries can change between
+requests. Use the CLI comparison for a single database snapshot. The panel
+displays results only after validating both responses. If either hour has no
+summary, the panel identifies the missing hour and leaves the comparison
+empty. Within two available summaries a dash marks an unobserved group or
+measurement. Editing either hour, changing mode, retrying, leaving the section
+or ending the session clears the prior comparison.
 
 Enabling ingestion does not turn on Android uploads without device consent.
 End-to-end delivery, live scheduling, cohort comparisons, incident analysis,

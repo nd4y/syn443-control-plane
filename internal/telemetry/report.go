@@ -27,7 +27,16 @@ func ParseHour(value string) (time.Time, error) {
 	return hour, nil
 }
 
+type reportReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 func CheckReportRole(ctx context.Context, db *sql.DB) error {
+	return checkReportRole(ctx, db)
+}
+
+func checkReportRole(ctx context.Context, db reportReader) error {
 	var scoped bool
 	err := db.QueryRowContext(ctx, `SELECT current_user='syn443_telemetry_reader' AND session_user=current_user
  AND EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname=current_user
@@ -54,6 +63,10 @@ func CheckReportRole(ctx context.Context, db *sql.DB) error {
 }
 
 func ReportHour(ctx context.Context, db *sql.DB, hour, now time.Time) (HourReport, error) {
+	return reportHour(ctx, db, hour, now)
+}
+
+func reportHour(ctx context.Context, db reportReader, hour, now time.Time) (HourReport, error) {
 	hour = hour.UTC()
 	if hour.UnixMilli() <= 0 || !hour.Equal(hour.Truncate(time.Hour)) ||
 		hour.Add(time.Hour).After(now.Add(-time.Hour)) || hour.Before(now.Add(-SummaryRetention)) {

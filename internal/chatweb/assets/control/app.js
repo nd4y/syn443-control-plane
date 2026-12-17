@@ -807,8 +807,7 @@ function controls(){
  }
  $('console-shell').classList.toggle('signed-in',authenticated);
  for(const id of ['load-sources','load-inventory','open-draft','save-draft','new-draft','new-source','save-source'])$(id).disabled=busy||!authenticated||!!pending;
- $('telemetry-hour').disabled=!authenticated;
- $('load-telemetry').disabled=busy||!authenticated;
+ telemetryModeControls();
  for(const id of sourceFields)$(id).disabled=busy||!authenticated||!!pending||sourceIdentity&&['source-id','source-owner','source-mode','source-resource','source-external'].includes(id);
  const deviceSource=$('source-mode').value==='device';
  $('source-device-settings').hidden=!deviceSource;
@@ -973,51 +972,154 @@ export async function sendInvitation(body,signal){
 }
 const action=(name,payload,signal)=>request('/control/action',envelope(name,payload),signal);
 let telemetryEpoch=0;
+function telemetryModeControls(){
+ const compare=$('telemetry-compare').checked;
+ $('telemetry-hour').disabled=!authenticated;
+ $('telemetry-compare').disabled=!authenticated;
+ $('telemetry-baseline').disabled=!authenticated||!compare;
+ $('telemetry-baseline-fields').hidden=!compare;
+ $('telemetry-pair-help').hidden=!compare;
+ $('telemetry-submit-label').textContent=compare?'Сравнить часы':'Загрузить сводку';
+ $('load-telemetry').disabled=busy||!authenticated;
+}
 function clearTelemetry(){
  telemetryEpoch++;
- $('telemetry-status').textContent='';$('telemetry-rows').replaceChildren();$('telemetry-view').hidden=true;
+ $('telemetry-status').textContent='';
+ $('telemetry-rows').replaceChildren();$('telemetry-view').hidden=true;
+ $('telemetry-pair-rows').replaceChildren();$('telemetry-pair').hidden=true;
 }
-$('telemetry-hour').value=new Date(Math.floor(Date.now()/3600000-2)*3600000).toISOString().slice(0,16);
-$('telemetry-hour').oninput=clearTelemetry;
-$('telemetry-hour').onchange=clearTelemetry;
+function validTelemetryHour(hour){
+ if(!/^\d{4}-\d{2}-\d{2}T\d{2}:00Z$/.test(hour))return false;
+ const time=Date.parse(hour);
+ return Number.isFinite(time)&&new Date(time).toISOString().slice(0,16)+'Z'===hour;
+}
+const telemetryModes={...networkModeLabels,unknown:'Неизвестная сеть'};
+const telemetryCodes={
+ network:['available','lost','changed','not_validated','captive'],
+ vpn:['online','degraded','recovering','off','permission_revoked'],
+ probe:['ok','dns_timeout','dns_failure','tcp_timeout','tls_timeout','tls_failure','transport_eof','target_failure','capacity','cancelled','unknown'],
+ route:['confirmed_failure','reserve_verified','reselected','quarantined','revalidated'],
+ policy:['prepared','committed','rolled_back','expired','revoked'],
+ engine:['started','restarted','java_crash','native_crash','unexpected_exit'],
+ overlay:['direct','relay','degraded','unavailable']
+};
+function verifiedTelemetryRows(report,hour){
+ if(report?.schemaVersion!==1||report.hourStartMs!==Date.parse(hour)||!Array.isArray(report.rows)||report.rows.length>256||report.available!==(report.rows.length>0))throw Error('network');
+ const rows=new Map();
+ let total=0;
+ for(const row of report.rows){
+  if(!row||typeof row.kind!=='string'||!Object.hasOwn(telemetryCodes,row.kind)||!telemetryCodes[row.kind].includes(row.code)||
+   typeof row.mode!=='string'||!Object.hasOwn(telemetryModes,row.mode)||
+   ![row.events,row.timed,row.duration].every(Number.isSafeInteger)||row.events<=0||row.timed<0||row.timed>row.events||row.duration<0||row.duration>row.timed*600000)throw Error('network');
+  const p95=row.durationP95Ms;
+  if(p95!==undefined&&(!Number.isSafeInteger(p95)||!row.timed||p95<0||p95>Math.min(600000,row.duration)||(row.timed===1&&p95!==row.duration)))throw Error('network');
+  const bucket=[row.kind,row.code,row.mode].join('/');
+  if(rows.has(bucket)||row.events>100000-total)throw Error('network');
+  total+=row.events;
+  const {baselineReselections:baseline=0,conservativeReselections:conservative=0,adaptiveReselections:adaptive=0}=row;
+  if(![baseline,conservative,adaptive].every(Number.isSafeInteger)||baseline<0||conservative<0||adaptive<0||
+    baseline>row.events||conservative>row.events-baseline||adaptive>row.events-baseline-conservative||
+    ((baseline||conservative||adaptive)&&(row.kind!=='route'||row.code!=='reselected')))throw Error('network');
+  rows.set(bucket,{kind:row.kind,code:row.code,mode:row.mode,events:row.events,timed:row.timed,duration:row.duration,p95,baseline,conservative,adaptive});
+ }
+ return rows;
+}
+function showTelemetryHour(data,hour){
+ const rows=document.createDocumentFragment();
+ for(const row of data.values()){
+  const {baseline,conservative,adaptive,p95}=row;
+  const legacyCounts='Базовый: '+baseline+', консервативный: '+conservative;
+  const counts=adaptive?(baseline||conservative?legacyCounts+', адаптивный: '+adaptive:'адаптивный: '+adaptive):
+    (baseline||conservative?legacyCounts:'—');
+  const tr=document.createElement('tr');
+  for(const value of [row.kind,row.code,row.mode,row.events,row.timed,row.timed?Math.round(row.duration/row.timed)+' мс':'—',p95===undefined?'—':p95+' мс',counts]){
+   const cell=document.createElement('td');cell.textContent=value;tr.append(cell);
+  }
+  rows.append(tr);
+ }
+ $('telemetry-rows').append(rows);$('telemetry-view').hidden=false;
+ $('telemetry-status').textContent='Сводка за '+hour;
+}
+function showTelemetryComparison(before,after,baseline,hour){
+ const tables=document.createDocumentFragment();
+ for(const key of [...new Set([...before.keys(),...after.keys()])].sort()){
+  const a=before.get(key),b=after.get(key),group=a??b;
+  const table=document.createElement('table');
+  table.createCaption().textContent=telemetryModes[group.mode]+' · '+group.kind+' / '+group.code;
+  const head=table.createTHead().insertRow();
+  for(const title of ['Показатель','База','Час','Изменение']){
+   const cell=document.createElement('th');cell.scope='col';cell.textContent=title;head.append(cell);
+  }
+  const body=table.createTBody();
+  for(const [field,label] of [['events','События'],['timed','С замером'],['p95','p95, мс']]){
+   const row=body.insertRow(),title=document.createElement('th');
+   title.scope='row';title.textContent=label;row.append(title);
+   const left=a?.[field],right=b?.[field];
+   row.insertCell().textContent=left??'—';row.insertCell().textContent=right??'—';
+   const delta=left===undefined||right===undefined?null:right-left;
+   row.insertCell().textContent=delta===null?'—':(delta>0?'+':'')+delta;
+  }
+  tables.append(table);
+ }
+ $('telemetry-pair-rows').append(tables);$('telemetry-pair').hidden=false;
+ $('telemetry-status').textContent='База '+baseline+' · Выбранный час '+hour;
+}
+function resetTelemetryHours(){
+ $('telemetry-hour').value=new Date(Math.floor(Date.now()/3600000-2)*3600000).toISOString().slice(0,16);
+ $('telemetry-baseline').value='';
+ $('telemetry-compare').checked=false;
+ telemetryModeControls();
+}
+resetTelemetryHours();
+window.addEventListener('syn443-console-session-ended',resetTelemetryHours);
+for(const id of ['telemetry-hour','telemetry-baseline']){
+ $(id).oninput=clearTelemetry;
+ $(id).onchange=clearTelemetry;
+ $(id).oninvalid=clearTelemetry;
+}
+$('telemetry-compare').onchange=()=>{
+ clearTelemetry();
+ const hour=$('telemetry-hour').value+'Z';
+ if($('telemetry-compare').checked&&!$('telemetry-baseline').value&&validTelemetryHour(hour)){
+  $('telemetry-baseline').value=new Date(Date.parse(hour)-3600000).toISOString().slice(0,16);
+ }
+ telemetryModeControls();
+};
+window.addEventListener('pagehide',clearTelemetry);
+window.addEventListener('hashchange',()=>{if(location.hash!=='#telemetry-title')clearTelemetry();});
 $('telemetry-form').onsubmit=event=>{
  event.preventDefault();
  if(!authenticated||busy)return;
  clearTelemetry();
- const hour=$('telemetry-hour').value+'Z',epoch=telemetryEpoch;
- if(!/^\d{4}-\d{2}-\d{2}T\d{2}:00Z$/.test(hour)){$('telemetry-status').textContent='Укажите начало часа без минут.';return;}
+ const hour=$('telemetry-hour').value+'Z',epoch=telemetryEpoch,session=sessionEpoch;
+ const compare=$('telemetry-compare').checked,baseline=compare?$('telemetry-baseline').value+'Z':'';
+ const current=()=>authenticated&&session===sessionEpoch&&epoch===telemetryEpoch&&
+  $('telemetry-hour').value+'Z'===hour&&$('telemetry-compare').checked===compare&&(!compare||$('telemetry-baseline').value+'Z'===baseline);
+ if(!validTelemetryHour(hour)||(compare&&!validTelemetryHour(baseline))){$('telemetry-status').textContent='Укажите начало часа без минут.';return;}
+ if(compare&&Date.parse(baseline)>=Date.parse(hour)){$('telemetry-status').textContent='Базовый час должен быть раньше выбранного.';return;}
  void work(async()=>{
   try{
-   const report=await action('telemetry.summary.get',{hour});
-   if(!authenticated||epoch!==telemetryEpoch)return;
-   if(report?.schemaVersion!==1||report.hourStartMs!==Date.parse(hour)||!Array.isArray(report.rows)||report.rows.length>256||report.available!==(report.rows.length>0))throw Error('network');
-   if(!report.available){$('telemetry-status').textContent='За этот час нет готовой сводки.';return;}
-   const rows=document.createDocumentFragment(),buckets=new Set();
-   let total=0;
-   for(const row of report.rows){
-    if(!row||![row.kind,row.code,row.mode].every(s=>typeof s==='string'&&/^[a-z0-9_]{1,48}$/.test(s))||![row.events,row.timed,row.duration].every(Number.isSafeInteger)||row.events<=0||row.timed<0||row.timed>row.events||row.duration<0||row.duration>row.timed*600000)throw Error('network');
-    const p95=row.durationP95Ms;
-    if(p95!==undefined&&(!Number.isSafeInteger(p95)||!row.timed||p95<0||p95>Math.min(600000,row.duration)||(row.timed===1&&p95!==row.duration)))throw Error('network');
-    const bucket=[row.kind,row.code,row.mode].join('/');
-    if(buckets.has(bucket)||row.events>100000-total)throw Error('network');
-    buckets.add(bucket);total+=row.events;
-    const baseline=row.baselineReselections??0,conservative=row.conservativeReselections??0,adaptive=row.adaptiveReselections===undefined?0:row.adaptiveReselections;
-    if(![baseline,conservative,adaptive].every(Number.isSafeInteger)||baseline<0||conservative<0||adaptive<0||
-      baseline>row.events||conservative>row.events-baseline||adaptive>row.events-baseline-conservative||
-      ((baseline||conservative||adaptive)&&(row.kind!=='route'||row.code!=='reselected')))throw Error('network');
-    const legacyCounts=`Базовый: ${baseline}, консервативный: ${conservative}`;
-    const counts=adaptive?(baseline||conservative?`${legacyCounts}, адаптивный: ${adaptive}`:`адаптивный: ${adaptive}`):
-      (baseline||conservative?legacyCounts:'—');
-    const tr=document.createElement('tr');
-    for(const value of [row.kind,row.code,row.mode,row.events,row.timed,row.timed?`${Math.round(row.duration/row.timed)} мс`:'—',p95===undefined?'—':p95+' мс',counts]){
-     const cell=document.createElement('td');cell.textContent=value;tr.append(cell);
-    }
-    rows.append(tr);
+   let before;
+   if(compare){
+    $('telemetry-status').textContent='Загружаем две сводки…';
+    const baseReport=await action('telemetry.summary.get',{hour:baseline});
+    if(!current())return;
+    before=verifiedTelemetryRows(baseReport,baseline);
    }
-   $('telemetry-rows').append(rows);$('telemetry-view').hidden=false;
-   $('telemetry-status').textContent='Сводка за '+hour;
+   const report=await action('telemetry.summary.get',{hour});
+   if(!current())return;
+   const data=verifiedTelemetryRows(report,hour);
+   if(compare){
+    if(!before.size||!data.size){
+     $('telemetry-status').textContent=!before.size&&!data.size?'За оба часа нет готовых сводок.':
+      !before.size?'За базовый час нет готовой сводки.':'За выбранный час нет готовой сводки.';
+     return;
+    }
+    showTelemetryComparison(before,data,baseline,hour);
+   }else if(data.size)showTelemetryHour(data,hour);
+   else $('telemetry-status').textContent='За этот час нет готовой сводки.';
   }catch(error){
-   if(epoch!==telemetryEpoch&&!['login','denied'].includes(error.message))return;
+   if(!current()&&!['login','denied'].includes(error.message))return;
    $('telemetry-status').textContent=({not_found:'Нет доступа к сводкам или просмотр выключен.',denied:'Доступ к панели отозван или недостаточно прав.',login:'Сессия завершена. Войдите снова.',invalid:'Час недоступен. Выберите завершившийся час за последние 180 суток.'})[error.message]||'Не удалось загрузить сводку.';
   }
  });

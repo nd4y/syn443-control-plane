@@ -12,6 +12,21 @@ Specification 0.9 contains 292 requirements and 98 acceptance
 scenarios. Those numbers describe scope, not completed work or test counts.
 This document supersedes repository-wide readiness claims in historical stage notes.
 
+## Release evidence for Android 186
+
+[Android 186](https://github.com/nd4y/syn443-android/actions/runs/50044569890)
+passed all eight jobs, with 1,002 instrumented cases on each of API 29, 35 and
+37. The final TCP group can wait for a verified alternative during a pending
+scan. Its four-second confirmation budget includes the scan wait. This does
+not establish a physical recovery percentile or acceptance on a second device.
+
+[Control Plane](https://github.com/nd4y/syn443-control-plane/actions/runs/49653833044)
+passed its eight checks. Attachment validation now preserves the support draft
+and polling while a user corrects the selected file. The
+[hourly comparison](telemetry-ingest.md) is separate from device handover
+acceptance. Hourly summaries cannot establish a percentile for a union of
+samples, and an empty hour cannot establish availability.
+
 ## Android 180 and mobile activation checks
 
 [Android PR 406](https://github.com/nd4y/syn443-android/actions/runs/49519840383)

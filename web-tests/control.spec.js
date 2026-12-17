@@ -123,6 +123,132 @@ test('missing or circular detours never display a guessed route and switching to
  await page.locator('#logout').click();await expect(page.locator('#issued-path-steps')).toHaveText('');
 });
 
+const pairBase='2026-01-02T00:00Z',pairCurrent='2026-01-02T01:00Z';
+const pairObservation={kind:'probe',code:'ok',mode:'wifi',events:3,timed:2,duration:51,durationP95Ms:48};
+const pairReport=(hour,rows=[pairObservation])=>({schemaVersion:1,hourStartMs:Date.parse(hour),available:rows.length>0,rows});
+async function openTelemetryComparison(page,request){
+ await reset(request);
+ if(page.url()===origin+'/#telemetry-title')await page.reload();
+ else await page.goto(origin+'/#telemetry-title');
+ const load=page.locator('#load-telemetry'),hour=page.locator('#telemetry-hour'),compare=page.locator('#telemetry-compare');
+ const base=page.locator('#telemetry-baseline'),status=page.locator('#telemetry-status'),rows=page.locator('#telemetry-pair-rows');
+ await expect(load).toBeEnabled();await expect(base).toBeHidden();
+ await hour.fill(pairCurrent.slice(0,-1));await compare.check();
+ await expect(base).toHaveValue(pairBase.slice(0,-1));await expect(load).toHaveText('Сравнить часы');
+ return {load,hour,compare,base,status,rows};
+}
+
+test('mobile telemetry comparison pairs two UTC hours without inventing missing measurements',async({page,request})=>{
+ await page.setViewportSize({width:393,height:852});
+ const {load,compare,status,rows}=await openTelemetryComparison(page,request);
+ const calls=[];
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action!=='telemetry.summary.get')return route.fallback();
+  calls.push(op);
+  const old={kind:'vpn',code:'online',mode:'wifi',events:1,timed:1,duration:4};
+  const before=[old,pairObservation,{...pairObservation,mode:'home_wifi'}];
+  const after=[{...pairObservation,events:5,timed:3,duration:0,durationP95Ms:0},{...old,durationP95Ms:4},
+               {...pairObservation,code:'tls_failure',events:4}];
+  await route.fulfill({json:pairReport(op.payload.hour,op.payload.hour===pairBase?before:after)});
+ });
+ await load.click();
+ const tables=rows.locator('table');
+ await expect(tables).toHaveCount(4);await expect(status).toContainText(pairBase);await expect(status).toContainText(pairCurrent);
+ expect(calls.map(c=>c.payload)).toEqual([{hour:pairBase},{hour:pairCurrent}]);
+ expect(calls[0].requestId).not.toBe(calls[1].requestId);
+ await expect(tables.nth(0).locator('caption')).toHaveText('Домашний Wi-Fi · probe / ok');
+ await expect(tables.nth(0).locator('td')).toHaveText(['3','—','—','2','—','—','48','—','—']);
+ await expect(tables.nth(1).locator('td')).toHaveText(['3','5','+2','2','3','+1','48','0','-48']);
+ await expect(tables.nth(2).locator('td')).toHaveText(['—','4','—','—','2','—','—','48','—']);
+ await expect(tables.nth(3).locator('td')).toHaveText(['1','1','0','1','1','0','—','4','—']);
+ await expect(page.locator('#telemetry-view')).toBeHidden();
+ expect(await rows.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
+ await compare.uncheck();await expect(rows).toBeEmpty();await expect(status).toBeEmpty();
+ await load.click();await expect(page.locator('#telemetry-rows tr')).toHaveCount(3);
+ expect(calls).toHaveLength(3);
+ await compare.check();await load.click();await expect(tables).toHaveCount(4);
+ await page.setViewportSize({width:1280,height:900});await page.locator('#logout').click();
+ await expect(rows).toBeEmpty();await expect(page.locator('#telemetry-rows')).toBeEmpty();
+ await expect(compare).not.toBeChecked();await expect(page.locator('#telemetry-baseline')).toHaveValue('');
+ expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
+});
+
+test('telemetry comparison rejects unordered hours and clears both reports on every invalid or empty reply',async({page,request})=>{
+ const {load,base,rows,status}=await openTelemetryComparison(page,request);
+ const one=pairReport(pairBase),two=pairReport(pairCurrent);
+ let first=one,second=two,reads=0;
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action!=='telemetry.summary.get')return route.fallback();
+  reads++;
+  await route.fulfill({json:op.payload.hour===pairBase?first:second});
+ });
+ for(const invalid of [pairCurrent,'2026-01-02T02:00Z']){
+  await base.fill(invalid.slice(0,-1));await load.click();await expect(status).toContainText('раньше');
+ }
+ expect(reads).toBe(0);await base.fill(pairBase.slice(0,-1));
+ await load.click();await expect(rows.locator('table')).toHaveCount(1);
+ for(const [left,right,expected] of [
+  [one,pairReport(pairCurrent,[]),'выбранный час'],
+  [pairReport(pairBase,[]),two,'базовый час'],
+  [pairReport(pairBase,[]),pairReport(pairCurrent,[]),'оба часа'],
+  [one,one,'Не удалось загрузить'],
+  [two,two,'Не удалось загрузить'],
+  [one,pairReport(pairCurrent,[pairObservation,pairObservation]),'Не удалось загрузить'],
+  [one,pairReport(pairCurrent,[pairObservation,{...pairObservation,mode:'home_wifi',durationP95Ms:null}]),'Не удалось загрузить'],
+  [pairReport(pairBase,[{...pairObservation,code:'unknown_group'}]),two,'Не удалось загрузить'],
+  [one,pairReport(pairCurrent,[{...pairObservation,mode:'foreign_network'}]),'Не удалось загрузить'],
+  [one,pairReport(pairCurrent,[{...pairObservation,events:100001}]),'Не удалось загрузить']
+ ]){
+  first=left;second=right;await load.click();await expect(load).toBeEnabled();
+  await expect(status).toContainText(expected);await expect(rows).toBeEmpty();await expect(page.locator('#telemetry-rows')).toBeEmpty();
+ }
+});
+
+test('telemetry comparison discards delayed first and second replies after editing either UTC hour',async({page,request})=>{
+ const {load,base,hour,rows,status}=await openTelemetryComparison(page,request);
+ for(const [held,field,code] of [[pairBase,hour,200],[pairCurrent,base,200],[pairCurrent,hour,500]]){
+  let entered,finish;
+  const started=new Promise(resolve=>entered=resolve),hold=new Promise(resolve=>finish=resolve),calls=[];
+  const handler=async route=>{
+   const op=route.request().postDataJSON();
+   if(op.action!=='telemetry.summary.get')return route.fallback();
+   const selected=op.payload.hour;calls.push(selected);
+   if(selected===held){entered();await hold;}
+   await route.fulfill({status:selected===held?code:200,json:pairReport(selected)});
+  };
+  await page.route('**/control/action',handler);await load.click();await started;
+  try{
+   await expect(rows).toBeEmpty();const initial=await field.inputValue();
+   await field.fill('2026-01-01T20:00');await field.fill(initial);
+  }finally{finish();}
+  await expect(load).toBeEnabled();await expect(status).toBeEmpty();await expect(rows).toBeEmpty();
+  expect(calls).toEqual(held===pairBase?[pairBase]:[pairBase,pairCurrent]);
+  await page.unroute('**/control/action',handler);
+ }
+});
+
+test('telemetry comparison never discloses the first hour when the second read loses authorization',async({page,request})=>{
+ for(const code of [404,401,403]){
+  const {load,rows,status}=await openTelemetryComparison(page,request);
+  let deny=false;
+  const handler=async route=>{
+   const op=route.request().postDataJSON();
+   if(op.action!=='telemetry.summary.get')return route.fallback();
+   if(deny&&op.payload.hour===pairCurrent)return route.fulfill({status:code,json:{}});
+   await route.fulfill({json:pairReport(op.payload.hour)});
+  };
+  await page.route('**/control/action',handler);
+  await load.click();await expect(rows.locator('table')).toHaveCount(1);
+  deny=true;await load.click();await expect(rows).toBeEmpty();
+  if(code===404){await expect(status).toContainText('Нет доступа');await expect(load).toBeEnabled();}
+  else{await expect(page.locator('#signin')).toBeVisible();await expect(load).toBeDisabled();}
+  await expect(page.locator('#telemetry-rows')).toBeEmpty();
+  await page.unroute('**/control/action',handler);
+ }
+});
+
 test('hourly telemetry distinguishes data empty and mismatched reports and clears on expiry',async({page,request})=>{
  await reset(request);await page.goto(origin+'/#telemetry-title');
  const button=page.locator('#load-telemetry'),hour=page.locator('#telemetry-hour'),rows=page.locator('#telemetry-rows'),status=page.locator('#telemetry-status');
