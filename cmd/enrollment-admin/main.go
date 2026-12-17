@@ -33,6 +33,8 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	command := args[0]
 	var archiveBatch int
 	switch command {
+	case "telemetry-compare":
+		return runTelemetryCompare(args[1:])
 	case "telemetry-retention-status", "telemetry-retention-status-migrate":
 		if len(args) != 2 || !validRestoreDatabase(args[1]) {
 			return identity.ErrInvalid

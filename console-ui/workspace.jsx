@@ -1396,19 +1396,40 @@ function Telemetry() {
         выдаётся отдельно.
       </p>
       <form id="telemetry-form">
-        <label htmlFor="telemetry-hour">Начало часа (UTC)</label>
-        <input
-          id="telemetry-hour"
-          type="datetime-local"
-          step="3600"
-          required
-          disabled
-        />
-        <Button id="load-telemetry" variant="primary" type="submit" isDisabled>
-          Загрузить сводку
-        </Button>
+        <label htmlFor="telemetry-compare">
+          <input id="telemetry-compare" type="checkbox" aria-controls="telemetry-baseline-fields" disabled />
+          Сравнить с более ранним часом
+        </label>
+        <div className="telemetry-hours">
+          <div id="telemetry-baseline-fields" hidden>
+            <label htmlFor="telemetry-baseline">Базовый час (UTC)</label>
+            <input id="telemetry-baseline" type="datetime-local" step="3600" required disabled />
+          </div>
+          <div>
+            <label htmlFor="telemetry-hour">Начало часа (UTC)</label>
+            <input id="telemetry-hour" type="datetime-local" step="3600" required disabled />
+          </div>
+          <Button id="load-telemetry" variant="primary" type="submit" isDisabled>
+            <span id="telemetry-submit-label">Загрузить сводку</span>
+          </Button>
+        </div>
+        <p id="telemetry-pair-help" hidden>
+          Панель читает две сводки по очереди. Между запросами данные могут обновиться.
+        </p>
       </form>
       <p id="telemetry-status" role="status"></p>
+      <div id="telemetry-pair" hidden>
+        <Card>
+          <CardTitle>Сравнение часов</CardTitle>
+          <CardBody>
+            <p>
+              Изменение рассчитано относительно базового часа. Прочерк означает, что данных нет.
+              Число событий может отличаться от числа устройств. Время p95 указано в миллисекундах.
+            </p>
+            <div id="telemetry-pair-rows"></div>
+          </CardBody>
+        </Card>
+      </div>
       <div id="telemetry-view" hidden>
         <div
           className="table-scroll"
