@@ -2285,9 +2285,10 @@
         "docs/device-inventory.md",
         "internal/deviceprovisioning/device_inventory_postgres_test.go",
         "web-tests/control-devices.spec.js",
-        "docs/device-inventory.md#comparing-android-builds"
+        "docs/device-inventory.md#comparing-android-builds",
+        "docs/device-inventory.md#comparing-vpn-policy-revisions"
       ],
-      "implementationScope": "The console compares policy application outcomes by issuance ordinal and recent VPN phases by reported Android build. Each manually requested sample covers at most 32 authorized devices. Unknown, missing and stale data stay separate from observed failures.",
+      "implementationScope": "The console groups policy application by device issuance ordinal. A manual sample of up to 32 authorized devices compares VPN phases by reported Android build and by the per-device issue in the loaded inventory. Revision coverage requires a fresh known phase and a matching nonzero issue. Missing, stale, unknown, unnumbered and mismatched reports remain separate.",
       "remainingScope": "Fleet-wide grouping by source, entry, check target, engine and common release, causal attribution and bounded rollout from an incident."
     },
     {

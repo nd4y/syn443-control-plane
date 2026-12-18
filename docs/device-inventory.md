@@ -111,8 +111,9 @@ activation report confirms or rejects the newly issued revision.
 
 ## Comparing Android builds
 
-Open **Состояние VPN по сборкам Android** on the Devices page. Use search or
-favorites to select up to 32 loaded devices, then choose **Сравнить сборки**.
+Open **Состояние VPN по сборкам Android и ревизиям политик** on the Devices
+page. Use search or favorites to select up to 32 loaded devices, then choose
+**Сравнить сборки и ревизии**. Both tables use the same runtime reads.
 Filtering for application failures preserves the full comparison group, so the
 denominator still includes devices that applied their settings successfully.
 
@@ -121,5 +122,29 @@ deadline. It discards incomplete comparisons. Only reports with known phases
 that are less than three minutes old contribute to the observed count. The
 table separates blocked or recovering VPNs from devices without a network.
 Stale and unknown reports have separate counts. Missing reports have no
-reliable build number and appear only in the summary. The sample describes the
+reliable build number and appear only in the build summary. The sample describes the
 selected devices and cannot establish the cause of a failure.
+
+## Comparing VPN policy revisions
+
+The second table groups every selected device by the last policy number
+issued to it when its inventory page was loaded. These numbers are local
+to each device. The same number can refer to different policies. Refresh
+the device list before comparing again if the assignments have changed.
+The inventory and runtime reads happen separately.
+
+Coverage counts devices with a fresh, known VPN phase and a matching
+nonzero policy number in their runtime report, divided by all selected
+devices with an issued policy. Only the covered devices contribute to
+the blocked or recovering count and the separate no-network count.
+A group with no observations shows **Нет данных** for both. A fresh
+report for another issue still counts towards its Android build.
+
+Each device belongs to one category in its row. A missing report takes
+precedence, followed by a stale report, a report without a policy number,
+a different number, an unknown phase and a known phase. The **Нет выдачи**
+row keeps devices without an issue visible outside the coverage denominator.
+Both tables age reports three minutes after the earlier of sampling and
+receipt. Expiry moves a report to the stale column without another request.
+Changing the sample, closing the panel or losing the session clears both
+tables. Neither table confirms policy activation or identifies a shared release.

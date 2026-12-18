@@ -1572,12 +1572,15 @@ function clearBuildComparison(){
  clearTimeout(buildExpiryTimer);
  buildComparison?.controller.abort();
  buildComparison=null;
- $('build-incidents-status').textContent='';
- $('build-incidents-view').hidden=true;
- $('build-incidents-rows').replaceChildren();
+ for(const name of ['build','revision']){
+  $(name+'-incidents-status').textContent='';
+  $(name+'-incidents-view').hidden=true;
+  $(name+'-incidents-rows').replaceChildren();
+ }
 }
 function setBuildScope(targets,mode){
- if(targets.length!==buildTargets.length||targets.some((id,index)=>id!==buildTargets[index]))clearBuildComparison();
+ if(targets.length!==buildTargets.length||targets.some(({id,issued},index)=>
+  id!==buildTargets[index].id||issued!==buildTargets[index].issued))clearBuildComparison();
  buildTargets=targets;
  $('build-incidents').hidden=!targets.length;
  // Application trouble is an outcome filter. Keep the same baseline as the policy table.
@@ -1586,41 +1589,67 @@ function setBuildScope(targets,mode){
   ` Уточните поиск или выберите избранное, чтобы осталось до ${buildComparisonLimit} устройств.`:'';
  $('build-incidents-scope').textContent=`В выборке из загруженного списка: ${targets.length}.${scope}${limit}`;
 }
-function renderBuildComparison(){
- clearTimeout(buildExpiryTimer);
- if(!buildComparison?.complete)return;
- const groups=new Map();
- let next=Infinity,missing=0,known=0,affected=0,stale=0;
- for(const sample of buildComparison.samples){
-  if(!sample){missing++;continue;}
-  const group=groups.get(sample.build)??{total:0,known:0,affected:0,offline:0,unknown:0,stale:0};
-  groups.set(sample.build,group);
-  group.total++;
-  const remaining=Math.min(sample.mono-performance.now(),sample.wall-Date.now());
-  if(sample.expired||remaining<=0){
-   sample.expired=true;
-   stale++;group.stale++;
-   continue;
-  }
-  next=Math.min(next,remaining);
-  if(sample.phase==='unknown'){group.unknown++;continue;}
-  known++;group.known++;
-  if(sample.phase==='blocked'||sample.phase==='recovering'){affected++;group.affected++;}
-  if(sample.phase==='no_network')group.offline++;
- }
+function vpnComparisonGroup(groups,key){
+ const group=groups.get(key)??{total:0,known:0,affected:0,offline:0,unknown:0,stale:0,different:0,unversioned:0,missing:0};
+ groups.set(key,group);
+ group.total++;
+ return group;
+}
+function countVpnPhase(group,phase){
+ if(phase==='unknown'){group.unknown++;return;}
+ group.known++;
+ if(phase==='blocked'||phase==='recovering')group.affected++;
+ if(phase==='no_network')group.offline++;
+}
+function renderVpnGroups(name,groups){
  const rows=document.createDocumentFragment();
- for(const [build,group] of [...groups].sort(([a],[b])=>b-a)){
+ let known=0,affected=0;
+ for(const [key,group] of [...groups].sort(([a],[b])=>b-a)){
   const row=document.createElement('tr'),heading=document.createElement('th');
-  heading.scope='row';heading.textContent=String(build);row.append(heading);
-  for(const value of [group.total,group.known,group.known?group.affected:'Нет данных',group.known?group.offline:'Нет данных',group.unknown,group.stale]){
+  heading.scope='row';heading.textContent=key?String(key):'Нет выдачи';row.append(heading);
+  known+=group.known;affected+=group.affected;
+  const values=[group.total,group.known,group.known?group.affected:'Нет данных',group.known?group.offline:'Нет данных',group.unknown];
+  if(name==='revision')values.push(group.different,group.unversioned);
+  values.push(group.stale);
+  if(name==='revision')values.push(group.missing);
+  for(const value of values){
    const cell=document.createElement('td');cell.textContent=String(value);row.append(cell);
   }
   rows.append(row);
  }
- $('build-incidents-rows').replaceChildren(rows);
- $('build-incidents-view').hidden=!groups.size;
- const summary=known?`Блокировка или восстановление VPN: ${affected} из ${known} устройств с известным статусом.`:'Актуальных данных о состоянии VPN нет.';
+ $(name+'-incidents-rows').replaceChildren(rows);
+ $(name+'-incidents-view').hidden=!groups.size;
+ return {known,summary:known?`Блокировка или восстановление VPN: ${affected} из ${known} устройств с известным статусом.`:''};
+}
+function renderBuildComparison(){
+ clearTimeout(buildExpiryTimer);
+ if(!buildComparison?.complete)return;
+ const builds=new Map(),revisions=new Map();
+ let next=Infinity,missing=0,stale=0;
+ for(const sample of buildComparison.samples){
+  // Every selected device has an inventory row, even when its build is unknown.
+  const revision=vpnComparisonGroup(revisions,sample.issued);
+  if(sample.missing){missing++;revision.missing++;continue;}
+  const build=vpnComparisonGroup(builds,sample.build);
+  const remaining=Math.min(sample.mono-performance.now(),sample.wall-Date.now());
+  if(sample.expired||remaining<=0){
+   sample.expired=true;
+   stale++;build.stale++;revision.stale++;
+   continue;
+  }
+  next=Math.min(next,remaining);
+  countVpnPhase(build,sample.phase);
+  // An ordinal belongs to one device. Never assign a different issue's phase to this one.
+  if(!sample.revision)revision.unversioned++;
+  else if(sample.revision!==sample.issued)revision.different++;
+  else countVpnPhase(revision,sample.phase);
+ }
+ const build=renderVpnGroups('build',builds),revision=renderVpnGroups('revision',revisions);
+ const summary=build.summary||'Актуальных данных о состоянии VPN нет.';
  $('build-incidents-status').textContent=`${summary} Устаревших отчётов: ${stale}. Без отчёта: ${missing}.`;
+ const unissued=revisions.get(0)?.total??0,eligible=buildComparison.samples.length-unissued;
+ const coverage=eligible?`Охват по выданным политикам: ${revision.known} из ${eligible}. ${revision.summary||'Нет свежих отчётов с совпадающим номером и известным статусом.'}`:'В выборке нет устройств с выданной политикой.';
+ $('revision-incidents-status').textContent=`${coverage} Без выдачи в списке: ${unissued}.`;
  if(Number.isFinite(next)&&!document.hidden)buildExpiryTimer=setTimeout(renderBuildComparison,Math.max(1,Math.ceil(next)));
 }
 async function compareBuilds(){
@@ -1633,7 +1662,7 @@ async function compareBuilds(){
  // One audited read at a time, with one shared time budget for the whole sample.
  const deadline=setTimeout(()=>owner.controller.abort(),15000);
  try{
-  for(const id of targets){
+  for(const {id,issued} of targets){
    statusNode.textContent=`Получаем отчёт ${owner.samples.length+1} из ${targets.length}…`;
    const mono=performance.now(),wall=Date.now();
    const view=await action('configuration.runtime.get',{id},owner.controller.signal);
@@ -1642,9 +1671,9 @@ async function compareBuilds(){
    const checked=checkedRuntime(view,id);
    if(checked&&checked.report.version!==1)throw Error('invalid');
    owner.samples.push(checked?{
-    build:checked.report.build,phase:checked.report.phase,
+    issued,revision:checked.report.policyRevision,build:checked.report.build,phase:checked.report.phase,
     mono:mono+checked.remaining,wall:wall+checked.remaining,expired:checked.remaining===0
-   }:null);
+   }:{issued,missing:true});
   }
   owner.complete=true;
   renderBuildComparison();
@@ -1667,8 +1696,8 @@ function filterDevices(){
   const matchesQuery=id.toLowerCase().includes(query);
   row.hidden=!matchesMode||!matchesQuery;
   if(matchesQuery&&(mode!=='favorites'||deviceFavorites.has(id))){
-   targets.push(id);
    const version=Number(row.dataset.policyRevision);
+   targets.push({id,issued:version});
    if(!version)unissued++;
    else{
     const counts=policyGroups.get(version)??{total:0,current:0,affected:0,historical:0,waiting:0,snapshot:0};
