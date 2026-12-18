@@ -226,6 +226,7 @@ expected.update({
 })
 expected.update({
     'mobile build comparison keeps the full baseline and separates stale unknown and missing reports',
+    'mobile VPN revisions use each listed issue and the same reads as the build comparison',
     'build comparison limits the sample and reads only matching favorites without background work',
     'build comparison ages reports at the original deadline without inventing healthy devices',
     'an absent runtime report stays unknown and session expiry clears a previously visible build',

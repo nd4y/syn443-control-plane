@@ -140,10 +140,10 @@ function Devices() {
         </div>
       </details>
       <details id="build-incidents" hidden>
-        <summary>Состояние VPN по сборкам Android</summary>
+        <summary>Состояние VPN по сборкам Android и ревизиям политик</summary>
         <p id="build-incidents-scope"></p>
         <Button id="build-incidents-load" type="button" variant="secondary" isDisabled>
-          Сравнить сборки
+          Сравнить сборки и ревизии
         </Button>
         <p id="build-incidents-status" role="status" aria-atomic="true"></p>
         <div id="build-incidents-view" className="device-list-scroll" role="region" aria-label="Состояние VPN по сборкам" tabIndex={0} hidden>
@@ -156,6 +156,23 @@ function Devices() {
             </tr></thead>
             <tbody id="build-incidents-rows"></tbody>
           </table>
+        </div>
+        <div id="revision-incidents-view" hidden>
+          <p id="revision-incidents-status" role="status" aria-atomic="true"></p>
+          <p>Номер выдачи считается отдельно на каждом устройстве. Одинаковые номера могут означать разные политики.</p>
+          <p>Статус VPN учитывается, если отчёту меньше 3 минут и номер в нём совпадает с выдачей из загруженного списка.</p>
+          <div className="device-list-scroll" role="region" aria-label="Состояние VPN по номерам выдачи" tabIndex={0}>
+            <table className="pf-v6-c-table pf-m-compact">
+              <caption>Состояние VPN по последней выдаче в списке устройств</caption>
+              <thead><tr>
+                <th scope="col">Номер выдачи</th><th scope="col">Устройств</th><th scope="col">С известным статусом</th>
+                <th scope="col">Блокировка или восстановление</th><th scope="col">Без сети</th>
+                <th scope="col">Статус неизвестен</th><th scope="col">Другой номер</th><th scope="col">Номер не указан</th>
+                <th scope="col">Устарели</th><th scope="col">Без отчёта</th>
+              </tr></thead>
+              <tbody id="revision-incidents-rows"></tbody>
+            </table>
+          </div>
         </div>
       </details>
       <div id="devices-region" className="device-list-scroll" role="region" aria-label="Доступные устройства" tabIndex={0} hidden>

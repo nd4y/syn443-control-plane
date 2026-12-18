@@ -294,7 +294,7 @@ test('policy incidence groups use observed denominators across an attention filt
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(reads).toBe(1);
 });
 
-const compareBuildsButton=page=>page.getByRole('button',{name:'Сравнить сборки',exact:true});
+const compareBuildsButton=page=>page.getByRole('button',{name:'Сравнить сборки и ревизии',exact:true});
 async function openBuildComparison(page){
  await page.goto(origin);
  await page.locator('#build-incidents > summary').click();
@@ -344,6 +344,61 @@ test('mobile build comparison keeps the full baseline and separates stale unknow
  await page.locator('#device-search').fill('device-01');
  await expect(rows).toHaveCount(0);await expect(page.locator('#build-incidents-status')).toBeEmpty();
 });
+test('mobile VPN revisions use each listed issue and the same reads as the build comparison',async({page,request})=>{
+ await reset(request,{runtime:'recent'});
+ await page.setViewportSize({width:360,height:800});
+ const samples=[
+  [25,25,'online'],[25,25,'blocked'],[25,25,'no_network'],[25,25,'unknown'],
+  [25,23,'blocked'],[25,0,'blocked'],[25,23,'recovering','stale'],[25],
+  [23,23,'recovering'],[23,25,'blocked'],[7],[0,0,'off']
+ ];
+ const devices=samples.map(([policyRevision],index)=>({
+  device:'target-'+String(index).padStart(2,'0'),policyRevision,desiredRevision:7,
+  report:{state:policyRevision?'awaiting_report':'not_issued',activePolicyRevision:0}
+ }));
+ const reads=[];
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action==='configuration.devices.list')return route.fulfill({json:{reportExpiry:true,observedAtMs:1800000000000,next:'',devices}});
+  if(op.action!=='configuration.runtime.get')return route.continue();
+  reads.push(op.payload);
+  const [,policyRevision,phase,state]=samples[Number(op.payload.id.slice(-2))];
+  if(!phase)return route.fulfill({json:{device:op.payload.id,observedAtMs:1800000000000,state:'none'}});
+  const response=await route.fetch(),view=await response.json();
+  Object.assign(view.report,{policyRevision,phase,engineActive:phase!=='off'});
+  if(state==='stale'){
+   view.state=state;
+   view.report.sampledAtMs=view.report.receivedAtMs=view.observedAtMs-180000;
+  }
+  return route.fulfill({response,json:view});
+ });
+ await openBuildComparison(page);
+ await page.locator('#device-filter').selectOption('attention');
+ await expect(page.locator('#device-rows tr:visible')).toHaveCount(0);
+ const button=compareBuildsButton(page),rows=page.locator('#revision-incidents-rows tr'),status=page.locator('#revision-incidents-status');
+ await button.click();
+ await expect(rows).toHaveCount(4);
+ await expect(rows.nth(0).locator('th,td')).toHaveText(['25','8','3','1','1','1','1','1','1','1']);
+ await expect(rows.nth(1).locator('th,td')).toHaveText(['23','2','1','1','0','0','1','0','0','0']);
+ await expect(rows.nth(2).locator('th,td')).toHaveText(['7','1','0','Нет данных','Нет данных','0','0','0','0','1']);
+ await expect(rows.nth(3).locator('th,td')).toHaveText(['Нет выдачи','1','0','Нет данных','Нет данных','0','0','1','0','0']);
+ await expect(status).toContainText('Охват по выданным политикам: 4 из 11.');
+ await expect(status).toContainText('2 из 4 устройств с известным статусом.');
+ await expect(status).toContainText('Без выдачи в списке: 1.');
+ await expect(page.locator('#build-incidents-rows td')).toHaveText(['10','8','5','1','1','1']);
+ expect(reads).toEqual(devices.map(({device})=>({id:device})));
+ const panel=page.locator('#revision-incidents-view');
+ await expect(panel).not.toContainText('target-');
+ await expect(panel).toContainText('Одинаковые номера могут означать разные политики.');
+ const region=page.getByRole('region',{name:'Состояние VPN по номерам выдачи'});
+ await region.focus();await expect(region).toBeFocused();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.locator('#device-search').fill('target-11');
+ await expect(panel).toBeHidden();await expect(rows).toHaveCount(0);await expect(status).toBeEmpty();
+ await button.click();await expect(status).toContainText('В выборке нет устройств с выданной политикой.');
+ await expect(rows).toHaveCount(1);await expect(rows.locator('th')).toHaveText('Нет выдачи');
+ expect(reads.slice(devices.length)).toEqual([{id:'target-11'}]);
+});
 test('build comparison limits the sample and reads only matching favorites without background work',async({page,request})=>{
  await reset(request,{devicePages:true,runtime:'recent'});
  const reads=[];
@@ -391,11 +446,18 @@ test('build comparison ages reports at the original deadline without inventing h
  await compareBuildsButton(page).click();
  const status=page.locator('#build-incidents-status'),cells=page.locator('#build-incidents-rows td');
  await expect(status).toContainText('1 из 1');
+ const revision=page.locator('#revision-incidents-rows td'),coverage=page.locator('#revision-incidents-status');
+ await expect(coverage).toContainText('Охват по выданным политикам: 1 из 1.');
  await page.clock.fastForward(4999);await expect(status).toContainText('1 из 1');
+ await expect(revision).toHaveText(['1','1','1','0','0','0','0','0','0']);
  await page.clock.fastForward(1);await expect(status).toContainText('Актуальных данных о состоянии VPN нет.');
+ await expect(coverage).toContainText('Охват по выданным политикам: 0 из 1.');
+ const expired=['1','0','Нет данных','Нет данных','0','0','0','1','0'];
+ await expect(revision).toHaveText(expired);
  await expect(cells).toHaveText(['1','0','Нет данных','Нет данных','0','1']);
  await page.clock.setSystemTime(new Date('2027-01-01T11:59:00Z'));
  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await expect(revision).toHaveText(expired);
  await expect(cells).toHaveText(['1','0','Нет данных','Нет данных','0','1']);
  expect(reads).toBe(1);
 });
@@ -407,11 +469,15 @@ test('an absent runtime report stays unknown and session expiry clears a previou
  await expect(status).toContainText('Актуальных данных о состоянии VPN нет.');
  await expect(status).toContainText('Без отчёта: 1.');
  await expect(page.locator('#build-incidents-view')).toBeHidden();
+ const revision=page.locator('#revision-incidents-rows');
+ await expect(revision.locator('td')).toHaveText(['1','0','Нет данных','Нет данных','0','0','0','0','1']);
  await request.post(origin+'/fixture/runtime-update',{data:{device:'device-a',phase:'recovering'}});
  await button.click();await expect(status).toContainText('1 из 1');
+ await expect(revision.locator('td')).toHaveText(['1','1','1','0','0','0','0','0','0']);
  await request.post(origin+'/fixture/expire',{data:{}});
  await button.click();await expect(page.locator('#workspace')).toBeHidden();
  await expect(page.locator('#build-incidents-rows')).toBeEmpty();
+ await expect(revision).toBeEmpty();await expect(page.locator('#revision-incidents-status')).toBeEmpty();
  await expect(status).toBeEmpty();
 });
 test('build comparison drops partial or malformed results and erases reports on lost authority',async({page,request})=>{
@@ -426,6 +492,8 @@ test('build comparison drops partial or malformed results and erases reports on 
   if(fault==='foreign')view.device='device-00';
   if(fault==='extra')view.report.extra='synthetic-hidden';
   if(fault==='stale')view.state='stale';
+  if(fault==='unsafe-revision')view.report.policyRevision=Number.MAX_SAFE_INTEGER+1;
+  if(fault==='unbound-online')view.report.policyRevision=0;
   if(fault==='build')view.report.build=2100000001;
   return route.fulfill({response,json:view});
  });
@@ -433,9 +501,12 @@ test('build comparison drops partial or malformed results and erases reports on 
  await page.locator('#device-search').fill('device-0');
  const button=compareBuildsButton(page),rows=page.locator('#build-incidents-rows'),status=page.locator('#build-incidents-status');
  await button.click();await expect(rows.locator('th')).toHaveText('74');
- for(fault of ['foreign','extra','stale','build','unavailable']){
+ for(fault of ['foreign','extra','stale','build','unsafe-revision','unbound-online','unavailable']){
   await button.click();
   await expect(status).toContainText(fault==='unavailable'?'Не удалось получить всю выборку':'некорректный отчёт');
+  await expect(page.locator('#revision-incidents-rows')).toBeEmpty();
+  await expect(page.locator('#revision-incidents-status')).toBeEmpty();
+  await expect(page.locator('#revision-incidents-view')).toBeHidden();
   await expect(rows).toBeEmpty();await expect(page.locator('#build-incidents-view')).toBeHidden();
   await expect(page.locator('body')).not.toContainText('synthetic-hidden');
  }
@@ -474,6 +545,8 @@ test('a changed sample and the shared deadline stop unfinished build comparison 
    }
    await expect(button).toBeEnabled();
   }finally{release();await page.unroute('**/control/action',hold);}
+  await expect(page.locator('#revision-incidents-rows')).toBeEmpty();
+  await expect(page.locator('#revision-incidents-status')).toBeEmpty();
   await expect(page.locator('#build-incidents-rows')).toBeEmpty();
   expect(reads).toBe(1);
  }
