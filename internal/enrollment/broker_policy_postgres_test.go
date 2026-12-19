@@ -291,6 +291,30 @@ func TestSQLBrokerPolicyRejectsMalformedAndAmbiguousNativeDocumentsBeforeReservi
 			t.Fatal("malformed managed document accepted")
 		}
 	}
+	raw, err := base64.RawURLEncoding.DecodeString(f.grant.Template.EngineConfigB64)
+	var engine struct {
+		Outbounds []map[string]any `json:"outbounds"`
+	}
+	if err != nil || json.Unmarshal(raw, &engine) != nil || len(engine.Outbounds) != 1 {
+		t.Fatal("missing baseline broker fixture")
+	}
+	first := engine.Outbounds[0]
+	second := map[string]any{"type": "netbird", "tag": "second", "management_url": "https://other.example.invalid",
+		"managed": ManagedOverlayReference{"other", "other-resource", "other-network", 1, random(), 1}}
+	for _, extra := range []map[string]any{first, second, {"type": "overlay.zerotier", "tag": "planned"}, {"type": "direct", "managed": first["managed"]}} {
+		body, err := json.Marshal(map[string]any{"outbounds": []any{first, extra}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := f.grant.Template
+		sum := sha256.Sum256(body)
+		payload.EngineConfigB64 = base64.RawURLEncoding.EncodeToString(body)
+		payload.ContentHash = fmt.Sprintf("%x", sum)
+		before := payload.EngineConfigB64
+		if fence, err := m.Prepare(t.Context(), target, f.grant, &payload, f.now); err == nil || fence != nil || payload.EngineConfigB64 != before {
+			t.Fatal("broker changed an ambiguous configuration")
+		}
+	}
 	payload := f.grant.Template
 	payload.EngineConfigB64 = "="
 	if _, e := m.Prepare(context.Background(), target, f.grant, &payload, f.now); e == nil {

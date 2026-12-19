@@ -7,16 +7,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"regexp"
-	"strconv"
-	"strings"
 
+	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
 var ErrInvalid = errors.New("overlay_identity_invalid")
-var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var deviceID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 var ownerTag = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
@@ -38,49 +35,27 @@ type Address struct {
 func (Address) String() string   { return "OverlayAddress([redacted])" }
 func (Address) GoString() string { return "OverlayAddress([redacted])" }
 func ManagementOrigin(raw string) (string, error) {
-	if len(raw) < 1 || len(raw) > 2048 {
+	origin, err := binding.ManagementOrigin(raw)
+	if err != nil {
 		return "", ErrInvalid
 	}
-	for _, r := range raw {
-		if r < 33 || r > 126 {
-			return "", ErrInvalid
-		}
-	}
-	u, e := url.Parse(raw)
-	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") || u.RawPath != "" || u.Path != "" && u.Path != "/" || strings.HasSuffix(u.Host, ":") {
-		return "", ErrInvalid
-	}
-	host := strings.ToLower(u.Hostname())
-	if strings.Contains(host, "%") {
-		return "", ErrInvalid
-	}
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	port := u.Port()
-	if port != "" {
-		n, e := strconv.Atoi(port)
-		if e != nil || n < 1 || n > 65535 {
-			return "", ErrInvalid
-		}
-		if n == 443 {
-			port = ""
-		} else {
-			port = strconv.Itoa(n)
-		}
-	}
-	if port != "" {
-		host += ":" + port
-	}
-	return "https://" + host, nil
+	return origin, nil
 }
 
 // Namespace never incorporates route tags, config revision, direct/VLESS mode,
 // transient setup-key reference, root-key rotation or physical network epochs.
 // The distinct root can never alias a legacy operator netbird/ directory.
 func Namespace(a Address) (string, error) {
+	connection, err := connectionFromV1(a)
+	if err != nil {
+		return "", err
+	}
+	return connection.Namespace()
+}
+
+func (a Address) netBirdNamespaceV1() (string, error) {
 	for _, id := range []string{a.ServiceID, a.OverlayID, a.ResourceID, a.NetworkID} {
-		if !identifier.MatchString(id) {
+		if !binding.ValidID(id) {
 			return "", ErrInvalid
 		}
 	}

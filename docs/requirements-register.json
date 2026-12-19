@@ -814,6 +814,11 @@
       "text": "Первая версия поддерживает один активный NetBird account/network на устройстве. Общая модель должна различать providerType, resourceId, networkId и локальную идентичность overlay, не делая NetBird единственным допустимым архитектурным типом. Одновременные overlay-сети, несколько NetBird сетей, Tailscale/ZeroTier и межсетевое объединение не входят в реализацию 1.0.",
       "status": "partial",
       "evidence": [
+        "internal/overlay/binding/provider_test.go",
+        "internal/enrollment/configuration_authority_test.go",
+        "internal/enrollment/overlay_postgres_test.go",
+        "internal/policy/bundle_test.go",
+        "internal/policy/adaptive_policy_test.go",
         "docs/portable-netbird.md",
         "internal/configuration/netbird_test.go"
       ]
@@ -937,6 +942,8 @@
       "text": "NetBird реализуется первым провайдером общей модели OverlayConnection: overlayId, providerType, resourceId, networkId, identityRef, engineRef, providerConfig, route/DNS policy, transportPolicy и capability requirements. Параметры NetBird хранятся в типизированном providerConfig, а не в обязательных полях всех будущих провайдеров.",
       "status": "partial",
       "evidence": [
+        "internal/overlay/connection.go",
+        "internal/overlay/identity_test.go",
         "docs/overlay-broker.md",
         "docs/portable-netbird.md",
         "internal/configuration/netbird_test.go"
@@ -960,6 +967,7 @@
       "text": "Типы overlay.tailscale, overlay.zerotier и дальнейшие провайдеры предусмотрены как точки расширения. Их backend-коннекторы, auth flow, локальные движки/SDK, экраны специфичных настроек, телеметрия протокола, работающие профили и end-to-end испытания не реализуются в 1.0. Нет требования включить их бинарники в первоначальный APK.",
       "status": "partial",
       "evidence": [
+        "internal/overlay/binding/provider_test.go",
         "docs/remnawave-resource.md#inspect-a-sources-resource-in-the-console",
         "internal/catalog/resource_postgres_test.go",
         "internal/overlay/identity_test.go"
@@ -972,6 +980,9 @@
       "text": "Нет предположения, что API интеграция означает наличие туннеля: для будущего провайдера отдельно потребуются server adapter и совместимый embedded Android engine/adapter. Нужны capability negotiation, проверка лицензии, ресурсов, сетевого стека и взаимодействия с единым VpnService до включения реализации.",
       "status": "partial",
       "evidence": [
+        "internal/overlay/binding/provider_test.go",
+        "internal/policy/bundle_test.go",
+        "internal/enrollment/broker_policy_postgres_test.go",
         "docs/managed-overlay.md#admitting-an-additional-overlay-provider",
         "internal/catalog/resource_postgres_test.go",
         "internal/overlay/identity_test.go",
@@ -994,6 +1005,8 @@
       "text": "Идентичности, токены, state directory и секреты разделяются по overlayId/provider/resource. Публикация политики не конвертирует идентичность одной сети в другую. Реализация 1.0 не объединяет автоматически peers, DNS-зоны или маршруты нескольких overlay-провайдеров.",
       "status": "partial",
       "evidence": [
+        "internal/overlay/connection.go",
+        "internal/enrollment/overlay_postgres_test.go",
         "docs/managed-overlay.md",
         "contracts/v1/overlay-namespace-vectors.json",
         "internal/overlay/identity.go",

@@ -220,3 +220,23 @@ func TestHomeProofRequiresAddressedAdaptivePolicyAndExactPinnedEndpoint(t *testi
 		t.Fatal("capability accepted without proof")
 	}
 }
+
+func TestAdaptiveCatalogueCannotHideOverlayIdentity(t *testing.T) {
+	p, now := adaptivePolicyFixture(t)
+	if err := p.Validate(now); err != nil {
+		t.Fatal("invalid baseline", err)
+	}
+	replaceAdaptivePolicyEngine(t, &p, func(root map[string]any) {
+		catalogue, err := json.Marshal(map[string]any{"nested": map[string]any{
+			"type": "netbird", "tag": "mesh", "management_url": "https://api.example.invalid",
+			"managed": map[string]any{"overlayId": "mesh", "resourceId": "resource-a", "networkId": "network-a", "identityEpoch": 1, "setupReference": "", "setupVersion": 0},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		root["adaptive_routes"].(map[string]any)["catalogueB64"] = base64.RawURLEncoding.EncodeToString(catalogue)
+	})
+	if p.Validate(now) == nil {
+		t.Fatal("hidden overlay admitted")
+	}
+}

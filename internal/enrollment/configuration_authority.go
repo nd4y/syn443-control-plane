@@ -12,6 +12,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 	"github.com/nd4y/syn443-control-plane/internal/routecheck"
 )
@@ -170,8 +171,8 @@ func validatePreparedNetwork(raw []byte) error {
 	if adaptive && configuration.ValidateAdaptiveIssuedEngine(raw) != nil {
 		return identity.ErrInvalid
 	}
-	var outbounds []map[string]json.RawMessage
-	if json.Unmarshal(root["outbounds"], &outbounds) != nil || len(outbounds) < 1 || len(outbounds) > 64 {
+	outbounds, overlayErr := binding.OutboundsV1(root)
+	if overlayErr != nil || len(outbounds) < 1 || len(outbounds) > 64 {
 		return identity.ErrInvalid
 	}
 	tags := map[string]bool{}
@@ -187,7 +188,7 @@ func validatePreparedNetwork(raw []byte) error {
 			if !adaptive || len(node) != 3 || json.Unmarshal(node["group"], &group) != nil || group == "" {
 				return identity.ErrInvalid
 			}
-		case "netbird":
+		case binding.NetBirdWire:
 			for _, field := range []string{"setup_key", "state_directory", "managed_namespace", "credential_pending", "recover_existing"} {
 				if _, ok := node[field]; ok {
 					return identity.ErrInvalid

@@ -318,3 +318,71 @@ func TestCanonicalStrictJSON(t *testing.T) {
 		t.Fatal("unknown field accepted")
 	}
 }
+
+func TestSignerRequiresOneNegotiatedManagedOverlay(t *testing.T) {
+	_, p, now := sample(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SchemaVersion = 2
+	p.KeyThumbprint = identity.Hash([]byte("fixture-recipient"))
+	p.RequiredCapabilities = append(p.RequiredCapabilities, "policy.keybound.v2")
+	node := `{"type":"netbird","tag":"mesh","management_url":"https://api.example.invalid","managed":{"overlayId":"mesh","resourceId":"resource-a","networkId":"network-a","identityEpoch":1,"setupReference":"` + identity.Hash([]byte("fixture-reference")) + `","setupVersion":1}}`
+	setEngine := func(items string) {
+		engine := []byte(`{"outbounds":[` + items + `],"route":{"final":"mesh"}}`)
+		sum := sha256.Sum256(engine)
+		p.EngineConfigB64 = base64.RawURLEncoding.EncodeToString(engine)
+		p.ContentHash = hex.EncodeToString(sum[:])
+	}
+	sign := func() (string, error) {
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Sign(raw, "fixture-root", key, p.TargetDevice, p.Revision, now)
+	}
+	setEngine(node)
+	if err := p.Validate(now); err != nil {
+		t.Fatal("legacy owner template must still reach the broker", err)
+	}
+	if wire, err := sign(); err == nil || wire != "" {
+		t.Fatal("unnegotiated overlay signed")
+	}
+	p.RequiredCapabilities = append(p.RequiredCapabilities, "overlay.credentials.v1")
+	wire, err := sign()
+	if err != nil {
+		t.Fatal("single overlay rejected", err)
+	}
+	got, err := VerifyBound(wire, map[string]*ecdsa.PublicKey{"fixture-root": &key.PublicKey}, p.TargetDevice, p.KeyThumbprint, now)
+	if err != nil || got.EngineConfigB64 != p.EngineConfigB64 || got.ContentHash != p.ContentHash {
+		t.Fatal("managed wire bytes changed", err)
+	}
+	for _, unbound := range []string{
+		strings.Replace(node, `"setupVersion":1`, `"setupVersion":0`, 1),
+		strings.Replace(node, `"identityEpoch":1`, `"identityEpoch":"1"`, 1),
+		strings.Replace(node, identity.Hash([]byte("fixture-reference")), "", 1),
+		strings.Replace(node, "https://", "http://", 1),
+	} {
+		setEngine(unbound)
+		if wire, err := sign(); err == nil || wire != "" {
+			t.Fatal("invalid or unmaterialized overlay signed")
+		}
+	}
+	for _, bad := range []string{
+		node + "," + node,
+		node + "," + strings.NewReplacer("network-a", "network-b", "mesh", "other").Replace(node),
+		node + `,{"type":"tailscale","tag":"another"}`,
+		strings.Replace(node, "netbird", "overlay.netbird", 1),
+		strings.Replace(node, "management_url", "MANAGEMENT_URL", 1),
+		`{"type":"direct","managed":{}}`,
+	} {
+		setEngine(bad)
+		if p.Validate(now) == nil {
+			t.Fatal("invalid overlay template admitted")
+		}
+		if wire, err := sign(); err == nil || wire != "" {
+			t.Fatal("invalid overlay signed")
+		}
+	}
+}

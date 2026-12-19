@@ -1,0 +1,104 @@
+package binding
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestV1WireSeparatesProviderModelAndSingleActiveNetwork(t *testing.T) {
+	if NetBird.CheckV1(NetBirdEngine) != nil || NetBird.CheckV1("") != ErrUnsupported ||
+		Tailscale.CheckV1(NetBirdEngine) != ErrNotImplemented || ZeroTier.CheckV1("") != ErrNotImplemented ||
+		ProviderType("overlay.future").CheckV1(NetBirdEngine) != ErrUnsupported {
+		t.Fatal("provider admission")
+	}
+	const node = `{"type":"netbird","tag":"mesh","management_url":"https://api.example.invalid","managed":{"overlayId":"mesh","resourceId":"resource-a","networkId":"network-a","identityEpoch":1,"setupReference":"","setupVersion":0}}`
+	const direct = `{"type":"direct","tag":"local"}`
+	examine := func(doc string) ([]map[string]json.RawMessage, error) {
+		t.Helper()
+		var root map[string]json.RawMessage
+		if json.Unmarshal([]byte(doc), &root) != nil {
+			t.Fatal("invalid synthetic JSON")
+		}
+		return OutboundsV1(root)
+	}
+	wrap := func(items string) string { return `{"outbounds":[` + items + `]}` }
+	for _, data := range []string{
+		`{}`, `{"other":{"type":"netbird"}}`, wrap(direct), wrap(node),
+		wrap(strings.Repeat(direct+",", 63) + node), wrap(strings.Repeat(direct+",", 64) + direct),
+		`{"outbounds":[` + node + `,{"type":"selector","outbounds":["mesh"]}],"dns":{"servers":[{"type":"netbird","outbound":"mesh"}]}}`,
+	} {
+		if _, err := examine(data); err != nil {
+			t.Fatal("valid network rejected", err)
+		}
+	}
+	nodes, err := examine(wrap(direct + "," + node))
+	if err != nil || len(nodes) != 2 || !ValidCatalogueHop(nodes[0]) || ValidCatalogueHop(nodes[1]) {
+		t.Fatal("adaptive catalogue acquired a managed identity")
+	}
+	for _, doc := range []string{
+		`{"Outbounds":[]}`, `{"outbound\u017f":[]}`, `{"outbounds":null}`, `{"outbounds":false}`, wrap(`{"type":null}`),
+		wrap(node + "," + node), wrap(node + "," + strings.NewReplacer("network-a", "network-b", "mesh", "another").Replace(node)),
+		wrap(strings.Repeat(direct+",", 64) + node), wrap(`{"type":"netbird"}`), wrap(`{"type":"direct","\u017fetup_key":null}`),
+		wrap(`{"type":"direct","eng\u0131neRef":null}`), wrap(`{"type":"direct","credent\u0130al_pending":false}`), wrap(`{"type":"direct","managed":{}}`),
+		wrap(strings.Replace(node, `"management_url"`, `"Management_URL"`, 1)),
+		wrap(strings.Replace(node, `"networkId"`, `"NetworkID"`, 1)),
+		wrap(strings.Replace(node, `"networkId"`, `"extra":false,"networkId"`, 1)),
+	} {
+		if nodes, err := examine(doc); err == nil || nodes != nil {
+			t.Fatal("ambiguous document admitted")
+		}
+	}
+	for _, kind := range []string{"", "NETBIRD", "netb\u0130rd", "netb\u0131rd", " netbird", "overlay.netbird", "tailscale", "overlay.tailscale", "tail\u017fcale", "zerotier", "OVERLAY.ZEROTIER", "overlay.other"} {
+		if _, err := examine(wrap(strings.Replace(direct, "direct", kind, 1))); err == nil {
+			t.Fatal("non-wire type admitted")
+		}
+	}
+	for _, field := range []string{"type", "management_url", "managed", "setup_key", "state_directory", "managed_namespace", "credential_pending", "recover_existing", "providerType", "engineRef", "identityRef", "providerConfig"} {
+		for _, key := range []string{field, strings.ToUpper(field)} {
+			if key == "type" || key == "management_url" || key == "managed" {
+				continue
+			}
+			if _, err := examine(wrap(`{"` + key + `":null,` + node[1:])); err == nil {
+				t.Fatal("runtime field or alias accepted", key)
+			}
+		}
+	}
+}
+
+func TestMaterializedReferenceAndCanonicalOrigin(t *testing.T) {
+	const template = `{"management_url":"https://api.example.invalid","managed":{"overlayId":"mesh","resourceId":"resource-a","networkId":"network-a","identityEpoch":1,"setupReference":"REFERENCE","setupVersion":9007199254740991}}`
+	valid := strings.Replace(template, "REFERENCE", strings.Repeat("A", 43), 1)
+	accept := func(raw string) bool {
+		t.Helper()
+		var node map[string]json.RawMessage
+		if json.Unmarshal([]byte(raw), &node) != nil {
+			t.Fatal("synthetic wire syntax")
+		}
+		return MaterializedV1(node)
+	}
+	if !accept(valid) {
+		t.Fatal("maximum valid setup version")
+	}
+	for _, bad := range []string{
+		`{}`, template, strings.Replace(valid, "https://", "http://", 1),
+		strings.Replace(valid, strings.Repeat("A", 43), strings.Repeat("_", 43), 1),
+		strings.Replace(valid, "9007199254740991", "9007199254740992", 1),
+		strings.Replace(valid, "network-a", "network/other", 1),
+		strings.Replace(valid, `"identityEpoch":1`, `"identityEpoch":0`, 1),
+	} {
+		if accept(bad) {
+			t.Fatal("unbound metadata")
+		}
+	}
+	for _, bad := range []string{"", "https://invalid host", "https://[fe80::1%25zone]", "https://example.invalid:0"} {
+		if _, err := ManagementOrigin(bad); err == nil {
+			t.Fatal("bad origin")
+		}
+	}
+	for raw, want := range map[string]string{"https://EXAMPLE.INVALID:443/": "https://example.invalid", "https://[::1]:8443/": "https://[::1]:8443"} {
+		if origin, err := ManagementOrigin(raw); err != nil || origin != want {
+			t.Fatal("origin normalization")
+		}
+	}
+}

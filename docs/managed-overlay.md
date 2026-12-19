@@ -51,6 +51,28 @@ identity. Generation/lease fences prevent late responses from reviving a logged-
 identity. A corrupt/unknown local record blocks activation instead of reusing an
 operator SDK key or silently enrolling another peer.
 
+## One active overlay per device
+
+The internal OverlayConnection separates the overlay, resource and network
+IDs from the authenticated identity reference. NetBirdConfig carries the
+management origin. The selected engine is engine-netbird. The typed provider
+name overlay.netbird maps to the existing netbird field on the wire. The
+identity namespace still uses the same canonical fields, prefix and digest.
+All seven shared examples exercise both paths. The internal projection has
+no secret or serialization fields.
+
+The policy validator, broker and credential reader count actual outbound
+nodes. A second node fails even with a different tag, resource or network.
+DNS references and selectors reuse the same node. The adaptive transport
+catalogue cannot introduce another overlay. New managed publications require
+a device-bound policy and overlay.credentials.v1. An owner template can still
+be prepared before the broker adds its negotiated capability.
+
+The names overlay.tailscale and overlay.zerotier describe planned providers.
+They cannot claim the NetBird engine or create a v1 namespace. Their resource
+entries remain inactive. Transport, routes and DNS stay in the existing graph
+and do not rotate local identity when a direct link moves to VLESS.
+
 ## Admitting an additional overlay provider
 
 A resource adapter establishes management access. The device separately needs an

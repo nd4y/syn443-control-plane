@@ -191,6 +191,18 @@ func (o *overlayFixture) call(t *testing.T, consume bool) *httptest.ResponseReco
 }
 func (o *overlayFixture) publication(t *testing.T, change func(*policy.Payload)) {
 	t.Helper()
+	o.writePublication(t, false, change)
+}
+
+// Construct a signed legacy fixture even when the current signer rejects
+// the input. The delivery test must exercise the read side independently.
+func (o *overlayFixture) legacyPublication(t *testing.T, change func(*policy.Payload)) {
+	t.Helper()
+	o.writePublication(t, true, change)
+}
+
+func (o *overlayFixture) writePublication(t *testing.T, legacy bool, change func(*policy.Payload)) {
+	t.Helper()
 	var protected []byte
 	var revision int64
 	if e := fixtureOwner.QueryRow(`SELECT publication,revision FROM identity_devices WHERE id=$1`, o.session.DeviceID).Scan(&protected, &revision); e != nil {
@@ -207,9 +219,26 @@ func (o *overlayFixture) publication(t *testing.T, change func(*policy.Payload))
 	change(&p)
 	p.Revision++
 	raw, _ = json.Marshal(p)
-	envelope, e := policy.Sign(raw, "fixture-root", o.key, o.session.DeviceID, p.Revision, o.now)
-	if e != nil {
-		t.Fatal(e)
+	var envelope string
+	if legacy {
+		body, err := policy.Canonical(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := []byte(`{"alg":"ES256","kid":"fixture-root","typ":"syn443-policy+jws"}`)
+		input := b64.EncodeToString(header) + "." + b64.EncodeToString(body)
+		sum := sha256.Sum256([]byte(input))
+		r, s, err := ecdsa.Sign(rand.Reader, o.key, sum[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		signature := append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...)
+		envelope = input + "." + b64.EncodeToString(signature)
+	} else {
+		envelope, e = policy.Sign(raw, "fixture-root", o.key, o.session.DeviceID, p.Revision, o.now)
+		if e != nil {
+			t.Fatal(e)
+		}
 	}
 	protected = o.worker.Seal([]byte(envelope), "publication/v1/"+o.session.DeviceID+"/"+formatInt(p.Revision))
 	if _, e = fixturePublisher.Exec(`UPDATE identity_devices SET publication=$2,revision=$3 WHERE id=$1`, o.session.DeviceID, protected, p.Revision); e != nil {
@@ -311,7 +340,7 @@ func TestOverlayCleanupStillRequiresCurrentIdentitySessionAndExactFetchedOperati
 			case "operation":
 				o.request.OperationID = random()
 			case "capability":
-				o.publication(t, func(p *policy.Payload) {
+				o.legacyPublication(t, func(p *policy.Payload) {
 					p.RequiredCapabilities = p.RequiredCapabilities[:len(p.RequiredCapabilities)-1]
 				})
 			}
@@ -456,7 +485,7 @@ func TestOverlayCurrentPermissionScopesAndFixedDenials(t *testing.T) {
 		}},
 		{"signed-epoch-advanced", 403, func(t *testing.T, o *overlayFixture) { o.publication(t, func(p *policy.Payload) { p.SecurityEpoch++ }) }},
 		{"capability-withdrawn", 403, func(t *testing.T, o *overlayFixture) {
-			o.publication(t, func(p *policy.Payload) {
+			o.legacyPublication(t, func(p *policy.Payload) {
 				p.RequiredCapabilities = p.RequiredCapabilities[:len(p.RequiredCapabilities)-1]
 			})
 		}},
@@ -643,6 +672,11 @@ func TestDeviceOperationLocksTokenTupleDeadlineRollbackAndCancellation(t *testin
 }
 
 func TestOverlayRejectsMalformedSignedReferences(t *testing.T) {
+	t.Run("valid-legacy-control", func(t *testing.T) {
+		o := newOverlayFixture(t)
+		o.legacyPublication(t, func(*policy.Payload) {})
+		expect(t, o.call(t, false), 200)
+	})
 	cases := []struct {
 		name   string
 		change func(map[string]any, map[string]any)
@@ -657,6 +691,11 @@ func TestOverlayRejectsMalformedSignedReferences(t *testing.T) {
 		{"inline-key", func(top, out map[string]any) { out["setup_key"] = "forbidden" }},
 		{"caller-state-path", func(top, out map[string]any) { out["state_directory"] = "/forbidden" }},
 		{"duplicate-identity", func(top, out map[string]any) { top["outbounds"] = []any{out, out} }},
+		{"second-network", func(top, out map[string]any) {
+			other := out["managed"].(map[string]any)
+			ref := ManagedOverlayReference{"another", "other-resource", "other-network", 1, other["setupReference"].(string), 1}
+			top["outbounds"] = []any{out, map[string]any{"type": "netbird", "tag": "second", "managed": ref, "management_url": "https://other.example.invalid"}}
+		}},
 		{"wrong-outbounds-shape", func(top, out map[string]any) { top["outbounds"] = true }},
 		{"too-many-outbounds", func(top, out map[string]any) {
 			items := make([]any, 65)
@@ -669,7 +708,7 @@ func TestOverlayRejectsMalformedSignedReferences(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			o := newOverlayFixture(t)
-			o.publication(t, func(p *policy.Payload) {
+			o.legacyPublication(t, func(p *policy.Payload) {
 				engine, _ := b64.DecodeString(p.EngineConfigB64)
 				var top map[string]any
 				if json.Unmarshal(engine, &top) != nil {

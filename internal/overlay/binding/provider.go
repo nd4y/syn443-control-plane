@@ -1,0 +1,124 @@
+// Package binding defines the common v1 overlay boundary used before signing,
+// before reserving a provider operation and when reading an issued policy.
+// It has no provider clients, credentials or enrollment side effects.
+package binding
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+)
+
+type ProviderType string
+type EngineRef string
+
+const (
+	NetBird   ProviderType = "overlay.netbird"
+	Tailscale ProviderType = "overlay.tailscale"
+	ZeroTier  ProviderType = "overlay.zerotier"
+
+	NetBirdEngine        EngineRef = "engine-netbird"
+	NetBirdWire                    = "netbird"
+	CredentialCapability           = "overlay.credentials.v1"
+)
+
+var ErrNotImplemented = errors.New("not_implemented")
+var ErrUnsupported = errors.New("unsupported")
+
+// A known management type alone does not confer an embedded engine.
+func (p ProviderType) CheckV1(engine EngineRef) error {
+	switch p {
+	case Tailscale, ZeroTier:
+		return ErrNotImplemented
+	case NetBird:
+		if engine == NetBirdEngine {
+			return nil
+		}
+	}
+	return ErrUnsupported
+}
+
+// OutboundsV1 reads only from a preflighted engine (identity.DecodeConfiguration).
+// The limit applies to the entire device, including two distinct, independently
+// valid identities and mixed managed and legacy nodes. DNS references and
+// repeated selector members are not additional SDK instances.
+func OutboundsV1(root map[string]json.RawMessage) ([]map[string]json.RawMessage, error) {
+	for key := range root {
+		if key != "outbounds" && strings.EqualFold(key, "outbounds") {
+			return nil, ErrUnsupported
+		}
+	}
+	raw, present := root["outbounds"]
+	if !present {
+		return nil, nil
+	}
+	var nodes []map[string]json.RawMessage
+	if json.Unmarshal(raw, &nodes) != nil || nodes == nil {
+		return nil, ErrUnsupported
+	}
+	active := false
+	for _, node := range nodes {
+		isOverlay, err := classify(node)
+		if err != nil || isOverlay && (active || len(nodes) > 64) {
+			return nil, ErrUnsupported
+		}
+		active = active || isOverlay
+	}
+	return nodes, nil
+}
+
+// An adaptive catalogue may select transport hops, never its own SDK identity.
+func ValidCatalogueHop(node map[string]json.RawMessage) bool {
+	isOverlay, err := classify(node)
+	return err == nil && !isOverlay
+}
+
+// JVM ignoreCase also treats dotted and dotless I as aliases of ASCII i.
+// Keep exact wire checks on the original text. Never normalize signed data.
+var foldI = strings.NewReplacer("\u0130", "i", "\u0131", "i")
+
+func classify(node map[string]json.RawMessage) (bool, error) {
+	var kind string
+	if json.Unmarshal(node["type"], &kind) != nil || strings.TrimSpace(kind) == "" {
+		return false, ErrUnsupported
+	}
+	managed, hasManaged := node["managed"]
+	for field := range node {
+		folded := foldI.Replace(field)
+		for _, canonical := range []string{"type", "managed", "management_url"} {
+			if field != canonical && strings.EqualFold(folded, canonical) {
+				return false, ErrUnsupported
+			}
+		}
+		for _, forbidden := range []string{"providerType", "identityRef", "engineRef", "providerConfig",
+			"setup_key", "state_directory", "managed_namespace", "credential_pending", "recover_existing"} {
+			if strings.EqualFold(folded, forbidden) {
+				return false, ErrUnsupported
+			}
+		}
+	}
+	if kind != NetBirdWire {
+		alias := foldI.Replace(strings.TrimSpace(kind))
+		if hasManaged || strings.EqualFold(alias, NetBirdWire) || strings.EqualFold(alias, "tailscale") ||
+			strings.EqualFold(alias, "zerotier") || strings.HasPrefix(strings.ToLower(alias), "overlay.") {
+			return false, ErrUnsupported
+		}
+		return false, nil
+	}
+	var origin string
+	if !hasManaged || json.Unmarshal(node["management_url"], &origin) != nil || origin == "" {
+		return false, ErrUnsupported
+	}
+	// An approved template can contain an empty reference and zero version.
+	// Only the broker may replace these before the credential is requested.
+	var ref map[string]json.RawMessage
+	if json.Unmarshal(managed, &ref) != nil || len(ref) != 6 {
+		return false, ErrUnsupported
+	}
+	for _, field := range []string{"overlayId", "resourceId", "networkId", "identityEpoch", "setupReference", "setupVersion"} {
+		if _, ok := ref[field]; !ok {
+			return false, ErrUnsupported
+		}
+	}
+	return true, nil
+}
