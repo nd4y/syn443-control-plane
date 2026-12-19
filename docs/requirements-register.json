@@ -883,9 +883,10 @@
         "docs/overlay-broker.md",
         "internal/enrollment/broker_postgres_test.go",
         "internal/enrollment/process_postgres_test.go",
+        "internal/netbirdapi/revocation_test.go",
         "tools/check_enrollment_release.py"
       ],
-      "implementationScope": "The worker records observed use before further provider calls. Fetch rejects closed broker entries. Publisher maintenance erases stale wrapped values without waiting for a device ACK and withdraws abandoned keys. Only confirmed unused keys qualify for renewal.",
+      "implementationScope": "The worker records observed use before further provider calls. Fetch rejects closed broker entries. Publisher maintenance erases stale wrapped values without waiting for a device ACK and withdraws abandoned keys. Only confirmed unused keys qualify for renewal. Provider key deletion requires an account-bound absence check before the broker clears the record.",
       "remainingScope": "Hosted SQL and process checks for this change, live provider use and interrupted mobile registration remain open."
     },
     {
@@ -900,9 +901,10 @@
         "internal/enrollment/netbird_configuration_postgres_test.go",
         "internal/enrollment/broker_postgres_test.go",
         "internal/enrollment/process_postgres_test.go",
+        "internal/netbirdapi/revocation_test.go",
         "tools/check_enrollment_release.py"
       ],
-      "implementationScope": "Separate setup-key cleanup and device retirement use the persisted account-bound peer receipt. The process fixture exercises device revocation after provider audit expiry. Transport changes preserve the addressed namespace.",
+      "implementationScope": "Separate setup-key cleanup and device retirement use the persisted account-bound peer receipt. The process fixture exercises device revocation after provider audit expiry. Transport changes preserve the addressed namespace. Peer retirement requires verified absence after deletion, including when the worker resumes from a saved receipt.",
       "remainingScope": "Hosted lifecycle evidence for this revision, live peer retirement and physical Android identity continuity remain open."
     },
     {

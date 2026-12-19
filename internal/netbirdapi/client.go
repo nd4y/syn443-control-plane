@@ -436,6 +436,25 @@ func (c *Client) FindOperation(ctx context.Context, tag string) ([]SetupKey, err
 	return result, nil
 }
 
+// The caller has verified the current object and owns the request deadline.
+// A DELETE response alone is insufficient evidence to retire a broker job.
+// Require absence at the same path under the same account, without issuing a
+// second mutation. A later worker iteration must recheck ownership from scratch.
+func (c *Client) deleteAndConfirmAbsent(ctx context.Context, path string) error {
+	var response map[string]any
+	if err := c.request(ctx, http.MethodDelete, path, nil, &response); err != nil {
+		return err
+	}
+	if c.account(ctx) != nil {
+		return failure("revocation_unconfirmed", true)
+	}
+	err := c.request(ctx, http.MethodGet, path, nil, &struct{}{})
+	if v, ok := err.(*Error); ok && v.Code == "not_found" {
+		return nil
+	}
+	return failure("revocation_unconfirmed", true)
+}
+
 // RevokeOwned rechecks both the addressed ID and unguessable operation name.
 // It cannot remove a key merely because a caller supplied an external ID.
 func (c *Client) RevokeOwned(ctx context.Context, tag, id string) error {
@@ -462,6 +481,5 @@ func (c *Client) RevokeOwned(ctx context.Context, tag, id string) error {
 	if e != nil || m.ID != id || m.Name != name {
 		return failure("ownership_mismatch", false)
 	}
-	var response map[string]any
-	return c.request(ctx, "DELETE", "/api/setup-keys/"+id, nil, &response)
+	return c.deleteAndConfirmAbsent(ctx, "/api/setup-keys/"+id)
 }

@@ -42,6 +42,7 @@ func fixture(t *testing.T, handler http.HandlerFunc) (*Client, *httptest.Server,
 	t.Helper()
 	calls := &atomic.Int32{}
 	example := keyExample()
+	var removed atomic.Bool
 	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Header.Get("Authorization") != "Token "+token || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" {
@@ -59,6 +60,10 @@ func fixture(t *testing.T, handler http.HandlerFunc) (*Client, *httptest.Server,
 		case "GET /api/setup-keys":
 			writeJSON(w, []keyWire{example})
 		case "GET /api/setup-keys/key-a":
+			if removed.Load() {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
 			writeJSON(w, example)
 		case "POST /api/setup-keys":
 			var request map[string]any
@@ -69,6 +74,7 @@ func fixture(t *testing.T, handler http.HandlerFunc) (*Client, *httptest.Server,
 			}
 			writeJSON(w, example)
 		case "DELETE /api/setup-keys/key-a":
+			removed.Store(true)
 			w.WriteHeader(204)
 		default:
 			t.Error("unexpected management path")
@@ -146,7 +152,7 @@ func TestAccountAndKeyOwnershipAreRecheckedBeforeEveryMutation(t *testing.T) {
 				if scenario == "id" {
 					key.ID = "other-key"
 				}
-				if scenario == "missing" {
+				if scenario == "missing" || scenario == "revoked-delete" && writes.Load() > 0 {
 					w.WriteHeader(404)
 					return
 				}

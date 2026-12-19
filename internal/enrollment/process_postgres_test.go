@@ -345,7 +345,7 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 		var operationName string
 		var providerExpiry, registeredAt time.Time
 		var disabled, keyRemoved, peerRemoved bool
-		var peerReads, auditReads int
+		var peerReads, auditReads, removedKeyReads int
 		var providerMu sync.Mutex
 		provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			providerRequests.Add(1)
@@ -380,6 +380,12 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 				providerExpiry = time.Now().UTC().Add(24 * time.Hour)
 			case "GET /api/setup-keys/key-a":
 				if keyRemoved {
+					removedKeyReads++
+					if removedKeyReads == 1 {
+						// The provider acknowledges DELETE before the read replica
+						// catches up. A later job must check for absence again.
+						break
+					}
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
@@ -405,6 +411,12 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 				return
 			case "GET /api/peers/peer-a":
 				peerReads++
+				if peerRemoved && peerReads == 3 {
+					// A failed confirmation must keep the persisted receipt
+					// available for the next worker iteration.
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
 				if peerRemoved || registeredAt.IsZero() {
 					w.WriteHeader(http.StatusNotFound)
 					return
@@ -562,7 +574,7 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 			waitFor("established")
 			stopProvider()
 			providerMu.Lock()
-			preserved := disabled && keyRemoved && !peerRemoved && peerReads == 1 && auditReads == 1
+			preserved := disabled && keyRemoved && removedKeyReads == 2 && !peerRemoved && peerReads == 1 && auditReads == 1
 			providerMu.Unlock()
 			if !preserved {
 				t.Fatal("key cleanup did not preserve the registered peer")
@@ -597,7 +609,7 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 			waitFor("retired")
 			stopRestored()
 			providerMu.Lock()
-			retired := peerRemoved && peerReads == 2 && auditReads == 1 && creates.Load() == 1
+			retired := peerRemoved && peerReads == 4 && removedKeyReads == 3 && auditReads == 1 && creates.Load() == 1
 			providerMu.Unlock()
 			if !retired || strings.Contains(restoredLog.String(), setup) || strings.Contains(restoredLog.String(), providerConfig.Resources[0].Token) {
 				t.Fatal("retirement failed or exposed a provider secret")
