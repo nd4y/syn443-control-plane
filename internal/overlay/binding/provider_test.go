@@ -77,11 +77,13 @@ func TestMaterializedReferenceAndCanonicalOrigin(t *testing.T) {
 		}
 		return MaterializedV1(node)
 	}
-	if !accept(valid) {
-		t.Fatal("maximum valid setup version")
+	if !accept(valid) || !accept(strings.Replace(valid, "api.example.invalid", "API.EXAMPLE.INVALID:443/", 1)) {
+		t.Fatal("maximum valid setup version and canonical origins")
 	}
 	for _, bad := range []string{
 		`{}`, template, strings.Replace(valid, "https://", "http://", 1),
+		strings.Replace(valid, "https://", "HTTPS://", 1),
+		strings.Replace(valid, "api.example.invalid", "bad..example.invalid", 1),
 		strings.Replace(valid, strings.Repeat("A", 43), strings.Repeat("_", 43), 1),
 		strings.Replace(valid, "9007199254740991", "9007199254740992", 1),
 		strings.Replace(valid, "network-a", "network/other", 1),
@@ -91,12 +93,26 @@ func TestMaterializedReferenceAndCanonicalOrigin(t *testing.T) {
 			t.Fatal("unbound metadata")
 		}
 	}
-	for _, bad := range []string{"", "https://invalid host", "https://[fe80::1%25zone]", "https://example.invalid:0"} {
+	for _, bad := range []string{
+		"", "https://invalid host", "https://[fe80::1%25zone]", "https://example.invalid:0",
+		"HTTPS://api.example.invalid", "Https://api.example.invalid", "https://bad..example.invalid",
+		"https://-bad.example.invalid", "https://bad-.example.invalid", "https://example.123",
+		"https://999.999.999.999", "https://%C3%A9.example.invalid", "https://[api.example.invalid]",
+		"https://[1.2.3.4]", "https://[2001:db8:::1]", "https://example.invalid..",
+	} {
 		if _, err := ManagementOrigin(bad); err == nil {
 			t.Fatal("bad origin")
 		}
 	}
-	for raw, want := range map[string]string{"https://EXAMPLE.INVALID:443/": "https://example.invalid", "https://[::1]:8443/": "https://[::1]:8443"} {
+	for raw, want := range map[string]string{
+		"https://EXAMPLE.INVALID:443/":      "https://example.invalid",
+		"https://[::1]:8443/":               "https://[::1]:8443",
+		"https://[2001:0DB8::1]/":           "https://[2001:0db8::1]",
+		"https://localhost":                 "https://localhost",
+		"https://192.0.2.1":                 "https://192.0.2.1",
+		"https://api_test.example.invalid.": "https://api_test.example.invalid.",
+		"https://xn--bcher-kva.invalid/":    "https://xn--bcher-kva.invalid",
+	} {
 		if origin, err := ManagementOrigin(raw); err != nil || origin != want {
 			t.Fatal("origin normalization")
 		}

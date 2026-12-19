@@ -3,6 +3,7 @@ package binding
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -39,8 +40,40 @@ func MaterializedV1(node map[string]json.RawMessage) bool {
 	return err == nil && len(decoded) == 32 && base64.RawURLEncoding.EncodeToString(decoded) == ref.SetupReference
 }
 
+// net/url accepts some authorities for which Android URI.host is null.
+// Match the Android label rules without changing the signed spelling of
+// addresses (including a final DNS dot and expanded IPv6 literals).
+var hostLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+func validManagementHost(host string, bracketed bool) bool {
+	if bracketed {
+		ip, err := netip.ParseAddr(host)
+		return err == nil && ip.Is6() && ip.Zone() == ""
+	}
+	labels := strings.Split(strings.TrimSuffix(host, "."), ".")
+	for _, label := range labels {
+		if !hostLabel.MatchString(label) || strings.HasSuffix(label, "-") {
+			return false
+		}
+	}
+	if len(labels) == 1 || labels[len(labels)-1][0] >= 'a' {
+		return true
+	}
+	// A numeric final label is valid only in a four-octet IPv4 address.
+	if len(labels) != 4 || strings.HasSuffix(host, ".") {
+		return false
+	}
+	for _, label := range labels {
+		if _, err := strconv.ParseUint(label, 10, 8); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func ManagementOrigin(raw string) (string, error) {
-	if len(raw) < 1 || len(raw) > 2048 {
+	// url.Parse folds the scheme to lowercase. Android checks the original.
+	if len(raw) > 2048 || !strings.HasPrefix(raw, "https://") || strings.Contains(raw, "%") {
 		return "", ErrUnsupported
 	}
 	for _, r := range raw {
@@ -53,7 +86,7 @@ func ManagementOrigin(raw string) (string, error) {
 		return "", ErrUnsupported
 	}
 	host := strings.ToLower(u.Hostname())
-	if strings.Contains(host, "%") {
+	if !validManagementHost(host, strings.HasPrefix(u.Host, "[")) {
 		return "", ErrUnsupported
 	}
 	if strings.Contains(host, ":") {
