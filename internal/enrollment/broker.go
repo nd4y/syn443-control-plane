@@ -283,7 +283,7 @@ func (s *Store) finishBroker(ctx context.Context, j *brokerJob, state string, ke
 	if peer == nil {
 		peer = j.peer
 	}
-	result, e := s.DB.ExecContext(ctx, `UPDATE identity_overlay_broker SET state=$5,provider_id=$6,provider_expires_ms=$7,provider_used=$8,secret=CASE WHEN withdraw_key THEN NULL ELSE $9::bytea END,peer_evidence=$10,error_code=$11,lease='',lease_until_ms=0,next_ms=$12 WHERE device=$1 AND reference=$2 AND version=$3 AND lease=$4 AND lease_until_ms>$13`, j.device, j.ref, j.version, j.lease, state, id, expires, used, secret, peer, code, now.Add(5*time.Second).UnixMilli(), now.UnixMilli())
+	result, e := s.DB.ExecContext(ctx, `UPDATE identity_overlay_broker SET state=$5,provider_id=$6,provider_expires_ms=$7,provider_used=$8,secret=CASE WHEN withdraw_key OR retire OR deadline_ms<=$13 THEN NULL ELSE $9::bytea END,peer_evidence=$10,error_code=$11,lease='',lease_until_ms=0,next_ms=$12 WHERE device=$1 AND reference=$2 AND version=$3 AND lease=$4 AND lease_until_ms>$13`, j.device, j.ref, j.version, j.lease, state, id, expires, used, secret, peer, code, now.Add(5*time.Second).UnixMilli(), now.UnixMilli())
 	if e != nil {
 		return e
 	}
@@ -306,6 +306,25 @@ func validBrokerKey(j *brokerJob, k netbirdapi.SetupKey) bool {
 	slices.Sort(expected)
 	slices.Sort(actual)
 	return slices.Equal(expected, actual)
+}
+
+// Commit observed use under the current lease before another provider call.
+// A failed disable, audit outage or worker restart cannot turn a used key into
+// an unused renewal candidate. The peer still needs separate ownership proof.
+func (s *Store) recordBrokerUse(ctx context.Context, j *brokerJob, now time.Time) error {
+	result, err := s.DB.ExecContext(ctx, `UPDATE identity_overlay_broker
+ SET state='disabled',provider_used=1,secret=NULL
+ WHERE device=$1 AND reference=$2 AND version=$3 AND lease=$4 AND lease_until_ms>$5
+ AND state IN ('issued','disabled')`, j.device, j.ref, j.version, j.lease, now.UnixMilli())
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n != 1 {
+		return ErrConflict
+	}
+	j.used = 1
+	return nil
 }
 
 func providerCode(e error) string {
@@ -429,8 +448,16 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 		if err != nil {
 			return s.finishBroker(ctx, j, "issued", netbirdapi.SetupKey{}, nil, providerCode(err), current())
 		}
+		if !validBrokerKey(j, key) {
+			return s.finishBroker(ctx, j, "disabled", netbirdapi.SetupKey{}, nil, "provider_ownership", current())
+		}
 		if key.UsedTimes == 0 && key.Valid && !key.Revoked {
 			return s.finishBroker(ctx, j, "issued", key, nil, "", current())
+		}
+		if key.UsedTimes > j.used {
+			if err = s.recordBrokerUse(ctx, j, current()); err != nil {
+				return err
+			}
 		}
 	}
 	// disabled is a cleanup phase, not proof that the provider accepted a PUT.
@@ -438,8 +465,16 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 	if err != nil {
 		return s.finishBroker(ctx, j, "disabled", netbirdapi.SetupKey{}, nil, providerCode(err), current())
 	}
+	if !validBrokerKey(j, key) || !key.Revoked || key.Valid {
+		return s.finishBroker(ctx, j, "disabled", netbirdapi.SetupKey{}, nil, "provider_ownership", current())
+	}
 	if key.UsedTimes == 0 {
 		return s.finishBroker(ctx, j, "unused", key, nil, "", current())
+	}
+	if key.UsedTimes > j.used {
+		if err = s.recordBrokerUse(ctx, j, current()); err != nil {
+			return err
+		}
 	}
 	proof, err := provider.FindOwnedPeer(ctx, j.operation, j.providerID, time.UnixMilli(j.dispatched), time.UnixMilli(j.dispatched).Add(26*time.Hour))
 	if err != nil {

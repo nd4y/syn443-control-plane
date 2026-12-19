@@ -28,6 +28,12 @@ REQUIRED = (
     PROCESS+'/https-with-loopback-identity-fixture/ready_delivery_survives_publisher_outage_and_api_restart',
     MANAGED, MANAGED+'/readiness_preserves_pending_provider_work',
     MANAGED+'/readiness_preserves_pending_provider_work/container_role_checks',
+    MANAGED+'/registered_key_cleanup_and_device_retirement',
+    'TestSQLBrokerObservedUseSurvivesLostDisableAndRegressingCounter',
+    'TestSQLBrokerCleanupSkipsBusyGrantAndPreventsLateSecretRestore',
+    'TestSQLBrokerErasesClosedSetupCopiesWithoutProviderOrPhone',
+    *('TestSQLBrokerErasesClosedSetupCopiesWithoutProviderOrPhone/'+reason
+      for reason in ('deadline', 'withdrawal', 'retirement', 'abandonment')),
     'TestPublisherScopeAndDatabaseRoles',
     'TestSQLBrokerRuntimeRolesAndImmutableScopeCannotBeBorrowed',
     'TestSQLBrokerStartupRejectsAccidentallyBroadenedApiAndWorkerPrivileges',

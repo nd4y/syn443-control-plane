@@ -52,7 +52,21 @@ BEGIN
  OR (OLD.state<>'queued' AND NEW.state='queued')
  OR (OLD.state='retired' AND NEW.state<>'retired') THEN
  RAISE EXCEPTION 'immutable overlay broker authority'; END IF;
+ -- An in-flight provider callback must not restore an erased setup value.
+ -- Keep the operation, counter and peer receipt for independent cleanup.
+ IF NEW.withdraw_key OR NEW.retire OR NEW.provider_used>0
+    OR (OLD.state='issued' AND OLD.secret IS NULL) THEN
+  NEW.secret := NULL;
+ END IF;
  RETURN NEW;
 END; $$;
 DROP TRIGGER IF EXISTS identity_overlay_broker_guard ON identity_overlay_broker;
 CREATE TRIGGER identity_overlay_broker_guard BEFORE UPDATE ON identity_overlay_broker FOR EACH ROW EXECUTE FUNCTION identity_overlay_broker_invariants();
+-- Poll only live candidates as the immutable enrollment history grows.
+CREATE INDEX IF NOT EXISTS identity_overlay_broker_issued ON identity_overlay_broker(deadline_ms,device,reference,version)
+ WHERE state='issued' AND NOT withdraw_key AND NOT retire;
+CREATE INDEX IF NOT EXISTS identity_overlay_grants_wrapped ON identity_overlay_grants(expires_ms,device,reference,version)
+ WHERE envelope IS NOT NULL;
+-- Also erase withdrawn pre-migration copies without waiting for a worker lease.
+UPDATE identity_overlay_broker SET secret=NULL
+ WHERE secret IS NOT NULL AND (withdraw_key OR retire OR provider_used>0);

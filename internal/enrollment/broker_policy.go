@@ -361,6 +361,31 @@ func (m *BrokerPolicies) Schedule(ctx context.Context, now time.Time) error {
 	if _, e = tx.ExecContext(ctx, `UPDATE identity_overlay_broker b SET retire=true FROM identity_overlay_reference_heads h WHERE h.namespace=b.namespace AND h.device=b.device AND h.retired AND NOT b.retire`); e != nil {
 		return e
 	}
+	// An ACK also covers abandoned enrollment. Stop serving the setup key
+	// without interpreting the ACK as registration or permission to retire a peer.
+	if _, e = tx.ExecContext(ctx, `WITH closed AS (
+ SELECT b.device,b.reference,b.version FROM identity_overlay_broker b
+ WHERE b.state='issued' AND NOT b.withdraw_key AND NOT b.retire AND
+ (b.deadline_ms<=$1 OR EXISTS (SELECT 1 FROM identity_overlay_grants g
+  WHERE (g.device,g.reference,g.version)=(b.device,b.reference,b.version)
+  AND (g.envelope IS NULL OR g.revoked OR g.expires_ms<=$1)))
+ ORDER BY b.deadline_ms,b.device,b.reference,b.version LIMIT 32 FOR UPDATE OF b SKIP LOCKED)
+ UPDATE identity_overlay_broker b SET withdraw_key=true FROM closed c
+ WHERE (b.device,b.reference,b.version)=(c.device,c.reference,c.version)`, now.UnixMilli()); e != nil {
+		return e
+	}
+	// Provider cleanup must not depend on an online phone. Drop only the
+	// wrapped copy, preserving the immutable address and delivery for late ACKs.
+	if _, e = tx.ExecContext(ctx, `WITH stale AS (
+ SELECT g.device,g.reference,g.version FROM identity_overlay_grants g
+ JOIN identity_overlay_broker b USING(device,reference,version)
+ WHERE g.envelope IS NOT NULL AND (g.expires_ms<=$1 OR g.revoked OR b.deadline_ms<=$1
+ OR b.withdraw_key OR b.retire OR b.state<>'issued')
+ ORDER BY g.expires_ms,g.device,g.reference,g.version LIMIT 32 FOR UPDATE OF g SKIP LOCKED)
+ UPDATE identity_overlay_grants g SET envelope=NULL FROM stale s
+ WHERE (g.device,g.reference,g.version)=(s.device,s.reference,s.version)`, now.UnixMilli()); e != nil {
+		return e
+	}
 	if e = tx.Commit(); e != nil {
 		return e
 	}

@@ -234,6 +234,15 @@ remain available outside Actions. This proves synthetic PostgreSQL process
 acceptance of the released bytes; it does not provide a complete enrollment
 container/stack, target migration, operational rollback or live acceptance.
 
+The managed process test continues through provider-reported registration,
+setup-key disable and deletion, replay rejection, late ACK, device revocation
+and receipt-based peer retirement by a restarted worker. The disposable TLS
+provider simulates registration and audit retention. The fixture advances
+only the provider retry timer in SQL. The binaries own every lease and state
+transition. The release evidence gate requires this subtest and the PostgreSQL
+cases for lost replies, regressing usage, expiry, withdrawal, retirement,
+abandonment and locked grants. See [overlay key cleanup](overlay-broker.md#setup-key-cleanup-and-device-retirement).
+
 The Android engine catalogue in the Devices workspace uses the same source
 revision as the combined requirements register. When updating that pin, run
 `python3 tools/android_engine_build.py /path/to/pinned/android --write`.
@@ -510,3 +519,18 @@ for exact response recognition, privacy bounds and older-artifact limits.
 ## Immutable local-trial CONFIG clock plan
 
 The source-only private storage port requires three ordinary and seven actual-role PostgreSQL roots through `tools/check_local_trial_clock.py`. Its four checker tests preserve the exact inventory and fail closed on missing, foreign, skipped, duplicate or incomplete outcomes. No local Go/PG execution is acceptance. See [scope and invariants](local-trial-clock.md); independent signed baseline and final CONFIG authority remain separate prerequisites.
+
+## Transport capabilities and direct ICE
+
+The portable NetBird node accepts optional `directIceTimeoutSeconds` from 2
+to 30 for direct mode. Omission preserves the existing eight-second default.
+The emitted engine spelling is `direct_ice_timeout_seconds`. Configure this
+option only on compatible clients. It never changes the managed identity and
+cannot authorize a physical path in VLESS mode.
+
+The compiler distinguishes VLESS datagrams inside a TCP stream from the UDP
+carrier of XHTTP with HTTP/3. The first TLS ALPN selects the carrier unless
+REALITY selects HTTP/2. A selector must satisfy the carrier on every branch.
+Explicit IPv6 DNS servers, IPv6 route prefixes and next-hop addresses cannot
+target a known IPv4-only path. See `internal/configuration/carrier_test.go`.
+Protocol reachability and external provider approval require separate evidence.

@@ -429,11 +429,12 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 				}
 				result.TCP = result.TCP && child.TCP
 				result.UDP = result.UDP && child.UDP
+				result.IPv4Only = result.IPv4Only || child.IPv4Only
 				result.Hops = max(result.Hops, child.Hops)
 				level = max(level, levels[member]+1)
 			}
 		case "netbird":
-			result = GraphCapability{TCP: true, UDP: true, Hops: 1}
+			result = GraphCapability{IPv4Only: true, TCP: true, UDP: true, Hops: 1}
 			if n["connection_mode"] == "vless" {
 				detour := n["detour"].(string)
 				child, e := visit(detour, depth+1)
@@ -447,7 +448,7 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 			result = graphProfile(n, map[string]bool{})
 			if detour, exists := n["detour"]; exists {
 				child, e := visit(detour.(string), depth+1)
-				if e != nil || !child.TCP {
+				if e != nil || !supportsCarrier(child, n) {
 					return result, ErrInvalid
 				}
 				result.Hops += child.Hops
@@ -471,7 +472,7 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 }
 
 func adaptiveIssuedNetBird(node map[string]any) error {
-	if !adaptiveIssuedFields(node, "type tag connection_mode management_url managed hostname detour") {
+	if !adaptiveIssuedFields(node, "type tag connection_mode management_url managed hostname detour direct_ice_timeout_seconds") {
 		return ErrInvalid
 	}
 	managed, ok := node["managed"].(map[string]any)
@@ -479,6 +480,13 @@ func adaptiveIssuedNetBird(node map[string]any) error {
 		return ErrInvalid
 	}
 	n := NetBirdNode{}
+	if raw, ok := node["direct_ice_timeout_seconds"]; ok {
+		seconds, valid := adaptiveIssuedInt(raw)
+		if !valid || seconds < 2 || seconds > 30 {
+			return ErrInvalid
+		}
+		n.DirectICETimeoutSeconds = int(seconds)
+	}
 	var valid bool
 	for key, dst := range map[string]*string{"tag": &n.Tag, "connection_mode": &n.Mode, "management_url": &n.ManagementURL, "hostname": &n.Hostname, "detour": &n.Detour} {
 		*dst, valid = adaptiveIssuedString(node, key, key != "hostname" && key != "detour")

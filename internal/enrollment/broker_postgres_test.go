@@ -728,3 +728,163 @@ func TestSQLBrokerRegistrationRacingWithdrawalPreservesPeerAndMissingOwnershipNe
 		})
 	}
 }
+
+func issuedBrokerForCleanup(t *testing.T) (*brokerFixture, *BrokerPolicies) {
+	t.Helper()
+	f, p, m := brokerPolicyFixture(t)
+	if err := p.publish(t.Context(), f.session.DeviceID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	h := currentBrokerHead(t, m, f.request.Namespace)
+	b, state, _, err := m.readHeadScope(t.Context(), h)
+	if err != nil || state != "queued" {
+		t.Fatal("missing reservation", err)
+	}
+	f.scope, f.binding = b, b.Binding
+	f.request.Reference, f.request.Version = h.reference, h.version
+	f.store.OverlayBrokerPending = true
+	f.run(t)
+	if err = m.DeliverReady(t.Context(), p, f.api.Roots, f.clock); err != nil {
+		t.Fatal(err)
+	}
+	f.clock = f.clock.Add(time.Second)
+	f.api.Clock = func() time.Time { return f.clock }
+	return f, m
+}
+
+func (f *brokerFixture) checkBrokerCopies(t *testing.T, raw, wrapped, used bool) {
+	t.Helper()
+	var hasRaw, hasWrapped, hasUse bool
+	err := fixtureOwner.QueryRow(`SELECT b.secret IS NOT NULL,g.envelope IS NOT NULL,b.provider_used=1
+ FROM identity_overlay_broker b JOIN identity_overlay_grants g USING(device,reference,version)
+ WHERE b.device=$1 AND b.reference=$2 AND b.version=$3`, f.session.DeviceID, f.request.Reference, f.request.Version).Scan(&hasRaw, &hasWrapped, &hasUse)
+	if err != nil || hasRaw != raw || hasWrapped != wrapped || hasUse != used {
+		t.Fatal("unexpected key retention or usage evidence", err)
+	}
+}
+
+func (f *brokerFixture) checkCredentialStatus(t *testing.T, consume bool, want int) {
+	t.Helper()
+	if status := f.call(t, consume).Code; status != want {
+		t.Fatalf("credential response %d, want %d", status, want)
+	}
+}
+
+func TestSQLBrokerObservedUseSurvivesLostDisableAndRegressingCounter(t *testing.T) {
+	f, m := issuedBrokerForCleanup(t)
+	f.checkCredentialStatus(t, false, 200)
+	f.checkBrokerCopies(t, true, true, false)
+	f.provider.key.UsedTimes = 1
+	f.provider.beforeDisable = func() {
+		// Simulate a failed mutation after a successful ownership-checked read.
+		// Another connection must already see use and reject the wrapped copy.
+		f.checkBrokerCopies(t, false, true, true)
+		f.checkCredentialStatus(t, false, 409)
+		f.store.OverlayBrokerPending = false
+		f.checkCredentialStatus(t, false, 409)
+		f.store.OverlayBrokerPending = true
+		f.provider.errorAll = &netbirdapi.Error{Code: "transport_unavailable", OutcomeUnknown: true}
+	}
+	f.run(t)
+	f.provider.beforeDisable = nil
+	f.provider.errorAll = nil
+	f.provider.key.UsedTimes = 0
+	f.run(t)
+	if f.state(t) != "disabled" || f.provider.remove != 0 || f.provider.removePeer != 0 {
+		t.Fatal("counter regression authorized cleanup or renewal")
+	}
+	if err := m.Schedule(t.Context(), f.clock); err != nil {
+		t.Fatal(err)
+	}
+	f.checkBrokerCopies(t, false, false, true)
+	f.checkCredentialStatus(t, false, 409)
+	original := f.request.OperationID
+	f.request.OperationID = random()
+	f.checkCredentialStatus(t, true, 409)
+	f.request.OperationID = original
+	f.checkCredentialStatus(t, true, 200)
+	f.checkCredentialStatus(t, true, 200)
+	f.provider.key.UsedTimes = 1
+	f.run(t)
+	f.run(t)
+	if f.state(t) != "established" || f.provider.create != 1 || f.provider.remove != 1 || f.provider.removePeer != 0 {
+		t.Fatal("late ACK changed peer authority")
+	}
+}
+
+func TestSQLBrokerErasesClosedSetupCopiesWithoutProviderOrPhone(t *testing.T) {
+	for _, reason := range []string{"deadline", "withdrawal", "retirement", "abandonment"} {
+		t.Run(reason, func(t *testing.T) {
+			f, m := issuedBrokerForCleanup(t)
+			switch reason {
+			case "deadline":
+				f.clock = time.UnixMilli(f.scope.DeadlineMs - 1)
+				if err := m.Schedule(t.Context(), f.clock); err != nil {
+					t.Fatal(err)
+				}
+				f.checkBrokerCopies(t, true, true, false)
+				f.clock = f.clock.Add(time.Millisecond)
+				f.now = f.clock
+			case "withdrawal":
+				f.withdrawKey(t)
+			case "retirement":
+				f.retire(t)
+			case "abandonment":
+				// An authorized client can abandon a grant before first fetch.
+				f.checkCredentialStatus(t, true, 200)
+			}
+			for range 2 {
+				if err := m.Schedule(t.Context(), f.clock); err != nil {
+					t.Fatal(err)
+				}
+				f.checkBrokerCopies(t, false, false, false)
+			}
+			f.checkCredentialStatus(t, false, 409)
+			if f.provider.disable != 0 || f.provider.remove != 0 || f.provider.removePeer != 0 {
+				t.Fatal("publisher impersonated provider cleanup")
+			}
+			f.run(t)
+			f.run(t)
+			want := "cleared"
+			if reason == "retirement" {
+				want = "retired"
+			}
+			if f.state(t) != want || f.provider.create != 1 || f.provider.disable != 1 || f.provider.remove != 1 || f.provider.removePeer != 0 {
+				t.Fatal("unused cleanup affected peer authority")
+			}
+		})
+	}
+}
+
+func TestSQLBrokerCleanupSkipsBusyGrantAndPreventsLateSecretRestore(t *testing.T) {
+	f, m := issuedBrokerForCleanup(t)
+	f.withdrawKey(t)
+	if _, err := fixtureBroker.Exec(`UPDATE identity_overlay_broker SET secret=decode('01','hex')
+ WHERE device=$1 AND reference=$2 AND version=$3`, f.session.DeviceID, f.request.Reference, f.request.Version); err != nil {
+		t.Fatal(err)
+	}
+	f.checkBrokerCopies(t, false, true, false)
+	tx, err := fixtureOwner.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var locked bool
+	if err = tx.QueryRow(`SELECT true FROM identity_overlay_grants
+ WHERE device=$1 AND reference=$2 AND version=$3 FOR UPDATE`, f.session.DeviceID, f.request.Reference, f.request.Version).Scan(&locked); err != nil || !locked {
+		t.Fatal("lock addressed grant", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err = m.Schedule(ctx, f.clock); err != nil {
+		t.Fatal("publisher waited for the busy grant", err)
+	}
+	f.checkBrokerCopies(t, false, true, false)
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Schedule(t.Context(), f.clock); err != nil {
+		t.Fatal(err)
+	}
+	f.checkBrokerCopies(t, false, false, false)
+}

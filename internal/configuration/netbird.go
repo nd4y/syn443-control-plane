@@ -12,15 +12,16 @@ import (
 // grants and replaces its own addressed reference before signing a policy.
 // Direct describes the underlay; peer P2P/relay choice remains SDK fallback.
 type NetBirdNode struct {
-	Tag           string `json:"tag"`
-	OverlayID     string `json:"overlayId"`
-	ResourceID    string `json:"resourceId"`
-	NetworkID     string `json:"networkId"`
-	IdentityEpoch int64  `json:"identityEpoch"`
-	ManagementURL string `json:"managementUrl"`
-	Hostname      string `json:"hostname,omitempty"`
-	Mode          string `json:"mode"`
-	Detour        string `json:"detour,omitempty"`
+	Tag                     string `json:"tag"`
+	OverlayID               string `json:"overlayId"`
+	ResourceID              string `json:"resourceId"`
+	NetworkID               string `json:"networkId"`
+	IdentityEpoch           int64  `json:"identityEpoch"`
+	ManagementURL           string `json:"managementUrl"`
+	Hostname                string `json:"hostname,omitempty"`
+	DirectICETimeoutSeconds int    `json:"directIceTimeoutSeconds,omitempty"`
+	Mode                    string `json:"mode"`
+	Detour                  string `json:"detour,omitempty"`
 }
 
 func (NetBirdNode) String() string   { return "ConfigurationNetBird([redacted])" }
@@ -34,6 +35,9 @@ func (n NetBirdNode) validate() error {
 	if n.Hostname != "" && (len(n.Hostname) > 63 || strings.Contains(n.Hostname, ".") || !networkHost(n.Hostname, false)) {
 		return ErrInvalid
 	}
+	if seconds := n.DirectICETimeoutSeconds; seconds != 0 && (n.Mode != "direct" || seconds < 2 || seconds > 30) {
+		return ErrInvalid
+	}
 	if n.Mode != "direct" && n.Mode != "vless" || n.Mode == "direct" && n.Detour != "" || n.Mode == "vless" && (!graphTag(n.Detour) || n.Detour == n.Tag) {
 		return ErrInvalid
 	}
@@ -45,6 +49,9 @@ func (n NetBirdNode) outbound() map[string]any {
 		"managed": map[string]any{"overlayId": n.OverlayID, "resourceId": n.ResourceID, "networkId": n.NetworkID, "identityEpoch": n.IdentityEpoch, "setupReference": "", "setupVersion": 0}}
 	if n.Hostname != "" {
 		result["hostname"] = n.Hostname
+	}
+	if n.DirectICETimeoutSeconds != 0 {
+		result["direct_ice_timeout_seconds"] = n.DirectICETimeoutSeconds
 	}
 	if n.Mode == "vless" {
 		result["detour"] = n.Detour

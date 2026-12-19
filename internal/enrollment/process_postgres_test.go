@@ -263,7 +263,7 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 	if bytes.Contains(apiLog.Bytes(), []byte(token)) || bytes.Contains(apiLog.Bytes(), []byte(session.AccessToken)) {
 		t.Fatal("API token in process output")
 	}
-	stopAPI, _ = startProcess(t, "enrollment-api", []string{"SYN443_ENROLLMENT_CONFIG=" + apiFile})
+	stopAPI, currentAPILog := startProcess(t, "enrollment-api", []string{"SYN443_ENROLLMENT_CONFIG=" + apiFile})
 	defer stopAPI()
 	waitForAPI()
 	status, _, _ = call("GET", "/v1/device/policy", session.AccessToken, session.Nonce, proof, nil)
@@ -343,34 +343,98 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 		}
 		setup := fmt.Sprintf("%x-%x-%x-%x-%x", idValue[:4], idValue[4:6], idValue[6:8], idValue[8:10], idValue[10:])
 		var operationName string
-		var providerExpiry time.Time
+		var providerExpiry, registeredAt time.Time
+		var disabled, keyRemoved, peerRemoved bool
+		var peerReads, auditReads int
 		var providerMu sync.Mutex
 		provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			providerRequests.Add(1)
 			providerMu.Lock()
 			defer providerMu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			if r.URL.Path == "/api/accounts" {
-				json.NewEncoder(w).Encode([]map[string]string{{"id": "account-a"}})
-				return
+			respond := func(value any) { _ = json.NewEncoder(w).Encode(value) }
+			used := 0
+			if !registeredAt.IsZero() {
+				used = 1
 			}
-			if r.Method == "POST" && r.URL.Path == "/api/setup-keys" {
+			switch r.Method + " " + r.URL.Path {
+			case "GET /api/accounts":
+				respond([]map[string]string{{"id": "account-a"}})
+				return
+			case "POST /api/setup-keys":
 				creates.Add(1)
 				var body struct {
-					Name string `json:"name"`
+					Name   string   `json:"name"`
+					Type   string   `json:"type"`
+					Limit  int      `json:"usage_limit"`
+					Groups []string `json:"auto_groups"`
 				}
-				if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body) != nil {
-					w.WriteHeader(400)
+				if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body) != nil ||
+					body.Type != "one-off" || body.Limit != 1 || len(body.Groups) != 1 || body.Groups[0] != "group-a" ||
+					!strings.HasPrefix(body.Name, "syn443-") || operationName != "" {
+					t.Error("invalid or repeated provider enrollment")
+					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 				operationName = body.Name
 				providerExpiry = time.Now().UTC().Add(24 * time.Hour)
-			}
-			if r.URL.Path != "/api/setup-keys" && r.URL.Path != "/api/setup-keys/key-a" {
-				w.WriteHeader(404)
+			case "GET /api/setup-keys/key-a":
+				if keyRemoved {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+			case "PUT /api/setup-keys/key-a":
+				var body struct {
+					Revoked bool `json:"revoked"`
+				}
+				if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body) != nil || !body.Revoked || disabled || used != 1 {
+					t.Error("unexpected provider-key disable")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				disabled = true
+			case "GET /api/events/audit":
+				auditReads++
+				if !disabled || keyRemoved {
+					t.Error("unexpected audit after retention or before disable")
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				respond([]map[string]any{{"id": "event-a", "timestamp": registeredAt, "activity_code": "peer.setupkey.add",
+					"initiator_id": "key-a", "target_id": "peer-a", "meta": map[string]string{"setup_key_name": operationName}}})
+				return
+			case "GET /api/peers/peer-a":
+				peerReads++
+				if peerRemoved || registeredAt.IsZero() {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				respond(map[string]any{"id": "peer-a", "created_at": registeredAt})
+				return
+			case "DELETE /api/setup-keys/key-a":
+				if keyRemoved || !disabled || peerReads != 1 || peerRemoved {
+					t.Error("provider key removed before ownership check")
+				}
+				keyRemoved = true
+				w.WriteHeader(http.StatusNoContent)
+				return
+			case "DELETE /api/peers/peer-a":
+				if peerRemoved || !keyRemoved || peerReads != 2 {
+					t.Error("peer removed without a fresh creation check")
+				}
+				peerRemoved = true
+				w.WriteHeader(http.StatusNoContent)
+				return
+			default:
+				t.Error("unexpected provider route")
+				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"id": "key-a", "name": operationName, "key": setup, "type": "one-off", "valid": true, "revoked": false, "used_times": 0, "usage_limit": 1, "auto_groups": []string{"group-a"}, "expires": providerExpiry})
+			result := map[string]any{"id": "key-a", "name": operationName, "type": "one-off", "valid": used == 0 && !disabled, "revoked": disabled, "used_times": used, "usage_limit": 1, "auto_groups": []string{"group-a"}, "expires": providerExpiry}
+			if r.Method == http.MethodPost {
+				result["key"] = setup
+			}
+			respond(result)
 		}))
 		defer provider.Close()
 		providerConfig := BrokerRuntimeConfig{Database: fixtureBrokerDSN, EncryptionKey: config.EncryptionKey, FixtureLoopback: true, Resources: []BrokerResource{{ResourceID: "fixture-resource", Revision: 1, AccountID: "account-a", APIOrigin: provider.URL, ManagementOrigin: "https://overlay.example.invalid", NetworkID: "fixture-network", Groups: []string{"group-a"}, Token: "synthetic-netbird-management-token", RootCA: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: provider.Certificate().Raw})), AllowedNetworks: []string{"127.0.0.1/32"}}}}
@@ -455,8 +519,6 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 			}
 			time.Sleep(2 * time.Second)
 		}
-		stopProvider()
-		stopWorker()
 		if !ready || creates.Load() != 1 {
 			t.Fatal("actual provider/publisher pipeline did not deliver exactly once")
 		}
@@ -464,8 +526,90 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 		if e != nil || credential.Value != setup {
 			t.Fatal("actual addressed credential invalid", e)
 		}
-		if strings.Contains(providerLog.String(), setup) || strings.Contains(workerLog.String(), setup) || strings.Contains(providerLog.String(), providerConfig.Resources[0].Token) {
-			t.Fatal("provider/credential secret in process diagnostics")
+		t.Run("registered_key_cleanup_and_device_retirement", func(t *testing.T) {
+			// The provider fixture now reports a registration against that one
+			// key. No device ACK is sent until both ciphertext copies are gone.
+			providerMu.Lock()
+			registeredAt = time.Now().UTC()
+			providerMu.Unlock()
+			waitFor := func(want string) {
+				t.Helper()
+				deadline := time.Now().Add(15 * time.Second)
+				for time.Now().Before(deadline) {
+					// Advance only the disposable provider retry timer. All leases,
+					// authorization decisions and state transitions belong to the binaries.
+					if _, err := fixtureOwner.Exec(`UPDATE identity_overlay_broker SET next_ms=0
+ WHERE device=$1 AND reference=$2 AND version=$3 AND lease='' AND next_ms>0
+ AND (state IN ('issued','registered') OR state='established' AND retire)`, session.DeviceID, ref.SetupReference, ref.SetupVersion); err != nil {
+						t.Fatal("schedule isolated provider retry", err)
+					}
+					var ready bool
+					if err := fixtureOwner.QueryRow(`SELECT b.state=$4 AND b.retire=($4='retired') AND
+ b.provider_used=1 AND b.peer_evidence IS NOT NULL AND b.secret IS NULL AND g.envelope IS NULL
+ AND (d.consumed_ms IS NOT NULL)=($4='retired')
+ FROM identity_overlay_broker b JOIN identity_overlay_grants g USING(device,reference,version)
+ JOIN identity_overlay_deliveries d USING(device,reference,version)
+ WHERE b.device=$1 AND b.reference=$2 AND b.version=$3`, session.DeviceID, ref.SetupReference, ref.SetupVersion, want).Scan(&ready); err != nil {
+						t.Fatal("read isolated broker lifecycle", err)
+					}
+					if ready {
+						return
+					}
+					time.Sleep(150 * time.Millisecond)
+				}
+				t.Fatal("managed provider lifecycle did not reach", want)
+			}
+			waitFor("established")
+			stopProvider()
+			providerMu.Lock()
+			preserved := disabled && keyRemoved && !peerRemoved && peerReads == 1 && auditReads == 1
+			providerMu.Unlock()
+			if !preserved {
+				t.Fatal("key cleanup did not preserve the registered peer")
+			}
+			code, _, data := call("POST", "/v1/device/overlay/fetch", session.AccessToken, session.Nonce, "", request)
+			if code != http.StatusConflict || bytes.Contains(data, []byte(delivered.Envelope)) {
+				t.Fatal("provider-confirmed use allowed another fetch", code)
+			}
+			code, _, data = call("POST", "/v1/device/overlay/consume", session.AccessToken, session.Nonce, "", request)
+			var ack OverlayReply
+			if code != http.StatusOK || identity.Decode(data, &ack, true) != nil || !ack.Consumed || ack.Envelope != "" {
+				t.Fatal("late erasure ACK failed", code)
+			}
+			code, _, data = call("GET", "/v1/device/policy", session.AccessToken, session.Nonce, "", nil)
+			if code != http.StatusOK || !bytes.Equal(data, bundle) {
+				t.Fatal("credential cleanup changed the signed policy", code)
+			}
+			revoke, _ := json.Marshal(map[string]string{"requestId": random()})
+			for range 2 {
+				code, _, _ = call("POST", "/v1/device/revoke", session.AccessToken, session.Nonce, "", revoke)
+				if code != http.StatusNoContent {
+					t.Fatal("device revoke or idempotent retry failed", code)
+				}
+			}
+			code, _, _ = call("GET", "/v1/device/policy", session.AccessToken, session.Nonce, "", nil)
+			if code != http.StatusForbidden {
+				t.Fatal("revoked device retained policy access", code)
+			}
+			// A fresh worker must use the saved receipt. The audit endpoint is
+			// unavailable after key deletion and cannot authorize another peer.
+			stopRestored, restoredLog := startProcess(t, "overlay-worker", []string{"SYN443_OVERLAY_BROKER_CONFIG=" + providerFile})
+			waitFor("retired")
+			stopRestored()
+			providerMu.Lock()
+			retired := peerRemoved && peerReads == 2 && auditReads == 1 && creates.Load() == 1
+			providerMu.Unlock()
+			if !retired || strings.Contains(restoredLog.String(), setup) || strings.Contains(restoredLog.String(), providerConfig.Resources[0].Token) {
+				t.Fatal("retirement failed or exposed a provider secret")
+			}
+		})
+		stopProvider()
+		stopWorker()
+		stopAPI()
+		for _, output := range []*bytes.Buffer{currentAPILog, providerLog, workerLog} {
+			if strings.Contains(output.String(), setup) || strings.Contains(output.String(), providerConfig.Resources[0].Token) || strings.Contains(output.String(), delivered.Envelope) {
+				t.Fatal("provider/credential secret in process diagnostics")
+			}
 		}
 	}
 	stopWorker()
