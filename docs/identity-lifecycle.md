@@ -1,5 +1,19 @@
 # Identity lifecycle and interrupted enrollment
 
+## Temporary failures on device requests
+
+If reading a device request fails before EOF, the shared device reader and the
+telemetry endpoint return 503 temporarily_unavailable. A partial request never
+reaches proof verification or a session mutation. Endpoint-specific size,
+media type and body checks still apply. A refresh retry uses the original
+request ID and body within the existing replay deadline.
+
+When acknowledging activation, a database error reading the publication
+returns 503. An absent row, absent publication, withdrawn approval or grant
+mismatch still returns 403. Neither error acknowledges the policy.
+
+## Account and key ownership
+
 The server accepting a request and the client receiving its response are different events. An enrollment can consume a device slot even if the phone loses the response, closes the browser, crashes or logs out. A client must not create a new key and silently abandon every earlier registration. It also must not retain logged-out private credentials merely to perform future cleanup.
 
 ## Owner-authenticated cleanup

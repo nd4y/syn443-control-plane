@@ -43,8 +43,12 @@ func serveTelemetry(w http.ResponseWriter, r *http.Request, store *Store, origin
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, telemetry.MaxBatchBytes+1))
 	defer clear(raw)
-	if err != nil || len(raw) > telemetry.MaxBatchBytes {
+	if len(raw) > telemetry.MaxBatchBytes {
 		failure(w, identity.ErrInvalid)
+		return
+	}
+	if err != nil {
+		failure(w, ErrUnavailable)
 		return
 	}
 	proof, err := boundRequestProof(r, origin+telemetryPath, token, raw, now)

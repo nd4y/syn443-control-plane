@@ -5,7 +5,9 @@ package enrollment
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -59,6 +61,47 @@ func TestActivationReportRequiresCurrentPublicationAndBoundProof(t *testing.T) {
 	if _, e := fixturePublisher.Exec(`UPDATE identity_policy_activation SET outcome='degraded'`); e == nil {
 		t.Fatal("publisher acquired device-report mutation")
 	}
+}
+
+func TestActivationPublicationReadFailureKeepsDenialsSeparate(t *testing.T) {
+	f := newFixture(t, 1)
+	k := key(t)
+	session, _, _ := f.register(t, k)
+	ctx := t.Context()
+	if err := f.publisher().RunOnce(ctx, f.now); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	grant := f.grant.Hash()
+	check := func(readCtx context.Context, device, expectedGrant string, want error, status int) {
+		t.Helper()
+		body, revision, err := activationPublication(readCtx, tx, device, expectedGrant)
+		if !errors.Is(err, want) || len(body) != 0 || revision != 0 {
+			t.Fatal("failed lookup returned the wrong class or exposed a publication")
+		}
+		response := httptest.NewRecorder()
+		failure(response, err)
+		expect(t, response, status)
+	}
+	check(ctx, random(), grant, ErrDenied, http.StatusForbidden)
+	check(ctx, session.DeviceID, random(), ErrDenied, http.StatusForbidden)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	check(cancelled, session.DeviceID, grant, ErrUnavailable, http.StatusServiceUnavailable)
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same session can still acknowledge the current publication.
+	publication := f.call(t, k, http.MethodGet, "/v1/device/policy", session.AccessToken, session.Nonce, nil)
+	expect(t, publication, http.StatusOK)
+	report := ActivationReport{Version: 1, PolicyRevision: 1, EnvelopeHash: identity.Hash(publication.Body.Bytes()),
+		ActivationGeneration: 1, Outcome: "committed", ActivePolicyRevision: 1}
+	expect(t, f.call(t, k, http.MethodPost, activationStatusPath, session.AccessToken, session.Nonce, activationBody(t, report)), http.StatusNoContent)
 }
 
 func TestActivationRollbackReportsPreviousActiveRevisionWithoutChangingDesiredPolicy(t *testing.T) {

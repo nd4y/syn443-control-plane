@@ -385,12 +385,22 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isFetchResult {
 		defer func() { clear(raw) }()
 	}
-	if e != nil || int64(len(raw)) > maxBody || r.Method == "GET" && len(raw) != 0 {
+	if int64(len(raw)) > maxBody || r.Method == "GET" && len(raw) != 0 {
 		failure(w, identity.ErrInvalid)
 		return
 	}
 	if r.Method == "POST" && !isFetchResult && r.Header.Get("Content-Type") != "application/json" {
 		failure(w, identity.ErrInvalid)
+		return
+	}
+	if e != nil {
+		// A broken upload cannot establish whether the bound proof is valid.
+		// Never dispatch a partial body, even if it contains a complete JSON value.
+		if strings.HasPrefix(path, "/v1/device/") {
+			failure(w, ErrUnavailable)
+		} else {
+			failure(w, identity.ErrInvalid)
+		}
 		return
 	}
 	if isLocalTrialWitness {
