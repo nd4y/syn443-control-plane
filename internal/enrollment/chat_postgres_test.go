@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/supportchat"
@@ -454,6 +455,174 @@ func TestChatConcurrentIdempotencyAndReplay(t *testing.T) {
 	expect(t, f.rawCall("POST", "/v1/chat/self", c.session.AccessToken, proof, body), 401)
 	f.api.ChatEnabled = false
 	chatCall(t, f, c, "self", struct{}{}, 404)
+}
+
+// AC92 checks idempotency across two devices of one authenticated account.
+// Capture the first replies as witnesses only. A retry must work from the
+// original request alone, including after a database restore and API restart.
+func TestChatTwoDevicesConcurrentReplayConflictAndSQLRestore(t *testing.T) {
+	f, a := chatSetup(t)
+	k := key(t)
+	session, _, _ := f.register(t, k)
+	b := chatClient{k, session, a.owner}
+	thread := chatSelf(t, f, a)
+	if a.session.DeviceID == b.session.DeviceID || chatSelf(t, f, b) != thread {
+		t.Fatal("expected two devices of one account")
+	}
+
+	pair := func(x, y supportchat.SendRequest) [2]*httptest.ResponseRecorder {
+		t.Helper()
+		const path = "/v1/chat/send"
+		ctx := t.Context()
+		var wg sync.WaitGroup
+		defer wg.Wait() // Release the lock first if the test fails.
+		lock, err := fixtureOwner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Rollback()
+		var owner string
+		if err = lock.QueryRowContext(ctx, `SELECT owner FROM identity_accounts WHERE owner=$1 FOR UPDATE`, a.owner).Scan(&owner); err != nil {
+			t.Fatal(err)
+		}
+		var replies [2]*httptest.ResponseRecorder
+		requests := [2]supportchat.SendRequest{x, y}
+		for i, c := range [2]chatClient{a, b} {
+			raw, err := json.Marshal(requests[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			proof := signed(t, c.key, "POST", f.origin+path, c.session.AccessToken, c.session.Nonce, raw, f.now)
+			wg.Go(func() {
+				replies[i] = f.rawCall("POST", path, c.session.AccessToken, proof, raw)
+			})
+		}
+		// Observe two real API transactions waiting on the account lock.
+		// A start signal alone would also permit sequential execution.
+		deadline := time.Now().Add(6 * time.Second)
+		for {
+			var waiting int
+			if err = fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+			 WHERE datname=current_database() AND usename='syn443_identity_api'
+			 AND state='active' AND wait_event_type='Lock'
+			 AND query LIKE 'SELECT enabled,device_limit,valid_until,grant_hash FROM identity_accounts%FOR UPDATE'`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting == 2 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("chat sends did not overlap on the account lock")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err = lock.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		wg.Wait()
+		return replies
+	}
+	msg := func(id, text string) supportchat.SendRequest {
+		return supportchat.SendRequest{Conversation: thread, ClientID: chatID(id), Text: text}
+	}
+	first := msg("a", "duplicate")
+	duplicate := pair(first, first)
+	for _, r := range duplicate {
+		expect(t, r, http.StatusOK)
+	}
+	if !bytes.Equal(duplicate[0].Body.Bytes(), duplicate[1].Body.Bytes()) {
+		t.Fatal("same owner and client ID returned two receipts")
+	}
+
+	winner, loser := msg("b", "left"), msg("b", "right")
+	conflict := pair(winner, loser)
+	if conflict[1].Code == http.StatusOK {
+		winner, loser = loser, winner
+		conflict[0], conflict[1] = conflict[1], conflict[0]
+	}
+	expect(t, conflict[0], http.StatusOK)
+	expect(t, conflict[1], http.StatusConflict)
+	var reason struct {
+		Code string `json:"code"`
+	}
+	if err := identity.Decode(conflict[1].Body.Bytes(), &reason, true); err != nil || reason.Code != "idempotency_conflict" {
+		t.Fatal("changed payload did not cause an idempotency conflict", err)
+	}
+
+	left, right := msg("c", "third"), msg("d", "fourth")
+	independent := pair(left, right)
+	for _, r := range independent {
+		expect(t, r, http.StatusOK)
+	}
+	receipts := []struct {
+		request supportchat.SendRequest
+		reply   *httptest.ResponseRecorder
+	}{{first, duplicate[0]}, {winner, conflict[0]}, {left, independent[0]}, {right, independent[1]}}
+	bySeq := map[int64]supportchat.Message{}
+	for i, row := range receipts {
+		var m supportchat.Message
+		if err := identity.Decode(row.reply.Body.Bytes(), &m, true); err != nil || m.ID == "" || m.Sender != a.owner ||
+			m.Conversation != thread || m.ClientID != row.request.ClientID || m.Text != row.request.Text ||
+			m.Sequence < 1 || m.Sequence > 4 || (i < 2 && m.Sequence != int64(i+1)) {
+			t.Fatal("invalid publication receipt", err)
+		}
+		bySeq[m.Sequence] = m
+	}
+	if len(bySeq) != 4 {
+		t.Fatal("duplicate or missing sequence")
+	}
+
+	history := func(c chatClient) []byte {
+		t.Helper()
+		r := chatCall(t, f, c, "messages", map[string]string{"conversation": thread}, http.StatusOK)
+		var page struct {
+			Messages []supportchat.Message `json:"messages"`
+			PeerRead int64                 `json:"peerRead"`
+		}
+		if err := identity.Decode(r.Body.Bytes(), &page, true); err != nil || len(page.Messages) != 4 {
+			t.Fatal("wrong history length", err)
+		}
+		// The two distinct sends may arrive in either order. The server
+		// assigns their sequence and returns the most recent message first.
+		for i, m := range page.Messages {
+			want := bySeq[int64(4-i)]
+			if m.Sequence != want.Sequence || m.ID != want.ID || m.ClientID != want.ClientID || m.Text != want.Text {
+				t.Fatal("history order differs from committed receipts")
+			}
+		}
+		return r.Body.Bytes()
+	}
+	before := history(a)
+	restored := restoreFixture(t)
+	chatCall(t, f, a, "send", msg("e", "outside snapshot"), http.StatusOK)
+	store, err := NewStore(restored, f.encryption)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := NewAPI(store, f.v, f.origin, f.api.Roots, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.Clock = f.api.Clock
+	api.ChatEnabled = true
+	f.api = api
+	for _, c := range []chatClient{a, b} {
+		for _, row := range receipts {
+			retry := chatCall(t, f, c, "send", row.request, http.StatusOK)
+			if !bytes.Equal(retry.Body.Bytes(), row.reply.Body.Bytes()) {
+				t.Fatal("lost receipt was not recovered exactly")
+			}
+		}
+		chatCall(t, f, c, "send", loser, http.StatusConflict)
+		if !bytes.Equal(before, history(c)) {
+			t.Fatal("restored history changed")
+		}
+	}
+	sent := chatCall(t, f, b, "send", msg("f", "after restore"), http.StatusOK)
+	var next supportchat.Message
+	if err := identity.Decode(sent.Body.Bytes(), &next, true); err != nil || next.Sequence != 5 {
+		t.Fatal("retry or conflict consumed a sequence", err)
+	}
 }
 
 func TestChatHTTPBoundariesDoNotReachSQLOrAcceptForeignOrigins(t *testing.T) {

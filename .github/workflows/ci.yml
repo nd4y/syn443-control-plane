@@ -1412,6 +1412,7 @@ jobs:
           python3 tools/check_support_reconnect_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
           for scenario in \
+            TestChatTwoDevicesConcurrentReplayConflictAndSQLRestore \
             TestSQLBrokerPolicyReadyDeliveryRechecksGrantAndSigner \
             TestSQLBrokerPolicyRejectsMalformedAndAmbiguousNativeDocumentsBeforeReserving \
             TestOverlayRejectsMalformedSignedReferences/valid-legacy-control \
