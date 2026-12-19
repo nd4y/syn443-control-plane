@@ -5,7 +5,7 @@ Specification 0.9. Each item appears once. The columns show which component regi
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Requirements | 292 | 138 | 61 | 93 | 0 |
-| Acceptance scenarios | 98 | 38 | 27 | 32 | 1 |
+| Acceptance scenarios | 98 | 40 | 25 | 32 | 1 |
 
 ## Component acceptance
 
@@ -16,7 +16,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | Requirements | Android | 93 | 199 | 0 | 0 |
 | Requirements | Control Plane | 61 | 231 | 0 | 0 |
 | Acceptance scenarios | Android | 33 | 64 | 0 | 1 |
-| Acceptance scenarios | Control Plane | 28 | 65 | 0 | 5 |
+| Acceptance scenarios | Control Plane | 26 | 67 | 0 | 5 |
 
 ## Requirement families
 
