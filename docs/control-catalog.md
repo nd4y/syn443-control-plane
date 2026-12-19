@@ -32,12 +32,30 @@ explicit upstream user revocation/expiry removes eligibility.
 The durable access denial is separate from refresh state: rename, credential
 rotation or a later network/authentication failure cannot revive a revoked cache.
 
-An unreadable response cannot produce a profile snapshot. Its failed job is the
-quarantine receipt shown in source history. The existing source-read permission
+An unreadable response or HTTP 401/403 cannot produce a profile snapshot.
+Its failed job is the quarantine receipt shown in source history. The existing source-read permission
 covers the job ID, source revision, time and reason. SQL erases the input on
 completion and records the outcome in the audit log. A new download uses a new
 job. Neither the active snapshot nor a pending comparison is replaced. Only
 a parsed snapshot can enter the review flow, with its own ID and hash.
+
+Losing exactly 20% of profiles is within the automatic threshold. A larger
+loss requires approval. Removing even one profile used by a published route
+prevents approval until the dependency is resolved.
+
+HTTP 410, an explicit provider revocation, confirmed expiry or spent quota
+blocks the signer and retires the pending approval and cache validators.
+A stale comparison, an old 304 or a previous successful operation receipt
+cannot restore access. A review also waits for any leased or submitted device
+fetch to finish. The console checks access again before sending an approval.
+The database repeats the check under the source lock.
+
+After expiry a fresh response must carry a future expiry. After quota
+exhaustion it must report available capacity. A new eligible response that
+still needs review sets internal access to `unknown`. Its new snapshot ID must
+be reviewed even if the profiles match an earlier candidate. Neither selection
+nor conditional fetch is permitted for the previous head. Only a successful
+promotion of a fresh snapshot restores `allowed`.
 
 Conditional HTTP validators are encrypted for the active snapshot and source
 revision. A quarantined candidate cannot attach its validators to the previous
@@ -63,8 +81,7 @@ two to eight concrete proxy paths and identical signed probes for the
 selector and its members. The selector cannot also be the default route,
 a detour for another outbound, or a DNS path. It is only issued to a
 client advertising `route.failover.v1`.
-Only a newly accepted verified snapshot can restore it. Cache TTL/provider expiry
-remain visible even when the most recent refresh failed. Source recipient
+Cache TTL and provider expiry remain visible even when the most recent refresh failed. Source recipient
 changes require both share and receive authority; device-fetched data is personal.
 Large removals are quarantined until an exact hash/head/revision-bound decision.
 Review cannot approve expired/quota-exhausted access or dangling profile references.

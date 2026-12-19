@@ -21,6 +21,7 @@ var ErrTLS = errors.New("subscription_tls_failed")
 var ErrAccess = errors.New("subscription_access_denied")
 var ErrRevoked = errors.New("subscription_access_revoked")
 var ErrExpired = errors.New("subscription_expired")
+var ErrExhausted = errors.New("quota_exhausted")
 var ErrEmpty = errors.New("subscription_empty_response")
 var ErrSize = errors.New("subscription_size_limit")
 
@@ -61,6 +62,19 @@ func origin(raw string) (string, error) {
 	}
 	return "https://" + strings.ToLower(u.Host), nil
 }
+
+// Restriction is independent of the profile body. A malformed response
+// cannot turn a confirmed expiry or spent quota into a parser failure.
+func (q Quota) Restriction(now time.Time) error {
+	if q.ExpiresAt > 0 && q.ExpiresAt <= now.Unix() {
+		return ErrExpired
+	}
+	if q.Known && q.Limit > 0 && q.Used >= q.Limit {
+		return ErrExhausted
+	}
+	return nil
+}
+
 func ParseQuota(raw string, now time.Time) (Quota, error) {
 	q := Quota{ObservedAt: now.Unix()}
 	if raw == "" {
@@ -235,9 +249,9 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 			res.Body.Close()
 			return Fetched{}, e
 		}
-		if result.Quota.ExpiresAt > 0 && result.Quota.ExpiresAt <= now.Unix() {
+		if e = result.Quota.Restriction(now); e != nil {
 			res.Body.Close()
-			return Fetched{}, ErrExpired
+			return Fetched{}, e
 		}
 		result.Cache = Cache{ETag: res.Header.Get("ETag"), LastModified: res.Header.Get("Last-Modified")}
 		if !safeHeader(result.Cache.ETag, 1024) || !safeHeader(result.Cache.LastModified, 128) {

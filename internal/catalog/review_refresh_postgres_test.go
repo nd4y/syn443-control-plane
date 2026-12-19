@@ -18,6 +18,9 @@ func TestSQLReviewedSnapshotAndLateProviderOutcomes(t *testing.T) {
 	for _, tc := range []struct{ name, phase, state, access string }{
 		{"malformed", "cancelled", "active", "allowed"},
 		{"unavailable", "cancelled", "active", "allowed"},
+		{"unauthorized", "cancelled", "active", "allowed"},
+		{"forbidden", "cancelled", "active", "allowed"},
+		{"quota", "failed", "quota_exhausted", "quota_exhausted"},
 		{"gone", "failed", "revoked", "revoked"},
 		{"expired", "failed", "expired", "expired"},
 	} {
@@ -51,6 +54,13 @@ func TestSQLReviewedSnapshotAndLateProviderOutcomes(t *testing.T) {
 						fmt.Fprint(w, "<html>invalid response</html>")
 					case "unavailable":
 						w.WriteHeader(http.StatusServiceUnavailable)
+					case "unauthorized":
+						w.WriteHeader(http.StatusUnauthorized)
+					case "forbidden":
+						w.WriteHeader(http.StatusForbidden)
+					case "quota":
+						w.Header().Set("Subscription-Userinfo", "upload=1; download=99; total=100")
+						fmt.Fprint(w, "http://one.example.invalid:443")
 					case "gone":
 						w.WriteHeader(http.StatusGone)
 					case "expired":

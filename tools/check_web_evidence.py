@@ -255,6 +255,8 @@ expected.update({
     'an unconfirmed publication cannot be cancelled as an upload on console',
 })
 expected.update({
+    'mobile source review blocks older candidates after revocation expiry or quota exhaustion',
+    'mobile source approval retry stops after access is revoked and the candidate is cleared',
     'mobile quarantine distinguishes an unreadable refresh from a reviewable source version',
     'mobile quarantine receipts preserve the older parsed candidate during approval',
     'mobile quarantine history rejects mismatched and nonterminal receipts without retaining stale data',

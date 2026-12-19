@@ -156,6 +156,12 @@ func (s *Store) Complete(ctx context.Context, job Job, profiles []subscriptions.
 	if e = resourceCurrent(ctx, tx, job, current); e != nil {
 		return Snapshot{}, e
 	}
+	// A missing header may preserve a prior limit, never establish recovery
+	// from a more recent confirmed denial. Validate before inheriting metadata.
+	if current.AccessState == "quota_exhausted" && !quota.Known ||
+		current.AccessState == "expired" && quota.ExpiresAt <= now.Unix() {
+		return Snapshot{}, subscriptions.ErrInvalid
+	}
 	var previous []subscriptions.Profile
 	if current.ActiveSnapshot != "" {
 		old, values, e := s.readSnapshot(ctx, tx, source.ID, current.ActiveSnapshot)
@@ -217,6 +223,10 @@ func (s *Store) Complete(ctx context.Context, job Job, profiles []subscriptions.
 	if result.Reason == "quota_exhausted" {
 		state = "quota_exhausted"
 		access = "quota_exhausted"
+	} else if result.State == "quarantined" && access != "allowed" && current.Mode != "manual" {
+		// The full fresh provider response is eligible for review. The old
+		// head is still ineligible for selection and conditional requests.
+		access = "unknown"
 	}
 	var activeValue any
 	if active != "" {

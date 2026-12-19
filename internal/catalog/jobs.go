@@ -321,7 +321,7 @@ func (s *Store) Cancel(ctx context.Context, actor Actor, id, request string, now
 	return tx.Commit()
 }
 func (s *Store) Fail(ctx context.Context, job Job, reason string, permanent bool, now time.Time) error {
-	allowed := map[string]bool{"subscription_fetch_unavailable": true, "subscription_tls_failed": true, "subscription_access_denied": true, "subscription_access_revoked": true, "subscription_expired": true, "subscription_empty_response": true, "subscription_size_limit": true, "subscription_invalid": true, "subscription_unsupported": true, "subscription_ambiguous": true, "resource_unavailable": true, "resource_denied": true}
+	allowed := map[string]bool{"subscription_fetch_unavailable": true, "subscription_tls_failed": true, "subscription_access_denied": true, "subscription_access_revoked": true, "subscription_expired": true, "quota_exhausted": true, "subscription_empty_response": true, "subscription_size_limit": true, "subscription_invalid": true, "subscription_unsupported": true, "subscription_ambiguous": true, "resource_unavailable": true, "resource_denied": true}
 	if !allowed[reason] {
 		reason = "subscription_fetch_unavailable"
 	}
@@ -358,7 +358,11 @@ func (s *Store) Fail(ctx context.Context, job Job, reason string, permanent bool
 		state = "expired"
 		access = "expired"
 	}
-	if reason == "subscription_empty_response" || reason == "subscription_invalid" || reason == "subscription_unsupported" || reason == "subscription_ambiguous" || reason == "subscription_size_limit" {
+	if reason == "quota_exhausted" {
+		state = "quota_exhausted"
+		access = "quota_exhausted"
+	}
+	if reason == "subscription_access_denied" || reason == "subscription_empty_response" || reason == "subscription_invalid" || reason == "subscription_unsupported" || reason == "subscription_ambiguous" || reason == "subscription_size_limit" {
 		// An unreadable response has no profiles to approve. Keep its
 		// terminal job and audit outcome as the quarantine receipt. Never
 		// retry under the same receipt or change either snapshot pointer.
@@ -368,14 +372,21 @@ func (s *Store) Fail(ctx context.Context, job Job, reason string, permanent bool
 	// A review may promote another snapshot without changing the source revision.
 	// A failure of the retired input cannot quarantine or reschedule that new head.
 	// Authoritative denial applies to the source under the still-current credentials.
-	if source.ActiveSnapshot != job.BaseSnapshot && state != "revoked" && state != "expired" {
+	denied := state == "revoked" || state == "expired" || state == "quota_exhausted"
+	if denied {
+		phase = "failed"
+	} else if source.ActiveSnapshot != job.BaseSnapshot {
 		return ErrStale
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE catalog_jobs SET phase=$2,reason=$3,lease='',lease_until=0,not_before=$4,updated_at=$5 WHERE id=$1`, job.ID, phase, reason, now.Unix()+delay, now.Unix())
 	if e != nil {
 		return ErrUnavailable
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE catalog_sources SET state=$2,last_sync=$3,next_sync=$4,last_resource_revision=$5,access_state=$6 WHERE id=$1`, source.ID, state, now.Unix(), nextSourceSync(source, now.Unix()), job.ResourceRevision, access)
+	// A confirmed denial retires the right to approve a previous candidate
+	// and use validators for its predecessor. Keep both snapshots for history.
+	_, e = tx.ExecContext(ctx, `UPDATE catalog_sources SET state=$2,last_sync=$3,next_sync=$4,last_resource_revision=$5,access_state=$6,
+ candidate_snapshot=CASE WHEN $7 THEN NULL ELSE candidate_snapshot END,
+ fetch_cache=CASE WHEN $7 THEN NULL ELSE fetch_cache END WHERE id=$1`, source.ID, state, now.Unix(), nextSourceSync(source, now.Unix()), job.ResourceRevision, access, denied)
 	if e != nil {
 		return ErrUnavailable
 	}

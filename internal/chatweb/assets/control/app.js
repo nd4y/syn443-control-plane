@@ -817,7 +817,9 @@ function controls(){
  const reviewBlocked=busy||!authenticated||!!pending||!reviewAvailable;
  $('source-review-load').disabled=reviewBlocked;
  $('source-review-confirm').disabled=reviewBlocked||!sourceReview;
- for(const id of ['source-review-approve','source-review-reject'])$(id).disabled=reviewBlocked||!sourceReview||!$('source-review-confirm').checked;
+ const decisionBlocked=reviewBlocked||!sourceReview||!$('source-review-confirm').checked;
+ $('source-review-approve').disabled=decisionBlocked||sourceReview.blocked;
+ $('source-review-reject').disabled=decisionBlocked;
  $('sync-source').disabled=busy||!authenticated||!!pending||!sourceIdentity;$('source-job').disabled=busy||!authenticated||!!pending||!sourceJob;
  $('source-history').disabled=busy||!authenticated||!!pending||!sourceIdentity;
  $('source-history-more').disabled=$('source-history').disabled||!sourceHistoryNext;
@@ -3245,7 +3247,10 @@ async function save(){
 async function retry(){
  if(!pending)throw Error('invalid');
  let result;
- try{result=await request(pendingKind==='import'?sourceImportPath:'/control/action',pending);}
+ try{
+  if(pendingKind==='review'&&JSON.parse(pending).payload.approve&&!(await confirmSourceAccess(pending)))return;
+  result=await request(pendingKind==='import'?sourceImportPath:'/control/action',pending);
+ }
  catch(error){
   if(pendingKind==='layer-copy'&&error.message==='conflict'){
    pending=null;resetPromotionReview('Черновик, слой или состав получателей изменились. Откройте актуальную версию и повторите проверку.');
@@ -3267,8 +3272,8 @@ async function retry(){
      result.hash!==sent.hash||result.state!==(sent.approve?'active':'rejected'))throw Error('invalid');
   pending=null;
   if(sourceIdentity?.id===sent.sourceId&&sourceRevision===sent.sourceRevision){
+   if(!sourceReview?.blocked)$('source-version').textContent='Версия источника: '+sourceRevision+' · '+(sent.approve?'обновление принято':'обновление отклонено');
    resetSourceReview(false);
-   $('source-version').textContent='Версия источника: '+sourceRevision+' · '+(sent.approve?'обновление принято':'обновление отклонено');
   }
   status(sent.approve?'Версия подписки принята.':'Версия подписки отклонена.');return;
  }else if(pendingKind==='resource'){
@@ -3330,6 +3335,7 @@ async function refreshSourceDependencies(){
  const source=await action('source.get',{id:owner.id});
  if(!authenticated||sourceIdentity!==owner||sourceRevision!==revision)return;
  if(!validSourceBinding(source)||!sameSourceBinding(source,owner)||source.revision!==revision)throw Error('conflict');
+ updateSourceReviewAccess(source);
  showSourceDependencies(source.routeDependencies,true);
 }
 function clearSource(){showSourceDependencies(null,false);resetSourceReview(false);sourceRevision=0;sourceIdentity=null;sourceJob='';clearSourceHistory();clearSourceShares();for(const id of ['source-id','source-owner','source-name','source-device','source-resource','source-external','source-until','source-secret','source-import-file'])$(id).value='';$('source-mode').value='server';$('source-format').value='uri';$('source-refresh').value='3600';$('source-stale').value='86400';$('source-enabled').checked=true;$('source-secret-operation').value='keep';for(const option of $('source-modes').options)option.selected=option.value==='wifi';$('source-version').textContent='Источник не выбран';$('job-status').replaceChildren();}
@@ -3357,6 +3363,31 @@ function reviewProfiles(view,sourceId,id){
  }
  return profiles;
 }
+function updateSourceReviewAccess(source){
+ $('source-version').textContent='Версия источника: '+source.revision+' · '+sourceStateDetail(source);
+ if(!['revoked','expired','quota_exhausted','disabled','resource_disabled'].includes(source.state))return true;
+ const reason=sourceStateLabel(source.state)+'. Принять версию нельзя.';
+ if(!hasReviewCandidate(source))resetSourceReview(false);
+ else if(sourceReview){
+  sourceReview.blocked=true;
+  $('source-review-confirm').checked=false;
+  $('source-review-summary').textContent=sourceReview.summary+' '+reason;
+ }
+ status(reason,'danger');
+ return false;
+}
+// A provider denial can arrive after comparison or during a lost reply.
+// Re-read access on every approval, without changing the idempotency key.
+async function confirmSourceAccess(operation){
+ const selected=sourceIdentity,sent=JSON.parse(operation).payload;
+ if(!selected||selected.id!==sent.sourceId||sourceRevision!==sent.sourceRevision)throw Error('conflict');
+ const source=await action('source.get',{id:selected.id});
+ if(pending!==operation||sourceIdentity!==selected||!authenticated)return false;
+ if(!validSourceBinding(source)||!sameSourceBinding(source,selected)||source.revision!==sent.sourceRevision)throw Error('conflict');
+ if(updateSourceReviewAccess(source))return true;
+ pending=null;
+ return false;
+}
 async function compareSourceReview(){
  const owner=sourceIdentity;
  if(!owner||pending)return;
@@ -3364,8 +3395,8 @@ async function compareSourceReview(){
  const epoch=reviewEpoch;
  const source=await action('source.get',{id:owner.id});
  if(epoch!==reviewEpoch||sourceIdentity!==owner)return;
- if(source.id!==owner.id||source.owner!==owner.owner||source.revision!==sourceRevision)throw Error('conflict');
- if(!hasReviewCandidate(source)){resetSourceReview(false);status(source.state==='quarantined'?sourceStateDetail(source):'У источника нет версии в карантине.');return;}
+ if(!validSourceBinding(source)||!sameSourceBinding(source,owner)||source.revision!==sourceRevision)throw Error('conflict');
+ if(!hasReviewCandidate(source)){resetSourceReview(false);if(updateSourceReviewAccess(source))status(source.state==='quarantined'?sourceStateDetail(source):'У источника нет версии в карантине.');return;}
  const candidate=source.candidateSnapshot,active=source.activeSnapshot||'';
  const [newView,oldView]=await Promise.all([action('source.snapshot',{id:source.id,snapshot:candidate}),
   active?action('source.snapshot',{id:source.id,snapshot:active}):Promise.resolve(null)]);
@@ -3382,16 +3413,18 @@ async function compareSourceReview(){
   else if(prior.name!==profile.name||prior.kind!==profile.kind)changes.push('Изменён · '+prior.name+' → '+profile.name);
  }
  const reason={excessive_removal:'исчезла значительная часть профилей',referenced_profile_removed:'удалён профиль, используемый в конфигурации'}[snapshot.reason];
- $('source-review-summary').textContent='Источник '+source.id+'. Профилей было '+previous.size+', стало '+next.size+'. Изменений '+changes.length+
+ const summary='Источник '+source.id+'. Профилей было '+previous.size+', стало '+next.size+'. Изменений '+changes.length+
   '. Получено '+new Date(snapshot.observedAt*1000).toLocaleString('ru')+'.'+(reason?' Причина карантина: '+reason+'.':'');
+ $('source-review-summary').textContent=summary;
  reviewChanges=changes;moreReviewChanges();
- sourceReview={sourceId:source.id,sourceRevision:source.revision,candidate,hash:snapshot.hash,active};
+ sourceReview={summary,blocked:false,decision:{sourceId:source.id,sourceRevision:source.revision,candidate,hash:snapshot.hash,active}};
+ updateSourceReviewAccess(source);
  $('source-review-comparison').hidden=false;
 }
 async function decideSourceReview(approve){
- if(pending||!sourceReview||sourceReview.sourceId!==sourceIdentity?.id||sourceReview.sourceRevision!==sourceRevision||
+ if(pending||!sourceReview||approve&&sourceReview.blocked||sourceReview.decision.sourceId!==sourceIdentity?.id||sourceReview.decision.sourceRevision!==sourceRevision||
     !$('source-review-confirm').checked)throw Error('invalid');
- pendingKind='review';pending=envelope('source.review',{...sourceReview,approve});await retry();
+ pendingKind='review';pending=envelope('source.review',{...sourceReview.decision,approve});await retry();
 }
 function validSourceBinding(s){
  if(!s||typeof s.id!=='string'||!/^[A-Za-z0-9_-]{1,48}$/.test(s.id)||
@@ -3474,6 +3507,7 @@ async function saveSourceShares(){
  await retry();
 }
 const unreadableReasons={
+ subscription_access_denied:'Не удалось получить доступ к источнику',
  subscription_empty_response:'Источник вернул пустой ответ',
  subscription_invalid:'Не удалось прочитать подписку',
  subscription_unsupported:'Формат подписки не поддерживается',
