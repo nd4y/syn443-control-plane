@@ -170,6 +170,13 @@ func (s *Store) Complete(ctx context.Context, job Job, profiles []subscriptions.
 		}
 		previous = values
 		if !quota.Known && old.Quota.Known {
+			// A recovery candidate is awaiting review. Its predecessor no
+			// longer supplies authoritative quota or expiry information.
+			expired := old.Quota.ExpiresAt > 0 && old.Quota.ExpiresAt <= now.Unix()
+			pending := current.CandidateSnapshot != "" && current.CandidateSnapshot != current.ActiveSnapshot
+			if current.AccessState == "unknown" || expired && pending {
+				return Snapshot{}, subscriptions.ErrInvalid
+			}
 			result.Quota = old.Quota
 		}
 	}

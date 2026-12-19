@@ -48,7 +48,11 @@ blocks the signer and retires the pending approval and cache validators.
 A stale comparison, an old 304 or a previous successful operation receipt
 cannot restore access. A review also waits for any leased or submitted device
 fetch to finish. The console checks access again before sending an approval.
-The database repeats the check under the source lock.
+The database repeats the check under the source lock. If an older snapshot
+expires naturally, the inventory and review page display the new candidate's
+own deadline. The old snapshot remains ineligible for selection. A later response
+without quota metadata cannot use the expired quota to discard this candidate.
+An explicit denial or an expired source still prevents approval.
 
 After expiry a fresh response must carry a future expiry. After quota
 exhaustion it must report available capacity. A new eligible response that

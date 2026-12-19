@@ -980,6 +980,7 @@ jobs:
                 "TestSQLWorkerRemnawaveCredentialFailureIsNotUserRevocation",
                 "TestSQLReferenceRemovalAndConfirmedExpiry",
                 "TestSQLWorkingSnapshotAndQuarantinePreserveLastGood",
+                ("TestSQLReviewUsesFreshCandidateAfterNaturalExpiry" + ("", "/fresh", "/candidate_expired", "/source_expired")),
                 (("TestSQLProviderDenialRetiresPendingReview", "TestSQLDeviceReviewWaitsForProviderOutcome")
                   + ("", "/revoked", "/expired", "/quota_exhausted"))
               ][];

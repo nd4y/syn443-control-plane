@@ -84,10 +84,11 @@ func sourceStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time)
 		source.State = "expired"
 	} else if source.ActiveSnapshot != "" {
 		snapshot := source.ActiveSnapshot
-		if source.AccessState == "unknown" && source.State == "quarantined" &&
+		if (source.AccessState == "allowed" || source.AccessState == "unknown") && source.State == "quarantined" &&
 			source.CandidateSnapshot != "" && source.CandidateSnapshot != source.ActiveSnapshot {
-			// The old head is blocked. Display expiry of the newly fetched
-			// candidate so the old expiry cannot prevent a fresh review.
+			// A previous quota can expire naturally without an explicit denial.
+			// Show the deadline of the snapshot under review. The signer still
+			// checks the actual active snapshot independently.
 			snapshot = source.CandidateSnapshot
 		}
 		var until int64
