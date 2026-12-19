@@ -150,7 +150,7 @@ type BrokerProvider interface {
 	CreateOneOff(context.Context, string, []string, time.Time) (netbirdapi.SetupKey, error)
 	FindOperation(context.Context, string) ([]netbirdapi.SetupKey, error)
 	InspectOwned(context.Context, string, string) (netbirdapi.SetupKey, error)
-	DisableOwned(context.Context, string, string) (netbirdapi.SetupKey, error)
+	DisableOwnedWithObservation(context.Context, string, string, func(netbirdapi.SetupKey) error) (netbirdapi.SetupKey, error)
 	RevokeOwned(context.Context, string, string) error
 	FindOwnedPeer(context.Context, string, string, time.Time, time.Time) (netbirdapi.PeerOwnership, error)
 	RevokeVerifiedPeer(context.Context, netbirdapi.PeerOwnership) error
@@ -222,7 +222,10 @@ func (s *Store) claimBroker(ctx context.Context, now time.Time) (*brokerJob, err
 	j := &brokerJob{}
 	var protected []byte
 	var hash string
-	e = tx.QueryRowContext(ctx, `SELECT device,reference,version,operation,state,provider_id,deadline_ms,dispatched_ms,provider_expires_ms,provider_used,retire,scope,scope_hash,secret,peer_evidence,namespace,created_ms,withdraw_key FROM identity_overlay_broker WHERE lease_until_ms<=$1 AND next_ms<=$1 AND attempts<10000 AND state NOT IN ('retired','blocked') AND (state NOT IN ('established','cleared') OR retire) ORDER BY next_ms,created_ms,device LIMIT 1 FOR UPDATE SKIP LOCKED`, now.UnixMilli()).Scan(&j.device, &j.ref, &j.version, &j.operation, &j.state, &j.providerID, &j.deadline, &j.dispatched, &j.providerExpires, &j.used, &j.retire, &protected, &hash, &j.secret, &j.peer, &j.namespace, &j.created, &j.withdraw)
+	e = tx.QueryRowContext(ctx, `SELECT device,reference,version,operation,state,provider_id,deadline_ms,dispatched_ms,provider_expires_ms,provider_used,retire,scope,scope_hash,secret,peer_evidence,namespace,created_ms,withdraw_key FROM identity_overlay_broker WHERE lease_until_ms<=$1 AND next_ms<=$1 AND (
+ (state='cleared' AND retire AND provider_used=0 AND peer_evidence IS NULL AND secret IS NULL)
+ OR (attempts<10000 AND state NOT IN ('retired','blocked','cleared') AND (state<>'established' OR retire)))
+ ORDER BY next_ms,created_ms,device LIMIT 1 FOR UPDATE SKIP LOCKED`, now.UnixMilli()).Scan(&j.device, &j.ref, &j.version, &j.operation, &j.state, &j.providerID, &j.deadline, &j.dispatched, &j.providerExpires, &j.used, &j.retire, &protected, &hash, &j.secret, &j.peer, &j.namespace, &j.created, &j.withdraw)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -236,6 +239,23 @@ func (s *Store) claimBroker(ctx context.Context, now time.Time) (*brokerJob, err
 	namespace, e := overlay.Namespace(j.scope.Binding.Address)
 	if e != nil || j.scope.validate(time.UnixMilli(j.created)) != nil || j.scope.Binding.Address.DeviceID != j.device || j.scope.Binding.Reference != j.ref || j.scope.Binding.Version != j.version || namespace != j.namespace || j.scope.DeadlineMs != j.deadline {
 		return nil, ErrUnavailable
+	}
+	// A superseded unused key has already been removed by the provider.
+	// Close it under this row lock, including legacy rows that exhausted the
+	// retry counter. No lease or provider privilege is needed to release quota.
+	if j.state == "cleared" {
+		result, err := tx.ExecContext(ctx, `UPDATE identity_overlay_broker
+ SET state='retired',lease='',lease_until_ms=0
+ WHERE device=$1 AND reference=$2 AND version=$3 AND lease_until_ms<=$4
+ AND state='cleared' AND retire AND provider_used=0 AND peer_evidence IS NULL AND secret IS NULL`,
+			j.device, j.ref, j.version, now.UnixMilli())
+		if err != nil {
+			return nil, err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return nil, ErrConflict
+		}
+		return nil, tx.Commit()
 	}
 	j.lease = random()
 	state := j.state
@@ -308,14 +328,17 @@ func validBrokerKey(j *brokerJob, k netbirdapi.SetupKey) bool {
 	return slices.Equal(expected, actual)
 }
 
-// Commit observed use under the current lease before another provider call.
+// Commit verified usage under the current lease before another provider call.
 // A failed disable, audit outage or worker restart cannot turn a used key into
 // an unused renewal candidate. The peer still needs separate ownership proof.
-func (s *Store) recordBrokerUse(ctx context.Context, j *brokerJob, now time.Time) error {
+func (s *Store) recordBrokerObservation(ctx context.Context, j *brokerJob, key netbirdapi.SetupKey, now time.Time) error {
+	if !validBrokerKey(j, key) {
+		return ErrDenied
+	}
 	result, err := s.DB.ExecContext(ctx, `UPDATE identity_overlay_broker
- SET state='disabled',provider_used=1,secret=NULL
+ SET state='disabled',provider_used=$6,secret=NULL
  WHERE device=$1 AND reference=$2 AND version=$3 AND lease=$4 AND lease_until_ms>$5
- AND state IN ('issued','disabled')`, j.device, j.ref, j.version, j.lease, now.UnixMilli())
+ AND state IN ('issued','disabled') AND provider_used<=$6`, j.device, j.ref, j.version, j.lease, now.UnixMilli(), key.UsedTimes)
 	if err != nil {
 		return err
 	}
@@ -323,7 +346,7 @@ func (s *Store) recordBrokerUse(ctx context.Context, j *brokerJob, now time.Time
 	if err != nil || n != 1 {
 		return ErrConflict
 	}
-	j.used = 1
+	j.used = key.UsedTimes
 	return nil
 }
 
@@ -371,9 +394,6 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 	resource, account := provider.Authority()
 	if resource != j.scope.Binding.Address.ResourceID || account != j.scope.Account {
 		return s.finishBroker(ctx, j, brokerRetryState(j), netbirdapi.SetupKey{}, nil, "resource_mismatch", current())
-	}
-	if j.state == "cleared" && j.retire {
-		return s.finishBroker(ctx, j, "retired", netbirdapi.SetupKey{}, nil, "", current())
 	}
 	if (j.state == "registered" || j.state == "established") && j.retire {
 		raw, err := s.Open(j.peer, brokerAAD(j.device, j.ref, j.version, "peer"))
@@ -455,13 +475,17 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 			return s.finishBroker(ctx, j, "issued", key, nil, "", current())
 		}
 		if key.UsedTimes > j.used {
-			if err = s.recordBrokerUse(ctx, j, current()); err != nil {
+			if err = s.recordBrokerObservation(ctx, j, key, current()); err != nil {
 				return err
 			}
 		}
 	}
 	// disabled is a cleanup phase, not proof that the provider accepted a PUT.
-	key, err := provider.DisableOwned(ctx, j.operation, j.providerID)
+	// An early ACK, withdrawal or expiry skips the ordinary inspection.
+	// Fence the adapter's own metadata read before it can send a PUT.
+	key, err := provider.DisableOwnedWithObservation(ctx, j.operation, j.providerID, func(observed netbirdapi.SetupKey) error {
+		return s.recordBrokerObservation(ctx, j, observed, current())
+	})
 	if err != nil {
 		return s.finishBroker(ctx, j, "disabled", netbirdapi.SetupKey{}, nil, providerCode(err), current())
 	}
@@ -472,7 +496,7 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 		return s.finishBroker(ctx, j, "unused", key, nil, "", current())
 	}
 	if key.UsedTimes > j.used {
-		if err = s.recordBrokerUse(ctx, j, current()); err != nil {
+		if err = s.recordBrokerObservation(ctx, j, key, current()); err != nil {
 			return err
 		}
 	}

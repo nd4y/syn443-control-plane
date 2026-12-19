@@ -70,7 +70,12 @@ func (p *brokerProviderFixture) InspectOwned(context.Context, string, string) (n
 	k.Secret = ""
 	return k, p.errorAll
 }
-func (p *brokerProviderFixture) DisableOwned(context.Context, string, string) (netbirdapi.SetupKey, error) {
+func (p *brokerProviderFixture) DisableOwnedWithObservation(_ context.Context, _, _ string, observe func(netbirdapi.SetupKey) error) (netbirdapi.SetupKey, error) {
+	before := p.key
+	before.Secret = ""
+	if err := observe(before); err != nil {
+		return netbirdapi.SetupKey{}, err
+	}
 	p.disable++
 	if p.beforeDisable != nil {
 		p.beforeDisable()
@@ -887,4 +892,115 @@ func TestSQLBrokerCleanupSkipsBusyGrantAndPreventsLateSecretRestore(t *testing.T
 		t.Fatal(err)
 	}
 	f.checkBrokerCopies(t, false, false, false)
+}
+
+func TestSQLBrokerClearedRetirementHonorsLeaseAndPeerEvidence(t *testing.T) {
+	for _, scenario := range []string{"attempt-cap", "used", "peer-receipt"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newBrokerFixture(t)
+			f.reserve(t)
+			f.run(t)
+			f.clock = f.now.Add(6 * time.Minute)
+			f.run(t)
+			f.run(t)
+			if f.state(t) != "cleared" {
+				t.Fatal("fixture did not clear the unused provider key")
+			}
+			f.retire(t)
+			until := f.clock.Add(time.Second)
+			// Exercise legacy stuck leases, the old retry cap, and inconsistent
+			// history. Any indication of registration must exclude local retirement.
+			if _, err := fixtureOwner.Exec(`UPDATE identity_overlay_broker SET
+ lease='previous-worker',lease_until_ms=$1,attempts=CASE WHEN $2='attempt-cap' THEN 10000 ELSE attempts END,
+ provider_used=CASE WHEN $2='used' THEN 1 ELSE 0 END,
+ peer_evidence=CASE WHEN $2='peer-receipt' THEN decode('01','hex') ELSE NULL END
+ WHERE device=$3`, until.UnixMilli(), scenario, f.session.DeviceID); err != nil {
+				t.Fatal(err)
+			}
+			resolver := brokerResolverFunc(func(context.Context, BrokerScope) (BrokerProvider, func(), error) {
+				t.Fatal("cleared retirement touched provider authority")
+				return nil, nil, ErrDenied
+			})
+			for _, when := range []time.Time{until.Add(-time.Millisecond), until, until.Add(time.Minute)} {
+				if err := f.worker.RunOverlayBrokerOnce(t.Context(), resolver, when); err != nil {
+					t.Fatal(err)
+				}
+				want := "cleared"
+				if scenario == "attempt-cap" && !when.Before(until) {
+					want = "retired"
+				}
+				if f.state(t) != want {
+					t.Fatal("retirement ignored the lease, attempt cap or ownership evidence")
+				}
+			}
+		})
+	}
+}
+
+func TestSQLBrokerEarlyACKPreservesUseBeforeFailedDisable(t *testing.T) {
+	f, m := issuedBrokerForCleanup(t)
+	f.checkCredentialStatus(t, false, 200)
+	f.checkCredentialStatus(t, true, 200)
+	if err := m.Schedule(t.Context(), f.clock); err != nil {
+		t.Fatal(err)
+	}
+	f.checkBrokerCopies(t, false, false, false)
+	f.provider.key.UsedTimes = 1
+	f.provider.beforeDisable = func() {
+		// This is the adapter's own pre-PUT read. A prompt phone ACK
+		// bypassed the normal inspection entirely.
+		f.checkBrokerCopies(t, false, false, true)
+		f.provider.errorAll = &netbirdapi.Error{Code: "transport_unavailable", OutcomeUnknown: true}
+	}
+	f.run(t)
+	f.provider.beforeDisable, f.provider.errorAll = nil, nil
+	f.provider.key.UsedTimes = 0
+	f.run(t)
+	if f.state(t) != "disabled" || f.provider.inspect != 0 || f.provider.disable != 1 || f.provider.remove != 0 {
+		t.Fatal("regressing metadata allowed mutation or renewal after a fast ACK")
+	}
+	f.checkBrokerCopies(t, false, false, true)
+	f.provider.key.UsedTimes = 1
+	f.run(t)
+	f.run(t)
+	if f.state(t) != "established" || f.provider.create != 1 || f.provider.remove != 1 || f.provider.removePeer != 0 {
+		t.Fatal("lost reply changed registration authority")
+	}
+	f.retire(t)
+	f.run(t)
+	if f.state(t) != "retired" || f.provider.removePeer != 1 {
+		t.Fatal("registered peer bypassed ownership-checked deletion")
+	}
+}
+
+func TestSQLBrokerObservationRejectsForeignKeyOrLostLeaseBeforeMutation(t *testing.T) {
+	f := newBrokerFixture(t)
+	f.reserve(t)
+	f.run(t)
+	f.withdrawKey(t)
+	f.provider.key.UsedTimes = 1
+	for _, leaseLost := range []bool{false, true} {
+		resolver := brokerResolverFunc(func(context.Context, BrokerScope) (BrokerProvider, func(), error) {
+			if leaseLost {
+				if _, err := fixtureOwner.Exec(`UPDATE identity_overlay_broker SET lease='successor' WHERE device=$1`, f.session.DeviceID); err != nil {
+					t.Fatal(err)
+				}
+				f.provider.key.Groups = []string{"group-a"}
+			} else {
+				f.provider.key.Groups = []string{"foreign"}
+			}
+			return f.provider, nil, nil
+		})
+		err := f.worker.RunOverlayBrokerOnce(t.Context(), resolver, f.clock)
+		if leaseLost && !errors.Is(err, ErrConflict) || !leaseLost && err != nil {
+			t.Fatal("unexpected observation result", err)
+		}
+		var safe bool
+		if err := fixtureOwner.QueryRow(`SELECT provider_used=0 AND state='disabled' AND
+ lease=$1 AND peer_evidence IS NULL FROM identity_overlay_broker WHERE device=$2`,
+			map[bool]string{true: "successor"}[leaseLost], f.session.DeviceID).Scan(&safe); err != nil || !safe || f.provider.disable != 0 || f.provider.remove != 0 {
+			t.Fatal("stale lease or foreign identity changed usage or provider state", err)
+		}
+		f.clock = f.clock.Add(6 * time.Second)
+	}
 }

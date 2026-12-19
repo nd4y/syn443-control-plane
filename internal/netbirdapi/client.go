@@ -321,6 +321,13 @@ func (c *Client) InspectOwned(ctx context.Context, tag, id string) (SetupKey, er
 // retained key before deciding whether enrollment was used/unknown; deletion by
 // itself destroys that counter and cannot prove an identity is unregistered.
 func (c *Client) DisableOwned(ctx context.Context, tag, id string) (SetupKey, error) {
+	return c.DisableOwnedWithObservation(ctx, tag, id, nil)
+}
+
+// DisableOwnedWithObservation lets a durable worker validate and record the
+// account-checked metadata before a PUT can lose its reply. It never passes
+// key material to the callback. A rejected observation cancels the mutation.
+func (c *Client) DisableOwnedWithObservation(ctx context.Context, tag, id string, observe func(SetupKey) error) (SetupKey, error) {
 	name, e := operationName(tag)
 	if e != nil || !identifier.MatchString(id) {
 		return SetupKey{}, failure("invalid_operation", false)
@@ -336,6 +343,13 @@ func (c *Client) DisableOwned(ctx context.Context, tag, id string) (SetupKey, er
 	old, m, e := c.readOwned(ctx, name, id)
 	if e != nil {
 		return SetupKey{}, e
+	}
+	if observe != nil {
+		observed := m
+		observed.Groups = append([]string(nil), m.Groups...)
+		if observe(observed) != nil {
+			return SetupKey{}, failure("observation_rejected", false)
+		}
 	}
 	if m.Revoked {
 		return m, nil

@@ -509,3 +509,73 @@ func TestDisableUnknownOrMismatchingResponseCannotProveUnusedRegistration(t *tes
 		t.Fatal("invalid revocation reached provider")
 	}
 }
+
+func TestDisableOwnedChecksRedactedObservationBeforeMutation(t *testing.T) {
+	for _, scenario := range []string{"success", "rejected", "lost-reply", "foreign"} {
+		t.Run(scenario, func(t *testing.T) {
+			var observations, puts atomic.Int32
+			key := keyExample()
+			key.UsedTimes, key.Valid = 1, false
+			if scenario == "foreign" {
+				key.Name = "other-operation"
+			}
+			c, _, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /api/accounts":
+					writeJSON(w, []map[string]string{{"id": "account-a"}})
+				case "GET /api/setup-keys/key-a":
+					writeJSON(w, key)
+				case "PUT /api/setup-keys/key-a":
+					puts.Add(1)
+					var body struct {
+						Groups []string `json:"auto_groups"`
+					}
+					if observations.Load() != 1 || json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Groups) != 1 || body.Groups[0] != "group-a" {
+						t.Error("PUT preceded the observation or changed group authority")
+					}
+					if scenario == "lost-reply" {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					response := key
+					response.Revoked = true
+					writeJSON(w, response)
+				default:
+					t.Error("unexpected provider operation")
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			k, err := c.DisableOwnedWithObservation(t.Context(), tag(), "key-a", func(before SetupKey) error {
+				observations.Add(1)
+				if before.ID != "key-a" || before.Name != key.Name || before.Secret != "" || before.UsedTimes != 1 || len(before.Groups) != 1 {
+					t.Fatal("unverified or unredacted observation")
+				}
+				before.Groups[0] = "foreign"
+				if scenario == "rejected" {
+					return errors.New("local observation rejected")
+				}
+				return nil
+			})
+			wantObservations, wantPuts := int32(1), int32(1)
+			if scenario == "foreign" {
+				wantObservations = 0
+			}
+			if scenario == "rejected" || scenario == "foreign" {
+				wantPuts = 0
+			}
+			if observations.Load() != wantObservations || puts.Load() != wantPuts || k.Secret != "" {
+				t.Fatal("unexpected observation or mutation count")
+			}
+			if scenario == "success" {
+				if err != nil || !k.Revoked || k.UsedTimes != 1 {
+					t.Fatal("disable failed", err)
+				}
+			} else {
+				wantError(t, err, scenario == "lost-reply")
+				if k.ID != "" {
+					t.Fatal("failed disable returned a receipt")
+				}
+			}
+		})
+	}
+}

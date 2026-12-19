@@ -241,7 +241,10 @@ provider simulates registration and audit retention. The fixture advances
 only the provider retry timer in SQL. The binaries own every lease and state
 transition. The release evidence gate requires this subtest and the PostgreSQL
 cases for lost replies, regressing usage, expiry, withdrawal, retirement,
-abandonment and locked grants. See [overlay key cleanup](overlay-broker.md#setup-key-cleanup-and-device-retirement).
+abandonment, locked grants, stale leases and retirement of superseded unused
+references at the retry limit. The ordinary Go race suite exercises the TLS
+adapter before disable, including rejected observations and a failed reply.
+See [overlay key cleanup](overlay-broker.md#setup-key-cleanup-and-device-retirement).
 
 The Android engine catalogue in the Devices workspace uses the same source
 revision as the combined requirements register. When updating that pin, run

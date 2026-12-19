@@ -30,6 +30,13 @@ REQUIRED = (
     MANAGED+'/readiness_preserves_pending_provider_work/container_role_checks',
     MANAGED+'/registered_key_cleanup_and_device_retirement',
     'TestSQLBrokerObservedUseSurvivesLostDisableAndRegressingCounter',
+    'TestSQLBrokerPolicyRenewsOnlyConfirmedUnusedClearedKeyAndRetainsNamespace',
+    'TestSQLBrokerClearedRetirementHonorsLeaseAndPeerEvidence',
+    *('TestSQLBrokerClearedRetirementHonorsLeaseAndPeerEvidence/'+scenario
+      for scenario in ('attempt-cap', 'used', 'peer-receipt')),
+    'TestSQLBrokerEarlyACKPreservesUseBeforeFailedDisable',
+    'TestSQLBrokerObservationRejectsForeignKeyOrLostLeaseBeforeMutation',
+    'TestSQLBrokerPersistsPeerBeforeRemovingKeyAndRetiresAfterAuditRetention',
     'TestSQLBrokerCleanupSkipsBusyGrantAndPreventsLateSecretRestore',
     'TestSQLBrokerErasesClosedSetupCopiesWithoutProviderOrPhone',
     *('TestSQLBrokerErasesClosedSetupCopiesWithoutProviderOrPhone/'+reason

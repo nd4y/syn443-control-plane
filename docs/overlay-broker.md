@@ -243,6 +243,19 @@ zero uses, the operation remains in cleanup. Only confirmed unused keys qualify
 for renewal. Discovery still requires an account-bound registration event and
 matching peer creation time.
 
+A prompt device ACK can skip the routine status check. The adapter therefore
+also submits its own setup-key metadata read to the worker before sending a
+disable request. The worker validates the operation, key, expiry, groups and
+counter, then commits the count under its current lease. A stale lease or
+regressing count stops that mutation. If registration races the request,
+the worker also records the higher count from the disable response.
+
+Once a new reference supersedes an unused, cleared key, the worker retires
+the old row under a SQL lock and releases its place in the 16-record quota.
+This includes older cleared rows at the retry limit. An active lease, recorded
+use, peer evidence or retained setup value prevents this shortcut. A registered
+peer still requires its stored receipt and an independent provider deletion.
+
 Fetch checks the broker after locking the addressed grant. A closed broker
 entry returns HTTP 409 even if a wrapped copy still exists or pending responses
 are disabled. The original delivery operation can still acknowledge erasure.
