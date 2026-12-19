@@ -212,8 +212,27 @@ func (s *Store) ReviewSnapshot(ctx context.Context, actor Actor, review Review, 
 	}
 	state := "rejected"
 	if review.Approve {
-		if source.State != "quarantined" {
+		// A newer failed refresh can set state to quarantined even on
+		// databases that still link a pre-revocation candidate. Never use
+		// presentation state alone as proof of provider access.
+		recovery := source.AccessState == "unknown" && source.Mode != "manual" && source.ActiveSnapshot != "" &&
+			(candidate.Reason == "excessive_removal" || candidate.Reason == "referenced_profile_removed")
+		if source.State != "quarantined" || source.AccessState != "allowed" && !recovery {
 			return Snapshot{}, ErrDenied
+		}
+		if source.Mode == "device" {
+			// Device acquisition and result ingestion use this same source
+			// lock. Do not displace a live lease or an accepted denial before
+			// the worker has validated the signed response against its base.
+			var pending bool
+			if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM catalog_jobs
+ WHERE source_id=$1 AND source_revision=$2 AND kind='device' AND phase IN ('queued','running')
+ AND deadline>$3 AND (lease_until>$3 OR payload IS NOT NULL))`, source.ID, source.Revision, now.Unix()).Scan(&pending); e != nil {
+				return Snapshot{}, ErrUnavailable
+			}
+			if pending {
+				return Snapshot{}, ErrConflict
+			}
 		}
 		if candidate.ValidUntil <= now.Unix() || candidate.Quota.Known && candidate.Quota.Limit > 0 && candidate.Quota.Used >= candidate.Quota.Limit {
 			return Snapshot{}, ErrDenied

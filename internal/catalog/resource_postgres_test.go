@@ -401,7 +401,7 @@ func TestSQLWorkerActualHTTPSRevalidationAndCredentialFailure(t *testing.T) {
 		t.Fatal("auth failure", job.Phase, e)
 	}
 	after, _ := api.GetSource(ctx, actor, source.ID, now)
-	if after.ActiveSnapshot != second.ActiveSnapshot || after.State != "refresh_error" {
+	if after.ActiveSnapshot != second.ActiveSnapshot || after.AccessState != "allowed" || after.State != "quarantined" {
 		t.Fatal("API credential error revoked valid cached user")
 	}
 	stale, e := api.GetSource(ctx, actor, source.ID, now.Add(301*time.Second))
@@ -429,8 +429,12 @@ func TestSQLWorkerRemnawaveCredentialFailureIsNotUserRevocation(t *testing.T) {
 			w.WriteHeader(405)
 			return
 		}
-		if state.Load() == 1 {
-			w.WriteHeader(401)
+		switch state.Load() {
+		case 1:
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		case 3:
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -468,17 +472,22 @@ func TestSQLWorkerRemnawaveCredentialFailureIsNotUserRevocation(t *testing.T) {
 		t.Fatal("resource sync", e)
 	}
 	first, _ := api.GetSource(ctx, actor, source.ID, now)
-	state.Store(1)
-	if _, e = api.Queue(ctx, actor, source.ID, source.Revision, "bad-service-credential", nil, now); e != nil {
-		t.Fatal(e)
-	}
-	job, e = w.ProcessOne(ctx)
-	if e != nil || job.Reason != subscriptions.ErrAccess.Error() {
-		t.Fatal("credential classification", e)
-	}
-	second, _ := api.GetSource(ctx, actor, source.ID, now)
-	if second.ActiveSnapshot != first.ActiveSnapshot || second.State != "refresh_error" {
-		t.Fatal("API authentication failure revoked user")
+	for _, failure := range []struct {
+		value int32
+		name  string
+	}{{1, "unauthorized"}, {3, "forbidden"}} {
+		state.Store(failure.value)
+		if _, e = api.Queue(ctx, actor, source.ID, source.Revision, failure.name, nil, now); e != nil {
+			t.Fatal(e)
+		}
+		job, e = w.ProcessOne(ctx)
+		if e != nil || job.Phase != "failed" || job.Reason != subscriptions.ErrAccess.Error() {
+			t.Fatal("credential classification", e)
+		}
+		second, e := api.GetSource(ctx, actor, source.ID, now)
+		if e != nil || second.ActiveSnapshot != first.ActiveSnapshot || second.AccessState != "allowed" || second.State != "quarantined" {
+			t.Fatal("API authentication failure revoked user", e)
+		}
 	}
 	state.Store(2)
 	if _, e = api.Queue(ctx, actor, source.ID, source.Revision, "upstream-user-disabled", nil, now); e != nil {

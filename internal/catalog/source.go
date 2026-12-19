@@ -83,9 +83,17 @@ func sourceStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time)
 	} else if source.ValidUntil <= now.Unix() {
 		source.State = "expired"
 	} else if source.ActiveSnapshot != "" {
+		snapshot := source.ActiveSnapshot
+		if (source.AccessState == "allowed" || source.AccessState == "unknown") && source.State == "quarantined" &&
+			source.CandidateSnapshot != "" && source.CandidateSnapshot != source.ActiveSnapshot {
+			// A previous quota can expire naturally without an explicit denial.
+			// Show the deadline of the snapshot under review. The signer still
+			// checks the actual active snapshot independently.
+			snapshot = source.CandidateSnapshot
+		}
 		var until int64
 		var quotaRaw []byte
-		if e = tx.QueryRowContext(ctx, `SELECT valid_until,quota FROM catalog_snapshots WHERE source_id=$1 AND id=$2`, source.ID, source.ActiveSnapshot).Scan(&until, &quotaRaw); e != nil {
+		if e = tx.QueryRowContext(ctx, `SELECT valid_until,quota FROM catalog_snapshots WHERE source_id=$1 AND id=$2`, source.ID, snapshot).Scan(&until, &quotaRaw); e != nil {
 			return Source{}, ErrUnavailable
 		}
 		var quota struct {

@@ -81,6 +81,9 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 			}
 			cache = result.cache()
 			quota, e = subscriptions.ParseQuota(result.Quota, now)
+			if e == nil {
+				e = quota.Restriction(now)
+			}
 			if e != nil {
 				break
 			}
@@ -150,6 +153,11 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 	if clockErr != nil {
 		return job, clockErr
 	}
+	// A live provider denial still applies to this source revision if an
+	// administrator promoted another head while the request was in flight.
+	if restriction := quota.Restriction(finished); restriction != nil {
+		e = restriction
+	}
 	if e == nil {
 		_, e = w.Store.Complete(ctx, job, profiles, quota, cache, finished)
 	}
@@ -177,7 +185,7 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 	return job, w.Store.Abandon(ctx, job, finished)
 }
 func sourceFailure(e error) (string, bool) {
-	for _, known := range []error{subscriptions.ErrInvalid, subscriptions.ErrUnsupported, subscriptions.ErrAmbiguous, subscriptions.ErrTLS, subscriptions.ErrAccess, subscriptions.ErrRevoked, subscriptions.ErrExpired, subscriptions.ErrEmpty, subscriptions.ErrSize} {
+	for _, known := range []error{subscriptions.ErrInvalid, subscriptions.ErrUnsupported, subscriptions.ErrAmbiguous, subscriptions.ErrTLS, subscriptions.ErrAccess, subscriptions.ErrRevoked, subscriptions.ErrExpired, subscriptions.ErrExhausted, subscriptions.ErrEmpty, subscriptions.ErrSize} {
 		if errors.Is(e, known) {
 			return known.Error(), true
 		}

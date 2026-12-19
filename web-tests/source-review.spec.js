@@ -65,6 +65,51 @@ test('changed subscription review requires a fresh comparison before rejecting i
  expect(sent[0].requestId).not.toBe(sent[1].requestId);
 });
 
+test('mobile source review blocks older candidates after revocation expiry or quota exhaustion',async({page,request})=>{
+ const sent=[];
+ const source=await openQuarantine(page,request,async(route,body,source)=>{
+  sent.push(body.payload);
+  return route.fulfill({json:{id:'new',sourceId:source.id,sourceRevision:3,hash,state:'rejected'}});
+ });
+ const check=page.locator('#source-review-confirm'),approve=page.locator('#source-review-approve');
+ const summary=page.locator('#source-review-summary'),reject=page.locator('#source-review-reject');
+ for(const [state,reason] of [['revoked','Доступ отозван'],['expired','Срок подписки истёк'],['quota_exhausted','Квота исчерпана']]){
+  source.state=state;
+  if(state==='revoked'){
+   // Access changed after the comparison, before the first click.
+   await check.check();await approve.click();
+  }else await page.locator('#source-review-load').click();
+  await expect(summary).toContainText(reason);
+  await expect(summary).toContainText('Принять версию нельзя');
+  await expect(page.locator('#source-version')).toContainText(reason);
+  await expect(page.locator('#source-review-changes')).toContainText('Previous proxy');
+  await expect(check).not.toBeChecked();
+  await check.check();await expect(approve).toBeDisabled();
+  await expect(reject).toBeEnabled();
+  await expect(page.locator('#source-history')).toBeEnabled();
+  expect(sent).toHaveLength(0);
+ }
+ await reject.click();
+ await expect(page.locator('#source-review')).toBeHidden();
+ await expect(page.locator('#source-version')).toContainText('Квота исчерпана');
+ expect(sent).toEqual([{sourceId:source.id,sourceRevision:3,candidate:'new',hash,active:'old',approve:false}]);
+});
+
+test('mobile source approval retry stops after access is revoked and the candidate is cleared',async({page,request})=>{
+ let sent=0;
+ await openQuarantine(page,request,async(route,body,source)=>{
+  sent++;source.state='revoked';source.candidateSnapshot='';
+  return route.abort('failed');
+ });
+ await page.locator('#source-review-confirm').check();await page.locator('#source-review-approve').click();
+ await expect(page.locator('#pending')).toBeVisible();await page.locator('#retry-save').click();
+ await expect(page.locator('#pending')).toBeHidden();
+ await expect(page.locator('#source-review')).toBeHidden();
+ await expect(page.locator('#source-version')).toContainText('Доступ отозван');
+ await expect(page.locator('#source-history')).toBeEnabled();
+ expect(sent).toBe(1);
+});
+
 const boundSource={
  id:'source-bound',owner:'synthetic-user',name:'Provider subscription',mode:'resource',format:'uri',enabled:true,state:'active',
  revision:7,resourceId:'panel-a',externalUserId:'42',networkModes:['wifi'],validUntil:1800990000,refreshSeconds:3600,maxStaleSeconds:86400
@@ -201,13 +246,13 @@ test('mobile quarantine receipts preserve the older parsed candidate during appr
   return route.fulfill({json:{id:'new',sourceId:source.id,sourceRevision:3,hash,state:'active'}});
  });
  const longId='q'.repeat(128);
- const reasons=['subscription_empty_response','subscription_invalid','subscription_unsupported','subscription_ambiguous','subscription_size_limit','subscription_fetch_unavailable','subscription_invalid'];
+ const reasons=['subscription_empty_response','subscription_invalid','subscription_unsupported','subscription_ambiguous','subscription_size_limit','subscription_access_denied','subscription_fetch_unavailable','subscription_access_denied'];
  await page.route('**/control/action',async route=>{
   const {action,payload}=route.request().postDataJSON();
   if(action!=='job.list')return route.fallback();
   expect(payload).toEqual({sourceId:source.id,after:''});
   const jobs=reasons.map((reason,i)=>({job:{
-   id:i===0?longId:'attempt-'+i,sourceId:source.id,sourceRevision:3,kind:'fetch',phase:i===6?'cancelled':'failed',
+   id:i===0?longId:'attempt-'+i,sourceId:source.id,sourceRevision:3,kind:'fetch',phase:i===7?'cancelled':'failed',
    attempts:1,reason,ignored:'synthetic-untrusted-data'
   },updatedAt:1800000020+i,nextAttemptAt:0}));
   return route.fulfill({json:{sourceId:source.id,jobs,next:''}});
@@ -217,13 +262,13 @@ test('mobile quarantine receipts preserve the older parsed candidate during appr
  const history=page.locator('#source-history-list'),items=history.locator('li');
  await expect(items).toHaveCount(reasons.length);
  await expect(items.first()).toContainText(longId);
- const labels=['пустой ответ','прочитать подписку','не поддерживается','определить формат','превысил допустимый размер'];
+ const labels=['пустой ответ','прочитать подписку','не поддерживается','определить формат','превысил допустимый размер','Не удалось получить доступ к источнику'];
  for(const [index,label] of labels.entries()){
   await expect(items.nth(index)).toContainText(label);
   await expect(items.nth(index)).toContainText('Утвердить этот ответ нельзя');
  }
- await expect(items.nth(5)).not.toContainText('Карантин');
  await expect(items.nth(6)).not.toContainText('Карантин');
+ await expect(items.nth(7)).not.toContainText('Карантин');
  await expect(history).not.toContainText('synthetic-untrusted-data');
  await expect(history.locator('button,a')).toHaveCount(0);
  expect(await history.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
