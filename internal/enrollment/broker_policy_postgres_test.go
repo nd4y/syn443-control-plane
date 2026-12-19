@@ -390,3 +390,65 @@ func TestSQLBrokerObsoleteNamespaceWaitsForLatestRollbackLeaseAndCannotSilentlyR
 		t.Fatal("retired known namespace silently re-enrolled without new identity epoch")
 	}
 }
+
+func TestSQLBrokerPolicyReadyDeliveryRechecksGrantAndSigner(t *testing.T) {
+	f, p, m := brokerPolicyFixture(t)
+	ctx := context.Background()
+	if err := p.publish(ctx, f.session.DeviceID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	head := currentBrokerHead(t, m, f.request.Namespace)
+	scope, _, _, err := m.readHeadScope(ctx, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = scope
+	f.request.Reference = head.reference
+	f.request.Version = head.version
+	f.binding = scope.Binding
+	foreign := head
+	foreign.owner = "other-owner"
+	if _, _, _, err = m.readHeadScope(ctx, foreign); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("head changed owner", err)
+	}
+	f.run(t)
+	if f.state(t) != "issued" {
+		t.Fatal("fixture did not issue the credential")
+	}
+	if err = m.DeliverReady(ctx, nil, f.api.Roots, f.clock); !errors.Is(err, ErrDenied) {
+		t.Fatal("missing publisher", err)
+	}
+	grants := p.Grants
+	p.Grants = nil
+	if err = m.DeliverReady(ctx, p, f.api.Roots, f.clock); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("missing grant", err)
+	}
+	p.Grants = grants
+	keyID := p.KeyID
+	p.KeyID = ""
+	if err = m.DeliverReady(ctx, p, f.api.Roots, f.clock); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("missing signer ID", err)
+	}
+	p.KeyID = keyID
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, e := m.readHead(cancelled, head.namespace); e == nil {
+		t.Fatal("cancelled head read succeeded")
+	}
+	if _, _, _, e := m.readHeadScope(cancelled, head); e == nil {
+		t.Fatal("cancelled scope read succeeded")
+	}
+	if m.Schedule(cancelled, f.clock) == nil || m.DeliverReady(cancelled, p, f.api.Roots, f.clock) == nil {
+		t.Fatal("cancelled maintenance succeeded")
+	}
+	var count int
+	if err = fixtureOwner.QueryRow(`SELECT count(*) FROM identity_overlay_grants WHERE device=$1`, f.session.DeviceID).Scan(&count); err != nil || count != 0 {
+		t.Fatal("failed delivery wrote a grant", err)
+	}
+	if err = m.DeliverReady(ctx, p, f.api.Roots, f.clock); err != nil {
+		t.Fatal("recovery failed", err)
+	}
+	if err = fixtureOwner.QueryRow(`SELECT count(*) FROM identity_overlay_grants WHERE device=$1`, f.session.DeviceID).Scan(&count); err != nil || count != 1 || f.provider.create != 1 {
+		t.Fatal("recovery did not deliver exactly once", err)
+	}
+}
