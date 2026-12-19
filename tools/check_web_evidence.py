@@ -254,6 +254,11 @@ expected.update({
     'an unconfirmed publication cannot be cancelled as an upload on standalone',
     'an unconfirmed publication cannot be cancelled as an upload on console',
 })
+expected.update({
+    'mobile quarantine distinguishes an unreadable refresh from a reviewable source version',
+    'mobile quarantine receipts preserve the older parsed candidate during approval',
+    'mobile quarantine history rejects mismatched and nonterminal receipts without retaining stale data',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)

@@ -32,6 +32,13 @@ explicit upstream user revocation/expiry removes eligibility.
 The durable access denial is separate from refresh state: rename, credential
 rotation or a later network/authentication failure cannot revive a revoked cache.
 
+An unreadable response cannot produce a profile snapshot. Its failed job is the
+quarantine receipt shown in source history. The existing source-read permission
+covers the job ID, source revision, time and reason. SQL erases the input on
+completion and records the outcome in the audit log. A new download uses a new
+job. Neither the active snapshot nor a pending comparison is replaced. Only
+a parsed snapshot can enter the review flow, with its own ID and hash.
+
 Conditional HTTP validators are encrypted for the active snapshot and source
 revision. A quarantined candidate cannot attach its validators to the previous
 working snapshot. Manual promotion and legacy validators force one full fetch.

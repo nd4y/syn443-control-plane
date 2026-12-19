@@ -359,6 +359,10 @@ func (s *Store) Fail(ctx context.Context, job Job, reason string, permanent bool
 		access = "expired"
 	}
 	if reason == "subscription_empty_response" || reason == "subscription_invalid" || reason == "subscription_unsupported" || reason == "subscription_ambiguous" || reason == "subscription_size_limit" {
+		// An unreadable response has no profiles to approve. Keep its
+		// terminal job and audit outcome as the quarantine receipt. Never
+		// retry under the same receipt or change either snapshot pointer.
+		phase = "failed"
 		state = "quarantined"
 	}
 	// A review may promote another snapshot without changing the source revision.

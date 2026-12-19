@@ -3473,11 +3473,20 @@ async function saveSourceShares(){
  pendingKind='shares';pending=envelope('source.shares.put',{id:sourceIdentity.id,revision:sourceRevision,shares});
  await retry();
 }
+const unreadableReasons={
+ subscription_empty_response:'Источник вернул пустой ответ',
+ subscription_invalid:'Не удалось прочитать подписку',
+ subscription_unsupported:'Формат подписки не поддерживается',
+ subscription_ambiguous:'Не удалось однозначно определить формат подписки',
+ subscription_size_limit:'Ответ превысил допустимый размер'
+};
 async function sourceHistory(more=false){
- const sourceId=sourceIdentity?.id;
+ const selected=sourceIdentity,sourceId=selected?.id,revision=sourceRevision;
  if(!sourceId||more&&!sourceHistoryNext)throw Error('invalid');
  const after=more?sourceHistoryNext:'';
+ if(!more)clearSourceHistory();
  const page=await action('job.list',{sourceId,after});
+ if(selected!==sourceIdentity||revision!==sourceRevision||sourceHistoryNext!==after)return;
  if(page.sourceId!==sourceId||!Array.isArray(page.jobs)||page.jobs.length>20||typeof page.next!=='string'||!/^[A-Za-z0-9_-]{0,128}$/.test(page.next))throw Error('invalid');
  if(page.next&&(page.jobs.length!==20||page.next!==page.jobs[19]?.job?.id||page.next===after))throw Error('invalid');
  const summaries=page.jobs.map(item=>{
@@ -3496,10 +3505,13 @@ async function sourceHistory(more=false){
    progress=`${stage} · v${job.sourceRevision} · попыток на устройстве ${item.deviceAttempts}/8 · на сервере ${job.attempts}/8`;
   }
   const retry=nextAttemptAt? ` · не ранее ${inventoryDate(nextAttemptAt*1000)}`:'';
+  if(job.phase==='failed'&&Object.hasOwn(unreadableReasons,job.reason)){
+   if(nextAttemptAt!==0)throw Error('invalid');
+   return `Карантин · ${unreadableReasons[job.reason]}. Утвердить этот ответ нельзя. Задание ${job.id} · ${progress} · ${inventoryDate(updatedAt*1000)}`;
+  }
   const reason=job.reason? ` · ${job.reason}`:'';
   return `${jobStates[job.phase]} · ${progress} · ${inventoryDate(updatedAt*1000)}${retry}${reason}`;
  });
- if(!more)clearSourceHistory();
  sourceHistoryNext=page.next;
  for(const summary of summaries)textItem($('source-history-list'),summary);
  $('source-history-status').textContent=summaries.length?'История обновлена.':'Других заданий нет.';
@@ -3508,7 +3520,8 @@ function hasReviewCandidate(source){
  return Boolean(source.candidateSnapshot) && source.candidateSnapshot!==source.activeSnapshot;
 }
 function sourceStateDetail(source){
- if(source.state!=='quarantined'||hasReviewCandidate(source))return sourceStateLabel(source.state);
+ if(source.state!=='quarantined')return sourceStateLabel(source.state);
+ if(hasReviewCandidate(source))return 'Можно сравнить сохранённую версию профилей. Неудачные загрузки показаны отдельно в истории обновлений.';
  return source.activeSnapshot
   ? 'Последнее обновление в карантине. Предыдущая версия профилей сохранена. Причина указана в истории обновлений.'
   : 'Первая загрузка в карантине. Опубликованных профилей пока нет. Причина указана в истории обновлений.';
