@@ -189,23 +189,25 @@
     {
       "id": "AUTH-02",
       "text": "После Keycloak/OIDC или одобренного QR enrollment сервер регистрирует случайный deviceId и ключ устройства, независимо от IMEI/IMSI/MAC. Доступ к device API использует короткоживущую сессию, связанную с ключом по SEC-04; Keycloak user identity, device session и admin session различаются. Приглашение не создаёт административную сессию; ID устройства без доказательства владения ключом не является авторизацией.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/enrollment-pilot.md",
         "docs/identity-lifecycle.md",
         "docs/implementation-status.md#evidence-index-and-register-semantics",
-        "internal/enrollment/approved_request_postgres_test.go"
+        "internal/enrollment/approved_request_postgres_test.go",
+        "docs/enrollment-chat-acceptance.md#auth-02"
       ]
     },
     {
       "id": "AUTH-03",
       "text": "Пользователь SYN443 идентифицируется независимо от внешней панели. Существующего пользователя Remnawave связывают по паре resourceId/externalUserId либо одноразовой проверке владения в этом ресурсе. Совпадение email, имени или одинакового externalUserId в двух ресурсах само по себе не выдаёт чужую подписку. Ограничение числа устройств настраивается администратором.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/remnawave-resource.md",
         "internal/catalog/resource_postgres_test.go",
         "internal/enrollment/store_postgres_test.go",
-        "web-tests/source-review.spec.js"
+        "web-tests/source-review.spec.js",
+        "docs/enrollment-chat-acceptance.md#auth-03"
       ]
     },
     {
@@ -2485,13 +2487,14 @@
     },
     {
       "id": "CHAT-02",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/enrollment-chat-acceptance.md#chat-02"
       ],
       "text": "Один диалог принадлежит учётной записи пользователя и доступен с её разрешённых устройств. Смена устройства не создаёт дубликат диалога. В сообщении видна роль отправителя; администратор выбирает адресата явно. Обычный пользователь не может перечислять чужие диалоги, угадывать идентификаторы или получать чужие вложения."
     },
@@ -2516,25 +2519,27 @@
     },
     {
       "id": "CHAT-04",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/enrollment-chat-acceptance.md#chat-04"
       ],
       "text": "Сообщения, участники, состояние прочтения, задания отправки и байты вложений хранятся в SQL. Для файлов используется транзакционное хранение ограниченными bytea/BLOB-частями с порядковым номером и хешем, без обязательного S3 или каталога файлов сервера. Резервное копирование/восстановление SQL охватывает историю и вложения согласованно."
     },
     {
       "id": "CHAT-05",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/enrollment-chat-acceptance.md#chat-05"
       ],
       "text": "Лимит одного готового вложения равен25MiB (26 214 400 байт); UI называет его «25 МБ». Допускается до4 вложений в сообщении. Текст ограничен4096 Unicode code points и16384 UTF-8 байтами. Сервер повторно проверяет размеры, число частей, порядок, общий SHA-256 и фактический тип; client-side проверка не является границей безопасности."
     },
@@ -4310,13 +4315,14 @@
     },
     {
       "id": "AC93",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md"
+        "docs/implementation-status.md",
+        "docs/enrollment-chat-acceptance.md#ac93"
       ],
       "specRow": " Файлы на границах25MiB, неверные части/хеши/MIME, прерванный upload | Серверные лимиты и квоты соблюдены, resume проверяет байты, неполный файл не публикуется, истёкшие части очищаются |"
     },
@@ -4393,10 +4399,10 @@
     "verified": "All clauses and required acceptance proved for the declared scope."
   },
   "evidenceSnapshot": {
-    "date": "2026-12-15",
+    "date": "2026-12-19",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "a82965c4a9e9fff6622a86e5b4a1ea675a685fe4",
-    "controlPlaneSource": "c127a7c48de1487339479409c6bdc9f45c37f2d3",
-    "scope": "Android PR Actions 49519840383 (same tree as a82965c4a9e9) and Control Plane main Actions 49516283826 each completed all eight jobs. The shared register distinguishes component coverage from a physical handover, production installation or release acceptance."
+    "androidSource": "7a08f54eb8441e98cecf9b32708d831aa532e7ee",
+    "controlPlaneSource": "3c937e2ee49682ae0bc4d227761e34111145f584",
+    "scope": "Control Plane run 50543166099 and Android run 50508301497. See docs/enrollment-chat-acceptance.md for the verified checks. Other entries carry their own evidence and boundaries."
   }
 }

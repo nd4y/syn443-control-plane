@@ -4,8 +4,8 @@ Specification 0.9. Each item appears once. The columns show which component regi
 
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Requirements | 292 | 138 | 61 | 93 | 0 |
-| Acceptance scenarios | 98 | 40 | 25 | 32 | 1 |
+| Requirements | 292 | 140 | 61 | 91 | 0 |
+| Acceptance scenarios | 98 | 41 | 25 | 31 | 1 |
 
 ## Component acceptance
 
@@ -13,10 +13,10 @@ Each cell counts items at that exact status in the component register. Scenarios
 
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Requirements | Android | 93 | 199 | 0 | 0 |
-| Requirements | Control Plane | 61 | 231 | 0 | 0 |
-| Acceptance scenarios | Android | 33 | 64 | 0 | 1 |
-| Acceptance scenarios | Control Plane | 26 | 67 | 0 | 5 |
+| Requirements | Android | 91 | 201 | 0 | 0 |
+| Requirements | Control Plane | 61 | 226 | 0 | 5 |
+| Acceptance scenarios | Android | 32 | 65 | 0 | 1 |
+| Acceptance scenarios | Control Plane | 26 | 66 | 0 | 6 |
 
 ## Requirement families
 
@@ -30,7 +30,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | EXT | 10 | 0 | 0 | 10 | 0 |
 | CFG | 6 | 2 | 0 | 4 | 0 |
 | PROV | 8 | 6 | 1 | 1 | 0 |
-| PROTO | 4 | 1 | 0 | 3 | 0 |
+| PROTO | 4 | 3 | 0 | 1 | 0 |
 | NB | 7 | 5 | 0 | 2 | 0 |
 | OVL | 7 | 2 | 0 | 5 | 0 |
 | MODE | 5 | 3 | 2 | 0 | 0 |
@@ -62,7 +62,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 Download `product-requirements` from the CI run for this Control Plane revision. The CSV lists every requirement and acceptance scenario with both original status values. Look up the item ID in its component register for evidence and remaining scope.
 
 - [Control Plane register](requirements-register.json)
-- [Android register at a82965c4a9e9](https://github.com/nd4y/syn443-android/blob/a82965c4a9e9fff6622a86e5b4a1ea675a685fe4/docs/requirements-register.json)
+- [Android register at 7a08f54eb844](https://github.com/nd4y/syn443-android/blob/7a08f54eb8441e98cecf9b32708d831aa532e7ee/docs/requirements-register.json)
 - [Technical specification](spec/TECHNICAL_SPEC_RU.md)
 - [Live and release acceptance records](implementation-status.md)
 
