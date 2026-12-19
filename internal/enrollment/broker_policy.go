@@ -14,6 +14,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/overlay"
+	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
@@ -158,8 +159,8 @@ func (m *BrokerPolicies) Prepare(ctx context.Context, target ConfigurationTarget
 	if identity.DecodeConfiguration(raw, &root) != nil || root == nil {
 		return nil, identity.ErrInvalid
 	}
-	var outbounds []map[string]json.RawMessage
-	if identity.DecodeConfiguration(root["outbounds"], &outbounds) != nil || len(outbounds) < 1 || len(outbounds) > 64 {
+	outbounds, overlayErr := binding.OutboundsV1(root)
+	if overlayErr != nil || len(outbounds) < 1 || len(outbounds) > 64 {
 		return nil, identity.ErrInvalid
 	}
 	fence := &brokerPolicyFence{policies: m, until: p.OfflineUntilMs, device: target.Device}
@@ -168,10 +169,10 @@ func (m *BrokerPolicies) Prepare(ctx context.Context, target ConfigurationTarget
 		if json.Unmarshal(outbound["type"], &kind) != nil {
 			return nil, identity.ErrInvalid
 		}
-		if kind != "netbird" {
+		if kind != binding.NetBirdWire {
 			continue
 		}
-		if len(fence.changes) != 0 || !hasCapability(target.Capabilities, "overlay.credentials.v1") {
+		if len(fence.changes) != 0 || !hasCapability(target.Capabilities, binding.CredentialCapability) {
 			return nil, ErrDenied
 		}
 		for _, field := range []string{"setup_key", "state_directory", "managed_namespace", "credential_pending", "recover_existing"} {
@@ -189,7 +190,7 @@ func (m *BrokerPolicies) Prepare(ctx context.Context, target ConfigurationTarget
 		if !ok || len(groups) < 1 {
 			return nil, ErrDenied
 		}
-		address := overlay.Address{ServiceID: m.service, OwnerTag: overlayOwner(m.service, g.Issuer, g.Subject), DeviceID: target.Device, OverlayID: ref.OverlayID, Provider: "netbird", ResourceID: ref.ResourceID, NetworkID: ref.NetworkID, IdentityEpoch: ref.IdentityEpoch, ManagementURL: management}
+		address := overlay.Address{ServiceID: m.service, OwnerTag: overlayOwner(m.service, g.Issuer, g.Subject), DeviceID: target.Device, OverlayID: ref.OverlayID, Provider: binding.NetBirdWire, ResourceID: ref.ResourceID, NetworkID: ref.NetworkID, IdentityEpoch: ref.IdentityEpoch, ManagementURL: management}
 		namespace, e := overlay.Namespace(address)
 		if e != nil {
 			return nil, e
@@ -248,8 +249,8 @@ func (m *BrokerPolicies) Prepare(ctx context.Context, target ConfigurationTarget
 	p.EngineConfigB64 = base64.RawURLEncoding.EncodeToString(raw)
 	hash := sha256.Sum256(raw)
 	p.ContentHash = hex.EncodeToString(hash[:])
-	if !hasCapability(p.RequiredCapabilities, "overlay.credentials.v1") {
-		p.RequiredCapabilities = append(p.RequiredCapabilities, "overlay.credentials.v1")
+	if !hasCapability(p.RequiredCapabilities, binding.CredentialCapability) {
+		p.RequiredCapabilities = append(p.RequiredCapabilities, binding.CredentialCapability)
 	}
 	if e = p.Validate(now); e != nil {
 		return nil, e

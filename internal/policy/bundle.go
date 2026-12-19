@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
 	"github.com/nd4y/syn443-control-plane/internal/routecheck"
 )
 
@@ -84,6 +85,10 @@ const ConfirmedFailoverAlgorithm = "m4-confirmed-v1"
 const AdaptiveTCPAlgorithm = "m4-graph-tcp-v1"
 
 func (p Payload) Validate(now time.Time) error {
+	return p.validate(now, false)
+}
+
+func (p Payload) validate(now time.Time, signing bool) error {
 	bad := errors.New("invalid policy")
 	keyBytes, keyError := base64.RawURLEncoding.Strict().DecodeString(p.KeyThumbprint)
 	if p.SchemaVersion == 1 && p.KeyThumbprint != "" || p.SchemaVersion == 2 && (keyError != nil || len(keyBytes) != 32 || base64.RawURLEncoding.EncodeToString(keyBytes) != p.KeyThumbprint) {
@@ -129,6 +134,19 @@ func (p Payload) Validate(now time.Time) error {
 	var extensions map[string]json.RawMessage
 	if identity.DecodeConfiguration(engine, &extensions) != nil || extensions == nil {
 		return bad
+	}
+	outbounds, err := binding.OutboundsV1(extensions)
+	if err != nil {
+		return bad
+	}
+	// Old owner templates may still need the broker to materialize the
+	// capability. A newly signed assignment must bind the actual device.
+	if signing && p.Operation == "configure" {
+		for _, node := range outbounds {
+			if _, managed := node["managed"]; managed && (p.SchemaVersion != 2 || !caps[binding.CredentialCapability] || !binding.MaterializedV1(node)) {
+				return bad
+			}
+		}
 	}
 	proof, hasProof := extensions["home_proof"]
 	if hasProof != caps[HomeWiFiProof] || hasProof && (p.SchemaVersion != 2 || p.Operation != "configure" || !caps[RouteAdaptiveTCP] || !ValidHomeProofJSON(proof)) {
@@ -333,6 +351,9 @@ func Canonical(raw []byte) ([]byte, error) {
 	return bytes.TrimSuffix(out.Bytes(), []byte{10}), nil
 }
 func Decode(raw []byte, now time.Time) (Payload, error) {
+	return decodePayload(raw, now, false)
+}
+func decodePayload(raw []byte, now time.Time, signing bool) (Payload, error) {
 	var p Payload
 	clean, e := Canonical(raw)
 	if e != nil {
@@ -346,10 +367,10 @@ func Decode(raw []byte, now time.Time) (Payload, error) {
 	if e = d.Decode(&p); e != nil {
 		return p, errors.New("policy schema")
 	}
-	return p, p.Validate(now)
+	return p, p.validate(now, signing)
 }
 func Sign(raw []byte, kid string, key *ecdsa.PrivateKey, device string, revision int64, now time.Time) (string, error) {
-	p, e := Decode(raw, now)
+	p, e := decodePayload(raw, now, true)
 	if e != nil {
 		return "", e
 	}

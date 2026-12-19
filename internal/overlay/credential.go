@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
@@ -92,7 +93,7 @@ func validCredentialPublic(key *ecdsa.PublicKey) bool {
 // Signing this envelope is a separate authority step. A parser/worker cannot
 // turn a setup-key string or SQL ready flag into a credential signature.
 func SignCredential(c Credential, b CredentialBinding, kid string, key *ecdsa.PrivateKey, now time.Time) (string, error) {
-	if credentialScope(c, b, now) != nil || !identifier.MatchString(kid) || key == nil || !validCredentialPublic(&key.PublicKey) || key.D == nil || key.D.Sign() <= 0 || key.D.Cmp(elliptic.P256().Params().N) >= 0 {
+	if credentialScope(c, b, now) != nil || !binding.ValidID(kid) || key == nil || !validCredentialPublic(&key.PublicKey) || key.D == nil || key.D.Sign() <= 0 || key.D.Cmp(elliptic.P256().Params().N) >= 0 {
 		return "", ErrInvalid
 	}
 	x, y := key.Curve.ScalarBaseMult(key.D.Bytes())
@@ -147,7 +148,7 @@ func VerifyCredential(raw string, roots map[string]*ecdsa.PublicKey, b Credentia
 		Kid  string `json:"kid"`
 		Type string `json:"typ"`
 	}
-	if identity.Decode(header, &h, true) != nil || h.Alg != "ES256" || h.Type != credentialType || !identifier.MatchString(h.Kid) {
+	if identity.Decode(header, &h, true) != nil || h.Alg != "ES256" || h.Type != credentialType || !binding.ValidID(h.Kid) {
 		return c, ErrInvalid
 	}
 	key := roots[h.Kid]

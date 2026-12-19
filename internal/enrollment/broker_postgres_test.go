@@ -418,7 +418,7 @@ func TestSQLBrokerIndependentPublicationRejectsChangedGrantPolicyExpiryAndLateFe
 					t.Fatal(e)
 				}
 			case "policy":
-				f.publication(t, func(p *policy.Payload) {
+				f.legacyPublication(t, func(p *policy.Payload) {
 					p.RequiredCapabilities = []string{"engine-config.v1", "tun.lease.v1", "policy.keybound.v2"}
 				})
 			case "expiry":

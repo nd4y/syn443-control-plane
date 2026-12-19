@@ -203,3 +203,24 @@ func TestPreparedConfigurationRejectsUnfencedUnsupportedAndNativeAuthorityInputs
 		}
 	}
 }
+
+func TestPreparedNetworkAdmitsOnlyOneExactManagedNetwork(t *testing.T) {
+	const node = `{"type":"netbird","tag":"mesh","management_url":"https://api.example.invalid","managed":{"overlayId":"mesh","resourceId":"resource-a","networkId":"network-a","identityEpoch":1,"setupReference":"","setupVersion":0}}`
+	engine := func(nodes string) []byte {
+		return []byte(`{"outbounds":[` + nodes + `],"route":{"final":"mesh"}}`)
+	}
+	if err := validatePreparedNetwork(engine(node)); err != nil {
+		t.Fatal("broker-ready node rejected", err)
+	}
+	for _, invalid := range []string{
+		node + "," + strings.Replace(node, `"tag":"mesh"`, `"tag":"other"`, 1),
+		node + "," + strings.NewReplacer("network-a", "network-b", "mesh", "second").Replace(node),
+		strings.Replace(node, "netbird", "overlay.netbird", 1),
+		strings.Replace(node, "managed", "Managed", 1),
+		strings.Replace(node, "netbird", "direct", 1),
+	} {
+		if err := validatePreparedNetwork(engine(invalid)); err == nil {
+			t.Fatal("prepared overlay ambiguity admitted")
+		}
+	}
+}

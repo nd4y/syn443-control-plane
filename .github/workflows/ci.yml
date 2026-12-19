@@ -158,6 +158,20 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
+          jq -es '
+            map(select(.Action != "output")) as $events
+            | all([
+                ["overlay", "TestSharedNamespaceVectorsAndEveryAuthorityBoundary"],
+                ["overlay", "TestOverlayConnectionRequiresExactProviderEngineAndConfiguration"],
+                ["overlay/binding", "TestV1WireSeparatesProviderModelAndSingleActiveNetwork"],
+                ["overlay/binding", "TestMaterializedReferenceAndCanonicalOrigin"],
+                ["policy", "TestSignerRequiresOneNegotiatedManagedOverlay"],
+                ["policy", "TestAdaptiveCatalogueCannotHideOverlayIdentity"],
+                ["enrollment", "TestPreparedNetworkAdmitsOnlyOneExactManagedNetwork"]
+              ][];
+              . as $case
+              | [$events[] | select(.Package == ("github.com/nd4y/syn443-control-plane/internal/" + $case[0]) and .Test == $case[1]) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_route_diagnostic_startup.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_route_result_bff.py exit-country-core-tests.jsonl
@@ -1382,6 +1396,11 @@ jobs:
           python3 tools/check_support_reconnect_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
           for scenario in \
+            TestSQLBrokerPolicyReadyDeliveryRechecksGrantAndSigner \
+            TestSQLBrokerPolicyRejectsMalformedAndAmbiguousNativeDocumentsBeforeReserving \
+            TestOverlayRejectsMalformedSignedReferences/valid-legacy-control \
+            TestOverlayRejectsMalformedSignedReferences/duplicate-identity \
+            TestOverlayRejectsMalformedSignedReferences/second-network \
             TestAssignedRouteDeviceHTTPDefaultsClosedAndUsesExactDeviceProof \
             TestAssignedRouteDeviceHTTPRequiresActualActivationAndReceiptsFirstExactResult \
             TestLocalTrialDeviceWitnessUsesCurrentAcknowledgedEnrollment \

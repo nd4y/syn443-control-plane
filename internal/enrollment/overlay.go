@@ -12,6 +12,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/overlay"
+	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
@@ -85,7 +86,7 @@ func (s *Store) overlayPermission(ctx context.Context, tx *sql.Tx, a DeviceAutho
 	}
 	capable := false
 	for _, c := range p.RequiredCapabilities {
-		if c == "overlay.credentials.v1" {
+		if c == binding.CredentialCapability {
 			capable = true
 		}
 	}
@@ -100,8 +101,8 @@ func (s *Store) overlayPermission(ctx context.Context, tx *sql.Tx, a DeviceAutho
 	if identity.DecodeConfiguration(engine, &document) != nil || document == nil {
 		return b, ErrUnavailable
 	}
-	var outbounds []map[string]json.RawMessage
-	if identity.DecodeConfiguration(document["outbounds"], &outbounds) != nil || len(outbounds) > 64 {
+	outbounds, overlayErr := binding.OutboundsV1(document)
+	if overlayErr != nil || len(outbounds) == 0 || len(outbounds) > 64 {
 		return b, ErrUnavailable
 	}
 	found := false
@@ -111,7 +112,7 @@ func (s *Store) overlayPermission(ctx context.Context, tx *sql.Tx, a DeviceAutho
 		}
 		var kind, management string
 		var m ManagedOverlayReference
-		if identity.Decode(outbound["type"], &kind, true) != nil || kind != "netbird" || identity.Decode(outbound["management_url"], &management, true) != nil || identity.Decode(outbound["managed"], &m, true) != nil || string(outbound["managed"]) == "null" {
+		if identity.Decode(outbound["type"], &kind, true) != nil || kind != binding.NetBirdWire || identity.Decode(outbound["management_url"], &management, true) != nil || identity.Decode(outbound["managed"], &m, true) != nil || string(outbound["managed"]) == "null" {
 			return b, ErrUnavailable
 		}
 		if _, ok := outbound["setup_key"]; ok {
@@ -120,7 +121,7 @@ func (s *Store) overlayPermission(ctx context.Context, tx *sql.Tx, a DeviceAutho
 		if _, ok := outbound["state_directory"]; ok {
 			return b, ErrUnavailable
 		}
-		address := overlay.Address{ServiceID: service, OwnerTag: overlayOwner(service, a.Issuer, a.Subject), DeviceID: a.Binding.Device, OverlayID: m.OverlayID, Provider: "netbird", ResourceID: m.ResourceID, NetworkID: m.NetworkID, IdentityEpoch: m.IdentityEpoch, ManagementURL: management}
+		address := overlay.Address{ServiceID: service, OwnerTag: overlayOwner(service, a.Issuer, a.Subject), DeviceID: a.Binding.Device, OverlayID: m.OverlayID, Provider: binding.NetBirdWire, ResourceID: m.ResourceID, NetworkID: m.NetworkID, IdentityEpoch: m.IdentityEpoch, ManagementURL: management}
 		namespace, e := overlay.Namespace(address)
 		if e != nil || !overlayDigest(m.SetupReference) || m.SetupVersion < 1 || m.SetupVersion > 9007199254740991 {
 			return b, ErrUnavailable

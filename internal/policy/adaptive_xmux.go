@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
 )
 
 // AdaptiveUsesXMux examines the actual compiled outbound objects. Even an
@@ -44,13 +45,14 @@ func adaptiveUsesXMux(root map[string]json.RawMessage) (bool, error) {
 	if canonical, err := json.Marshal(profiles); err != nil || !bytes.Equal(canonical, catalogueRaw) {
 		return false, identity.ErrInvalid
 	}
+	outer := len(outbounds)
 	for _, node := range profiles {
 		outbounds = append(outbounds, node)
 	}
 	usesXMux := false
-	for _, node := range outbounds {
+	for index, node := range outbounds {
 		var outbound map[string]json.RawMessage
-		if identity.DecodeConfiguration(node, &outbound) != nil || outbound == nil {
+		if identity.DecodeConfiguration(node, &outbound) != nil || outbound == nil || index >= outer && !binding.ValidCatalogueHop(outbound) {
 			return false, identity.ErrInvalid
 		}
 		if string(outbound["type"]) != `"vless"` || outbound["transport"] == nil {
