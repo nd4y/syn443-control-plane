@@ -78,9 +78,16 @@ and do not independently revoke another worker's current provider key.
 Credential cleanup and peer retirement are separate. At the short SYN443
 deadline or confirmed use, the worker disables the one-off provider key, retaining
 its usage counter. It commits unused or registered evidence before deleting the
-provider key record, so a lost DELETE reply remains safely retryable. Used keys
-require an account/resource-bound `peer.setupkey.add` receipt and current peer
-creation identity; missing evidence blocks cleanup rather than guessing a peer.
+provider key record, so a lost DELETE reply remains safely retryable. After an
+acknowledged DELETE, the worker rechecks the configured account and reads the
+same object under the original request deadline. Only a missing object confirms
+removal. A stale response, account change or unavailable provider preserves the
+broker phase and ownership evidence. The next scheduled attempt checks the
+object again before any mutation. This applies to both key cleanup and device
+retirement.
+
+Used keys require an account/resource-bound `peer.setupkey.add` receipt and the
+current peer creation time. Missing evidence blocks cleanup.
 The authenticated encrypted receipt is immutable once recorded. Established peer
 retirement uses that receipt after audit retention, rechecking account and current
 creation time before deletion. Expiring an enrollment key never retires the peer.

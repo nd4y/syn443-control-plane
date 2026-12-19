@@ -201,8 +201,7 @@ func (c *Client) RevokeOwnedPeer(ctx context.Context, tag, key string, start, en
 		}
 		return e
 	}
-	var response map[string]any
-	return c.request(ctx, "DELETE", "/api/peers/"+peer.PeerID, nil, &response)
+	return c.deleteAndConfirmAbsent(ctx, "/api/peers/"+peer.PeerID)
 }
 
 // RevokeVerifiedPeer accepts only a receipt previously returned by FindOwnedPeer
@@ -236,6 +235,5 @@ func (c *Client) RevokeVerifiedPeer(ctx context.Context, proof PeerOwnership) er
 	if peer.ID != proof.PeerID || !peer.CreatedAt.Equal(proof.CreatedAt) {
 		return failure("peer_identity_mismatch", false)
 	}
-	var response map[string]any
-	return c.request(ctx, "DELETE", "/api/peers/"+proof.PeerID, nil, &response)
+	return c.deleteAndConfirmAbsent(ctx, "/api/peers/"+proof.PeerID)
 }

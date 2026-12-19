@@ -31,6 +31,10 @@ func TestPeerOwnershipUsesSetupKeyEventAndCreationIdentityInsteadOfHostname(t *t
 				w.WriteHeader(204)
 				return
 			}
+			if deletes.Load() > 0 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
 			writeJSON(w, map[string]any{"id": "peer-owned", "name": "renamed-anything", "created_at": now})
 		default:
 			t.Error("unexpected ownership path")
@@ -260,7 +264,7 @@ func TestPersistedPeerReceiptRemainsAccountAndCreationBoundAfterAuditRetention(t
 					w.WriteHeader(204)
 					return
 				}
-				if scenario == "absent" {
+				if scenario == "absent" || deletes.Load() > 0 {
 					w.WriteHeader(404)
 					return
 				}
