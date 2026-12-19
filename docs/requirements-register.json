@@ -773,7 +773,9 @@
         "internal/configuration/graph.go",
         "internal/configuration/network_test.go",
         "internal/deviceprovisioning/network_postgres_test.go",
-        "docs/implementation-status.md#default-proxy-transport"
+        "docs/implementation-status.md#default-proxy-transport",
+        "internal/configuration/carrier_test.go",
+        "internal/configuration/network.go"
       ]
     },
     {
@@ -785,7 +787,10 @@
         "internal/routegraph/group_info_test.go",
         "internal/policy/issued_settings.go",
         "docs/device-inventory.md#issued-route-order",
-        "web-tests/control.spec.js"
+        "web-tests/control.spec.js",
+        "internal/configuration/graph.go",
+        "internal/configuration/carrier_test.go",
+        "internal/configuration/network.go"
       ],
       "implementationScope": "The declaration predicate checks mode, features, directed edges, distinct hops and a maximum of four slots. The device card displays configured detours in connection order and identifies dynamic selection.",
       "remainingScope": "Associate actual runtime selection and exit observations with the issued path, and verify protected-socket and DNS bootstrap behavior for each supported physical chain."
@@ -795,7 +800,10 @@
       "text": "IPv4 интернет-трафик обязателен. Для IPv6 первая версия должна либо обеспечивать проверенный путь, либо явно блокировать его в политике; нельзя допускать незаметный прямой обход VPN. NetBird IPv6 не является обязательным для 1.0.",
       "status": "partial",
       "evidence": [
-        "docs/implementation-status.md#android-vpn-lifecycle-and-address-families"
+        "docs/implementation-status.md#android-vpn-lifecycle-and-address-families",
+        "internal/configuration/graph.go",
+        "internal/configuration/carrier_test.go",
+        "internal/configuration/network.go"
       ],
       "remainingScope": "Hosted Android emulator checks cover IPv4 and explicit IPv6 denial or tunneled egress. Physical dual-stack and transport-specific release acceptance remain open."
     },
@@ -820,7 +828,9 @@
         "docs/overlay-broker.md",
         "docs/portable-netbird.md",
         "internal/configuration/netbird_test.go",
-        "internal/enrollment/netbird_configuration_postgres_test.go"
+        "internal/enrollment/netbird_configuration_postgres_test.go",
+        "internal/configuration/netbird.go",
+        "internal/configuration/carrier_test.go"
       ],
       "implementationScope": "Addressed overlay credentials/namespace delivery plus bounded NetBird single-account management API adapter; initial adapter Actions41449596701 all8 PASS; newer disable/readback extension pending.",
       "remainingScope": "Durable setup-key broker/revocation jobs, managed resource/UI wiring, interrupted-registration keyless recovery, provider reconciliation and real Cloud/device acceptance."
@@ -837,7 +847,9 @@
         "docs/overlay-broker.md",
         "docs/portable-netbird.md",
         "internal/configuration/netbird_test.go",
-        "internal/enrollment/netbird_configuration_postgres_test.go"
+        "internal/enrollment/netbird_configuration_postgres_test.go",
+        "internal/configuration/netbird.go",
+        "internal/configuration/carrier_test.go"
       ],
       "implementationScope": "Addressed credential/namespace delivery and account-bound management adapter accepted; durable broker/SQL-role/independent wrapping implementation pending Actions and runtime integration.",
       "remainingScope": "Configured resource/policy/scheduler/API/UI integration, controlled renewal/retention and actual Cloud/final restored-device acceptance; full M2/M3 remain incomplete."
@@ -850,8 +862,14 @@
         "docs/portable-netbird.md",
         "internal/configuration/netbird_test.go",
         "internal/enrollment/netbird_configuration_postgres_test.go",
-        "internal/deviceprovisioning/network_overlay_postgres_test.go"
-      ]
+        "internal/deviceprovisioning/network_overlay_postgres_test.go",
+        "docs/overlay-broker.md",
+        "internal/enrollment/broker_postgres_test.go",
+        "internal/enrollment/process_postgres_test.go",
+        "tools/check_enrollment_release.py"
+      ],
+      "implementationScope": "The publisher reserves an addressed reference only for an authorized resource and group grant. The isolated provider worker performs one-off enrollment over TLS without disclosing management authority to the API or device.",
+      "remainingScope": "Hosted lifecycle evidence for this revision, live provider registration and Android acceptance remain open."
     },
     {
       "id": "NB-04",
@@ -861,8 +879,14 @@
         "docs/portable-netbird.md",
         "internal/configuration/netbird_test.go",
         "internal/enrollment/netbird_configuration_postgres_test.go",
-        "internal/deviceprovisioning/network_overlay_postgres_test.go"
-      ]
+        "internal/deviceprovisioning/network_overlay_postgres_test.go",
+        "docs/overlay-broker.md",
+        "internal/enrollment/broker_postgres_test.go",
+        "internal/enrollment/process_postgres_test.go",
+        "tools/check_enrollment_release.py"
+      ],
+      "implementationScope": "The worker records observed use before further provider calls. Fetch rejects closed broker entries. Publisher maintenance erases stale wrapped values without waiting for a device ACK and withdraws abandoned keys. Only confirmed unused keys qualify for renewal.",
+      "remainingScope": "Hosted SQL and process checks for this change, live provider use and interrupted mobile registration remain open."
     },
     {
       "id": "NB-05",
@@ -873,10 +897,13 @@
         "docs/overlay-broker.md",
         "docs/portable-netbird.md",
         "internal/configuration/netbird_test.go",
-        "internal/enrollment/netbird_configuration_postgres_test.go"
+        "internal/enrollment/netbird_configuration_postgres_test.go",
+        "internal/enrollment/broker_postgres_test.go",
+        "internal/enrollment/process_postgres_test.go",
+        "tools/check_enrollment_release.py"
       ],
-      "implementationScope": "Direct-first SDK/strict VLESS detour, local identity and bounded roster/probes.",
-      "remainingScope": "Managed peer credentials/retirement, DNS conflicts and full cellular matrix."
+      "implementationScope": "Separate setup-key cleanup and device retirement use the persisted account-bound peer receipt. The process fixture exercises device revocation after provider audit expiry. Transport changes preserve the addressed namespace.",
+      "remainingScope": "Hosted lifecycle evidence for this revision, live peer retirement and physical Android identity continuity remain open."
     },
     {
       "id": "NB-06",
@@ -3435,7 +3462,9 @@
         "internal/configuration/graph.go",
         "internal/configuration/network_test.go",
         "internal/deviceprovisioning/network_postgres_test.go",
-        "docs/implementation-status.md#default-proxy-transport"
+        "docs/implementation-status.md#default-proxy-transport",
+        "internal/configuration/carrier_test.go",
+        "internal/configuration/network.go"
       ]
     },
     {
@@ -3475,14 +3504,20 @@
     {
       "id": "AC14",
       "specRow": " NetBird direct, недоступное P2P, restricted/VLESS | P2P сначала, relay только по условиям fallback, identity сохранена, фактический путь виден |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/configuration/netbird.go",
+        "internal/configuration/carrier_test.go"
+      ]
     },
     {
       "id": "AC15",
       "specRow": " Внутренние DNS и назначенный ресурс | DNS, TCP и прикладной запрос проходят; при отказе DNS не утекает публично |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/configuration/netbird.go",
+        "internal/configuration/carrier_test.go"
+      ]
     },
     {
       "id": "AC16",

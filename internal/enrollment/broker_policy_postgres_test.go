@@ -113,6 +113,16 @@ func TestSQLBrokerPolicyRenewsOnlyConfirmedUnusedClearedKeyAndRetainsNamespace(t
 	if e = fixtureOwner.QueryRow(`SELECT retire FROM identity_overlay_broker WHERE reference=$1`, before.reference).Scan(&retired); e != nil || !retired {
 		t.Fatal("old unused record not queued for retirement", e)
 	}
+	// The old row became due before the fresh reservation. Close it without
+	// resolving a provider or borrowing the new reference's enrollment.
+	f.run(t)
+	var released bool
+	if err := fixtureOwner.QueryRow(`SELECT count(*) FILTER (WHERE state<>'retired')=1
+ AND count(*) FILTER (WHERE reference=$1 AND state='retired' AND lease='' AND lease_until_ms=0)=1
+ AND count(*) FILTER (WHERE reference=$2 AND state='queued')=1
+ FROM identity_overlay_broker WHERE device=$3`, before.reference, after.reference, f.session.DeviceID).Scan(&released); err != nil || !released || f.provider.create != 1 || f.provider.remove != 1 || f.provider.removePeer != 0 {
+		t.Fatal("superseded unused reference held quota or touched the provider", err)
+	}
 }
 func TestSQLBrokerPolicyNeverReissuesKnownRegisteredNamespaceOrUnknownCreation(t *testing.T) {
 	for _, state := range []string{"established", "uncertain"} {

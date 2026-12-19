@@ -236,6 +236,13 @@ func emitRouteRule(rule RouteRule, graph CompiledGraph) (map[string]any, error) 
 		if !ok || requireNetwork(capability, networks) != nil {
 			return nil, ErrInvalid
 		}
+		if capability.IPv4Only {
+			for _, cidr := range rule.IPPrefixes {
+				if strings.Contains(cidr, ":") {
+					return nil, ErrInvalid
+				}
+			}
+		}
 		result["action"], result["outbound"] = "route", rule.Outbound
 	case "reject":
 		if rule.Outbound != "" {
@@ -319,7 +326,7 @@ func emitDNSServer(tag string, server DNSServer, graph CompiledGraph) (map[strin
 		via = "direct"
 	}
 	capability, ok := graph.Capabilities[via]
-	if !ok || requireNetwork(capability, []string{network}) != nil {
+	if !ok || requireNetwork(capability, []string{network}) != nil || capability.IPv4Only && strings.Contains(server.Address, ":") {
 		return nil, ErrInvalid
 	}
 	// Native DNS rejects a detour to an empty direct outbound. Omitting it uses

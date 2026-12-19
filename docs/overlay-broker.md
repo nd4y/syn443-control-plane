@@ -233,3 +233,46 @@ a known registered identity. Actual account/device withdrawal and expired obsole
 namespace retirement remain separate. Actions add queued, late callback, wrapped
 fetch/erasure, live-grant change, registration race, missing ownership and SQL-role
 checks. Live Cloud and final physical acceptance remain open.
+
+## Setup-key cleanup and device retirement
+
+The worker records a verified positive usage count under its current SQL lease
+before calling disable or looking up a peer. The broker row enters cleanup and
+its encrypted setup value is erased. If disable fails or later metadata reports
+zero uses, the operation remains in cleanup. Only confirmed unused keys qualify
+for renewal. Discovery still requires an account-bound registration event and
+matching peer creation time.
+
+A prompt device ACK can skip the routine status check. The adapter therefore
+also submits its own setup-key metadata read to the worker before sending a
+disable request. The worker validates the operation, key, expiry, groups and
+counter, then commits the count under its current lease. A stale lease or
+regressing count stops that mutation. If registration races the request,
+the worker also records the higher count from the disable response.
+
+Once a new reference supersedes an unused, cleared key, the worker retires
+the old row under a SQL lock and releases its place in the 16-record quota.
+This includes older cleared rows at the retry limit. An active lease, recorded
+use, peer evidence or retained setup value prevents this shortcut. A registered
+peer still requires its stored receipt and an independent provider deletion.
+
+Fetch checks the broker after locking the addressed grant. A closed broker
+entry returns HTTP 409 even if a wrapped copy still exists or pending responses
+are disabled. The original delivery operation can still acknowledge erasure.
+The publisher processes up to 32 closed authorizations and 32 stale envelopes
+per poll, skipping locked rows. Expiry, withdrawal and device retirement erase
+the provider value locally and stop delivery even during a provider outage.
+An early ACK, including abandonment before first fetch, also withdraws the key.
+The provider worker independently checks whether a registration raced cleanup.
+Only a device or account withdrawal or a retired namespace requests peer deletion.
+
+Apply the updated owner schema before upgrading the services. The existing
+broker trigger clears withdrawn values on update and the migration removes
+previously withdrawn copies. Two partial indexes cover outstanding issued
+and wrapped keys. No runtime role gains new privileges. Rolling back
+the binaries cannot recover erased material. Retain the provider resources and
+encrypted ownership receipts for outstanding cleanup.
+
+The [Actions checks](TESTING.md) exercise a synthetic TLS provider and actual
+service executables with disposable PostgreSQL. Hosted acceptance for this
+revision, live provider registration and Android identity continuity remain open.

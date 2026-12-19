@@ -39,9 +39,10 @@ type Graph struct {
 	Final     string                      `json:"final"`
 }
 type GraphCapability struct {
-	TCP  bool `json:"tcp"`
-	UDP  bool `json:"udp"`
-	Hops int  `json:"hops"`
+	IPv4Only bool `json:"ipv4Only,omitempty"`
+	TCP      bool `json:"tcp"`
+	UDP      bool `json:"udp"`
+	Hops     int  `json:"hops"`
 }
 type CompiledGraph struct {
 	Outbounds              []json.RawMessage
@@ -71,6 +72,29 @@ var graphProfileID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 func graphTag(tag string) bool {
 	return id.MatchString(tag) && tag != "direct" && !strings.HasPrefix(tag, "syn443_")
 }
+
+// Match the pinned XHTTP client's carrier selection. A VLESS UDP payload
+// inside an HTTP/2 stream does not require UDP on the preceding CONNECT hop.
+func supportsCarrier(prefix GraphCapability, node map[string]any) bool {
+	server, _ := node["server"].(string)
+	if prefix.IPv4Only && strings.Contains(server, ":") {
+		return false
+	}
+	transport, _ := node["transport"].(map[string]any)
+	tls, _ := node["tls"].(map[string]any)
+	reality, _ := tls["reality"].(map[string]any)
+	if node["type"] == "vless" && transport["type"] == "xhttp" && tls["enabled"] == true && reality["enabled"] != true {
+		first, _ := tls["alpn"].(string)
+		if protocols, ok := tls["alpn"].([]any); ok && len(protocols) > 0 {
+			first, _ = protocols[0].(string)
+		}
+		if first == "h3" {
+			return prefix.UDP
+		}
+	}
+	return prefix.TCP
+}
+
 func graphProfile(m map[string]any, features map[string]bool) GraphCapability {
 	kind, _ := m["type"].(string)
 	features[kind] = true
@@ -92,6 +116,7 @@ func graphProfile(m map[string]any, features map[string]bool) GraphCapability {
 		result.TCP = m["network"] != "udp"
 	case "socks":
 		result.UDP = m["version"] == nil || m["version"] == "" || m["version"] == "5"
+		result.IPv4Only = !result.UDP
 	}
 	return result
 }
@@ -241,12 +266,12 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 			}
 			return prefix, nil
 		}
-		if !prefix.TCP {
-			return GraphCapability{}, ErrInvalid
-		}
 		if leaf, ok := leaves[member]; ok {
+			if !supportsCarrier(prefix, leaf) {
+				return GraphCapability{}, ErrInvalid
+			}
 			child := result.Capabilities[member]
-			capability := GraphCapability{TCP: child.TCP, UDP: child.UDP && (leaf["type"] == "vless" || prefix.UDP), Hops: prefix.Hops + 1}
+			capability := GraphCapability{IPv4Only: child.IPv4Only, TCP: child.TCP, UDP: child.UDP && (leaf["type"] == "vless" || prefix.UDP), Hops: prefix.Hops + 1}
 			if capability.Hops > 4 {
 				return GraphCapability{}, ErrInvalid
 			}
@@ -276,6 +301,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				mapping[branch] = tag
 				capability.TCP = capability.TCP && child.TCP
 				capability.UDP = capability.UDP && child.UDP
+				capability.IPv4Only = capability.IPv4Only || child.IPv4Only
 				capability.Hops = max(capability.Hops, child.Hops)
 			}
 			clone := map[string]any{}
@@ -324,7 +350,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 		var capability GraphCapability
 		level := 0
 		if g.NetBird != nil && tag == g.NetBird.Tag {
-			capability = GraphCapability{TCP: true, UDP: true, Hops: 1}
+			capability = GraphCapability{IPv4Only: true, TCP: true, UDP: true, Hops: 1}
 			if g.NetBird.Mode == "vless" {
 				child, e := visit(g.NetBird.Detour, depth+1)
 				if e != nil || !child.TCP || child.Hops >= 4 {
@@ -398,6 +424,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				}
 				capability.TCP = capability.TCP && child.TCP
 				capability.UDP = capability.UDP && child.UDP
+				capability.IPv4Only = capability.IPv4Only || child.IPv4Only
 				capability.Hops = max(capability.Hops, child.Hops)
 			}
 			node := map[string]any{"type": balancer.Type, "tag": tag, "outbounds": balancer.Members, "interrupt_exist_connections": balancer.InterruptExisting}
