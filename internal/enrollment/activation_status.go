@@ -47,6 +47,24 @@ func decodeActivationReport(raw []byte) (ActivationReport, error) {
 	return r, nil
 }
 
+func activationPublication(ctx context.Context, tx *sql.Tx, device, expectedGrant string) ([]byte, int64, error) {
+	var body []byte
+	var revision int64
+	var grant string
+	var approved bool
+	err := tx.QueryRowContext(ctx, `SELECT publication,revision,publication_grant_hash,approved FROM identity_devices WHERE id=$1`, device).Scan(&body, &revision, &grant, &approved)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, ErrDenied
+	}
+	if err != nil {
+		return nil, 0, ErrUnavailable
+	}
+	if len(body) == 0 || !approved || grant != expectedGrant {
+		return nil, 0, ErrDenied
+	}
+	return body, revision, nil
+}
+
 func (s *Store) RecordActivation(ctx context.Context, binding Binding, token string, proof identity.Proof,
 	raw []byte, roots map[string]*ecdsa.PublicKey, now time.Time) error {
 	report, e := decodeActivationReport(raw)
@@ -54,14 +72,10 @@ func (s *Store) RecordActivation(ctx context.Context, binding Binding, token str
 		return e
 	}
 	_, e = s.WithDeviceSession(ctx, binding, token, proof, now, func(ctx context.Context, tx *sql.Tx, authority DeviceAuthority) (DeviceResult, error) {
-		var body []byte
-		var revision int64
-		var grant string
-		var approved bool
 		device := authority.Binding.Device
-		e := tx.QueryRowContext(ctx, `SELECT publication,revision,publication_grant_hash,approved FROM identity_devices WHERE id=$1`, device).Scan(&body, &revision, &grant, &approved)
-		if e != nil || len(body) == 0 || !approved || grant != authority.GrantHash {
-			return DeviceResult{}, ErrDenied
+		body, revision, e := activationPublication(ctx, tx, device, authority.GrantHash)
+		if e != nil {
+			return DeviceResult{}, e
 		}
 		if revision != report.PolicyRevision {
 			return DeviceResult{}, ErrConflict

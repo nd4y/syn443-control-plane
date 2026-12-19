@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/telemetry"
 )
 
 func TestSessionRefreshTraceShowsClosedActualRequestOutcomes(t *testing.T) {
@@ -59,6 +61,54 @@ func TestSessionRefreshTraceShowsClosedActualRequestOutcomes(t *testing.T) {
 		sessionRefreshEvent{outcome: "access_denied", status: http.StatusForbidden},
 		sessionRefreshEvent{outcome: "rate_limited", status: http.StatusTooManyRequests},
 	)
+}
+
+func TestInterruptedDeviceBodyDoesNotInvalidateSessionOrConsumeProof(t *testing.T) {
+	f, k, session := newRefreshBoundaryFixture(t)
+	f.enableTelemetry(t)
+	before := readRefreshBoundaryState(t, f, session.DeviceID)
+	_, body := refreshBoundaryRequest(t)
+	proof := signed(t, k, http.MethodPost, f.origin+sessionRefreshPath, session.RefreshToken, session.Nonce, body, f.now)
+	interrupted := func(path, token, dpop string, raw []byte, status int, code string) {
+		t.Helper()
+		reader := io.MultiReader(bytes.NewReader(raw), iotest.ErrReader(io.ErrUnexpectedEOF))
+		req := httptest.NewRequest(http.MethodPost, f.origin+path, reader)
+		req.Header.Set("Authorization", "DPoP "+token)
+		req.Header.Set("DPoP", dpop)
+		req.Header.Set("Content-Type", "application/json")
+		resp := httptest.NewRecorder()
+		f.api.ServeHTTP(resp, req)
+		var problem struct {
+			Code string `json:"code"`
+		}
+		if resp.Code != status || identity.Decode(resp.Body.Bytes(), &problem, true) != nil || problem.Code != code ||
+			resp.Header().Get("DPoP-Nonce") != "" || resp.Header().Get("WWW-Authenticate") != "" {
+			t.Fatalf("unexpected device read failure for %s (status %d)", path, resp.Code)
+		}
+	}
+	// Even a complete JSON prefix is unusable when the reader failed before EOF.
+	f.api.refreshLog = newSessionRefreshLog()
+	interrupted(sessionRefreshPath, session.RefreshToken, proof, body, http.StatusServiceUnavailable, "temporarily_unavailable")
+	requireSessionRefreshEvents(t, f.api.refreshLog, sessionRefreshEvent{outcome: "temporarily_unavailable", status: http.StatusServiceUnavailable})
+	for _, path := range []string{activationStatusPath, runtimeObservationPath, telemetryPath} {
+		dpop := signed(t, k, http.MethodPost, f.origin+path, session.AccessToken, session.Nonce, body, f.now)
+		interrupted(path, session.AccessToken, dpop, body[:1], http.StatusServiceUnavailable, "temporarily_unavailable")
+	}
+	batch := make([]byte, telemetry.MaxBatchBytes+1)
+	batchProof := signed(t, k, http.MethodPost, f.origin+telemetryPath, session.AccessToken, session.Nonce, batch, f.now)
+	interrupted(telemetryPath, session.AccessToken, batchProof, batch[:telemetry.MaxBatchBytes], http.StatusServiceUnavailable, "temporarily_unavailable")
+	interrupted(telemetryPath, session.AccessToken, batchProof, batch, http.StatusUnauthorized, "identity_invalid")
+	interrupted(sessionRefreshPath, session.RefreshToken, proof, nil, http.StatusServiceUnavailable, "temporarily_unavailable")
+	interrupted(sessionRefreshPath, session.RefreshToken, proof, make([]byte, 8192), http.StatusServiceUnavailable, "temporarily_unavailable")
+	interrupted(sessionRefreshPath, session.RefreshToken, proof, make([]byte, 8193), http.StatusUnauthorized, "identity_invalid")
+	expect(t, f.rawCall(http.MethodPost, sessionRefreshPath, session.RefreshToken, proof, body[:1]), http.StatusUnauthorized)
+	expect(t, f.call(t, k, http.MethodPost, sessionRefreshPath, session.RefreshToken, session.Nonce, body[:1]), http.StatusUnauthorized)
+	if readRefreshBoundaryState(t, f, session.DeviceID) != before {
+		t.Fatal("failed reads or invalid requests changed the session")
+	}
+	next := refreshBoundarySession(t, f.rawCall(http.MethodPost, sessionRefreshPath, session.RefreshToken, proof, body))
+	requireRefreshBoundaryRotation(t, session, next, f.now.Add(10*time.Minute).UnixMilli())
+	requireRefreshBoundaryStored(t, f, next, 2, 1)
 }
 
 type refreshTraceWriterFunc func([]byte) (int, error)
