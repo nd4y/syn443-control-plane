@@ -96,6 +96,47 @@ func TestSQLCandidateReviewIsExplicitAndCannotBreakReferences(t *testing.T) {
 		t.Fatal(e)
 	}
 	review := Review{SourceID: source.ID, SourceRevision: source.Revision, Candidate: candidate.ID, Hash: candidate.Hash, Active: first.ID, Approve: true}
+	t.Run("unreadable-receipt", func(t *testing.T) {
+		raw := []byte("<html>unreadable subscription</html>")
+		queued, err := api.Queue(ctx, actor, source.ID, source.Revision, "bad", raw, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad, err := worker.Claim(ctx, now)
+		if err != nil || bad.ID != queued.ID {
+			t.Fatal("claim", err)
+		}
+		// Even an incorrect retry hint cannot replace a quarantine receipt.
+		if err = worker.Fail(ctx, bad, "subscription_invalid", false, now); err != nil {
+			t.Fatal(err)
+		}
+		assertRetiredInput(t, bad.ID, "failed")
+		if err = worker.Fail(ctx, bad, "subscription_fetch_unavailable", false, now); !errors.Is(err, ErrStale) {
+			t.Fatal("late failure replaced a terminal receipt", err)
+		}
+		replay, err := api.Queue(ctx, actor, source.ID, source.Revision, "bad", raw, now)
+		if err != nil || replay.ID != bad.ID || replay.Phase != "failed" {
+			t.Fatal("replay created another receipt", err)
+		}
+		var audits int
+		if err = fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM catalog_audit
+ WHERE action='source.sync' AND target=$1 AND request_id=$2 AND outcome='subscription_invalid'`, source.ID, bad.ID).Scan(&audits); err != nil || audits != 1 {
+			t.Fatal("missing or repeated quarantine audit", err)
+		}
+		after, err := api.GetSource(ctx, actor, source.ID, now)
+		if err != nil || after.State != "quarantined" || after.ActiveSnapshot != first.ID || after.CandidateSnapshot != candidate.ID {
+			t.Fatal("unreadable response replaced a snapshot", err)
+		}
+		forged := review
+		forged.Candidate = bad.ID
+		if _, err = api.ReviewSnapshot(ctx, actor, forged, "wrong-id", now); !errors.Is(err, ErrConflict) {
+			t.Fatal("job ID accepted as a profile snapshot", err)
+		}
+		receipt, err := api.GetJob(ctx, actor, bad.ID, now)
+		if err != nil || receipt.Job.Phase != "failed" || receipt.Job.Reason != "subscription_invalid" || receipt.Job.SourceID != source.ID {
+			t.Fatal("incorrect quarantine receipt", err)
+		}
+	})
 	noMFA := actor
 	noMFA.MFAUntil = now.Unix()
 	if _, e = api.ReviewSnapshot(ctx, noMFA, review, "no-mfa", now); !errors.Is(e, ErrDenied) {

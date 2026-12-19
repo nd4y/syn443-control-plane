@@ -194,6 +194,76 @@ test('mobile quarantine distinguishes an unreadable refresh from a reviewable so
  expect(actions).not.toContain('source.snapshot');
 });
 
+test('mobile quarantine receipts preserve the older parsed candidate during approval',async({page,request})=>{
+ const decisions=[];
+ const source=await openQuarantine(page,request,async(route,body,source)=>{
+  decisions.push(body.payload);
+  return route.fulfill({json:{id:'new',sourceId:source.id,sourceRevision:3,hash,state:'active'}});
+ });
+ const longId='q'.repeat(128);
+ const reasons=['subscription_empty_response','subscription_invalid','subscription_unsupported','subscription_ambiguous','subscription_size_limit','subscription_fetch_unavailable','subscription_invalid'];
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action!=='job.list')return route.fallback();
+  expect(payload).toEqual({sourceId:source.id,after:''});
+  const jobs=reasons.map((reason,i)=>({job:{
+   id:i===0?longId:'attempt-'+i,sourceId:source.id,sourceRevision:3,kind:'fetch',phase:i===6?'cancelled':'failed',
+   attempts:1,reason,ignored:'synthetic-untrusted-data'
+  },updatedAt:1800000020+i,nextAttemptAt:0}));
+  return route.fulfill({json:{sourceId:source.id,jobs,next:''}});
+ });
+ await expect(page.locator('#source-version')).toContainText('сохранённую версию');
+ await page.locator('#source-history').click();
+ const history=page.locator('#source-history-list'),items=history.locator('li');
+ await expect(items).toHaveCount(reasons.length);
+ await expect(items.first()).toContainText(longId);
+ const labels=['пустой ответ','прочитать подписку','не поддерживается','определить формат','превысил допустимый размер'];
+ for(const [index,label] of labels.entries()){
+  await expect(items.nth(index)).toContainText(label);
+  await expect(items.nth(index)).toContainText('Утвердить этот ответ нельзя');
+ }
+ await expect(items.nth(5)).not.toContainText('Карантин');
+ await expect(items.nth(6)).not.toContainText('Карантин');
+ await expect(history).not.toContainText('synthetic-untrusted-data');
+ await expect(history.locator('button,a')).toHaveCount(0);
+ expect(await history.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await expect(page.locator('#source-review-approve')).toBeDisabled();
+ await page.locator('#source-review-confirm').check();
+ await page.locator('#source-review-approve').click();
+ await expect(page.locator('#source-review')).toBeHidden();
+ expect(decisions).toEqual([{sourceId:source.id,sourceRevision:3,candidate:'new',hash,active:'old',approve:true}]);
+});
+
+test('mobile quarantine history rejects mismatched and nonterminal receipts without retaining stale data',async({page,request})=>{
+ const source={...boundSource,state:'quarantined',activeSnapshot:'previous',candidateSnapshot:'previous'};
+ let scenario='valid';
+ await page.route('**/control/action',async route=>{
+  const {action}=route.request().postDataJSON();
+  if(action==='source.list')return route.fulfill({json:{sources:[source],next:''}});
+  if(action==='source.get')return route.fulfill({json:source});
+  if(action!=='job.list')return route.fallback();
+  const job={id:'receipt-one',sourceId:source.id,sourceRevision:7,kind:'resource',phase:'failed',attempts:1,reason:'subscription_invalid'};
+  if(scenario==='foreign')job.sourceId='foreign-source';
+  if(scenario==='oversized')job.id='x'.repeat(129);
+  const jobs=[{job,updatedAt:1800000020,nextAttemptAt:scenario==='retry'?1800000060:0}];
+  return route.fulfill({json:{sourceId:source.id,jobs,next:''}});
+ });
+ const edit=await sourceEditorPage(page,request);
+ await edit.click();
+ const read=page.locator('#source-history'),items=page.locator('#source-history-list li');
+ for(const bad of ['foreign','retry','oversized']){
+  scenario='valid';
+  await read.click();
+  await expect(items).toHaveCount(1);
+  await expect(items.first()).toContainText('receipt-one');
+  scenario=bad;
+  await read.click();
+  await expect(read).toBeEnabled();
+  await expect(items).toHaveCount(0);
+  await expect(page.locator('#source-review')).toBeHidden();
+ }
+});
+
 test('mobile device source history separates handset and server attempts',async({page,request})=>{
  await request.post(origin+'/fixture/reset',{data:{}});
  await page.setViewportSize({width:393,height:852});

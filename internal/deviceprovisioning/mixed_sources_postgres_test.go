@@ -142,8 +142,30 @@ func TestSQLRemnawaveAndTwoIndependentFeedsPublishOneBoundPolicy(t *testing.T) {
 	} {
 		t.Run(response.name, func(t *testing.T) {
 			badBody.Store(&response.body)
-			if got := refresh(t, "feed-one", "bad-"+response.name, false); got.Reason != response.reason {
+			got := refresh(t, "feed-one", "bad-"+response.name, false)
+			if got.Reason != response.reason {
 				t.Fatalf("unexpected failed job reason %q", got.Reason)
+			}
+			history, err := n.api.ListJobs(ctx, n.actor, "feed-one", "", now)
+			if err != nil || len(history.Jobs) != i+2 {
+				t.Fatal("missing independent quarantine receipts", err)
+			}
+			found := 0
+			for _, item := range history.Jobs {
+				if item.Job.ID != got.ID {
+					continue
+				}
+				if item.Job.SourceID != "feed-one" || item.Job.SourceRevision != sources["feed-one"].Revision || item.Job.Phase != "failed" ||
+					item.Job.Reason != response.reason || item.NextAttemptAt != 0 || item.Job.ID == active["feed-one"] {
+					t.Fatal("invalid quarantine receipt")
+				}
+				found++
+			}
+			if found != 1 {
+				t.Fatal("expected one receipt for this refresh")
+			}
+			if _, err = n.api.ListJobs(ctx, foreign, "feed-one", "", now); !errors.Is(err, catalog.ErrDenied) {
+				t.Fatal("foreign quarantine history", err)
 			}
 			refresh(t, "feed-two", "good-"+response.name, true)
 			for _, tag := range tags {
