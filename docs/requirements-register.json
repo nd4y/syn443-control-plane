@@ -3806,8 +3806,13 @@
     {
       "id": "AC39",
       "specRow": " Несовместимый engine-api или попытка загрузить код provisioning-ссылкой | Несовместимая сборка/политика отклонена, исполняемый модуль с произвольного URL не загружается |",
-      "status": "planned",
-      "evidence": []
+      "status": "verified",
+      "evidence": [
+        "internal/bootstrap/link_test.go",
+        "internal/bootstrap/release_manifest_test.go",
+        "internal/deviceprovisioning/invitations_postgres_test.go",
+        "docs/worker-and-release-acceptance.md#ac39"
+      ]
     },
     {
       "id": "AC40",
@@ -4019,12 +4024,15 @@
     {
       "id": "AC64",
       "specRow": " Несколько worker/scheduler replicas, зависший источник подписки | Нет лишних scheduler jobs и общей блокировки очередей; concurrency/rate limits/lease и cancel работают |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/catalog/jobs.go",
         "internal/catalog/worker.go",
         "internal/catalog/worker_shutdown_postgres_test.go",
-        "internal/catalog/store_postgres_test.go"
+        "internal/catalog/store_postgres_test.go",
+        "internal/catalog/job_retention_postgres_test.go",
+        "internal/catalog/http_test.go",
+        "docs/worker-and-release-acceptance.md#ac64"
       ]
     },
     {

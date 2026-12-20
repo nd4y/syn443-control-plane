@@ -161,6 +161,7 @@ jobs:
           jq -es '
             map(select(.Action != "output")) as $events
             | all([
+                ["catalog", "TestAdminOriginAdmissionAndFixedErrorContracts"],
                 ["subscriptions", "TestQuarantineAssessRemovalThresholdLocal"],
                 ["subscriptions", "TestQuarantineAssessReferencedRemovalWinsLocal"],
                 ["overlay", "TestSharedNamespaceVectorsAndEveryAuthorityBoundary"],
@@ -976,6 +977,14 @@ jobs:
           jq -es '
             map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")) as $events
             | all([
+                "TestSQLWorkerConnectionLossAtOutboxReplaysSameJobExactlyOnce",
+                "TestSQLCancellationAtOutboxCommitRollsBackSnapshotAndHead",
+                "TestSQLConcurrentScheduleAndClaimsDoNotDuplicate",
+                "TestSQLJobQuotasDeadlineAndCancelledTransaction",
+                "TestSQLLeaseReclaimAndLostQueueResponse",
+                "TestSQLLateWorkersCancelAndSourceChangesCannotCommit",
+                "TestSQLProtectedCacheAndSourceCredentialsRemainScoped",
+                "TestSQLRetryKeepsEncryptedInputAndOldLeaseCannotEraseNewWork",
                 "TestSQLWorkerActualHTTPSRevalidationAndCredentialFailure",
                 "TestSQLWorkerRemnawaveCredentialFailureIsNotUserRevocation",
                 "TestSQLReferenceRemovalAndConfirmedExpiry",
@@ -1413,6 +1422,10 @@ jobs:
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
           for scenario in \
             TestChatTwoDevicesConcurrentReplayConflictAndSQLRestore \
+            TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation \
+            TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation/lost-reply \
+            TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation/after-commit-before-http \
+            TestSQLBrokerUnknownCreationNeverUsesMissingOrMultipleRecordsAsFreshAuthority \
             TestSQLBrokerPolicyReadyDeliveryRechecksGrantAndSigner \
             TestSQLBrokerPolicyRejectsMalformedAndAmbiguousNativeDocumentsBeforeReserving \
             TestOverlayRejectsMalformedSignedReferences/valid-legacy-control \
