@@ -141,8 +141,9 @@ func CompileGraph(g Graph, resolve func(ProfileReference) (subscriptions.Profile
 // reserve actual managed tags before final/rule validation, not500 standalone
 // profile outbounds. The ordinary public compiler never supplies declarations.
 type adaptiveGroupDeclaration struct {
-	Tag     string
-	MaxHops int
+	Tag      string
+	MaxHops  int
+	IPv4Only bool
 }
 
 func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscriptions.Profile, error), adaptive map[string]adaptiveGroupDeclaration) (CompiledGraph, error) {
@@ -185,7 +186,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 			return CompiledGraph{}, ErrInvalid
 		}
 		managed[declaration.Tag] = group
-		result.Capabilities[declaration.Tag] = GraphCapability{TCP: true, UDP: false, Hops: declaration.MaxHops}
+		result.Capabilities[declaration.Tag] = GraphCapability{IPv4Only: declaration.IPv4Only, TCP: true, UDP: false, Hops: declaration.MaxHops}
 	}
 	if len(adaptive) > 0 {
 		for _, group := range g.Balancers {
@@ -256,6 +257,9 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 	groups := map[string]map[string]any{}
 	expanded := 0
 	temporary := func() string { expanded++; return "syn443_expanded_" + strconv.Itoa(expanded) }
+	// The issued inventory needs every detour and the original outbound indices.
+	// Allocate short names only on overflow, independently of selector expansion.
+	compactHops := 0
 	// A later logical selector/chain must be expanded in the context of its
 	// incoming route. Reusing its standalone node would silently lose detour.
 	// Emission's64-node budget bounds even a branching/nested definition.
@@ -408,6 +412,9 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				next := "syn443_hop_" + tag + "_" + strconv.Itoa(i)
 				if i == len(chain.DialOrder)-1 {
 					next = tag
+				} else if !id.MatchString(next) {
+					compactHops++
+					next = "syn443_mid_" + strconv.Itoa(compactHops)
 				}
 				capability, e = attach(member, previous, capability, next, depth+1)
 				if e != nil {

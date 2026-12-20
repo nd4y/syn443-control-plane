@@ -30,6 +30,17 @@ func TestConsoleSettingsProjectsOnlyCredentialFreeFields(t *testing.T) {
 	}
 }
 
+func TestConsoleSettingsCannotEraseAnUnrepresentableDetour(t *testing.T) {
+	for _, detour := range []string{"syn443_hop_" + strings.Repeat("a", 52) + "_1", "invalid.tag"} {
+		engine := `{"outbounds":[{"type":"http","tag":"entry"},{"type":"ssh","tag":"` + detour +
+			`","detour":"entry"},{"type":"vless","tag":"exit","detour":"` + detour + `"}],"route":{"final":"exit"}}`
+		p := Payload{Operation: "configure", EngineConfigB64: base64.RawURLEncoding.EncodeToString([]byte(engine))}
+		if p.ConsoleSettings() != nil {
+			t.Fatal("unrepresentable hop must never appear as a standalone exit")
+		}
+	}
+}
+
 func TestIssuedNetBirdProjectsOnlyExplicitTransportAndManagedNamespace(t *testing.T) {
 	project := func(outbounds string) *IssuedSettings {
 		t.Helper()

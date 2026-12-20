@@ -238,6 +238,12 @@ func compileAdaptiveNetworkPlan(ctx context.Context, plan NetworkPlan, resolve f
 		}
 		catalogue[hop] = node
 	}
+	// Only a reachable SOCKS4/4a exit constrains the destination family.
+	// Propagate that derived capability through the ordinary route compiler.
+	for group, declaration := range declarations {
+		declaration.IPv4Only = decoded.graph.HasReachableExit(group, ipv4Only)
+		declarations[group] = declaration
+	}
 	graphValue, err := subscriptions.DecodeJSON(decoded.metadata)
 	if err != nil {
 		return bad()

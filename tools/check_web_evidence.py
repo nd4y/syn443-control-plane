@@ -10,6 +10,7 @@ expected = {
     'phone prepares a personal NetBird plan through the selected VLESS profile',
     'phone resets NetBird transport and ICE when the recipient or template changes',
     'saved route checks match the Android delivery fixture',
+    'phone preserves all four hops for long routes with the same prefix',
     'Exact HTTPS body checks bind the digest to one route and preserve status-only checks',
     'incompatible proxy chain keeps the private draft and cannot be published',
     'retiring a subscription clears abandoned secrets and sends only the removal',

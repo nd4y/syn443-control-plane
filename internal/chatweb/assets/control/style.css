@@ -272,6 +272,9 @@ pre:not(:empty) {
 .inventory-summary h3 { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .inventory-summary small { display: block; margin-block-start: 0.5rem; color: var(--muted); }
 #inventory-runtime-selector { overflow-wrap: anywhere; }
+#issued-path { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
+#issued-path-select { inline-size: 100%; min-inline-size: 0; max-inline-size: 100%; box-sizing: border-box; }
+#issued-path-steps { overflow-wrap: anywhere; }
 .device-actions { text-align: end; }
 .device-actions .pf-v6-c-button { margin-block: 0; }
 .diagnostic-window-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }

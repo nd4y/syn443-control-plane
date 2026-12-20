@@ -47,7 +47,7 @@ func ValidateAdaptiveIssuedEngine(raw []byte) error {
 	if err != nil {
 		return ErrInvalid
 	}
-	nodes, caps, err := adaptiveIssuedOutbounds(root.Outbounds, graph, groups)
+	nodes, caps, err := adaptiveIssuedOutbounds(root.Outbounds, graph, groups, ipv4Only)
 	if err != nil {
 		return ErrInvalid
 	}
@@ -319,7 +319,7 @@ func adaptiveIssuedObject(raw []byte) (map[string]any, bool) {
 	return m, e == nil && ok
 }
 
-func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, groups map[string]string) (map[string]map[string]any, map[string]GraphCapability, error) {
+func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, groups map[string]string, ipv4Only map[string]bool) (map[string]map[string]any, map[string]GraphCapability, error) {
 	bad := func() (map[string]map[string]any, map[string]GraphCapability, error) { return nil, nil, ErrInvalid }
 	nodes := map[string]map[string]any{}
 	managed := map[string]string{}
@@ -427,8 +427,9 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 		case "direct":
 			result = GraphCapability{TCP: true, UDP: true}
 		case "syn443-adaptive":
-			info, _ := graph.GroupInfo(n["group"].(string))
-			result = GraphCapability{TCP: true, Hops: info.MaxHops}
+			group := n["group"].(string)
+			info, _ := graph.GroupInfo(group)
+			result = GraphCapability{IPv4Only: graph.HasReachableExit(group, ipv4Only), TCP: true, Hops: info.MaxHops}
 		case "selector":
 			result = GraphCapability{TCP: true, UDP: true}
 			members, _ := adaptiveIssuedStrings(n["outbounds"], 1, 16)

@@ -168,6 +168,10 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
+          for scenario in TestGraphLongChainNamesPreserveIssuedHopOrder TestGraphLongChainNamesKeepSelectorIndicesAndSharedPrefixesDistinct TestGraphRejectsOversizedAndReservedChainAliases TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughReachableSOCKS4Exit TestAdaptiveIssuedRouteRejectsUnrepresentableIPVersionAndInvert; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/policy" and .Test == "TestConsoleSettingsCannotEraseAnUnrepresentableDetour" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           for scenario in TestHTTPSBodyRequiresClosedDigestAndPortableTarget; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/routecheck" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done

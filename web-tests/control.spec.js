@@ -113,6 +113,27 @@ test('phone displays configured entry and exit in network order and leaves balan
  await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
  await expect(page.locator('#issued-path')).toBeHidden();await expect(choice.locator('option')).toHaveCount(0);
 });
+test('phone preserves all four hops for long routes with the same prefix',async({page,request})=>{
+ const prefix='a'.repeat(63),first=prefix+'x',second=prefix+'y';
+ const boundary='syn443_hop_'+'b'.repeat(51)+'_1';
+ await openIssuedPaths(page,request,{routeFinal:first,outbounds:[
+  {tag:first,type:'vless',detour:'syn443_mid_2'},{tag:'syn443_mid_1',type:'ssh',detour:'start'},
+  {tag:'start',type:'http'},{tag:'syn443_mid_2',type:'socks',detour:'syn443_mid_1'},
+  {tag:second,type:'ssh',detour:'syn443_mid_4'},{tag:'syn443_mid_4',type:'http',detour:'syn443_mid_3'},
+  {tag:'syn443_mid_3',type:'socks',detour:'start'},{tag:boundary,type:'ssh',detour:'start'},
+  {tag:'choice',type:'selector',outbounds:[first,second],default:first}]});
+ const choice=page.getByLabel('Выход для просмотра'),steps=page.locator('#issued-path-steps li');
+ await expect(choice).toHaveValue(first);
+ await expect(steps).toHaveText(['start · HTTP','syn443_mid_1 · SSH','syn443_mid_2 · SOCKS',first+' · VLESS']);
+ await choice.selectOption(second);
+ await expect(steps).toHaveText(['start · HTTP','syn443_mid_3 · SOCKS','syn443_mid_4 · HTTP',second+' · SSH']);
+ await choice.selectOption(boundary);
+ await expect(steps).toHaveText(['start · HTTP',boundary+' · SSH']);
+ await choice.selectOption('choice');
+ await expect(page.locator('#issued-path-note')).toContainText('выбирает устройство');
+ await expect(steps).toHaveText(['choice · Селектор · варианты: '+first+', '+second]);
+ await expect.poll(()=>page.locator('#issued-path').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+});
 test('missing or circular detours never display a guessed route and switching to direct recovers',async({page,request})=>{
  await openIssuedPaths(page,request,{routeFinal:'cycle',outbounds:[
   {tag:'cycle',type:'vless',detour:'cycle'},{tag:'incomplete',type:'ssh',detour:'absent'},{tag:'direct',type:'direct'}]});

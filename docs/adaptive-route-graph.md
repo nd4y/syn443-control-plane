@@ -132,3 +132,18 @@ contents. The added cases cover all four modes, RU/NON_RU sharing, INTERNAL/null
 denial, missing TCP, unknown/group/lowercase classes and closed ambiguous inputs.
 New Go/Kotlin tests and existing shared conformance suites require GitHub Actions
 acceptance; editing files and recomputing public hashes is not execution evidence.
+
+## Address families of managed exits
+
+An adaptive group can carry an explicit IPv6 destination only if every
+reachable terminal in the group supports IPv6. A selector or balancer
+inherits the intersection of its branches. A possible SOCKS4 or SOCKS4a
+exit makes that path IPv4-only. A SOCKS4 prefix reaching a dual-stack
+exit over IPv4 is still usable. A disconnected node or a terminal from
+another group does not restrict the selected path.
+
+Both compilation and independent validation before issuing the policy
+derive the restriction from the catalog and the reachable graph. A client
+cannot override the restriction by submitting an IP family flag. Verify
+the same signed candidate on a dual-stack device before claiming physical
+acceptance.

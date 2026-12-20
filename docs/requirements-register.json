@@ -800,9 +800,11 @@
         "web-tests/control.spec.js",
         "internal/configuration/graph.go",
         "internal/configuration/carrier_test.go",
-        "internal/configuration/network.go"
+        "internal/configuration/network.go",
+        "internal/configuration/graph_issued_path_test.go",
+        "internal/policy/issued_settings_test.go"
       ],
-      "implementationScope": "The declaration predicate checks mode, features, directed edges, distinct hops and a maximum of four slots. The device card displays configured detours in connection order and identifies dynamic selection.",
+      "implementationScope": "The declaration predicate checks mode, features, directed edges, distinct hops and a maximum of four slots. The device card displays configured detours in connection order and identifies dynamic selection. Long names use bounded internal hop labels. An invalid detour prevents a misleading shortened projection. Previously persisted views may require a new publication.",
       "remainingScope": "Associate actual runtime selection and exit observations with the issued path, and verify protected-socket and DNS bootstrap behavior for each supported physical chain."
     },
     {
@@ -813,9 +815,13 @@
         "docs/implementation-status.md#android-vpn-lifecycle-and-address-families",
         "internal/configuration/graph.go",
         "internal/configuration/carrier_test.go",
-        "internal/configuration/network.go"
+        "internal/configuration/network.go",
+        "internal/configuration/adaptive_compile.go",
+        "internal/configuration/adaptive_issued.go",
+        "internal/configuration/adaptive_ipv6_test.go"
       ],
-      "remainingScope": "Hosted Android emulator checks cover IPv4 and explicit IPv6 denial or tunneled egress. Physical dual-stack and transport-specific release acceptance remain open."
+      "remainingScope": "Hosted Android emulator checks cover IPv4 and explicit IPv6 denial or tunneled egress. Physical dual-stack and transport-specific release acceptance remain open.",
+      "implementationScope": "Explicit IPv6 routing checks include every reachable exit of an adaptive group both at compilation and independent issuance. External dual-stack acceptance remains open."
     },
     {
       "id": "PROTO-04",

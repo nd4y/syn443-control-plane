@@ -138,7 +138,11 @@ func (p Payload) ConsoleSettings() *IssuedSettings {
 		if outbound.Tag = issuedTag(outbound.Tag); outbound.Tag == "" {
 			continue
 		}
-		outbound.Detour = issuedTag(outbound.Detour)
+		// A redacted detour is indistinguishable from an outbound with no
+		// upstream. Never present a shortened route as the issued path.
+		if outbound.Detour != "" && issuedTag(outbound.Detour) == "" {
+			return nil
+		}
 		outbound.Default = issuedTag(outbound.Default)
 		members := make([]string, 0, len(outbound.Members))
 		for _, member := range outbound.Members {
