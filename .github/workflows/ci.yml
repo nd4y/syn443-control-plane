@@ -1449,6 +1449,16 @@ jobs:
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation/after-commit-before-http \
             TestSQLBrokerUnknownCreationNeverUsesMissingOrMultipleRecordsAsFreshAuthority \
             TestSQLBrokerPolicyReadyDeliveryRechecksGrantAndSigner \
+            TestSQLBrokerPolicyReservesReferenceWithPublicationAndDeliversWithoutWaitingForRefresh \
+            TestSQLBrokerPolicyNeverReissuesKnownRegisteredNamespaceOrUnknownCreation \
+            TestSQLBrokerPolicyNeverReissuesKnownRegisteredNamespaceOrUnknownCreation/established \
+            TestSQLBrokerPolicyNeverReissuesKnownRegisteredNamespaceOrUnknownCreation/uncertain \
+            TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead \
+            TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead/groups \
+            TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead/mixed-groups \
+            TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead/resource \
+            TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead/missing-user-groups \
+            TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead/owner \
             TestSQLBrokerPolicyRejectsMalformedAndAmbiguousNativeDocumentsBeforeReserving \
             TestOverlayRejectsMalformedSignedReferences/valid-legacy-control \
             TestOverlayRejectsMalformedSignedReferences/duplicate-identity \
