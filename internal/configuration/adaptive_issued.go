@@ -43,7 +43,7 @@ func ValidateAdaptiveIssuedEngine(raw []byte) error {
 	if root.CellularDetection != nil && !policy.ValidCellularDetectionJSON(root.CellularDetection) {
 		return ErrInvalid
 	}
-	graph, groups, err := decodeAdaptiveIssuedWire(root.Adaptive)
+	graph, groups, ipv4Only, err := decodeAdaptiveIssuedWire(root.Adaptive)
 	if err != nil {
 		return ErrInvalid
 	}
@@ -52,7 +52,7 @@ func ValidateAdaptiveIssuedEngine(raw []byte) error {
 		return ErrInvalid
 	}
 	compiled := CompiledGraph{Outbounds: root.Outbounds, Capabilities: caps}
-	if adaptiveIssuedChecks(root.Checks, nodes, caps, graph, groups) != nil || adaptiveIssuedRoute(root.Route, compiled) != nil || adaptiveIssuedDNS(root.DNS, compiled) != nil {
+	if adaptiveIssuedChecks(root.Checks, nodes, caps, graph, groups, ipv4Only) != nil || adaptiveIssuedRoute(root.Route, compiled) != nil || adaptiveIssuedDNS(root.DNS, compiled) != nil {
 		return ErrInvalid
 	}
 	return nil
@@ -156,8 +156,10 @@ func adaptiveIssuedB64(v any) ([]byte, bool) {
 	return r, e == nil && len(r) > 0 && len(r) <= 262144 && base64.RawURLEncoding.EncodeToString(r) == s
 }
 
-func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string, error) {
-	bad := func() (*routegraph.Graph, map[string]string, error) { return nil, nil, ErrInvalid }
+func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string, map[string]bool, error) {
+	bad := func() (*routegraph.Graph, map[string]string, map[string]bool, error) {
+		return nil, nil, nil, ErrInvalid
+	}
 	if len(raw) < 1 || len(raw) > MaxAdaptivePlanBytes {
 		return bad()
 	}
@@ -191,6 +193,7 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 	}
 	ids := make([]string, 0, len(catalogue))
 	aliases := map[[32]byte]bool{}
+	ipv4Only := map[string]bool{}
 	size := 0
 	for hop, value := range catalogue {
 		if !adaptiveHopID.MatchString(hop) {
@@ -205,8 +208,15 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 			return bad()
 		}
 		node, e := adaptiveCompiledNode(hop, profile)
-		if e != nil || !graphProfile(node, map[string]bool{}).TCP {
+		if e != nil {
 			return bad()
+		}
+		capability := graphProfile(node, map[string]bool{})
+		if !capability.TCP {
+			return bad()
+		}
+		if capability.IPv4Only {
+			ipv4Only[hop] = true
 		}
 		delete(node, "tag")
 		fingerprintRaw, e := json.Marshal(node)
@@ -252,7 +262,7 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 			return bad()
 		}
 	}
-	return graph, groups, nil
+	return graph, groups, ipv4Only, nil
 }
 
 func adaptiveIssuedFields(node map[string]any, names string) bool {
@@ -520,7 +530,7 @@ func adaptiveIssuedNetBird(node map[string]any) error {
 	return nil
 }
 
-func adaptiveIssuedChecks(raw []byte, nodes map[string]map[string]any, caps map[string]GraphCapability, graph *routegraph.Graph, groups map[string]string) error {
+func adaptiveIssuedChecks(raw []byte, nodes map[string]map[string]any, caps map[string]GraphCapability, graph *routegraph.Graph, groups map[string]string, ipv4Only map[string]bool) error {
 	plans, e := routecheck.DecodePlans(raw)
 	if e != nil {
 		return ErrInvalid
@@ -576,11 +586,7 @@ func adaptiveIssuedChecks(raw []byte, nodes map[string]map[string]any, caps map[
 		}
 		rawNodes = append(rawNodes, raw)
 	}
-	managed := map[string]bool{}
-	for _, tag := range groups {
-		managed[tag] = true
-	}
-	return validateConcreteCheckPaths(rawNodes, plans, managed)
+	return validateAdaptiveCheckPaths(rawNodes, plans, graph, groups, ipv4Only)
 }
 
 func adaptiveIssuedList(node map[string]any, key string, max int) ([]string, bool) {

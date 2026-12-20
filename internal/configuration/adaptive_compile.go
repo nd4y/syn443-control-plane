@@ -211,6 +211,7 @@ func compileAdaptiveNetworkPlan(ctx context.Context, plan NetworkPlan, resolve f
 	}
 	catalogue := make(map[string]any, len(decoded.bindings))
 	catalogueFeatures := map[string]bool{}
+	ipv4Only := map[string]bool{}
 	ids := make([]string, 0, len(decoded.bindings))
 	for hop := range decoded.bindings {
 		ids = append(ids, hop)
@@ -228,8 +229,12 @@ func compileAdaptiveNetworkPlan(ctx context.Context, plan NetworkPlan, resolve f
 		if err != nil {
 			return bad()
 		}
-		if !graphProfile(node, catalogueFeatures).TCP {
+		capability := graphProfile(node, catalogueFeatures)
+		if !capability.TCP {
 			return bad()
+		}
+		if capability.IPv4Only {
+			ipv4Only[hop] = true
 		}
 		catalogue[hop] = node
 	}
@@ -261,6 +266,9 @@ func compileAdaptiveNetworkPlan(ctx context.Context, plan NetworkPlan, resolve f
 	graph, err := compileGraphWithAdaptive(plan.Graph, ownedResolve, declarations)
 	if err != nil {
 		return CompiledNetworkPlan{}, err
+	}
+	if len(ipv4Only) != 0 && validateAdaptiveCheckPaths(graph.Outbounds, plan.Network.RouteChecks, decoded.graph, decoded.groups, ipv4Only) != nil {
+		return bad()
 	}
 	for _, feature := range graph.RequiredEngineFeatures {
 		catalogueFeatures[feature] = true

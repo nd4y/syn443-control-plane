@@ -461,6 +461,90 @@ func (g *Graph) Allows(groupID, mode string, path []string) bool {
 	return false
 }
 
+// HasReachableExit checks whether any path admitted by Allows, in any
+// declared entry mode, can end at one of the specified catalogue hops.
+func (g *Graph) HasReachableExit(groupID string, exits map[string]bool) bool {
+	row, ok := g.groups[groupID]
+	if !ok || len(exits) == 0 {
+		return false
+	}
+	edges := make([]edgeKey, 0, len(g.edges))
+	for e, features := range g.edges {
+		if contains(features, row.features) {
+			edges = append(edges, e)
+		}
+	}
+templates:
+	for _, name := range row.templates {
+		slots := g.templates[name].slots
+		last := len(slots) - 1
+		var allowed [4]map[string]bool
+		for i, choices := range slots {
+			allowed[i] = make(map[string]bool, len(choices))
+			for _, id := range choices {
+				h := g.hops[id]
+				if !contains(h.features, row.features) || i == 0 && len(h.modes) == 0 ||
+					i == last && (!exits[id] || !declaresExit(h.exit, row.intent)) {
+					continue
+				}
+				allowed[i][id] = true
+			}
+			if len(allowed[i]) == 0 {
+				continue templates
+			}
+		}
+		if last == 0 {
+			return true
+		}
+		if last == 1 {
+			for _, e := range edges {
+				if allowed[0][e.from] && allowed[1][e.to] {
+					return true
+				}
+			}
+			continue
+		}
+
+		// Join a->b and c->d at b=c (three slots) or b->c (four).
+		// Decode forbids self-edges and duplicate edges. At most two
+		// neighbours can collide with the other middle hop and endpoint,
+		// so three distinct witnesses per side suffice in any edge order.
+		first, final := map[string][]string{}, map[string][]string{}
+		for _, e := range edges {
+			if allowed[0][e.from] && allowed[1][e.to] && len(first[e.to]) < 3 {
+				first[e.to] = append(first[e.to], e.from)
+			}
+			if allowed[last-1][e.from] && allowed[last][e.to] && len(final[e.from]) < 3 {
+				final[e.from] = append(final[e.from], e.to)
+			}
+		}
+		joins := func(b, c string) bool {
+			for _, a := range first[b] {
+				for _, d := range final[c] {
+					if a != c && d != b && a != d {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		if last == 2 {
+			for b := range first {
+				if joins(b, b) {
+					return true
+				}
+			}
+		} else {
+			for _, e := range edges {
+				if joins(e.from, e.to) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // StablePathID deliberately carries no authority or transport credentials.
 func StablePathID(path []string) (string, error) {
 	if len(path) < 1 || len(path) > 4 {

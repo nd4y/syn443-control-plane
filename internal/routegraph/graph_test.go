@@ -50,6 +50,7 @@ func fixture(t testing.TB) sharedVectors {
 }
 
 func TestSharedRouteGraphConformance(t *testing.T) {
+	checkReachableExits(t)
 	for _, v := range fixture(t).ValidCases {
 		t.Run(v.Name, func(t *testing.T) {
 			g, err := Decode(v.Graph, v.Catalogue)
@@ -89,6 +90,76 @@ func TestSharedRouteGraphConformance(t *testing.T) {
 				t.Fatal("invented mode")
 			}
 		})
+	}
+}
+
+// Compare the bounded join with the single-path predicate on small graphs.
+// Only this test oracle enumerates candidate sequences.
+func checkReachableExits(t *testing.T) {
+	t.Helper()
+	for _, shape := range []string{"dense", "restricted", "cycle"} {
+		for length := 1; length <= 4; length++ {
+			raw, ids := syntheticGraph(t, 4, []int{4, 4, 4, 4}[:length])
+			raw = mutate(t, raw, func(doc map[string]any) {
+				hops := doc["hops"].([]any)
+				if shape == "restricted" {
+					hops[0].(map[string]any)["entryModes"] = []string{}
+					hops[1].(map[string]any)["features"] = []string{"TCP"}
+					hops[2].(map[string]any)["exitClass"] = "INTERNAL"
+					hops[3].(map[string]any)["exitClass"] = "PUBLIC"
+					hops[3].(map[string]any)["entryModes"] = []string{"CELLULAR"}
+				}
+				var edges []any
+				for i, from := range ids {
+					for j, to := range ids {
+						if i == j || shape == "cycle" && (i > 1 || j > 1) {
+							continue
+						}
+						features := []string{"TCP", "IPV4"}
+						if shape == "restricted" && (i == 1 || j == 1 || i == 3 && j == 0) {
+							features = []string{"TCP"}
+						}
+						edges = append(edges, map[string]any{"from": from, "to": to, "features": features})
+					}
+				}
+				doc["edges"] = edges
+			})
+			graph, err := Decode(raw, ids)
+			if err != nil {
+				t.Fatal(err)
+			}
+			possible := make(map[string]bool)
+			path := make([]string, length)
+			var visit func(int)
+			visit = func(i int) {
+				if i == length {
+					for mode := range modes {
+						if graph.Allows("foreign", mode, path) {
+							possible[path[length-1]] = true
+						}
+					}
+					return
+				}
+				for _, id := range ids {
+					path[i] = id
+					visit(i + 1)
+				}
+			}
+			visit(0)
+			for mask := 0; mask < 1<<len(ids); mask++ {
+				exits := map[string]bool{}
+				want := false
+				for i, id := range ids {
+					if mask&(1<<i) != 0 {
+						exits[id] = true
+						want = want || possible[id]
+					}
+				}
+				if graph.HasReachableExit("foreign", exits) != want {
+					t.Fatalf("exit mismatch: shape=%s slots=%d mask=%d", shape, length, mask)
+				}
+			}
+		}
 	}
 }
 

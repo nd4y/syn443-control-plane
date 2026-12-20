@@ -294,10 +294,10 @@ func TestAdaptiveIssuedVerifierEnforcesIndependentByteAndParserLimits(t *testing
 	wire, _, _ := adaptiveIssuedParts(t, root)
 	wireRaw := adaptiveIssuedMarshal(t, wire)
 	maxWire := append(append([]byte(nil), wireRaw...), bytes.Repeat([]byte{' '}, MaxAdaptivePlanBytes-len(wireRaw))...)
-	if _, _, e := decodeAdaptiveIssuedWire(maxWire); e != nil {
+	if _, _, _, e := decodeAdaptiveIssuedWire(maxWire); e != nil {
 		t.Fatal("exact adaptive block boundary rejected", e)
 	}
-	if _, _, e := decodeAdaptiveIssuedWire(append(maxWire, ' ')); e != ErrInvalid {
+	if _, _, _, e := decodeAdaptiveIssuedWire(append(maxWire, ' ')); e != ErrInvalid {
 		t.Fatal("adaptive block exceeded196608 bytes")
 	}
 	for _, text := range []string{"Zg==", "Zh", "Zg\n", "Zg+", "Zg/"} {
