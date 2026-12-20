@@ -1,6 +1,7 @@
 package configuration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -99,6 +100,98 @@ func TestCarrierDiffersFromVLESSUserDatagrams(t *testing.T) {
 	node["server"] = "2001:db8::1"
 	if _, err := CompileGraph(g, resolver); err == nil {
 		t.Fatal("IPv6 server behind IPv4-only alternative")
+	}
+}
+
+func TestProbeAddressFamilyUsesEveryPossibleExit(t *testing.T) {
+	for _, version := range []string{"4", "4a", "5", ""} {
+		g := graphBase()
+		socks := graphNode("socks")
+		if version != "" {
+			socks["version"] = version
+		}
+		g.NetBird = managedNetBird()
+		g.Balancers["mixed"] = Balancer{Type: "selector", Members: []string{"exit", "socks"}, Default: "exit"}
+		g.Balancers["bench"] = Balancer{Type: "urltest", Members: []string{"entry", "mixed"}, URL: "https://probe.example.invalid/", IntervalSeconds: 120}
+		g.Chains["via-socks"] = Chain{DialOrder: []string{"socks", "exit"}}
+		graph, err := CompileGraph(g, graphResolver(map[string]map[string]any{"socks": socks, "http": graphNode("http"), "vless": graphNode("vless")}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v4 := version == "4" || version == "4a"
+		for tag, blocked := range map[string]bool{"home": true, "socks": v4, "mixed": v4, "bench": v4, "via-socks": false, "direct": false} {
+			for _, target := range []OutboundCheck{
+				{Method: "tcp", Target: "[2001:db8::5]:443"},
+				{Method: "ssh_banner", Target: "[::ffff:192.0.2.5]:22"},
+				{Method: "tls", Target: "https://[2001:db8::5]:8443/"},
+				{Method: "https_204", Target: "https://[2001:db8::5]/probe"},
+			} {
+				s := networkBase()
+				s.RouteChecks = []OutboundCheckPlan{{Outbound: tag, Required: true, Checks: []OutboundCheck{target}}}
+				_, err := CompileNetwork(graph, s)
+				issued, encodeErr := json.Marshal(map[string]any{"outbounds": graph.Outbounds, "route_checks": s.RouteChecks})
+				if encodeErr != nil || (err != nil) != blocked || (ValidateIssuedCheckPlans(issued) != nil) != blocked {
+					t.Fatal("unexpected IPv6 probe decision", version, tag, target.Method, err, encodeErr)
+				}
+			}
+			s := networkBase()
+			s.RouteChecks = []OutboundCheckPlan{{Outbound: tag, Checks: []OutboundCheck{
+				{Method: "tcp", Target: "192.0.2.5:443"},
+				{Method: "https_exit_ip", Target: "https://probe.example.invalid/log/2001:db8::1?q=::2", ExpectedIP: "2001:db8::9"},
+			}}}
+			if raw, err := CompileNetwork(graph, s); err != nil || ValidateIssuedCheckPlans(raw) != nil {
+				t.Fatal("IPv4 and domain probes remain valid", version, tag, err)
+			}
+		}
+	}
+}
+
+func TestOptionalProfileRejectsIPv6EvenWithAlternativeChecks(t *testing.T) {
+	socks := graphNode("socks")
+	socks["version"] = "4"
+	graph, err := CompileGraph(graphBase(), graphResolver(map[string]map[string]any{"socks": socks, "http": graphNode("http"), "vless": graphNode("vless")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"any", "quorum", "gate"} {
+		profile := v2Profile(OutboundCheck{Method: "tcp", Target: "192.0.2.1:443"}, OutboundCheck{Method: "https_204", Target: "https://probe.example.invalid/"})
+		switch mode {
+		case "any":
+			profile.Stages = []OutboundCheckExpr{{Any: profile.Stages}}
+		case "quorum":
+			profile.Stages = []OutboundCheckExpr{{Quorum: &OutboundCheckQuorum{K: 1, Of: profile.Stages}}}
+		case "gate":
+			profile.Leaves[1].Check.Method = "tls"
+			profile.Stages = profile.Stages[:1]
+			profile.Gates = []string{"check-1"}
+		}
+		s := networkBase()
+		s.RouteChecks = []OutboundCheckPlan{{Outbound: "socks", Required: false, Profile: profile}}
+		raw, err := CompileNetwork(graph, s)
+		if err != nil || ValidateIssuedCheckPlans(raw) != nil {
+			t.Fatal("valid optional profile", mode, err)
+		}
+		profile.Leaves[1].Check.Target = "https://[2001:db8::1]/"
+		forged := bytes.Replace(raw, []byte("https://probe.example.invalid/"), []byte(profile.Leaves[1].Check.Target), 1)
+		if _, err = CompileNetwork(graph, s); err == nil || ValidateIssuedCheckPlans(forged) == nil {
+			t.Fatal("impossible optional check was accepted", mode)
+		}
+	}
+}
+
+func TestAdaptiveProbeFamilyCheckedBeforeAndAfterIssue(t *testing.T) {
+	plan, profiles := adaptiveCompilerFixture(t, 1, "NON_RU")
+	plan.Graph.NetBird = managedNetBird()
+	plan.Network.RouteChecks = append(plan.Network.RouteChecks, OutboundCheckPlan{Outbound: "home", Checks: []OutboundCheck{{Method: "ssh_banner", Target: "192.0.2.7:22"}}})
+	resolve := adaptiveCompilerResolver(profiles)
+	compiled, err := CompileNetworkPlan(t.Context(), plan, resolve)
+	if err != nil || ValidateAdaptiveIssuedEngine(compiled.EngineConfig) != nil || ValidateIssuedCheckPlans(compiled.EngineConfig) != nil {
+		t.Fatal("valid adaptive and overlay checks", err)
+	}
+	plan.Network.RouteChecks[1].Checks[0].Target = "[2001:db8::7]:22"
+	forged := bytes.Replace(compiled.EngineConfig, []byte("192.0.2.7:22"), []byte("[2001:db8::7]:22"), 1)
+	if _, err = CompileNetworkPlan(t.Context(), plan, resolve); err == nil || ValidateAdaptiveIssuedEngine(forged) == nil || ValidateIssuedCheckPlans(forged) == nil {
+		t.Fatal("adaptive publication bypassed the overlay address family")
 	}
 }
 

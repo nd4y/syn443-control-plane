@@ -2,20 +2,41 @@ package configuration
 
 import (
 	"encoding/json"
+	"net"
+	"net/netip"
+	"net/url"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/routecheck"
 )
+
+// Only the dial target dictates the required address family. A domain can
+// resolve to IPv4 even when a path, query or expected egress IP contains IPv6.
+func checkNeedsIPv6(c OutboundCheck) bool {
+	var host string
+	switch c.Method {
+	case "tcp", "ssh_banner":
+		host, _, _ = net.SplitHostPort(c.Target)
+	default:
+		if u, err := url.Parse(c.Target); err == nil {
+			host = u.Hostname()
+		}
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Is6()
+}
 
 // validateConcreteCheckPaths derives path stability from actual engine nodes,
 // not a profile flag. Managed roots are admitted only at the adaptive boundary;
 // a static prefix cannot hide a variable managed detour.
 func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundCheckPlan, managed map[string]bool) error {
 	type node struct {
-		Type    string `json:"type"`
-		Tag     string `json:"tag"`
-		Detour  string `json:"detour"`
-		Network string `json:"network"`
+		Type    string   `json:"type"`
+		Tag     string   `json:"tag"`
+		Detour  string   `json:"detour"`
+		Network string   `json:"network"`
+		Version string   `json:"version"`
+		Members []string `json:"outbounds"`
 	}
 	nodes := map[string]node{}
 	for _, raw := range outbounds {
@@ -28,7 +49,49 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 		}
 		nodes[n.Tag] = n
 	}
+	// Recompute the exit family for both compiled and independently issued
+	// engines. All alternatives must work. A proxy prefix dials the next hop
+	// and does not constrain the address family of the last hop's destination.
+	ipv6 := map[string]bool{}
+	var supportsIPv6 func(string) bool
+	supportsIPv6 = func(tag string) bool {
+		if supported, done := ipv6[tag]; done {
+			return supported
+		}
+		ipv6[tag] = false // A cycle cannot prove support.
+		n := nodes[tag]
+		switch n.Type {
+		case "selector", "urltest":
+			if len(n.Members) == 0 || len(n.Members) > 16 {
+				return false
+			}
+			for _, member := range n.Members {
+				if !supportsIPv6(member) {
+					return false
+				}
+			}
+		case "socks":
+			if !socksV5(n.Version) {
+				return false
+			}
+		case "direct":
+			if n.Detour != "" && !supportsIPv6(n.Detour) {
+				return false
+			}
+		case "http", "ssh", "vless", "syn443-adaptive":
+		default:
+			return false
+		}
+		ipv6[tag] = true
+		return true
+	}
 	for _, p := range plans {
+		// Optional and quorum branches still name checks the client may run.
+		for _, check := range p.AllChecks() {
+			if checkNeedsIPv6(check) && !supportsIPv6(p.Outbound) {
+				return ErrInvalid
+			}
+		}
 		if p.Profile == nil {
 			continue
 		}

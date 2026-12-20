@@ -25,6 +25,10 @@ import (
 var fixtureOwner, fixtureAPI, fixtureWorker, fixturePublisher *sql.DB
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == outboxWorkerFlag {
+		runOutboxWorkerChild()
+		os.Exit(1) // A child returning without being killed cannot pass the test.
+	}
 	dsn := os.Getenv("SYN443_TEST_DATABASE")
 	u, e := url.Parse(dsn)
 	if e != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" {
@@ -54,6 +58,9 @@ func TestMain(m *testing.M) {
 		}
 		copy := *u
 		copy.User = url.UserPassword(role.name, password)
+		if role.target == &fixtureWorker {
+			outboxWorkerLogin = password
+		}
 		*role.target, e = sql.Open("pgx", copy.String())
 		if e != nil {
 			panic("fixture restricted connection")
@@ -71,6 +78,11 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 func databaseFixture(t *testing.T) (*Store, *Store, Actor, time.Time) {
+	t.Helper()
+	api, worker, actor, now, _ := databaseFixtureWithKey(t)
+	return api, worker, actor, now
+}
+func databaseFixtureWithKey(t *testing.T) (*Store, *Store, Actor, time.Time, []byte) {
 	t.Helper()
 	if _, e := fixtureOwner.Exec(`TRUNCATE catalog_network_drafts,catalog_proofs,catalog_outbox,catalog_audit,catalog_operations,catalog_jobs,catalog_dependencies,catalog_snapshots,catalog_share_heads,catalog_source_grants,catalog_sources,catalog_resources,catalog_acl RESTART IDENTITY CASCADE`); e != nil {
 		t.Fatal(e)
@@ -95,7 +107,7 @@ func databaseFixture(t *testing.T) (*Store, *Store, Actor, time.Time) {
 	if _, e = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES($1,'*','*','*',$2)`, actor.ID, now.Add(24*time.Hour).Unix()); e != nil {
 		t.Fatal(e)
 	}
-	return api, worker, actor, now
+	return api, worker, actor, now, key
 }
 func mustSource(t *testing.T, s *Store, a Actor, source Source, request string, now time.Time) Source {
 	t.Helper()
@@ -704,17 +716,47 @@ func TestSQLMonotonicClockAndUnavailableDatabaseNeverAcknowledge(t *testing.T) {
 }
 
 func TestSQLCancellationAtOutboxCommitRollsBackSnapshotAndHead(t *testing.T) {
+	testInterruptedOutbox(t, false)
+}
+
+func TestSQLWorkerConnectionLossAtOutboxReplaysSameJobExactlyOnce(t *testing.T) {
+	testInterruptedOutbox(t, true)
+}
+
+const outboxTestInput = "http://proxy.example.invalid:443"
+
+func blockCatalogOutbox(t *testing.T) (*sql.Tx, int) {
+	t.Helper()
+	block, err := fixtureOwner.Begin()
+	if err != nil {
+		t.Fatal("outbox blocker unavailable")
+	}
+	t.Cleanup(func() { _ = block.Rollback() })
+	var pid int
+	if err = block.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal("outbox blocker unavailable")
+	}
+	if _, err = block.Exec(`LOCK TABLE catalog_outbox IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal("outbox lock unavailable")
+	}
+	return block, pid
+}
+
+func testInterruptedOutbox(t *testing.T, loseConnection bool) {
+	t.Helper()
 	api, worker, actor, now := databaseFixture(t)
 	source := mustSource(t, api, actor, sourceExample(now), "create", now)
-	job, profiles := manualWork(t, api, worker, actor, source, "import", "http://proxy.example.invalid:443", now)
-	block, e := fixtureOwner.Begin()
-	if e != nil {
-		t.Fatal(e)
+	job, profiles := manualWork(t, api, worker, actor, source, "import", outboxTestInput, now)
+	// Pin the disposable worker pool to a single session. Never signal a PID
+	// selected by role or query alone, even in this isolated loopback database.
+	defer fixtureWorker.SetMaxIdleConns(2) // Restore the database/sql default after raising max open.
+	defer fixtureWorker.SetMaxOpenConns(fixtureWorker.Stats().MaxOpenConnections)
+	fixtureWorker.SetMaxOpenConns(1)
+	var workerPID int
+	if err := fixtureWorker.QueryRow(`SELECT pg_backend_pid()`).Scan(&workerPID); err != nil {
+		t.Fatal("worker session unavailable")
 	}
-	defer block.Rollback()
-	if _, e = block.Exec(`LOCK TABLE catalog_outbox IN ACCESS EXCLUSIVE MODE`); e != nil {
-		t.Fatal(e)
-	}
+	block, blockerPID := blockCatalogOutbox(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -723,15 +765,18 @@ func TestSQLCancellationAtOutboxCommitRollsBackSnapshotAndHead(t *testing.T) {
 		done <- e
 	}()
 	deadline := time.Now().Add(8 * time.Second)
+	var e error
 	waiting := false
 	for time.Now().Before(deadline) {
-		var count int
-		if e = fixtureOwner.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE usename='syn443_source_worker' AND wait_event_type='Lock' AND query LIKE '%INSERT INTO catalog_outbox%'`).Scan(&count); e != nil {
-			t.Fatal(e)
-		}
-		if count > 0 {
-			waiting = true
+		e = fixtureOwner.QueryRow(`SELECT CASE WHEN $3::boolean THEN pg_terminate_backend(pid) ELSE true END
+			FROM pg_stat_activity WHERE datname=current_database() AND pid=$1 AND usename='syn443_source_worker'
+			AND wait_event_type='Lock' AND $2::int=ANY(pg_blocking_pids(pid))
+			AND query LIKE '%INSERT INTO catalog_outbox%'`, workerPID, blockerPID, loseConnection).Scan(&waiting)
+		if e == nil && waiting {
 			break
+		}
+		if e != sql.ErrNoRows {
+			t.Fatal("could not interrupt the blocked worker session")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -741,7 +786,9 @@ func TestSQLCancellationAtOutboxCommitRollsBackSnapshotAndHead(t *testing.T) {
 		<-done
 		t.Fatal("transaction never reached blocked outbox write")
 	}
-	cancel()
+	if !loseConnection {
+		cancel()
+	}
 	select {
 	case e = <-done:
 		if !errors.Is(e, ErrUnavailable) {
@@ -749,9 +796,22 @@ func TestSQLCancellationAtOutboxCommitRollsBackSnapshotAndHead(t *testing.T) {
 		}
 	case <-time.After(8 * time.Second):
 		block.Rollback()
-		t.Fatal("SQL cancellation did not complete")
+		t.Fatal("interrupted SQL write did not return")
 	}
 	block.Rollback()
+	assertOutboxRollback(t, api, actor, source, job, now)
+	if !loseConnection {
+		return
+	}
+	var replacementPID int
+	if e = fixtureWorker.QueryRow(`SELECT pg_backend_pid()`).Scan(&replacementPID); e != nil || replacementPID == workerPID {
+		t.Fatal("worker did not reconnect")
+	}
+	assertOutboxRecovery(t, api, worker, actor, source, job, now)
+}
+
+func assertOutboxRollback(t *testing.T, api *Store, actor Actor, source Source, job Job, now time.Time) {
+	t.Helper()
 	read, e := api.GetSource(context.Background(), actor, source.ID, now)
 	if e != nil || read.ActiveSnapshot != "" {
 		t.Fatal("partially committed active head")
@@ -762,5 +822,64 @@ func TestSQLCancellationAtOutboxCommitRollsBackSnapshotAndHead(t *testing.T) {
 	}
 	if e = fixtureOwner.QueryRow(`SELECT count(*) FROM catalog_outbox`).Scan(&count); e != nil || count != 0 {
 		t.Fatal("partial outbox event survived rollback")
+	}
+	e = fixtureOwner.QueryRow(`SELECT count(*) FROM catalog_jobs WHERE id=$1 AND phase='running' AND attempts=1
+		AND lease=$2 AND lease_until=$3 AND deadline=$4 AND payload IS NOT NULL`,
+		job.ID, job.Lease, job.LeaseUntil, job.Deadline).Scan(&count)
+	if e != nil || count != 1 || job.LeaseUntil != now.Add(time.Minute).Unix() {
+		t.Fatal("interrupted write did not preserve the original claim and retry input")
+	}
+}
+
+func assertOutboxRecovery(t *testing.T, api, worker *Store, actor Actor, source Source, job Job, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	input, salt, _, payload, err := worker.JobInput(ctx, job, now)
+	if err != nil || string(payload) != outboxTestInput {
+		t.Fatal("original job input not recoverable")
+	}
+	profiles, err := subscriptions.Import(input.ID, salt, input.Format, payload)
+	if err != nil {
+		t.Fatal("recovered input unreadable")
+	}
+	// No graceful release or manual repair. A new worker must recover the
+	// persisted input at the original lease boundary, not a second earlier.
+	at := time.Unix(job.LeaseUntil, 0).UTC().Add(-time.Second)
+	replacement := Worker{Store: worker, Clock: func() time.Time { return at }}
+	if early, err := replacement.ProcessOne(ctx); err != nil || early.ID != "" {
+		t.Fatal("worker reclaimed a live lease")
+	}
+	at = at.Add(time.Second)
+	next, err := replacement.ProcessOne(ctx)
+	if err != nil || next.ID != job.ID || next.Phase != "succeeded" || next.Attempts != 2 ||
+		next.Lease == "" || next.Lease == job.Lease || next.Deadline != job.Deadline {
+		t.Fatal("worker failed to recover the original job at lease expiry")
+	}
+	if _, err = worker.Complete(ctx, job, profiles, subscriptions.Quota{}, subscriptions.Cache{}, at); !errors.Is(err, ErrStale) {
+		t.Fatal("late completion overwrote the recovered job")
+	}
+	replay, err := api.Queue(ctx, actor, source.ID, source.Revision, "import", []byte(outboxTestInput), at)
+	if err != nil || replay.ID != job.ID || replay.Phase != "succeeded" {
+		t.Fatal("lost response replay failed to return the recovered receipt")
+	}
+	if _, err = api.Queue(ctx, actor, source.ID, source.Revision, "import", []byte(outboxTestInput+"1"), at); !errors.Is(err, ErrConflict) {
+		t.Fatal("replayed request accepted different input")
+	}
+	read, err := api.GetSource(ctx, actor, source.ID, at)
+	if err != nil || read.State != "active" || read.ActiveSnapshot == "" {
+		t.Fatal("recovered head not active")
+	}
+	var oneJob, oneSnapshot, oneEvent bool
+	err = fixtureOwner.QueryRow(`SELECT
+		(SELECT count(*)=1 AND bool_and(id=$1 AND source_id=$2 AND phase='succeeded' AND attempts=2
+			AND lease='' AND lease_until=0 AND payload IS NULL) FROM catalog_jobs),
+		(SELECT count(*)=1 AND bool_and(id=$3 AND source_id=$2 AND state='active') FROM catalog_snapshots),
+		(SELECT count(*)=1 AND bool_and(snapshot_id=$3 AND source_id=$2 AND kind='source.active') FROM catalog_outbox)`,
+		job.ID, source.ID, read.ActiveSnapshot).Scan(&oneJob, &oneSnapshot, &oneEvent)
+	if err != nil || !oneJob || !oneSnapshot || !oneEvent {
+		t.Fatal("expected one retired job, one active snapshot and one matching outbox event")
+	}
+	if duplicate, err := replacement.ProcessOne(ctx); err != nil || duplicate.ID != "" {
+		t.Fatal("replayed work became claimable again")
 	}
 }

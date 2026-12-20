@@ -782,7 +782,8 @@
         "internal/deviceprovisioning/network_postgres_test.go",
         "docs/implementation-status.md#default-proxy-transport",
         "internal/configuration/carrier_test.go",
-        "internal/configuration/network.go"
+        "internal/configuration/network.go",
+        "internal/configuration/check_plan_issued.go"
       ]
     },
     {
@@ -3805,8 +3806,13 @@
     {
       "id": "AC39",
       "specRow": " Несовместимый engine-api или попытка загрузить код provisioning-ссылкой | Несовместимая сборка/политика отклонена, исполняемый модуль с произвольного URL не загружается |",
-      "status": "planned",
-      "evidence": []
+      "status": "verified",
+      "evidence": [
+        "internal/bootstrap/link_test.go",
+        "internal/bootstrap/release_manifest_test.go",
+        "internal/deviceprovisioning/invitations_postgres_test.go",
+        "docs/worker-and-release-acceptance.md#ac39"
+      ]
     },
     {
       "id": "AC40",
@@ -4012,18 +4018,22 @@
       "status": "partial",
       "evidence": [
         "internal/enrollment/broker_postgres_test.go",
-        "internal/catalog/store_postgres_test.go"
+        "internal/catalog/store_postgres_test.go",
+        "internal/catalog/worker_crash_postgres_test.go"
       ]
     },
     {
       "id": "AC64",
       "specRow": " Несколько worker/scheduler replicas, зависший источник подписки | Нет лишних scheduler jobs и общей блокировки очередей; concurrency/rate limits/lease и cancel работают |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/catalog/jobs.go",
         "internal/catalog/worker.go",
         "internal/catalog/worker_shutdown_postgres_test.go",
-        "internal/catalog/store_postgres_test.go"
+        "internal/catalog/store_postgres_test.go",
+        "internal/catalog/job_retention_postgres_test.go",
+        "internal/catalog/http_test.go",
+        "docs/worker-and-release-acceptance.md#ac64"
       ]
     },
     {
@@ -4303,13 +4313,14 @@
     },
     {
       "id": "AC92",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md"
+        "docs/implementation-status.md",
+        "docs/enrollment-chat-acceptance.md#ac92"
       ],
       "specRow": " Потеря ответа, дубли и конкурентная отправка с разных устройств | Один clientMessageId даёт одно сообщение, payload conflict отклоняется, серверный порядок стабилен после рестарта SQL/API |"
     },

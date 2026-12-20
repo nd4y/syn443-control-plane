@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
 
@@ -242,6 +243,39 @@ func TestControlHTTPNetworkDraftIsPrivateScopedAndNeverAnActivePublication(t *te
 	var count int
 	if e := fixtureOwner.QueryRow(`SELECT (SELECT count(*) FROM catalog_sources)+(SELECT count(*) FROM catalog_resources)+(SELECT count(*) FROM catalog_outbox)`).Scan(&count); e != nil || count != 0 {
 		t.Fatal("draft mutated source or publication work", e)
+	}
+}
+
+func TestControlHTTPNetworkDraftRejectsNonPortableProbesWithoutChangingReceipt(t *testing.T) {
+	f := adminHTTPFixture(t)
+	draft := draftExample()
+	const target = "https://check.example.invalid:443/ip%7C6?q=%2F"
+	draft.Plan.Network.RouteChecks = []configuration.OutboundCheckPlan{{
+		Outbound: "direct", Required: true,
+		Checks: []configuration.OutboundCheck{{Method: "https_204", Target: target}},
+	}}
+	receipt := f.call(t, "configuration.draft.put", map[string]any{"draft": draft}, http.StatusOK)
+	var stored NetworkDraft
+	if json.Unmarshal(receipt, &stored) != nil || stored.Revision != 1 ||
+		len(stored.Plan.Network.RouteChecks) != 1 || len(stored.Plan.Network.RouteChecks[0].Checks) != 1 ||
+		stored.Plan.Network.RouteChecks[0].Checks[0].Target != target {
+		t.Fatal("draft did not preserve the exact probe target")
+	}
+	draft.Revision = stored.Revision
+	for _, bad := range []string{
+		"HTTPS://check.example.invalid/",
+		"https://check.example.invalid/a|b",
+		"https://check.example.invalid/?a=%zz",
+		"https://[check.example.invalid]/",
+	} {
+		draft.Plan.Network.RouteChecks[0].Checks[0].Target = bad
+		body := f.call(t, "configuration.draft.put", map[string]any{"draft": draft}, http.StatusBadRequest)
+		if strings.TrimSpace(string(body)) != `{"code":"catalog_invalid"}` {
+			t.Fatal("probe error escaped the closed API response")
+		}
+	}
+	if !bytes.Equal(receipt, f.call(t, "configuration.draft.get", map[string]any{"id": draft.ID}, http.StatusOK)) {
+		t.Fatal("malformed probe changed persisted draft")
 	}
 }
 

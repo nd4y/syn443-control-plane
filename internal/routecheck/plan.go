@@ -443,15 +443,16 @@ func DecodePlans(raw []byte) ([]Plan, error) {
 	return p, nil
 }
 
-func host(value string) bool {
+func host(value string, bracketed bool) bool {
 	ip, e := netip.ParseAddr(value)
 	if e == nil {
-		return ip.Zone() == ""
+		return ip.Zone() == "" && ip.Is6() == bracketed
 	}
-	if len(value) < 1 || len(value) > 253 || value != strings.ToLower(value) || strings.HasSuffix(value, ".") || net.ParseIP(value) != nil {
+	if bracketed || len(value) < 1 || len(value) > 253 || value != strings.ToLower(value) || strings.HasSuffix(value, ".") {
 		return false
 	}
-	for _, l := range strings.Split(value, ".") {
+	labels := strings.Split(value, ".")
+	for _, l := range labels {
 		if len(l) < 1 || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
 			return false
 		}
@@ -461,12 +462,53 @@ func host(value string) bool {
 			}
 		}
 	}
+	// Android URI requires an alphabetic start for the final DNS label
+	// of a dotted name. Its IPv4 parser also accepts zero-padded octets.
+	if len(labels) == 1 || labels[len(labels)-1][0] >= 'a' {
+		return true
+	}
+	if len(labels) != 4 {
+		return false
+	}
+	for _, label := range labels {
+		if _, err := strconv.ParseUint(label, 10, 8); err != nil {
+			return false
+		}
+	}
 	return true
 }
+
 func port(value string) bool {
 	n, e := strconv.Atoi(value)
 	return e == nil && n > 0 && n <= 65535 && len(value) <= 5 && strings.IndexFunc(value, func(r rune) bool { return r < '0' || r > '9' }) < 0
 }
+
+func httpsTarget(raw string, rootOnly bool) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || !host(u.Hostname(), strings.HasPrefix(u.Host, "[")) ||
+		strings.HasSuffix(u.Host, ":") || u.Port() != "" && !port(u.Port()) {
+		return false
+	}
+	// net/url folds the scheme and escapes invalid path characters on
+	// output. Android parses the original signed bytes, so inspect those.
+	suffix, ok := strings.CutPrefix(raw, "https://"+u.Host)
+	if !ok {
+		return false
+	}
+	if rootOnly {
+		return suffix == "" || suffix == "/"
+	}
+	// ValidTarget already limits the input to printable ASCII. Java URI
+	// permits literal brackets in a query, but not in the path.
+	path, query, _ := strings.Cut(suffix, "?")
+	if strings.ContainsAny(suffix, "\"#<>\\^`{|}") || strings.ContainsAny(path, "[]") {
+		return false
+	}
+	// Parse checks escapes in the path but leaves the query untouched.
+	_, err = url.QueryUnescape(query)
+	return err == nil
+}
+
 func ValidTarget(c Check) bool {
 	raw := c.Target
 	if len(raw) < 1 || len(raw) > 2048 || strings.IndexFunc(raw, func(r rune) bool { return r <= 32 || r > 126 }) >= 0 {
@@ -497,10 +539,9 @@ func ValidTarget(c Check) bool {
 	switch c.Method {
 	case "tcp", "ssh_banner":
 		h, p, e := net.SplitHostPort(raw)
-		return e == nil && host(h) && port(p)
+		return e == nil && host(h, strings.HasPrefix(raw, "[")) && port(p)
 	case "tls", "https_204", "https_exit_ip", "https_exit_country", "https_status":
-		u, e := url.Parse(raw)
-		return e == nil && u.Scheme == "https" && u.User == nil && u.Opaque == "" && !strings.Contains(raw, "#") && !strings.HasSuffix(u.Host, ":") && host(u.Hostname()) && (u.Port() == "" || port(u.Port())) && (c.Method != "https_exit_country" || (u.Path == "" || u.Path == "/") && u.RawPath == "" && u.RawQuery == "" && !u.ForceQuery)
+		return httpsTarget(raw, c.Method == "https_exit_country")
 	default:
 		return false
 	}

@@ -121,6 +121,34 @@ function sameRouteCheck(a,b){
  return a?.method===b.method&&a.target===b.target&&a.expected_ip===b.expected_ip&&
   a.expected_exit_class===b.expected_exit_class&&a.http_method===b.http_method&&a.expected_status===b.expected_status;
 }
+// Validate the original route target. Browser URL parsing can silently rewrite
+// numeric hosts, paths, escapes and empty ports before the operator sees them.
+function validRouteCheckTarget(method,target){
+ if(!target||target.length>2048||/[^!-~]/.test(target))return false;
+ const socket=method==='tcp'||method==='ssh_banner';
+ if(!socket&&!target.startsWith('https://'))return false;
+ const address=socket?target:target.slice('https://'.length);
+ const parts=/^(\[[0-9a-fA-F:.]+\]|[a-z0-9.-]+)(?::([0-9]{1,5}))?([/?].*)?$/.exec(address);
+ if(!parts)return false;
+ const [,host,port,suffix='']=parts;
+ if(socket&&(!port||suffix))return false;
+ if(port!==undefined&&(Number(port)<1||Number(port)>65535))return false;
+ if(host.startsWith('[')){
+  if(!host.includes(':')||host.length>47)return false;
+  // Only use the browser to check the isolated IPv6 literal.
+  try{new URL('https://'+host+'/');}catch{return false;}
+ }else{
+  const labels=host.split('.');
+  if(host.length>253||!labels.every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))return false;
+  if(labels.length===4&&labels.every(label=>/^[0-9]+$/.test(label))){
+   if(labels.some(label=>Number(label)>255))return false;
+  }else if(labels.length>1&&!/^[a-z]/.test(labels.at(-1)))return false;
+ }
+ if(method==='https_exit_country')return suffix===''||suffix==='/';
+ // Square brackets are allowed in the query only. Preserve every valid escape.
+ return !/%(?![0-9a-fA-F]{2})/.test(suffix)&&!/[^\w.!~*'():@&=+$,;/%?\[\]-]/.test(suffix)&&
+  !/[\[\]]/.test(suffix.split('?',1)[0]);
+}
 function validProbeHTTPS(target){
  if(!/^https:\/\/(?:\[[0-9a-fA-F:.]+\]|[a-z0-9.-]+)(?::[0-9]{1,5})?(?:[/?]|$)/.test(target)||
     /[\\#]|%(?![0-9a-f]{2})/i.test(target))return false;
@@ -3939,25 +3967,25 @@ $('route-check-required').onchange=()=>{
 };
 $('route-check-method').onchange=()=>{$('route-check-ip').value='';$('route-check-country-class').value='';drawRouteChecks();};
 $('route-check-add').onclick=()=>{
- const path=$('route-check-path').value,method=$('route-check-method').value,target=$('route-check-target').value.trim();
+ const path=$('route-check-path').value,method=$('route-check-method').value,target=$('route-check-target').value;
  const expectedIP=$('route-check-ip').value.trim();
  const required=$('route-check-required').checked;
  work(async()=>{
   const current=routeDraft();
-  if(!current.tags.has(path)||!Object.hasOwn(routeCheckMethods,method)||!target||target.length>2048||/[^!-~]/.test(target))throw Error('invalid');
+  if(!current.tags.has(path)||!Object.hasOwn(routeCheckMethods,method)||!validRouteCheckTarget(method,target))throw Error('invalid');
   const check={method,target};
   if(method==='https_exit_country'){
    const country=$('route-check-country-class').value;
-   if(!Object.hasOwn(exitCountryLabels,country)||!validProbeHTTPS(target)||!/^https:\/\/[^/?#]+\/?$/.test(target))throw Error('invalid');
+   if(!Object.hasOwn(exitCountryLabels,country))throw Error('invalid');
    check.expected_exit_class=country;
   }
   if(method==='https_exit_ip'){
-   if(!/^[0-9a-fA-F:.]{2,45}$/.test(expectedIP)||!validProbeHTTPS(target))throw Error('invalid');
+   if(!/^[0-9a-fA-F:.]{2,45}$/.test(expectedIP))throw Error('invalid');
    check.expected_ip=expectedIP;
   }
   if(method==='https_status'){
    const verb=$('route-check-verb').value,code=$('route-check-status').value;
-   if(!validProbeHTTPS(target)||!['HEAD','GET'].includes(verb)||!/^[2-5][0-9]{2}$/.test(code))throw Error('invalid');
+   if(!['HEAD','GET'].includes(verb)||!/^[2-5][0-9]{2}$/.test(code))throw Error('invalid');
    check.http_method=verb;check.expected_status=Number(code);
   }
   let group=current.checks.find(row=>row.outbound===path);
