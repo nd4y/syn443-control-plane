@@ -25,6 +25,10 @@ import (
 var fixtureOwner, fixtureAPI, fixtureWorker, fixturePublisher *sql.DB
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == outboxWorkerFlag {
+		runOutboxWorkerChild()
+		os.Exit(1) // A child returning without being killed cannot pass the test.
+	}
 	dsn := os.Getenv("SYN443_TEST_DATABASE")
 	u, e := url.Parse(dsn)
 	if e != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" {
@@ -54,6 +58,9 @@ func TestMain(m *testing.M) {
 		}
 		copy := *u
 		copy.User = url.UserPassword(role.name, password)
+		if role.target == &fixtureWorker {
+			outboxWorkerLogin = password
+		}
 		*role.target, e = sql.Open("pgx", copy.String())
 		if e != nil {
 			panic("fixture restricted connection")
@@ -71,6 +78,11 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 func databaseFixture(t *testing.T) (*Store, *Store, Actor, time.Time) {
+	t.Helper()
+	api, worker, actor, now, _ := databaseFixtureWithKey(t)
+	return api, worker, actor, now
+}
+func databaseFixtureWithKey(t *testing.T) (*Store, *Store, Actor, time.Time, []byte) {
 	t.Helper()
 	if _, e := fixtureOwner.Exec(`TRUNCATE catalog_network_drafts,catalog_proofs,catalog_outbox,catalog_audit,catalog_operations,catalog_jobs,catalog_dependencies,catalog_snapshots,catalog_share_heads,catalog_source_grants,catalog_sources,catalog_resources,catalog_acl RESTART IDENTITY CASCADE`); e != nil {
 		t.Fatal(e)
@@ -95,7 +107,7 @@ func databaseFixture(t *testing.T) (*Store, *Store, Actor, time.Time) {
 	if _, e = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES($1,'*','*','*',$2)`, actor.ID, now.Add(24*time.Hour).Unix()); e != nil {
 		t.Fatal(e)
 	}
-	return api, worker, actor, now
+	return api, worker, actor, now, key
 }
 func mustSource(t *testing.T, s *Store, a Actor, source Source, request string, now time.Time) Source {
 	t.Helper()
@@ -711,32 +723,40 @@ func TestSQLWorkerConnectionLossAtOutboxReplaysSameJobExactlyOnce(t *testing.T) 
 	testInterruptedOutbox(t, true)
 }
 
+const outboxTestInput = "http://proxy.example.invalid:443"
+
+func blockCatalogOutbox(t *testing.T) (*sql.Tx, int) {
+	t.Helper()
+	block, err := fixtureOwner.Begin()
+	if err != nil {
+		t.Fatal("outbox blocker unavailable")
+	}
+	t.Cleanup(func() { _ = block.Rollback() })
+	var pid int
+	if err = block.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal("outbox blocker unavailable")
+	}
+	if _, err = block.Exec(`LOCK TABLE catalog_outbox IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal("outbox lock unavailable")
+	}
+	return block, pid
+}
+
 func testInterruptedOutbox(t *testing.T, loseConnection bool) {
 	t.Helper()
 	api, worker, actor, now := databaseFixture(t)
 	source := mustSource(t, api, actor, sourceExample(now), "create", now)
-	const raw = "http://proxy.example.invalid:443"
-	job, profiles := manualWork(t, api, worker, actor, source, "import", raw, now)
+	job, profiles := manualWork(t, api, worker, actor, source, "import", outboxTestInput, now)
 	// Pin the disposable worker pool to a single session. Never signal a PID
 	// selected by role or query alone, even in this isolated loopback database.
 	defer fixtureWorker.SetMaxIdleConns(2) // Restore the database/sql default after raising max open.
 	defer fixtureWorker.SetMaxOpenConns(fixtureWorker.Stats().MaxOpenConnections)
 	fixtureWorker.SetMaxOpenConns(1)
-	var workerPID, blockerPID int
+	var workerPID int
 	if err := fixtureWorker.QueryRow(`SELECT pg_backend_pid()`).Scan(&workerPID); err != nil {
 		t.Fatal("worker session unavailable")
 	}
-	block, e := fixtureOwner.Begin()
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer block.Rollback()
-	if e = block.QueryRow(`SELECT pg_backend_pid()`).Scan(&blockerPID); e != nil {
-		t.Fatal("outbox blocker unavailable")
-	}
-	if _, e = block.Exec(`LOCK TABLE catalog_outbox IN ACCESS EXCLUSIVE MODE`); e != nil {
-		t.Fatal(e)
-	}
+	block, blockerPID := blockCatalogOutbox(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -745,6 +765,7 @@ func testInterruptedOutbox(t *testing.T, loseConnection bool) {
 		done <- e
 	}()
 	deadline := time.Now().Add(8 * time.Second)
+	var e error
 	waiting := false
 	for time.Now().Before(deadline) {
 		e = fixtureOwner.QueryRow(`SELECT CASE WHEN $3::boolean THEN pg_terminate_backend(pid) ELSE true END
@@ -778,6 +799,19 @@ func testInterruptedOutbox(t *testing.T, loseConnection bool) {
 		t.Fatal("interrupted SQL write did not return")
 	}
 	block.Rollback()
+	assertOutboxRollback(t, api, actor, source, job, now)
+	if !loseConnection {
+		return
+	}
+	var replacementPID int
+	if e = fixtureWorker.QueryRow(`SELECT pg_backend_pid()`).Scan(&replacementPID); e != nil || replacementPID == workerPID {
+		t.Fatal("worker did not reconnect")
+	}
+	assertOutboxRecovery(t, api, worker, actor, source, job, now)
+}
+
+func assertOutboxRollback(t *testing.T, api *Store, actor Actor, source Source, job Job, now time.Time) {
+	t.Helper()
 	read, e := api.GetSource(context.Background(), actor, source.ID, now)
 	if e != nil || read.ActiveSnapshot != "" {
 		t.Fatal("partially committed active head")
@@ -795,12 +829,18 @@ func testInterruptedOutbox(t *testing.T, loseConnection bool) {
 	if e != nil || count != 1 || job.LeaseUntil != now.Add(time.Minute).Unix() {
 		t.Fatal("interrupted write did not preserve the original claim and retry input")
 	}
-	if !loseConnection {
-		return
+}
+
+func assertOutboxRecovery(t *testing.T, api, worker *Store, actor Actor, source Source, job Job, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	input, salt, _, payload, err := worker.JobInput(ctx, job, now)
+	if err != nil || string(payload) != outboxTestInput {
+		t.Fatal("original job input not recoverable")
 	}
-	var replacementPID int
-	if e = fixtureWorker.QueryRow(`SELECT pg_backend_pid()`).Scan(&replacementPID); e != nil || replacementPID == workerPID {
-		t.Fatal("worker did not reconnect")
+	profiles, err := subscriptions.Import(input.ID, salt, input.Format, payload)
+	if err != nil {
+		t.Fatal("recovered input unreadable")
 	}
 	// No graceful release or manual repair. A new worker must recover the
 	// persisted input at the original lease boundary, not a second earlier.
@@ -818,14 +858,14 @@ func testInterruptedOutbox(t *testing.T, loseConnection bool) {
 	if _, err = worker.Complete(ctx, job, profiles, subscriptions.Quota{}, subscriptions.Cache{}, at); !errors.Is(err, ErrStale) {
 		t.Fatal("late completion overwrote the recovered job")
 	}
-	replay, err := api.Queue(ctx, actor, source.ID, source.Revision, "import", []byte(raw), at)
+	replay, err := api.Queue(ctx, actor, source.ID, source.Revision, "import", []byte(outboxTestInput), at)
 	if err != nil || replay.ID != job.ID || replay.Phase != "succeeded" {
 		t.Fatal("lost response replay failed to return the recovered receipt")
 	}
-	if _, err = api.Queue(ctx, actor, source.ID, source.Revision, "import", []byte(raw+"1"), at); !errors.Is(err, ErrConflict) {
+	if _, err = api.Queue(ctx, actor, source.ID, source.Revision, "import", []byte(outboxTestInput+"1"), at); !errors.Is(err, ErrConflict) {
 		t.Fatal("replayed request accepted different input")
 	}
-	read, err = api.GetSource(ctx, actor, source.ID, at)
+	read, err := api.GetSource(ctx, actor, source.ID, at)
 	if err != nil || read.State != "active" || read.ActiveSnapshot == "" {
 		t.Fatal("recovered head not active")
 	}

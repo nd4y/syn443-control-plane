@@ -982,6 +982,7 @@ jobs:
             map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")) as $events
             | all([
                 "TestControlHTTPNetworkDraftRejectsNonPortableProbesWithoutChangingReceipt",
+                "TestSQLWorkerProcessExitDuringOutboxRecoversOneJob",
                 "TestSQLWorkerConnectionLossAtOutboxReplaysSameJobExactlyOnce",
                 "TestSQLCancellationAtOutboxCommitRollsBackSnapshotAndHead",
                 "TestSQLConcurrentScheduleAndClaimsDoNotDuplicate",

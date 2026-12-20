@@ -4018,7 +4018,8 @@
       "status": "partial",
       "evidence": [
         "internal/enrollment/broker_postgres_test.go",
-        "internal/catalog/store_postgres_test.go"
+        "internal/catalog/store_postgres_test.go",
+        "internal/catalog/worker_crash_postgres_test.go"
       ]
     },
     {
