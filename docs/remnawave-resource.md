@@ -127,3 +127,24 @@ loopback. Literal loopback fixtures require the separately owner-configured
 hostname. Fixture flags are not device/admin resource-credential fields.
 
 The source editor associates a selected SYN443 owner with the exact resource ID and external user ID from the catalog. These fields remain fixed when editing an existing source. The catalog checks scoped read and write grants independently. A successful save response must confirm the same binding and next revision before the console clears its pending request.
+
+## Version 1 provider boundaries
+
+[Control Plane checks on 98ad7739](https://github.com/nd4y/syn443-control-plane/actions/runs/50561721668)
+cover the resource registry, PostgreSQL bindings, read-only adapter and subscription importer.
+
+- EXT-06 permits one active Remnawave instance. PostgreSQL rejected simultaneous activation
+  of a second instance. The import tests accepted equivalent supported subscription
+  formats without requiring the issuing panel's API.
+- EXT-10 covers the extension contract. Two synthetic resources used the same external
+  user ID. Their credentials, source bindings and states stayed separate when the
+  active resource changed. The adapter rejected a foreign resource binding before
+  sending a request. Concurrent synchronization across panels is outside version 1.
+- OVL-03 reserves Tailscale and ZeroTier names. The server refused the NetBird engine
+  for another provider. Both records stayed inactive with no scheduled work.
+  [Android tests on the tree merged in PR 427](https://github.com/nd4y/syn443-android/actions/runs/50557911977)
+  also rejected identity reuse. On API 29, 35 and 37, a status request returned
+  only availability metadata and never read NetBird state.
+
+The test records are in the Control Plane core and catalog reports and in the Android
+JVM and emulator reports. These checks require no account with a future provider.
