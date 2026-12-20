@@ -27,7 +27,14 @@ AC19 includes synthetic values in nested JSON, private URL paths and queries, VL
 - `nestedSecretsLabelsTargetsAndFreeTextNeverReachComponents`
 - `crashesReprojectOnlyClosedKindsTimesAndStatuses`
 
-The physical export and the complete ordinary runtime logging and remote support paths still need acceptance.
+The [Android v202 run](https://github.com/nd4y/syn443-android/actions/runs/50585817338)
+passed all 11 DiagnosticProjectionTest cases on each of API 29, 35 and 37.
+The same 11 tests passed on a physical API 34 device. The
+[log and archive test](https://github.com/nd4y/syn443-android/blob/9beb1673ab85743e66faa21eef2911da31dbfeca/app/src/androidTest/kotlin/io/syn443/android/DiagnosticProjectionTest.kt#L73-L141)
+generates an archive on the device and checks all entries, including the
+retained event count and a safe event. The synthetic markers are absent in
+both the logs response and the archive. This completes AC19. Remote collection,
+operator authorization and support delivery have independent acceptance cases.
 
 ## Android owner lifecycle
 
