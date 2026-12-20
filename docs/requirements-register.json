@@ -782,7 +782,8 @@
         "internal/deviceprovisioning/network_postgres_test.go",
         "docs/implementation-status.md#default-proxy-transport",
         "internal/configuration/carrier_test.go",
-        "internal/configuration/network.go"
+        "internal/configuration/network.go",
+        "internal/configuration/check_plan_issued.go"
       ]
     },
     {
@@ -4303,13 +4304,14 @@
     },
     {
       "id": "AC92",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md"
+        "docs/implementation-status.md",
+        "docs/enrollment-chat-acceptance.md#ac92"
       ],
       "specRow": " Потеря ответа, дубли и конкурентная отправка с разных устройств | Один clientMessageId даёт одно сообщение, payload conflict отклоняется, серверный порядок стабилен после рестарта SQL/API |"
     },

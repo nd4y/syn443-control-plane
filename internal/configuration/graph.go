@@ -95,6 +95,11 @@ func supportsCarrier(prefix GraphCapability, node map[string]any) bool {
 	return prefix.TCP
 }
 
+// A missing SOCKS version selects the native SOCKS5 default.
+func socksV5(version any) bool {
+	return version == nil || version == "" || version == "5"
+}
+
 func graphProfile(m map[string]any, features map[string]bool) GraphCapability {
 	kind, _ := m["type"].(string)
 	features[kind] = true
@@ -115,7 +120,7 @@ func graphProfile(m map[string]any, features map[string]bool) GraphCapability {
 		result.UDP = m["network"] != "tcp"
 		result.TCP = m["network"] != "udp"
 	case "socks":
-		result.UDP = m["version"] == nil || m["version"] == "" || m["version"] == "5"
+		result.UDP = socksV5(m["version"])
 		result.IPv4Only = !result.UDP
 	}
 	return result

@@ -143,3 +143,21 @@ The PostgreSQL fixture accepts exactly 25 MiB and rejects another byte. Replayin
 - `TestChatResumeAfterUnlinkedUploadExpires`
 - `TestChatPruneBatchLimitExpiryBoundaryAndRetry`
 - `TestSQLRestoreResumesFullSizeChatAttachment`
+
+## AC92
+
+Two device sessions from one owner send requests while an explicit account
+lock prevents either transaction from finishing first. The test observes
+both waiters in PostgreSQL. It checks exact retries, a changed payload
+with the same message ID and the order of two independent submissions.
+
+The API is rebuilt on a restored database. Both sessions replay requests
+without relying on the original responses. Message receipts and history
+match the committed order and the next send receives sequence 5.
+This is a server protocol test. The interactive conversation is covered
+separately by AC91.
+
+- [PR run 50548357688](https://github.com/nd4y/syn443-control-plane/actions/runs/50548357688)
+- [Main run 50550145027](https://github.com/nd4y/syn443-control-plane/actions/runs/50550145027) at `fd07e0c784cf`
+- `session-boundary-postgres-tests.jsonl` in `internal/enrollment`
+- `TestChatTwoDevicesConcurrentReplayConflictAndSQLRestore`

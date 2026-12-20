@@ -16,7 +16,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | Requirements | Android | 91 | 201 | 0 | 0 |
 | Requirements | Control Plane | 61 | 226 | 0 | 5 |
 | Acceptance scenarios | Android | 32 | 65 | 0 | 1 |
-| Acceptance scenarios | Control Plane | 26 | 66 | 0 | 6 |
+| Acceptance scenarios | Control Plane | 26 | 65 | 0 | 7 |
 
 ## Requirement families
 
