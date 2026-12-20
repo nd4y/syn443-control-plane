@@ -875,10 +875,10 @@ test('Exact HTTPS body checks bind the digest to one route and preserve status-o
  await page.locator('#save-draft').click();await expect(page.locator('#draft-version')).toContainText('Версия черновика: 1');
  await page.locator('#plan').fill('{}');await page.locator('#open-draft').click();
  await expect(list).toHaveCount(3);
- const saved=JSON.parse(await page.locator('#plan').inputValue()).network.routeChecks[0].checks;
- expect(saved).toEqual([{method:'https_body',target:url,expected_body_sha256:first},
+ const saved=JSON.parse(await page.locator('#plan').inputValue()).network.routeChecks;
+ expect(saved).toEqual([{outbound:'proxy',required:false,checks:[{method:'https_body',target:url,expected_body_sha256:first},
   {method:'https_body',target:url,expected_body_sha256:second},
-  {method:'https_status',target:url,http_method:'HEAD',expected_status:200}]);
+  {method:'https_status',target:url,http_method:'HEAD',expected_status:200}]}]);
  const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
  expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
 });
