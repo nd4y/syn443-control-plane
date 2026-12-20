@@ -8,6 +8,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/routecheck"
+	"github.com/nd4y/syn443-control-plane/internal/routegraph"
 )
 
 // Only the dial target dictates the required address family. A domain can
@@ -26,10 +27,20 @@ func checkNeedsIPv6(c OutboundCheck) bool {
 	return err == nil && addr.Is6()
 }
 
+// Restrict only probes. An IPv4-only hop may still carry a later proxy
+// to an IPv4 server, and disconnected catalogue entries are not exits.
+func validateAdaptiveCheckPaths(outbounds []json.RawMessage, plans []OutboundCheckPlan, graph *routegraph.Graph, groups map[string]string, ipv4Only map[string]bool) error {
+	managedIPv6 := make(map[string]bool, len(groups))
+	for group, tag := range groups {
+		managedIPv6[tag] = !graph.HasReachableExit(group, ipv4Only)
+	}
+	return validateConcreteCheckPaths(outbounds, plans, managedIPv6)
+}
+
 // validateConcreteCheckPaths derives path stability from actual engine nodes,
-// not a profile flag. Managed roots are admitted only at the adaptive boundary;
-// a static prefix cannot hide a variable managed detour.
-func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundCheckPlan, managed map[string]bool) error {
+// not a profile flag. Membership in managedIPv6 identifies a managed root,
+// while its value limits the family of targets that root may check.
+func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundCheckPlan, managedIPv6 map[string]bool) error {
 	type node struct {
 		Type    string   `json:"type"`
 		Tag     string   `json:"tag"`
@@ -78,7 +89,11 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 			if n.Detour != "" && !supportsIPv6(n.Detour) {
 				return false
 			}
-		case "http", "ssh", "vless", "syn443-adaptive":
+		case "syn443-adaptive":
+			if !managedIPv6[tag] {
+				return false
+			}
+		case "http", "ssh", "vless":
 		default:
 			return false
 		}
@@ -95,7 +110,7 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 		if p.Profile == nil {
 			continue
 		}
-		if n, ok := nodes[p.Outbound]; ok && n.Type == "syn443-adaptive" && managed[p.Outbound] {
+		if _, managed := managedIPv6[p.Outbound]; managed && nodes[p.Outbound].Type == "syn443-adaptive" {
 			continue
 		}
 		seen := map[string]bool{}
