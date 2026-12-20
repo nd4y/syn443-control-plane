@@ -149,12 +149,27 @@ func TestSQLBrokerPolicyNeverReissuesKnownRegisteredNamespaceOrUnknownCreation(t
 	}
 }
 func TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead(t *testing.T) {
-	for _, scenario := range []string{"groups", "resource", "missing-user-groups", "owner"} {
+	assertNoOverlayState := func(t *testing.T) {
+		t.Helper()
+		var heads, requests, grants int
+		if err := fixtureOwner.QueryRow(`SELECT
+ (SELECT count(*) FROM identity_overlay_reference_heads),
+ (SELECT count(*) FROM identity_overlay_broker),
+ (SELECT count(*) FROM identity_overlay_grants)`).Scan(&heads, &requests, &grants); err != nil {
+			t.Fatal(err)
+		}
+		if heads != 0 || requests != 0 || grants != 0 {
+			t.Fatalf("unexpected overlay state: heads=%d requests=%d grants=%d", heads, requests, grants)
+		}
+	}
+	for _, scenario := range []string{"groups", "mixed-groups", "resource", "missing-user-groups", "owner"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, p, m := brokerPolicyFixture(t)
 			switch scenario {
 			case "groups":
 				f.grant.OverlayGroups[f.binding.Address.ResourceID] = []string{"foreign"}
+			case "mixed-groups":
+				f.grant.OverlayGroups[f.binding.Address.ResourceID] = []string{"group-a", "foreign"}
 			case "resource":
 				delete(m.resources, f.binding.Address.ResourceID)
 			case "missing-user-groups":
@@ -168,13 +183,11 @@ func TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead(t
 					t.Fatal(e)
 				}
 			}
-			if e := p.publish(context.Background(), f.session.DeviceID, f.now); e == nil {
-				t.Fatal("unauthorized broker policy published")
+			assertNoOverlayState(t)
+			if e := p.publish(context.Background(), f.session.DeviceID, f.now); !errors.Is(e, ErrDenied) {
+				t.Fatalf("expected broker policy denial, got %v", e)
 			}
-			var count int
-			if e := fixtureOwner.QueryRow(`SELECT count(*) FROM identity_overlay_reference_heads`).Scan(&count); e != nil || count != 0 {
-				t.Fatal("failed publication left side-effect head", e)
-			}
+			assertNoOverlayState(t)
 		})
 	}
 	f, p, m := brokerPolicyFixture(t)
