@@ -14,7 +14,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Requirements | Android | 91 | 201 | 0 | 0 |
-| Requirements | Control Plane | 61 | 226 | 0 | 5 |
+| Requirements | Control Plane | 61 | 223 | 0 | 8 |
 | Acceptance scenarios | Android | 32 | 65 | 0 | 1 |
 | Acceptance scenarios | Control Plane | 25 | 63 | 0 | 10 |
 
