@@ -64,6 +64,10 @@ CREATE TABLE IF NOT EXISTS managed_configuration_requests(
  CHECK(octet_length(receipt) BETWEEN 29 AND 524316)
 );
 CREATE INDEX IF NOT EXISTS managed_configuration_due ON managed_configuration_requests(next_ms,lease_until_ms,state);
+-- Old API replicas, exact replays and operation reconciliation keep the same
+-- terminal receipt. Only the separately authorized review uses this bit.
+ALTER TABLE managed_configuration_requests ADD COLUMN IF NOT EXISTS unsupported_chain boolean NOT NULL DEFAULT false
+ CHECK (NOT unsupported_chain OR (state='rejected' AND error_code='configuration_denied' AND result IS NULL));
 -- Retain legacy owner-fixture 'applied' receipts; new publisher code emits only
 -- 'published'. Device activation has its own independent acknowledgement.
 ALTER TABLE managed_configuration_requests DROP CONSTRAINT IF EXISTS managed_configuration_requests_state_check;

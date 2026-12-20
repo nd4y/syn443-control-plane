@@ -188,7 +188,7 @@ const server=http.createServer(async(req,res)=>{
     ],
    }]};
   }
-  configurationJobs.set(id,{id,state:options.previewConflict?'rejected':'ready',error:options.previewConflict?'configuration_conflict':'',result});operations.set(id,{raw,value});send(200,value);break;
+  configurationJobs.set(id,options.previewUnsupported?{id,state:'rejected',error:'unsupported'}:{id,state:options.previewConflict?'rejected':'ready',error:options.previewConflict?'configuration_conflict':'',result});operations.set(id,{raw,value});send(200,value);break;
  }
  case 'configuration.publish':{
   const old=operations.get(body.requestId);if(old){send(old.raw===raw?200:409,old.value);break;}

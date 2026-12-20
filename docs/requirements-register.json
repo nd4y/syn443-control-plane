@@ -3491,6 +3491,7 @@
       "specRow": " Каждый заявленный протокол и транспорт | TCP/DNS/TLS/UDP только по заявленной матрице, unsupported не теряется молча |",
       "status": "partial",
       "evidence": [
+        "internal/subscriptions/import_test.go",
         "internal/configuration/graph.go",
         "internal/configuration/network_test.go",
         "internal/deviceprovisioning/network_postgres_test.go",
@@ -3844,6 +3845,9 @@
       "specRow": " Запросы на planned panel/overlay типы и неподдержанную цепочку | Структурированный not_implemented/unsupported, нет upstream запроса, бинарника или ложного Connected; реальная интеграция x-ui/3x-ui/Tailscale/ZeroTier не требуется |",
       "status": "partial",
       "evidence": [
+        "internal/configuration/carrier_test.go",
+        "internal/deviceprovisioning/layer_http_postgres_test.go",
+        "web-tests/control-layer.spec.js",
         "internal/catalog/resource_postgres_test.go",
         "internal/chatweb/control_test.go",
         "docs/implementation-status.md#publication-history-and-provider-operations"

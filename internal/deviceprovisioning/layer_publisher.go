@@ -207,6 +207,8 @@ func (p *ConfigurationPublisher) RunOnce(ctx context.Context, now time.Time) err
 		code := "configuration_denied"
 		if errors.Is(e, enrollment.ErrConflict) || errors.Is(e, catalog.ErrConflict) || errors.Is(e, catalog.ErrStale) {
 			code = "configuration_conflict"
+		} else if errors.Is(e, configuration.ErrUnsupportedChain) {
+			code = "unsupported"
 		}
 		if rejected := s.reject(ctx, w, current(), code); rejected != nil {
 			return rejected

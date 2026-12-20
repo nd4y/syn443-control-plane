@@ -538,6 +538,16 @@ func (c *ConfigurationControl) get(ctx context.Context, actor, id string, author
 		return r, e
 	}
 	r.Result = append(json.RawMessage(nil), rawResult...)
+	if r.State == "rejected" && r.Error == "configuration_denied" && rawResult == nil && catalog.ConfigurationReviewRequested(ctx) {
+		unsupported, until, err := unsupportedChainReview(ctx, tx, actor, id, action, kind, target, current().Unix())
+		if err != nil {
+			return r, err
+		}
+		if unsupported {
+			r.Error = "unsupported"
+			grantUntil = min(grantUntil, until)
+		}
+	}
 	if action == "configuration.preview.request" && r.State == "ready" && catalog.ConfigurationReviewRequested(ctx) {
 		review, e := c.webReview(ctx, tx, actor, r, kind, target, current)
 		if e != nil {

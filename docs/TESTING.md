@@ -537,3 +537,20 @@ REALITY selects HTTP/2. A selector must satisfy the carrier on every branch.
 Explicit IPv6 DNS servers, IPv6 route prefixes and next-hop addresses cannot
 target a known IPv4-only path. See `internal/configuration/carrier_test.go`.
 Protocol reachability and external provider approval require separate evidence.
+
+## Transport validation and configuration review
+
+The AC08 SSH import tests require one to sixteen host keys. Each array
+entry is limited to 8192 UTF-8 bytes, including trailing whitespace. A
+terminal CRLF is accepted. Empty entries, NUL and additional lines are
+rejected before publication. Private keys can span multiple lines.
+
+For AC42, submit a manual source and a chain that cannot carry its next
+hop. The compiler distinguishes an unsupported transport from a missing
+profile. The SQL and HTTP test checks the absence of a preview, provider
+refresh or publication. An authorized job review can report `unsupported`
+when the original action is still allowed. The web test checks how that
+reason is displayed. Readers without the original grant, legacy requests,
+replays, reconciliation and rows created before the migration keep
+`configuration_denied`. The database stores a boolean with the rejected
+request and keeps the result empty.

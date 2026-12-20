@@ -198,7 +198,7 @@ func (s *configurationWorkStore) commitGuarded(ctx context.Context, w configurat
 // Denying work requires ownership of the live lease, not continuing authority
 // to approve it. Only fixed public error codes can reach the API result.
 func (s *configurationWorkStore) reject(ctx context.Context, w configurationWork, now time.Time, code string) error {
-	if s == nil || s.Store == nil || ctx == nil || code != "configuration_denied" && code != "configuration_conflict" {
+	if s == nil || s.Store == nil || ctx == nil || code != "configuration_denied" && code != "configuration_conflict" && code != "unsupported" {
 		return enrollment.ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -214,7 +214,18 @@ func (s *configurationWorkStore) reject(ctx context.Context, w configurationWork
 	if e = s.lock(ctx, tx, w, now); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE managed_configuration_requests SET state='rejected',error_code=$2,lease='',lease_until_ms=0 WHERE id=$1`, w.id, code); e != nil {
+	query := `UPDATE managed_configuration_requests SET state='rejected',error_code=$2,lease='',lease_until_ms=0 WHERE id=$1`
+	if code == "unsupported" {
+		code = "configuration_denied"
+		present, err := unsupportedChainColumn(ctx, tx, "UPDATE")
+		if err != nil {
+			return err
+		}
+		if present {
+			query = `UPDATE managed_configuration_requests SET state='rejected',error_code=$2,unsupported_chain=true,lease='',lease_until_ms=0 WHERE id=$1`
+		}
+	}
+	if _, e = tx.ExecContext(ctx, query, w.id, code); e != nil {
 		return enrollment.ErrUnavailable
 	}
 	return tx.Commit()

@@ -326,6 +326,14 @@ test('publication rejects over-budget UTF-8 text without sending a request',asyn
  await page.locator('#layer-publish').click();await expect(page.locator('#layer-poll')).toBeEnabled();
 });
 
+test('incompatible proxy chain keeps the private draft and cannot be published',async({page,request})=>{
+ await start(page,request,{previewUnsupported:true});await save(page);await preview(page);
+ await expect(page.locator('#status')).toContainText('Цепочка прокси не поддерживается.');
+ await expect(page.locator('#layer-review')).toBeHidden();
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ const s=await state(request);expect(s.calls).not.toContain('configuration.publish');expect(s.layerDrafts).toHaveLength(1);
+});
+
 test('layer conflict mismatched preview and expiry never enable publication',async({page,request})=>{
  for(const options of [{previewConflict:true},{previewMismatch:true},{previewExpired:true}]){
   await start(page,request,options);await save(page);await preview(page);await expect(page.locator('#layer-review')).toBeHidden();await expect(page.locator('#layer-publish')).toBeDisabled();
