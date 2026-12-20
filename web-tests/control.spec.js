@@ -814,14 +814,38 @@ test('mobile route editor reports invalid HTTPS addresses without changing the d
  await reset(request);await page.goto(origin+'/#draft-title');await draft(page);
  const method=page.locator('#route-check-method'),target=page.getByLabel('Адрес проверки');
  const planField=page.locator('#plan'),original=await planField.inputValue();
- await method.selectOption('https_status');
- for(const invalid of ['https://[','https:///path','https://example.invalid:99999/','https://example.invalid/a%','https://@example.invalid/']){
-  await target.fill(invalid);await page.locator('#route-check-add').click();
-  await expect(page.locator('#status')).toContainText('Проверьте поля');await expect(planField).toHaveValue(original);
+ const add=page.locator('#route-check-add'),rows=page.locator('#route-check-list li');
+ for(const [kind,invalid] of Object.entries({
+  tcp:['[probe.example.invalid]:443','probe.example.invalid','example.123:80','192.0.2.256:80','a:000443'],
+  ssh_banner:['[192.0.2.1]:22','[fe80::1%25eth0]:22','[::1]:22/','ssh.example.invalid:0'],
+  tls:['HTTPS://probe.example.invalid/','https://[example.invalid]/','https://probe.example.invalid:/'],
+  https_204:['https://a.example.invalid/a|b','https://a.example.invalid/x[y]','https://a.example.invalid/?a=%zz',
+   'https://a.example.invalid/#',' https://a.example.invalid/','https://a.example.invalid/ ','https://a.example.invalid/a b'],
+  https_status:['https://[','https:///path','https://example.invalid:99999/','https://example.invalid/a%','https://@example.invalid/'],
+ })){
+  await method.selectOption(kind);
+  for(const address of invalid){
+   await target.fill(address);await add.click();
+   await expect(page.locator('#status')).toContainText('Проверьте поля');await expect(planField).toHaveValue(original);
+  }
  }
- await target.fill('https://service.example.invalid/ready');await page.locator('#route-check-add').click();
- await expect(page.locator('#route-check-list li')).toContainText('HEAD · 200');
+ const escaped='https://service.example.invalid/ready%7C?a[]=ok';
+ await target.fill(escaped);await add.click();
+ await expect(rows).toContainText('HEAD · 200');
  await expect(page.getByLabel('Ожидаемый код ответа')).toBeVisible();
+ expect(JSON.parse(await planField.inputValue()).network.routeChecks[0].checks[0].target).toBe(escaped);
+ await rows.first().getByRole('button',{name:'Удалить проверку'}).click();
+ const checks=[
+  {method:'ssh_banner',target:'[::ffff:192.0.2.1]:22'},
+  {method:'tls',target:'https://[2001:db8::1]:443/address'},
+  {method:'https_204',target:'https://a.example.invalid:443/ip:6?q=2001:db8::1'},
+  {method:'https_204',target:'https://a.example.invalid/?a=%2F'},
+ ];
+ for(const check of checks){
+  await method.selectOption(check.method);await target.fill(check.target);await add.click();
+ }
+ await expect(rows).toHaveCount(checks.length);
+ expect(JSON.parse(await planField.inputValue()).network.routeChecks[0].checks).toEqual(checks);
  const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
  expect(state.operations).toBe(0);
 });

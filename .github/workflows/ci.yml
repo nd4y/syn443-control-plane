@@ -161,6 +161,10 @@ jobs:
           jq -es '
             map(select(.Action != "output")) as $events
             | all([
+                ["routecheck", "TestProbeTargetsUsePortableURISyntax"],
+                ["configuration", "TestNetworkPlanEmitsScopedPerOutboundHealthChecks"],
+                ["configuration", "TestExitCountryNetworkCompilerRejectsAmbiguousTargetsAndPredicates"],
+                ["configuration", "TestProbeAddressFamilyUsesEveryPossibleExit"],
                 ["catalog", "TestAdminOriginAdmissionAndFixedErrorContracts"],
                 ["subscriptions", "TestQuarantineAssessRemovalThresholdLocal"],
                 ["subscriptions", "TestQuarantineAssessReferencedRemovalWinsLocal"],
@@ -977,6 +981,7 @@ jobs:
           jq -es '
             map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")) as $events
             | all([
+                "TestControlHTTPNetworkDraftRejectsNonPortableProbesWithoutChangingReceipt",
                 "TestSQLWorkerConnectionLossAtOutboxReplaysSameJobExactlyOnce",
                 "TestSQLCancellationAtOutboxCommitRollsBackSnapshotAndHead",
                 "TestSQLConcurrentScheduleAndClaimsDoNotDuplicate",
