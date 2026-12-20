@@ -301,6 +301,122 @@ func TestSQLSourceSelectionResourceRotationAndDeviceSourceCannotWidenRecipients(
 		t.Fatal("personal device source shared", e)
 	}
 }
+func TestSQLSourceProfileReferencesSurviveResourceSwitchWithSameExternalID(t *testing.T) {
+	api, worker, actor, now := databaseFixture(t)
+	ctx := t.Context()
+	reader := *api
+	reader.DB = fixturePublisher
+	target := SelectionTarget{Owner: sourceExample(now).Owner, Device: "device-a"}
+	bind := func(panel string) Source {
+		t.Helper()
+		resource := resourceExample()
+		resource.ID = panel
+		if _, err := api.PutResource(ctx, actor, resource, resourceSecret("https://"+panel+".example.invalid"), "", "create-"+panel, now); err != nil {
+			t.Fatal("register panel", err)
+		}
+		source := sourceExample(now)
+		source.ID, source.Mode, source.ResourceID, source.ExternalUserID = "source-"+panel, "resource", panel, "42"
+		return mustSource(t, api, actor, source, "bind-"+panel, now)
+	}
+	setEnabled := func(panel string, enabled bool) {
+		t.Helper()
+		resource, impact, err := api.GetResource(ctx, actor, panel, now)
+		if err != nil || impact.Sources != 1 || resource.Enabled == enabled {
+			t.Fatal("unexpected panel dependencies or state", err)
+		}
+		resource.Enabled = enabled
+		request := fmt.Sprintf("toggle-%s-%d", panel, resource.Revision)
+		if _, err = api.PutResource(ctx, actor, resourceDraft(resource), SecretPatch{Operation: "keep"}, impact.Hash, request, now); err != nil {
+			t.Fatal("switch panel", err)
+		}
+	}
+	prepare := func(ref ProfileReference) (*PreparedSelection, error) {
+		return reader.PrepareSelection(ctx, target, []ProfileReference{ref}, "wifi", now.Unix()+3600, now)
+	}
+	refresh := func(source Source, request string) (ProfileReference, *PreparedSelection) {
+		t.Helper()
+		queued, err := api.Queue(ctx, actor, source.ID, source.Revision, request, nil, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		job, err := worker.Claim(ctx, now)
+		if err != nil || job.ID != queued.ID || job.SourceID != source.ID {
+			t.Fatal("wrong resource job", err)
+		}
+		input, salt, _, _, err := worker.JobInput(ctx, job, now)
+		if err != nil || input.Owner != target.Owner || input.ResourceID != source.ResourceID || input.ExternalUserID != "42" {
+			t.Fatal("wrong resource binding", err)
+		}
+		profiles, err := subscriptions.Import(input.ID, salt, "uri", []byte("http://proxy.example.invalid:443"))
+		if err != nil || len(profiles) != 1 {
+			t.Fatal("import identical outbound", err)
+		}
+		snapshot, err := worker.Complete(ctx, job, profiles, subscriptions.Quota{}, subscriptions.Cache{}, now)
+		if err != nil || snapshot.State != "active" {
+			t.Fatal("activate resource snapshot", err)
+		}
+		ref := ProfileReference{SourceID: source.ID, ProfileID: profiles[0].ID}
+		selected, err := prepare(ref)
+		if err != nil {
+			t.Fatal("prepare current profile", err)
+		}
+		if refs := selected.ProfileReferences(); len(refs) != 1 || refs[0] != ref {
+			t.Fatal("selection changed the source or profile reference")
+		}
+		if profile, ok := selected.Profile(ref); !ok || profile.ID != ref.ProfileID {
+			t.Fatal("selected profile does not resolve by its original reference")
+		}
+		deps := selected.Dependencies()
+		if len(deps) != 1 || deps[0].SourceID != source.ID || deps[0].SnapshotID != snapshot.ID || deps[0].ResourceRevision != job.ResourceRevision {
+			t.Fatal("selected a different source snapshot")
+		}
+		if err = lockSelection(t, selected, now); err != nil {
+			t.Fatal("lock current selection", err)
+		}
+		return ref, selected
+	}
+
+	// Both panels initially have the same revision, owner, external user and URI.
+	// Only one panel is active at a time.
+	a := bind("panel-a")
+	refA, first := refresh(a, "first-a")
+	setEnabled(a.ResourceID, false)
+	b := bind("panel-b")
+	refB, second := refresh(b, "first-b")
+	if refA.ProfileID == refB.ProfileID || first.Dependencies()[0].ResourceRevision != second.Dependencies()[0].ResourceRevision {
+		t.Fatal("identical inputs must yield independent profile IDs at the same panel revision")
+	}
+	if _, err := prepare(ProfileReference{SourceID: b.ID, ProfileID: refA.ProfileID}); !errors.Is(err, ErrDenied) {
+		t.Fatal("profile from A resolved under B", err)
+	}
+	if _, err := prepare(refA); !errors.Is(err, ErrStale) {
+		t.Fatal("disabled panel A still selectable", err)
+	}
+	if err := lockSelection(t, first, now); !errors.Is(err, ErrStale) {
+		t.Fatal("B substituted for A at the final publication check", err)
+	}
+
+	setEnabled(b.ResourceID, false)
+	setEnabled(a.ResourceID, true)
+	if _, err := prepare(refA); !errors.Is(err, ErrStale) {
+		t.Fatal("reactivation reused a snapshot from an earlier panel revision", err)
+	}
+	restored, current := refresh(a, "refresh-a")
+	before, after := first.Dependencies()[0], current.Dependencies()[0]
+	if restored != refA || after.ResourceRevision <= before.ResourceRevision || after.SnapshotID == before.SnapshotID {
+		t.Fatal("refresh must retain the original reference with a new snapshot and panel revision")
+	}
+	if _, err := prepare(ProfileReference{SourceID: a.ID, ProfileID: refB.ProfileID}); !errors.Is(err, ErrDenied) {
+		t.Fatal("profile from B resolved under A", err)
+	}
+	if err := lockSelection(t, first, now); !errors.Is(err, ErrConflict) {
+		t.Fatal("refresh revived the original publication decision", err)
+	}
+	if err := lockSelection(t, second, now); !errors.Is(err, ErrStale) {
+		t.Fatal("disabled panel B passed the final publication check", err)
+	}
+}
+
 func TestSQLSourceSelectionCancellationAndStorageOutageFailClosed(t *testing.T) {
 	_, _, reader, _, source, _, ref, now := selectionFixture(t)
 	ctx := context.Background()
