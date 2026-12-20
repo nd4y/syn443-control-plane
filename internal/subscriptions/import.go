@@ -70,6 +70,26 @@ func stringsValue(v any, max int) bool {
 	return true
 }
 
+// Match the SSH engine's one-line host pin check without normalizing the
+// original bytes or restricting multiline private keys and certificates.
+func validSSHHostPins(value any) bool {
+	keys, ok := value.([]any)
+	if !ok {
+		keys = []any{value}
+	}
+	if len(keys) < 1 || len(keys) > 16 {
+		return false
+	}
+	for _, key := range keys {
+		pin, ok := key.(string)
+		line := strings.TrimSpace(pin)
+		if !ok || len(pin) > 8192 || line == "" || strings.ContainsAny(line, "\x00\r\n") {
+			return false
+		}
+	}
+	return true
+}
+
 // DecodeJSON checks ignored metadata as well, without losing duplicate keys.
 func DecodeJSON(raw []byte) (any, error) {
 	if len(raw) == 0 || len(raw) > MaxBytes || !utf8.Valid(raw) {
@@ -342,7 +362,7 @@ func ValidateOutbound(m map[string]any) error {
 		if _, e = text(m, "user", 256, true); e != nil {
 			return e
 		}
-		if !stringsValue(m["host_key"], 8192) {
+		if !validSSHHostPins(m["host_key"]) {
 			return ErrInvalid
 		}
 		if p, _ := m["password"].(string); p == "" && !stringsValue(m["private_key"], 65536) {

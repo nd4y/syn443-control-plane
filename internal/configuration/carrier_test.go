@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
@@ -78,12 +79,12 @@ func TestCarrierDiffersFromVLESSUserDatagrams(t *testing.T) {
 	node["transport"] = map[string]any{"type": "xhttp", "path": "/", "mode": "auto"}
 	nodes := map[string]map[string]any{"http": graphNode("http"), "vless": node, "socks": graphNode("socks")}
 	resolver := graphResolver(nodes)
-	if _, err := CompileGraph(g, resolver); err == nil {
+	if _, err := CompileGraph(g, resolver); !errors.Is(err, ErrUnsupportedChain) || !errors.Is(err, ErrInvalid) {
 		t.Fatal("QUIC through TCP-only CONNECT")
 	}
 	g.Balancers["both"] = Balancer{Type: "selector", Members: []string{"socks", "entry"}, Default: "socks"}
 	g.Chains["tunnel"] = Chain{[]string{"both", "exit"}}
-	if _, err := CompileGraph(g, resolver); err == nil {
+	if _, err := CompileGraph(g, resolver); !errors.Is(err, ErrUnsupportedChain) {
 		t.Fatal("unsafe alternate entry")
 	}
 	g.Chains["tunnel"] = Chain{[]string{"socks", "exit"}}
@@ -98,8 +99,42 @@ func TestCarrierDiffersFromVLESSUserDatagrams(t *testing.T) {
 	}
 	nodes["socks"]["version"] = "4a"
 	node["server"] = "2001:db8::1"
-	if _, err := CompileGraph(g, resolver); err == nil {
+	if _, err := CompileGraph(g, resolver); !errors.Is(err, ErrUnsupportedChain) {
 		t.Fatal("IPv6 server behind IPv4-only alternative")
+	}
+}
+
+func TestIncompatibleChainIsDistinctFromMalformedOrUnavailableInput(t *testing.T) {
+	g := graphBase()
+	g.Chains["tunnel"] = Chain{[]string{"exit", "entry"}}
+	udp := graphNode("vless")
+	udp["network"] = "udp"
+	resolve := graphResolver(map[string]map[string]any{"http": graphNode("http"), "vless": udp, "socks": graphNode("socks")})
+	if compiled, err := CompileGraph(g, resolve); !errors.Is(err, ErrUnsupportedChain) || len(compiled.Outbounds) != 0 {
+		t.Fatal("TCP CONNECT through UDP-only VLESS must not emit a partial chain", err)
+	}
+	if _, err := CompileGraph(g, nil); !errors.Is(err, ErrInvalid) || errors.Is(err, ErrUnsupportedChain) {
+		t.Fatal("unavailable profiles should not disclose chain compatibility")
+	}
+	g.Chains["tunnel"] = Chain{[]string{"exit", "missing"}}
+	if _, err := CompileGraph(g, resolve); !errors.Is(err, ErrInvalid) || errors.Is(err, ErrUnsupportedChain) {
+		t.Fatal("unknown member is invalid input")
+	}
+	g = graphBase()
+	g.NetBird = managedNetBird()
+	g.NetBird.Mode, g.NetBird.Detour = "vless", "entry"
+	if _, err := CompileGraph(g, defaultGraphResolver()); !errors.Is(err, ErrUnsupportedChain) {
+		t.Fatal("non-VLESS NetBird emergency underlay", err)
+	}
+	g.NetBird = managedNetBird()
+	g.Chains["tunnel"] = Chain{[]string{"entry", g.NetBird.Tag}}
+	if _, err := CompileGraph(g, defaultGraphResolver()); !errors.Is(err, ErrUnsupportedChain) {
+		t.Fatal("an implicit hop must not replace the overlay underlay", err)
+	}
+	g = graphBase()
+	g.Balancers["probe"] = Balancer{Type: "urltest", Members: []string{"exit"}, URL: "https://health.example.invalid/204", IntervalSeconds: 30}
+	if _, err := CompileGraph(g, resolve); !errors.Is(err, ErrUnsupportedChain) {
+		t.Fatal("an HTTPS check needs a TCP-capable branch", err)
 	}
 }
 

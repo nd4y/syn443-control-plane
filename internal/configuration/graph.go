@@ -2,6 +2,7 @@ package configuration
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"regexp"
 	"sort"
@@ -68,6 +69,10 @@ func DecodeGraph(raw []byte) (Graph, error) {
 }
 
 var graphProfileID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// ErrUnsupportedChain distinguishes incompatible transports from a malformed
+// graph. Existing invalid-plan fences must still reject it without retrying.
+var ErrUnsupportedChain = fmt.Errorf("%w: unsupported chain", ErrInvalid)
 
 func graphTag(tag string) bool {
 	return id.MatchString(tag) && tag != "direct" && !strings.HasPrefix(tag, "syn443_")
@@ -262,7 +267,12 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 		// A managed group owns its complete private prefix. Cloning it behind
 		// an existing detour would discard that detour or borrow another scope.
 		if _, ok := managed[member]; ok {
-			return GraphCapability{}, ErrInvalid
+			return GraphCapability{}, ErrUnsupportedChain
+		}
+		// A NetBird endpoint has its own explicit underlay. Attaching it
+		// here would silently replace that policy with the preceding hop.
+		if g.NetBird != nil && member == g.NetBird.Tag {
+			return GraphCapability{}, ErrUnsupportedChain
 		}
 		if member == "direct" {
 			features["selector"] = true
@@ -273,7 +283,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 		}
 		if leaf, ok := leaves[member]; ok {
 			if !supportsCarrier(prefix, leaf) {
-				return GraphCapability{}, ErrInvalid
+				return GraphCapability{}, ErrUnsupportedChain
 			}
 			child := result.Capabilities[member]
 			capability := GraphCapability{IPv4Only: child.IPv4Only, TCP: child.TCP, UDP: child.UDP && (leaf["type"] == "vless" || prefix.UDP), Hops: prefix.Hops + 1}
@@ -358,7 +368,13 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 			capability = GraphCapability{IPv4Only: true, TCP: true, UDP: true, Hops: 1}
 			if g.NetBird.Mode == "vless" {
 				child, e := visit(g.NetBird.Detour, depth+1)
-				if e != nil || !child.TCP || child.Hops >= 4 {
+				if e != nil {
+					return GraphCapability{}, e
+				}
+				if !child.TCP {
+					return GraphCapability{}, ErrUnsupportedChain
+				}
+				if child.Hops >= 4 {
 					return GraphCapability{}, ErrInvalid
 				}
 				capability.Hops += child.Hops
@@ -425,7 +441,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 					return capability, e
 				}
 				if balancer.Type == "urltest" && !child.TCP {
-					return capability, ErrInvalid
+					return capability, ErrUnsupportedChain
 				}
 				capability.TCP = capability.TCP && child.TCP
 				capability.UDP = capability.UDP && child.UDP
@@ -470,13 +486,15 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 			return CompiledGraph{}, e
 		}
 	}
-	if g.NetBird != nil && g.NetBird.Mode == "vless" && netbirdVLESSDetour(result.Outbounds, g.NetBird.Detour) != nil {
-		return CompiledGraph{}, ErrInvalid
+	if g.NetBird != nil && g.NetBird.Mode == "vless" {
+		if e := netbirdVLESSDetour(result.Outbounds, g.NetBird.Detour); e != nil {
+			return CompiledGraph{}, e
+		}
 	}
 	if len(adaptive) > 0 && g.NetBird != nil && g.NetBird.Mode == "vless" && adaptiveGraphDependency(result.Outbounds, g.NetBird.Detour) {
 		// SDK emergency transport does not yet share the managed route owner.
 		// A terminal VLESS must not conceal a managed group in its detour.
-		return CompiledGraph{}, ErrInvalid
+		return CompiledGraph{}, ErrUnsupportedChain
 	}
 	for feature := range features {
 		result.RequiredEngineFeatures = append(result.RequiredEngineFeatures, feature)

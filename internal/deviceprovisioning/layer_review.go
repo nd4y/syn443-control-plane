@@ -29,6 +29,52 @@ type webConfigurationPreview struct {
 
 func publicationReviewAAD(id string) string { return "configuration-preview-review/v1/" + id }
 
+// Old schemas and partially upgraded roles still support the legacy receipt.
+func unsupportedChainColumn(ctx context.Context, tx *sql.Tx, privilege string) (bool, error) {
+	var present bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_attribute
+		WHERE attrelid='public.managed_configuration_requests'::regclass AND attname='unsupported_chain' AND NOT attisdropped
+		AND has_column_privilege(current_user,attrelid,attnum,$1::text))`, privilege).Scan(&present)
+	if err != nil {
+		return false, enrollment.ErrUnavailable
+	}
+	return present, nil
+}
+
+// A job reader alone cannot inspect why a particular graph was incompatible.
+// Recheck the original action and target, without returning names or inputs.
+func unsupportedChainReview(ctx context.Context, tx *sql.Tx, actor, id, action, kind, target string, now int64) (bool, int64, error) {
+	var permission string
+	switch action {
+	case "configuration.preview.request":
+		permission = "configuration.preview"
+	case "configuration.publish":
+		permission = "configuration.publish"
+	default:
+		return false, 0, nil
+	}
+	until, err := layerACLUntil(ctx, tx, actor, permission, kind, target, now)
+	if err == enrollment.ErrDenied {
+		return false, 0, nil
+	}
+	if err != nil {
+		return false, 0, err
+	}
+	present, err := unsupportedChainColumn(ctx, tx, "SELECT")
+	if err != nil || !present {
+		return false, 0, err
+	}
+	var unsupported bool
+	err = tx.QueryRowContext(ctx, `SELECT unsupported_chain FROM managed_configuration_requests
+		WHERE id=$1 AND actor=$2 AND action=$3 AND target_kind=$4 AND target_id=$5
+		AND state='rejected' AND error_code='configuration_denied' AND result IS NULL`,
+		id, actor, action, kind, target).Scan(&unsupported)
+	if err != nil {
+		return false, 0, enrollment.ErrUnavailable
+	}
+	return unsupported, until, nil
+}
+
 func marshalWebConfigurationPreview(base ConfigurationPreviewResult, review *publicationReview) (json.RawMessage, error) {
 	if review == nil {
 		return nil, nil

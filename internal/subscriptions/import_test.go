@@ -196,6 +196,44 @@ func TestProfileCountBoundary(t *testing.T) {
 	}
 }
 
+func TestSSHHostPinBoundaries(t *testing.T) {
+	const pin = "ssh-ed25519 synthetic-host-key\r\n"
+	limit := strings.Repeat("é", 4096)
+	keys := make([]any, 16)
+	for i := range keys {
+		keys[i] = pin
+	}
+	node := proxy("ssh")
+	delete(node, "password")
+	node["private_key"] = "fixture\nfixture"
+	for _, valid := range []any{pin, keys, limit} {
+		node["host_key"] = valid
+		profile := imported(t, "singbox", document(node))[0]
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(profile.Outbound, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"host_key", "private_key"} {
+			expected, _ := json.Marshal(node[name])
+			if !bytes.Equal(fields[name], expected) {
+				t.Fatal("SSH import changed", name)
+			}
+		}
+	}
+	for i, bad := range []any{
+		nil, 42, "", "\u0085", " \t\r\n ", []any{}, append(keys, pin), []any{pin, 42},
+		"first\x00second", "first\rsecond", "first\nsecond", []any{pin, "first\r\nsecond"}, limit + "\n",
+	} {
+		node["host_key"] = bad
+		if ValidateOutbound(node) != ErrInvalid {
+			t.Fatalf("invalid SSH host pin accepted in validation case %d", i)
+		}
+		if profiles, err := Import("source-a", salt(), "singbox", document(proxy("http"), node)); !errors.Is(err, ErrInvalid) || len(profiles) != 0 {
+			t.Fatalf("invalid SSH host pin allowed a partial import in case %d", i)
+		}
+	}
+}
+
 func TestEquivalentProviderFormatsAndInlineSSHTrust(t *testing.T) {
 	// Independent provider formats must yield the same source-scoped connection.
 	uri := authURI("http", "proxy.example.invalid:443", "")

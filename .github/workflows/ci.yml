@@ -165,6 +165,8 @@ jobs:
                 ["configuration", "TestNetworkPlanEmitsScopedPerOutboundHealthChecks"],
                 ["configuration", "TestExitCountryNetworkCompilerRejectsAmbiguousTargetsAndPredicates"],
                 ["configuration", "TestProbeAddressFamilyUsesEveryPossibleExit"],
+                ["configuration", "TestIncompatibleChainIsDistinctFromMalformedOrUnavailableInput"],
+                ["subscriptions", "TestSSHHostPinBoundaries"],
                 ["catalog", "TestAdminOriginAdmissionAndFixedErrorContracts"],
                 ["subscriptions", "TestQuarantineAssessRemovalThresholdLocal"],
                 ["subscriptions", "TestQuarantineAssessReferencedRemovalWinsLocal"],
@@ -1341,6 +1343,7 @@ jobs:
                  "TestSQLExistingKeyCannotBeReassignedByInvitation",
                  "TestHistoricalConfigurationRestorePreservesDraftReplayAndFencesOldWriter",
                  "TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll",
+                 "TestConfigurationHTTPRejectsUnsupportedChainWithoutChangingLegacyReceipts",
                  "TestConfigurationHTTPDNSConflictPreservesExistingReceipts",
                  "TestConfigurationPreviewReviewSupportsPreviousSchema",
                  "TestConfigurationPublisherSharedUpdateAndAssignmentReplacement"

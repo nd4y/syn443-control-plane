@@ -8,8 +8,10 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,10 +23,11 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
+	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
-func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
-	n, c, p, publisher := layerPublisherFixture(t)
+func configurationHTTPCaller(t *testing.T, n networkFixture, c *ConfigurationControl) (*catalog.API, func(string, string, any, int, ...string) []byte) {
+	t.Helper()
 	api, e := catalog.NewAPI(n.api, n.f.v, c.Origin, c.AssuranceACR, false)
 	if e != nil {
 		t.Fatal(e)
@@ -48,6 +51,127 @@ func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
 		}
 		return w.Body.Bytes()
 	}
+	return api, call
+}
+
+func TestConfigurationHTTPRejectsUnsupportedChainWithoutChangingLegacyReceipts(t *testing.T) {
+	n, c, p, publisher := layerPublisherFixture(t)
+	ctx := t.Context()
+	api, call := configurationHTTPCaller(t, n, c)
+	api.Configurations = c.ControlAction
+	// Resolve both real profiles from a manual, immutable snapshot. The
+	// publisher has no upstream provider and cannot order a refresh.
+	worker, err := catalog.NewStore(fixtureSourceWorker, bytes.Repeat([]byte{81}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := []byte("http://proxy.example.invalid:443\nvless://11111111-2222-4333-8444-555555555555@exit.example.invalid:443?type=xhttp&security=tls&alpn=h3&sni=exit.example.invalid")
+	job, err := n.api.Queue(ctx, n.actor, n.source.ID, n.source.Revision, "import-chain", links, n.f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := worker.Claim(ctx, n.f.now)
+	if err != nil || claimed.ID != job.ID {
+		t.Fatal("claim manual source", err)
+	}
+	input, salt, _, raw, err := worker.JobInput(ctx, claimed, n.f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := subscriptions.Import(input.ID, salt, input.Format, raw)
+	if err != nil || len(profiles) != 2 || profiles[0].Kind != "http" || profiles[1].Kind != "vless" {
+		t.Fatal("import synthetic CONNECT and XHTTP", err)
+	}
+	if snapshot, err := worker.Complete(ctx, claimed, profiles, subscriptions.Quota{}, subscriptions.Cache{}, n.f.now); err != nil || snapshot.State != "active" {
+		t.Fatal("activate manual source", err)
+	}
+	graph := configuration.Graph{
+		Profiles: map[string]configuration.ProfileReference{
+			"entry": {SourceID: input.ID, ProfileID: profiles[0].ID},
+			"exit":  {SourceID: input.ID, ProfileID: profiles[1].ID},
+		},
+		Chains:    map[string]configuration.Chain{"tunnel": {DialOrder: []string{"entry", "exit"}}},
+		Balancers: map[string]configuration.Balancer{},
+		Final:     "tunnel",
+	}
+	change := &p.Bundles[0].Layers[0].Changes[1]
+	if change.Path != "/graph" {
+		t.Fatal("graph path missing")
+	}
+	if change.Value, err = json.Marshal(graph); err != nil {
+		t.Fatal(err)
+	}
+	before := conflictPublishedState(t, n.target.Device)
+	read := func(id, op, expected string, review ...string) {
+		t.Helper()
+		body := call("configuration.request.get", op, map[string]string{"id": id}, 200, review...)
+		var view ConfigurationRequestView
+		if identity.DecodeConfiguration(body, &view) != nil || view.ID != id || view.State != "rejected" || view.Error != expected || view.Result != nil {
+			t.Fatal("unexpected terminal job shape", op)
+		}
+	}
+	reject := func(op, expected string) string {
+		t.Helper()
+		payload := configurationPreviewInput{Proposal: p}
+		original, _, _ := configurationCall(t, n, c, "configuration.preview.request", identity.Hash([]byte(op)), payload)
+		var queued ConfigurationRequestView
+		if json.Unmarshal(call("configuration.preview.request", op, payload, 200), &queued) != nil || queued.State != "queued" {
+			t.Fatal("queue authenticated request")
+		}
+		if err := publisher.RunOnce(ctx, n.f.now); !errors.Is(err, configuration.ErrUnsupportedChain) {
+			t.Fatal("wrong publisher rejection", err)
+		}
+		read(queued.ID, op+" web", expected, "1")
+		read(queued.ID, op+" native", "configuration_denied")
+		read(queued.ID, op+" duplicate", "configuration_denied", "1", "1")
+		legacy := ConfigurationRequestView{ID: queued.ID, State: "rejected", Error: "configuration_denied"}
+		var replay ConfigurationRequestView
+		if identity.DecodeConfiguration(call("configuration.preview.request", op, payload, 200, "1"), &replay) != nil || !reflect.DeepEqual(replay, legacy) {
+			t.Fatal("exact retry changed the old response")
+		}
+		outcome, err := reconcileCall(t, n, c, original, "lookup")
+		if err != nil || outcome.Outcome != "RECORDED" || !reflect.DeepEqual(outcome.Job, &legacy) {
+			t.Fatal("operation reconciliation changed the old receipt", err)
+		}
+		var previews, jobs int
+		if err := fixtureOwner.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM managed_configuration_previews),
+			(SELECT count(*) FROM catalog_jobs WHERE source_id=$1 AND phase IN ('queued','running'))`, n.source.ID).Scan(&previews, &jobs); err != nil ||
+			previews != 0 || jobs != 0 || conflictPublishedState(t, n.target.Device) != before {
+			t.Fatal("unsupported chain produced a preview, provider job, publication or activation", err)
+		}
+		return queued.ID
+	}
+	if _, err := fixtureOwner.Exec(`ALTER TABLE managed_configuration_requests DROP COLUMN unsupported_chain`); err != nil {
+		t.Fatal(err)
+	}
+	restored := false
+	restore := func() {
+		if !restored {
+			if _, err := fixtureOwner.Exec(configurationSchema + "\n" + configurationRoles); err != nil {
+				t.Fatal("restore current configuration schema and roles", err)
+			}
+			restored = true
+		}
+	}
+	t.Cleanup(restore)
+	old := reject("prior schema", "configuration_denied")
+	restore()
+	read(old, "unclassified after migration", "configuration_denied", "1")
+	id := reject("current schema", "unsupported")
+	if _, err := fixtureOwner.Exec(`DELETE FROM catalog_acl WHERE actor=$1`, n.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES
+		($1,'configuration.requests.read','device',$2,$3)`, n.actor.ID, p.TargetID, n.f.now.Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	read(id, "lost preview grant", "configuration_denied", "1")
+}
+
+func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
+	n, c, p, publisher := layerPublisherFixture(t)
+	api, call := configurationHTTPCaller(t, n, c)
+	var e error
 	// Feature opt-in is fail closed even when the generic API schema knows it.
 	call("configuration.preview.request", "disabled preview", configurationPreviewInput{p}, 403)
 	call("configuration.layers.drafts.list", "disabled private inventory", map[string]string{"targetKind": p.TargetKind, "targetId": p.TargetID}, 403)

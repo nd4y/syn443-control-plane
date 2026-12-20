@@ -84,7 +84,7 @@ func netbirdVLESSDetour(outbounds []json.RawMessage, tag string) error {
 			return nil
 		}
 		if kind != "selector" && kind != "urltest" {
-			return ErrInvalid
+			return ErrUnsupportedChain
 		}
 		var members []string
 		if json.Unmarshal(node["outbounds"], &members) != nil || len(members) < 1 || len(members) > 16 {
