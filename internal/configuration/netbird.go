@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/overlay"
 )
 
@@ -27,6 +28,30 @@ type NetBirdNode struct {
 func (NetBirdNode) String() string   { return "ConfigurationNetBird([redacted])" }
 func (NetBirdNode) GoString() string { return "ConfigurationNetBird([redacted])" }
 
+// Zero is the Go representation of an omitted timeout. An explicit zero or
+// null must fail before a draft or graph is re-encoded with omitempty.
+func (n *NetBirdNode) UnmarshalJSON(raw []byte) error {
+	type wire NetBirdNode
+	var decoded wire
+	if identity.DecodeConfiguration(raw, &decoded) != nil {
+		return ErrInvalid
+	}
+	var members map[string]json.RawMessage
+	if json.Unmarshal(raw, &members) != nil {
+		return ErrInvalid
+	}
+	next := NetBirdNode(decoded)
+	if _, present := members["directIceTimeoutSeconds"]; present && !next.validDirectICETimeout() {
+		return ErrInvalid
+	}
+	*n = next
+	return nil
+}
+
+func (n NetBirdNode) validDirectICETimeout() bool {
+	return n.Mode == "direct" && n.DirectICETimeoutSeconds >= 2 && n.DirectICETimeoutSeconds <= 30
+}
+
 func (n NetBirdNode) validate() error {
 	origin, e := overlay.ManagementOrigin(n.ManagementURL)
 	if e != nil || origin != n.ManagementURL || !graphTag(n.Tag) || !id.MatchString(n.OverlayID) || !id.MatchString(n.ResourceID) || !id.MatchString(n.NetworkID) || n.IdentityEpoch < 1 || n.IdentityEpoch > 9007199254740991 {
@@ -35,7 +60,7 @@ func (n NetBirdNode) validate() error {
 	if n.Hostname != "" && (len(n.Hostname) > 63 || strings.Contains(n.Hostname, ".") || !networkHost(n.Hostname, false)) {
 		return ErrInvalid
 	}
-	if seconds := n.DirectICETimeoutSeconds; seconds != 0 && (n.Mode != "direct" || seconds < 2 || seconds > 30) {
+	if n.DirectICETimeoutSeconds != 0 && !n.validDirectICETimeout() {
 		return ErrInvalid
 	}
 	if n.Mode != "direct" && n.Mode != "vless" || n.Mode == "direct" && n.Detour != "" || n.Mode == "vless" && (!graphTag(n.Detour) || n.Detour == n.Tag) {

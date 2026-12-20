@@ -763,6 +763,19 @@ function ReferencePlanInputs() {
           {input('epoch', 'Версия идентичности NetBird', 16, 'numeric')}
           {input('suffix', 'Внутренний DNS-суффикс', 253)}
           {input('prefix', 'Сеть за NetBird в формате IPv4/CIDR', 18)}
+          <label htmlFor="reference-netbird-mode">Подключение NetBird</label>
+          <Select id="reference-netbird-mode" defaultValue="direct" aria-describedby="reference-netbird-hint">
+            <option value="direct">Напрямую</option>
+            <option value="vless">Через VLESS</option>
+          </Select>
+          <p id="reference-netbird-hint">
+            <span id="reference-direct-note">Если прямое соединение с пиром недоступно, NetBird может использовать ретранслятор.</span>
+            <span id="reference-vless-note" hidden>Сервер должен подтвердить, что выбранный интернет-профиль поддерживает VLESS. В этом режиме ожидание P2P не настраивается.</span>
+          </p>
+          <label htmlFor="reference-ice-timeout">Ожидание прямого соединения P2P, с</label>
+          <TextInput id="reference-ice-timeout" inputMode="numeric" autoComplete="off" maxLength={16}
+            aria-describedby="reference-ice-help" />
+          <p id="reference-ice-help">От 2 до 30 секунд. Оставьте поле пустым для стандартного значения 8 секунд.</p>
         </fieldset>
         <Button id="reference-apply" variant="secondary" type="button">Подготовить план</Button>
       </fieldset>
@@ -903,6 +916,27 @@ function Drafts() {
             <Button id="cellular-remove" type="button" variant="link">Удалить проверки мобильной сети</Button>
             <div id="cellular-feedback" role="status" aria-live="polite"></div>
           </details>
+        </fieldset>
+        <fieldset id="mesh-path" hidden disabled>
+          <legend>Подключение NetBird</legend>
+          <p>Выбор прокси задаёт путь до NetBird. Соединение с пиром может быть прямым или через Relay.</p>
+          <label htmlFor="mesh-mode">Путь до NetBird</label>
+          <Select id="mesh-mode">
+            <option value="direct">Напрямую</option>
+            <option value="vless">Через VLESS</option>
+          </Select>
+          <div id="mesh-direct">
+            <label htmlFor="mesh-ice">Ожидание прямого соединения с пиром, с</label>
+            <TextInput id="mesh-ice" type="text" inputMode="numeric" autoComplete="off" aria-describedby="mesh-ice-note" />
+            <p id="mesh-ice-note">От 2 до 30 секунд. Оставьте поле пустым для стандартных 8 секунд.</p>
+          </div>
+          <div id="mesh-emergency" hidden>
+            <label htmlFor="mesh-detour">Выход для VLESS</label>
+            <Select id="mesh-detour" aria-describedby="mesh-detour-note" />
+            <p id="mesh-detour-note">Выберите профиль, цепочку или балансер. Сервер проверит поддержку VLESS и TCP перед публикацией.</p>
+          </div>
+          <Button id="mesh-apply" type="button" variant="secondary">Записать путь NetBird в черновик</Button>
+          <div id="mesh-feedback" role="status" aria-live="polite"></div>
         </fieldset>
         <div id="route-bounds" hidden>
           <Button id="route-bounds-preview" type="button" variant="secondary">

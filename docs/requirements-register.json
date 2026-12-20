@@ -836,6 +836,11 @@
       "text": "В обычной сети используются прямые management/signal и P2P пути. Relay разрешён только после неудачи прямого соединения или потери пути; начальный direct ICE timeout - 8 секунд, настраиваемый в проверяемом диапазоне. После relay сохраняются ограниченные попытки вернуться к P2P. Такое предпочтение соответствует модели NetBird. [Как работает NetBird](https://docs.netbird.io/about-netbird/how-netbird-works).",
       "status": "partial",
       "evidence": [
+        "docs/TESTING.md#transport-capabilities-and-direct-ice",
+        "console-ui/workspace.jsx",
+        "internal/chatweb/assets/control/app.js",
+        "web-tests/control-layer.spec.js",
+        "web-tests/control.spec.js",
         "docs/implementation-status.md#evidence-index-and-register-semantics",
         "docs/netbird-resource.md",
         "internal/netbirdapi/client.go",
@@ -855,6 +860,11 @@
       "text": "В ограниченной сети при разрешённой автоматике включается отдельный проверенный вариант NetBird через VLESS. Внешние соединения этого варианта должны идти через выбранный VLESS путь без скрытого direct bootstrap; неподдержанные UDP-пути не обходят прокси. В UI явно различаются direct/through VLESS и P2P/relay. Это разные свойства соединения.",
       "status": "partial",
       "evidence": [
+        "docs/TESTING.md#transport-capabilities-and-direct-ice",
+        "console-ui/workspace.jsx",
+        "internal/chatweb/assets/control/app.js",
+        "web-tests/control-layer.spec.js",
+        "web-tests/control.spec.js",
         "docs/implementation-status.md#evidence-index-and-register-semantics",
         "docs/netbird-resource.md",
         "internal/netbirdapi/client.go",

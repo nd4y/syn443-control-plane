@@ -747,6 +747,46 @@ test('route checks editor changes only its private draft and restores saved chec
  state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
  expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
 });
+test('phone edits a NetBird path without changing identity or publishing',async({page,request})=>{
+ await reset(request);await page.setViewportSize({width:393,height:852});
+ await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);
+ const editor=page.locator('#mesh-path'),raw=page.locator('#plan'),mode=page.locator('#mesh-mode');
+ const timer=page.locator('#mesh-ice'),exit=page.locator('#mesh-detour'),apply=page.locator('#mesh-apply');
+ const current=async()=>JSON.parse(await raw.inputValue());
+ const value=structuredClone(plan);
+ const binding={tag:'mesh',overlayId:'team',resourceId:'provider-a',networkId:'team-a',identityEpoch:5,
+  managementUrl:'https://control.example.invalid',hostname:'desk'};
+ value.graph.netbird={...binding,mode:'direct',directIceTimeoutSeconds:12};
+ await expect(editor).toBeHidden();await raw.fill(JSON.stringify(value));
+ await expect(editor).toBeVisible();await expect(timer).toHaveValue('12');
+ await expect(exit).toBeDisabled();
+ for(const invalid of ['1','31','0','2.5','20e0',' 2','02']){
+  await timer.fill(invalid);await apply.click();await expect(timer).toBeFocused();
+  expect(await current()).toEqual(value);
+ }
+ await timer.fill('30');await apply.click();value.graph.netbird.directIceTimeoutSeconds=30;
+ expect(await current()).toEqual(value);
+ await mode.selectOption('vless');await expect(timer).toBeDisabled();
+ await expect(exit.locator('option')).toHaveText(['Выберите выход','proxy']);
+ await apply.click();await expect(exit).toBeFocused();expect(await current()).toEqual(value);
+ await exit.selectOption('proxy');await apply.click();
+ value.graph.netbird={...binding,mode:'vless',detour:'proxy'};
+ expect(await current()).toEqual(value);
+ await mode.selectOption('direct');await expect(timer).toHaveValue('30');
+ await timer.fill('');await apply.click();
+ value.graph.netbird={...binding,mode:'direct'};expect(await current()).toEqual(value);
+ await timer.fill('2');await apply.click();await mode.selectOption('vless');
+ await exit.selectOption('proxy');await apply.click();
+ value.graph.netbird={...binding,mode:'vless',detour:'proxy'};
+ expect(await current()).toEqual(value);
+ await page.locator('#save-draft').click();await expect(page.locator('#draft-version')).toContainText('Версия черновика: 1');
+ await raw.fill('{}');await expect(editor).toBeHidden();await page.locator('#open-draft').click();
+ await expect(mode).toHaveValue('vless');await expect(exit).toHaveValue('proxy');
+ await mode.selectOption('direct');await expect(timer).toHaveValue('');
+ expect((await current()).graph.netbird).toEqual(value.graph.netbird);
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
+});
 test('saved route checks match the Android delivery fixture',async({page,request})=>{
  const rows=JSON.parse(readFileSync(new URL('../tools/testdata/route-check-delivery.json',import.meta.url),'utf8'));
  await reset(request);await page.setViewportSize({width:393,height:852});

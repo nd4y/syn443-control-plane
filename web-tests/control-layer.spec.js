@@ -1101,6 +1101,61 @@ for(const kind of ['invited','personal']){
   for(const name of [...Object.keys(commonReference),...Object.keys(homeReference)])await expect(page.locator('#reference-'+name)).toHaveValue('');
  });
 }
+async function personalReference(page,request){
+ await newReference(page,request);await fillReference(page,commonReference);
+ await page.locator('#reference-kind').selectOption('personal');await fillReference(page,homeReference);
+ const mode=page.locator('#reference-netbird-mode'),seconds=page.locator('#reference-ice-timeout');
+ await expect(mode).toHaveValue('direct');await expect(seconds).toBeEnabled();await expect(seconds).toHaveValue('');
+ await expect(page.locator('#reference-ice-help')).toContainText('8 секунд');
+ return {mode,seconds};
+}
+test('phone validates direct NetBird ICE timeout before preparing a personal plan',async({page,request})=>{
+ const apply=page.locator('#reference-apply'),plan=page.locator('#plan');
+ for(const value of ['2','30']){
+  const {seconds}=await personalReference(page,request);
+  if(value==='2'){
+   for(const invalid of ['0','1','31','300','02','-2','+8','2.5','8e0',' 8']){
+    await seconds.fill(invalid);await apply.click();
+    await expect(seconds).toBeFocused();await expect(plan).toHaveValue('');
+    await expect(page.locator('#status')).toContainText('целое число секунд от 2 до 30');
+   }
+  }
+  await seconds.fill(value);await apply.click();
+  const expected=structuredClone(referencePlans.personal);
+  expected.graph.netbird.directIceTimeoutSeconds=Number(value);
+  expect(JSON.parse(await plan.inputValue())).toEqual(expected);
+  expect((await state(request)).operations).toBe(0);
+ }
+});
+test('phone prepares a personal NetBird plan through the selected VLESS profile',async({page,request})=>{
+ const {mode,seconds}=await personalReference(page,request);
+ await seconds.fill('17');await mode.selectOption('vless');
+ await expect(seconds).toBeDisabled();await expect(page.locator('#reference-ice-help')).toBeHidden();
+ await expect(page.locator('#reference-vless-note')).toBeVisible();
+ await expect(page.locator('#reference-vless-note')).toContainText('Сервер должен подтвердить');
+ await mode.selectOption('direct');
+ await expect(seconds).toBeEnabled();await expect(seconds).toHaveValue('17');
+ await expect(page.locator('#reference-vless-note')).toBeHidden();
+ await mode.selectOption('vless');await page.locator('#reference-apply').click();
+ const expected=structuredClone(referencePlans.personal);
+ Object.assign(expected.graph.netbird,{mode:'vless',detour:'internet'});
+ expect(JSON.parse(await page.locator('#plan').inputValue())).toEqual(expected);
+ expect((await state(request)).operations).toBe(0);
+});
+test('phone resets NetBird transport and ICE when the recipient or template changes',async({page,request})=>{
+ const {mode,seconds}=await personalReference(page,request);
+ const kind=page.locator('#reference-kind');
+ await seconds.fill('15');await mode.selectOption('vless');await kind.selectOption('invited');
+ await expect(mode).toHaveValue('direct');await expect(seconds).toHaveValue('');
+ await expect(page.locator('#reference-personal')).toBeHidden();
+ await kind.selectOption('personal');await fillReference(page,homeReference);
+ await seconds.fill('30');await mode.selectOption('vless');
+ await page.locator('#target-id').fill('device-b');await page.locator('#reference-inputs summary').click();
+ await expect(kind).toHaveValue('invited');await expect(mode).toHaveValue('direct');await expect(seconds).toHaveValue('');
+ await fillReference(page,commonReference);await page.locator('#reference-apply').click();
+ expect(JSON.parse(await page.locator('#plan').inputValue())).toEqual(referencePlans.invited);
+ expect((await state(request)).operations).toBe(0);
+});
 test('reference wizard clears private input when the recipient or template changes',async({page,request})=>{
  await newReference(page,request);await fillReference(page,commonReference);
  await page.locator('#reference-kind').selectOption('personal');await fillReference(page,homeReference);

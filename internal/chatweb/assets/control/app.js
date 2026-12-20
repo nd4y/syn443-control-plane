@@ -158,10 +158,10 @@ function validProbeHTTPS(target){
  }catch{return false;}
 }
 const referenceFields=['source','profile','health','dns'];
-const personalFields=['management','overlay','resource','network','epoch','suffix','prefix'];
+const personalFields=['management','overlay','resource','network','epoch','suffix','prefix','netbird-mode','ice-timeout'];
 let referenceTarget=null,referenceRecipient=null;
 function resetReferenceFields(fields){
- for(const field of fields)$('reference-'+field).value='';
+ for(const field of fields)$('reference-'+field).value=field==='netbird-mode'?'direct':'';
 }
 function currentReferenceTarget(){
  if(!authenticated||opened||referenceRecipient||revision!==0||$('plan').value.trim()||$('target-kind').value!=='device'||
@@ -178,6 +178,9 @@ function updateReferenceForm(){
  $('reference-controls').disabled=target===null||busy||!!pending;
  const personal=$('reference-kind').value==='personal';
  $('reference-personal').hidden=!personal;$('reference-personal').disabled=!personal;
+ const direct=$('reference-netbird-mode').value==='direct';
+ $('reference-direct-note').hidden=!direct;$('reference-vless-note').hidden=direct;
+ $('reference-ice-timeout').disabled=!personal||!direct;$('reference-ice-help').hidden=!direct;
 }
 function referenceDomain(value){
  const labels=value.split('.');
@@ -209,7 +212,16 @@ function buildReferencePlan(){
   const epoch=field('epoch',v=>/^[1-9]\d{0,15}$/.test(v)&&Number.isSafeInteger(Number(v)),'Введите положительную версию идентичности.');
   const suffix=field('suffix',referenceDomain,'Введите внутренний DNS-суффикс без точки в начале и конце.');
   const prefix=field('prefix',referencePrefix,'Введите адрес сети IPv4 с длиной префикса от 1 до 32.');
-  graph.netbird={tag:'home',overlayId,resourceId,networkId,identityEpoch:Number(epoch),managementUrl,mode:'direct'};
+  const mode=field('netbird-mode',v=>v==='direct'||v==='vless','Выберите способ подключения NetBird.');
+  graph.netbird={tag:'home',overlayId,resourceId,networkId,identityEpoch:Number(epoch),managementUrl,mode};
+  if(mode==='vless')graph.netbird.detour=graph.final;
+  else{
+   const seconds=$('reference-ice-timeout');
+   if(seconds.value!==''){
+    if(!validIceTimeout(seconds.value)){seconds.focus();throw Error('Введите целое число секунд от 2 до 30 или оставьте поле пустым.');}
+    graph.netbird.directIceTimeoutSeconds=Number(seconds.value);
+   }
+  }
   network.dnsServers.home={transport:'netbird',outbound:'home'};
   network.dnsRules=[{id:'private-names',match:{domainSuffixes:[suffix]},server:'home'}];
   network.rules=[{id:'private-network',ipPrefixes:[prefix],matchAll:false,action:'route',outbound:'home'}];
@@ -217,6 +229,7 @@ function buildReferencePlan(){
  return {schemaVersion:1,graph,network,activation:{timeoutSeconds:60,allowDegraded:false,checks:[{id:'internet',type:'https_204',target,required:true}]}};
 }
 $('reference-kind').onchange=()=>{resetReferenceFields(personalFields);updateReferenceForm();};
+$('reference-netbird-mode').onchange=updateReferenceForm;
 $('reference-apply').onclick=()=>{
  if(busy||pending||!referenceTarget||currentReferenceTarget()!==referenceTarget)return;
  try{
@@ -255,6 +268,72 @@ function routeDraft(){
 }
 const homeFields = ['address','hostname','port','pin'];
 let networkDocument, networkSubject;
+function validIceTimeout(value){return /^(?:[2-9]|[12]\d|30)$/.test(value);}
+function meshExits(graph){
+ const exits=new Set();
+ for(const part of ['profiles','chains','balancers']){
+  for(const tag of Object.keys(graph[part]||{})){
+   if(/^[A-Za-z0-9_-]{1,64}$/.test(tag)&&tag!=='direct'&&!tag.startsWith('syn443_')&&tag!==graph.netbird.tag)exits.add(tag);
+  }
+ }
+ return [...exits].sort();
+}
+function toggleMeshMode(){
+ const direct=$('mesh-mode').value==='direct';
+ $('mesh-direct').hidden=!direct;
+ $('mesh-emergency').hidden=direct;
+ $('mesh-ice').disabled=!direct;
+ $('mesh-detour').disabled=direct;
+ $('mesh-feedback').textContent='';
+}
+function showMeshPath(state,changed){
+ const form=$('mesh-path'), graph=state?.value.graph, node=graph?.netbird;
+ const enabled=!!node&&typeof node.tag==='string'&&['direct','vless'].includes(node.mode);
+ form.hidden=!enabled;
+ form.disabled=!enabled||busy||!!pending;
+ if(!changed&&enabled)return;
+ const exit=$('mesh-detour');
+ exit.replaceChildren(new Option('Выберите выход',''));
+ if(enabled)for(const tag of meshExits(graph))exit.add(new Option(tag,tag));
+ exit.value=enabled&&node.mode==='vless'?node.detour||'':'';
+ $('mesh-mode').value=enabled?node.mode:'direct';
+ $('mesh-ice').value=enabled&&node.mode==='direct'&&Number.isInteger(node.directIceTimeoutSeconds)?String(node.directIceTimeoutSeconds):'';
+ toggleMeshMode();
+}
+$('mesh-mode').onchange=toggleMeshMode;
+$('mesh-apply').onclick=()=>{
+ if(!authenticated||busy||pending||networkDocument!==$('plan').value||networkSubject!==profileSubject()||$('mesh-path').disabled)return;
+ const state=routeDraft(), node=state.value.graph.netbird;
+ const mode=$('mesh-mode').value, seconds=$('mesh-ice').value, exit=$('mesh-detour').value;
+ const notice=$('mesh-feedback');
+ if(!node||!['direct','vless'].includes(mode))return;
+ if(mode==='direct'){
+  if(seconds!==''&&!validIceTimeout(seconds)){
+   notice.textContent='Введите целое число секунд от 2 до 30 или оставьте поле пустым.';
+   $('mesh-ice').focus();return;
+  }
+  delete node.detour;
+  if(seconds==='')delete node.directIceTimeoutSeconds;
+  else node.directIceTimeoutSeconds=Number(seconds);
+ }else{
+  if(!meshExits(state.value.graph).includes(exit)){
+   notice.textContent='Укажите выход для VLESS в этом черновике.';
+   $('mesh-detour').focus();return;
+  }
+  delete node.directIceTimeoutSeconds;
+  node.detour=exit;
+ }
+ node.mode=mode;
+ const next=JSON.stringify(state.value,null,2);
+ if(new TextEncoder().encode(next).length>262144){notice.textContent='План превышает допустимый размер.';return;}
+ $('plan').value=next;
+ $('plan').dispatchEvent(new Event('input',{bubbles:true}));
+ // Keep the inactive setting only while editing this exact local document.
+ // A different subject, new JSON, logout or reloaded draft resets both fields.
+ if(mode==='vless'&&validIceTimeout(seconds))$('mesh-ice').value=seconds;
+ if(mode==='direct'&&exit)$('mesh-detour').value=exit;
+ notice.textContent='Путь NetBird записан в черновик. Сохраните его и проверьте перед публикацией.';
+};
 function showHomeProof(current, changed) {
  const form=$('home-proof'), enabled=!!current?.value.adaptive;
  form.hidden=!enabled;
@@ -480,6 +559,7 @@ function drawRouteChecks(){
  let state;
  if(authenticated){try{state=routeDraft();}catch{ /* An incomplete raw draft has no editable fields. */ }}
  showHomeProof(state,changed);
+ showMeshPath(state,changed);
  showModeSelection(state,changed);
  showCellularDetection(state,changed);
  if(!state){selectProbeEntry(null,'',null);return;}
