@@ -1,0 +1,5 @@
+[
+  {"outbound":"working","required":true,"checks":[{"method":"ssh_banner","target":"192.0.2.9:22"}]},
+  {"outbound":"optional","required":false,"checks":[{"method":"ssh_banner","target":"198.51.100.7:2222"}]},
+  {"outbound":"balanced","required":false,"checks":[{"method":"tcp","target":"192.0.2.11:8443"}]}
+]

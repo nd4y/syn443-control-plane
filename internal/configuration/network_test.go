@@ -3,6 +3,7 @@ package configuration
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -40,6 +41,48 @@ func cloneNetwork(t *testing.T, s NetworkSettings) NetworkSettings {
 		t.Fatal(err)
 	}
 	return copy
+}
+
+func TestEditorChecksReachAndroidWithoutChangingTheAssignedTargets(t *testing.T) {
+	input, err := os.ReadFile("../../tools/testdata/route-check-delivery.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	working, optional := graphNode("http"), graphNode("http")
+	optional["tag"], optional["server_port"] = graphRef("optional").ProfileID, 8443
+	graph, err := CompileGraph(Graph{
+		Profiles: map[string]ProfileReference{"working": graphRef("http"), "optional": graphRef("optional")},
+		Balancers: map[string]Balancer{
+			"balanced": {Type: "selector", Members: []string{"working", "optional"}, Default: "working"},
+		},
+		Final: "working",
+	}, graphResolver(map[string]map[string]any{"http": working, "optional": optional}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := networkBase()
+	settings.RequiredNetworks = []string{"tcp"}
+	var expected []map[string]any
+	if json.Unmarshal(input, &expected) != nil || len(expected) != 3 ||
+		json.Unmarshal(input, &settings.RouteChecks) != nil {
+		t.Fatal("invalid route delivery fixture")
+	}
+	raw, err := CompileNetwork(graph, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Decode without typed defaults. A missing required=false or a reordered
+	// target must fail even when the client could supply a default.
+	var wire struct {
+		Checks []map[string]any `json:"route_checks"`
+	}
+	if json.Unmarshal(raw, &wire) != nil || !reflect.DeepEqual(wire.Checks, expected) {
+		t.Fatal("compiled Android route checks differ from the saved editor rows")
+	}
+	settings.RouteChecks[1].Outbound = settings.RouteChecks[0].Outbound
+	if _, err = CompileNetwork(graph, settings); err == nil {
+		t.Fatal("one route accepted the adjacent route's checks")
+	}
 }
 
 func TestNetworkPlanEmitsScopedPerOutboundHealthChecks(t *testing.T) {

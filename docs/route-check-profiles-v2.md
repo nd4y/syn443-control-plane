@@ -195,3 +195,12 @@ selected route in the local draft. Saving and publishing remain separate actions
 AC57 has server and browser evidence for independently chosen SSH, HTTPS and
 TCP targets. [Compiler tests](../internal/configuration/network_test.go) ·
 [Browser tests](../web-tests/control.spec.js)
+
+The [delivery fixture](../tools/testdata/route-check-delivery.json) is shared
+with the Android lifecycle test. CI compares its bytes with the pinned
+Android revision. The mobile editor constructs the three entries through
+individual controls, saves them and reopens the draft. The compiler must
+preserve their order, explicit required flags, targets and methods when
+writing `route_checks`. The Android driver uses this array and measures
+which local proxy received each check. These are independent checks of
+the same data across the boundary. They do not publish a live policy.
