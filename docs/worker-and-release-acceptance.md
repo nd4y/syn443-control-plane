@@ -38,3 +38,27 @@ The PostgreSQL fixture runs in a disposable environment.
 
 This scenario concerns the catalog queue. It does not measure production
 throughput or the availability of an external subscription provider.
+
+## AC63
+
+[PR run 50559823102](https://github.com/nd4y/syn443-control-plane/actions/runs/50559823102)
+at `b1a4907fbb1a` and
+[main run 50561721668](https://github.com/nd4y/syn443-control-plane/actions/runs/50561721668)
+at `98ad7739e5eb` cover two failure boundaries.
+
+1. The PostgreSQL catalog test stops a separate worker process while the
+   outbox insert waits for a lock held by the test. The test confirms process
+   exit, disappearance of its database session and rollback of the attempted
+   snapshot, head and event before releasing the lock. The original lease
+   remains exclusive for the first 59 seconds. At 60 seconds another worker
+   recovers the same input and job ID. Exactly one snapshot and corresponding
+   event survive. A late result cannot replace them. The suite also tests
+   cancellation and database connection loss independently.
+2. The enrollment broker simulates a lost provider response and an exit
+   after recording dispatch. It reconciles the original operation before any
+   further action. Missing or ambiguous responses provide no authority for
+   another create request. A simulated provider keeps these tests independent
+   of live enrollment credentials.
+
+The CI job requires the named parent and subtest results in both packages.
+The provider tests check recovery logic. Live peer enrollment is separate.
