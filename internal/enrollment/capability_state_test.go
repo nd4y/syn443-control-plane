@@ -30,10 +30,10 @@ func TestCapabilityCanonicalSetHasStableHashBoundsAndNoCallerMutation(t *testing
 		}
 	}
 	full := append([]string(nil), base...)
-	for i := 0; i < identity.MaxDeviceCapabilities-len(base); i++ {
+	for i := 0; i < identity.MaxApprovedCapabilities-len(base); i++ {
 		full = append(full, fmt.Sprint("feature", i))
 	}
-	if got, _, e := canonicalCapabilities(full); e != nil || len(got) != identity.MaxDeviceCapabilities {
+	if got, _, e := canonicalCapabilities(full); e != nil || len(got) != identity.MaxApprovedCapabilities {
 		t.Fatal("maximum valid capabilities rejected", e)
 	}
 	if _, _, e := canonicalCapabilities(append(full, "overflow")); e == nil {

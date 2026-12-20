@@ -23,7 +23,7 @@ import (
 
 // Synthetic owner-approved history is deliberately separate from enrollment.
 // It does not claim normal clients advertise or live devices approved v2.
-func seedCheckPlanAvailability(t *testing.T, n *networkFixture) {
+func seedCheckPlanAvailability(t *testing.T, n *networkFixture, extra ...string) {
 	t.Helper()
 	var original []byte
 	if e := fixtureOwner.QueryRow(`SELECT request_body FROM identity_devices WHERE id=$1 AND approved`, n.target.Device).Scan(&original); e != nil {
@@ -37,7 +37,7 @@ func seedCheckPlanAvailability(t *testing.T, n *networkFixture) {
 	slices.Sort(base)
 	baseRaw, _ := json.Marshal(base)
 	caps := append([]string(nil), base...)
-	for _, v := range []string{"route.health.v1", policy.RouteCheckPlanV2, policy.RouteExitCountry, policy.RouteExitIP} {
+	for _, v := range append([]string{"route.health.v1", policy.RouteCheckPlanV2, policy.RouteExitCountry, policy.RouteExitIP}, extra...) {
 		if !slices.Contains(caps, v) {
 			caps = append(caps, v)
 		}
@@ -71,7 +71,7 @@ func seedCheckPlanAvailability(t *testing.T, n *networkFixture) {
 		t.Fatal("availability rewrote approved enrollment", e)
 	}
 }
-func newCheckPlanNetworkFixture(t *testing.T) networkFixture {
+func newCheckPlanNetworkFixture(t *testing.T, extra ...string) networkFixture {
 	t.Helper()
 	n := newNetworkFixture(t)
 	if e := n.publisher.RunOnce(context.Background(), n.f.now); e != nil {
@@ -80,7 +80,7 @@ func newCheckPlanNetworkFixture(t *testing.T) networkFixture {
 	if e := fixtureOwner.QueryRow(`SELECT revision FROM identity_devices WHERE id=$1`, n.target.Device).Scan(&n.target.CurrentRevision); e != nil || n.target.CurrentRevision != 1 {
 		t.Fatal("actual baseline missing", e)
 	}
-	seedCheckPlanAvailability(t, &n)
+	seedCheckPlanAvailability(t, &n, extra...)
 	n.approved.Layers[0].Changes[2].Value = json.RawMessage(`{"schemaVersion":1,"requiredNetworks":["tcp"],"dnsFinal":"system","dnsStrategy":"prefer_ipv4","routeChecks":[{"outbound":"proxy","required":true,"profile":{"schemaVersion":2,"id":"health","revision":1,"deadlineMs":12000,"leaves":[{"id":"country","check":{"method":"https_exit_country","target":"https://country.example.invalid/","expected_exit_class":"RU"}},{"id":"ip","check":{"method":"https_exit_ip","target":"https://ip.example.invalid/","expected_ip":"192.0.2.9"}},{"id":"tls","check":{"method":"tls","target":"https://tls.example.invalid/"}},{"id":"tcp","check":{"method":"tcp","target":"a.example.invalid:443"}}],"gates":["country","ip","tls"],"stages":[{"leaf":"tcp"}]}}]}`)
 	n.authority.Layers = networkLayersFunc(func(_ context.Context, actual enrollment.ConfigurationTarget, _ time.Time) (*ApprovedNetworkLayers, error) {
 		if actual.Device != n.target.Device || actual.Owner != n.target.Owner || actual.Thumbprint != n.target.Thumbprint || actual.GrantHash != n.target.GrantHash {

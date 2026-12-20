@@ -204,3 +204,29 @@ preserve their order, explicit required flags, targets and methods when
 writing `route_checks`. The Android driver uses this array and measures
 which local proxy received each check. These are independent checks of
 the same data across the boundary. They do not publish a live policy.
+
+## Exact HTTPS content checks
+
+Use `https_body` for a fixed response that should never display a login page or
+a CAPTCHA. Configure the lower-case SHA-256 of the raw response bytes from a
+trusted copy. Whitespace, including any trailing newline, affects the digest.
+A changing web page is unsuitable. For a status-only probe keep `https_status`.
+
+```json
+{"method":"https_body","target":"https://service.example.invalid/health","expected_body_sha256":"2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df"}
+```
+
+This example expects the two bytes `ok`. Both the ordered list and a named
+profile leaf accept this form. The selected path must pass trusted TLS, a GET
+without redirects, HTTP 200 and an exact digest match. The response needs one
+Content-Length from 1 through 4096 bytes, identity encoding and no transfer
+coding or trailers. Headers share an 8192-byte budget across interim and final
+responses. The existing deadline covers the body as well. Extra predicates,
+unknown fields, missing or uppercase digests fail validation.
+
+The signed policy requires independent approval of `route.https-body.v1`.
+A mismatch fails that check. Distinguish an endpoint failure from proxy failure
+using an independently passing path before penalizing a route. The result
+contains neither response bytes nor their digest. A monitored site that
+changes its response requires a new policy. Physical captive-portal acceptance
+remains open.

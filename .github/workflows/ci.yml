@@ -168,6 +168,18 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
+          for scenario in TestHTTPSBodyRequiresClosedDigestAndPortableTarget; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/routecheck" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
+          for scenario in TestHTTPSBodyDigestBindsProfileAndFailover TestHTTPSBodyEmbeddedContractMatchesRouteChecks; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
+          for scenario in TestPreparedHTTPSBodyRequiresIndependentApproval; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
+          for scenario in TestAdaptiveNetworkRequiresHTTPSBodyCapability; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
           jq -es '
             map(select(.Action != "output")) as $events
             | all([
@@ -1179,6 +1191,9 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
+          for scenario in TestSQLNetworkAuthorityPublishesOnlyNegotiatedHTTPSBody; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
+          done
           python3 tools/check_support_archive_enrollment_startup.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_route_diagnostic_startup.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_local_trial_config.py exit-country-postgres-tests.jsonl --stage postgres
@@ -1439,6 +1454,9 @@ jobs:
         run: |
           set -euo pipefail
           SYN443_MEASUREMENT_INTEROP_OUTPUT="$RUNNER_TEMP/measurement-scope-interop.json" GOFLAGS=-json bash tools/test_enrollment.sh | tee session-boundary-postgres-tests.jsonl
+          for scenario in TestSQLHTTPSBodyDeliveryRequiresExactOptIn TestSQLHTTPSBodyAndCellularDetectionRequireIndependentPolicyOptIns TestHTTPSBodyReauthenticationRequiresRealApprovedAncestors TestCapabilitySchemaUpgradePreservesHistoryThroughSixteenthRevision TestHTTPSBodyCapabilitySchemaRequiresExactOptIn TestCapabilityFreshEnrollmentCannotDeclareNineteen; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
+          done
           python3 tools/check_support_status_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_reconnect_device_evidence.py session-boundary-postgres-tests.jsonl
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out

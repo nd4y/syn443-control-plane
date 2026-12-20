@@ -958,6 +958,7 @@ function Drafts() {
             <option value="tls">{'TLS'}</option>
             <option value="https_204">{'HTTPS 204'}</option>
             <option value="https_status">{'Код ответа HTTPS'}</option>
+            <option value="https_body">{'Содержимое ответа HTTPS'}</option>
             <option value="ssh_banner">{'SSH banner'}</option>
             <option value="https_exit_ip">{'IP выхода по HTTPS'}</option>
             <option value="https_exit_country">Страна выхода по HTTPS</option>
@@ -988,6 +989,15 @@ function Drafts() {
             </Select>
             <label htmlFor="route-check-status">Ожидаемый код ответа</label>
             <TextInput id="route-check-status" type="number" min={200} max={599} step={1} defaultValue="200" />
+          </div>
+          <div id="route-check-content" hidden>
+            <label htmlFor="route-check-digest">SHA-256 ожидаемого ответа</label>
+            <TextInput id="route-check-digest" type="text" autoComplete="off"
+              spellCheck={false} aria-describedby="route-check-content-help" />
+            <p id="route-check-content-help">
+              Укажите 64 шестнадцатеричных символа. Клиент проверит точное содержимое
+              ответа на GET со статусом 200. Подходит постоянный ответ от 1 до 4096 байт без сжатия и перенаправлений.
+            </p>
           </div>
           <div id="route-check-country" hidden>
             <label htmlFor="route-check-country-class">Расположение выхода</label>

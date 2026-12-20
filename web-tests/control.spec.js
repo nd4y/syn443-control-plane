@@ -850,6 +850,39 @@ test('changing draft ownership or replacing the document drops unsubmitted route
  await expect(target).toHaveValue('');await expect(method).toHaveValue('tcp');expect(JSON.parse(await raw.inputValue()).network.routeChecks).toBeUndefined();
 });
 
+test('Exact HTTPS body checks bind the digest to one route and preserve status-only checks',async({page,request})=>{
+ await reset(request);await page.setViewportSize({width:390,height:844});await page.goto(origin+'/#draft-title');await draft(page);
+ const method=page.locator('#route-check-method'),target=page.locator('#route-check-target');
+ const digest=page.getByLabel('SHA-256 ожидаемого ответа',{exact:true});
+ const add=page.locator('#route-check-add'),list=page.locator('#route-check-list li');
+ const url='https://service.example.invalid/readiness',first='ab'.repeat(32),second='cd'.repeat(32);
+ await expect(digest).toBeHidden();await method.selectOption('https_body');
+ await expect(digest).toBeVisible();await expect(page.locator('#route-check-verb')).toBeHidden();
+ await target.fill(url);
+ for(const bad of ['',first.slice(1),first+'a','z'.repeat(64)]){
+  await digest.fill(bad);await add.click();await expect(list).toHaveCount(0);
+ }
+ await target.fill('http://service.example.invalid/readiness');await digest.fill(first);await add.click();
+ await expect(list).toHaveCount(0);
+ await target.fill(url);await digest.fill(first.toUpperCase());await add.click();await expect(list).toHaveCount(1);
+ await expect(digest).toHaveValue('');await target.fill(url);await digest.fill(first);await add.click();
+ await expect(list).toHaveCount(1);await digest.fill(second);await add.click();await expect(list).toHaveCount(2);
+ await digest.fill(first);await method.selectOption('https_status');await expect(digest).toBeHidden();
+ await target.fill(url);await add.click();await expect(list).toHaveCount(3);
+ await method.selectOption('https_body');await expect(digest).toHaveValue('');
+ await expect(list.first()).toContainText('GET · 200 · SHA-256');
+ await expect(list.first()).not.toContainText(first);
+ await page.locator('#save-draft').click();await expect(page.locator('#draft-version')).toContainText('Версия черновика: 1');
+ await page.locator('#plan').fill('{}');await page.locator('#open-draft').click();
+ await expect(list).toHaveCount(3);
+ const saved=JSON.parse(await page.locator('#plan').inputValue()).network.routeChecks[0].checks;
+ expect(saved).toEqual([{method:'https_body',target:url,expected_body_sha256:first},
+  {method:'https_body',target:url,expected_body_sha256:second},
+  {method:'https_status',target:url,http_method:'HEAD',expected_status:200}]);
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
+});
+
 test('HTTPS status checks retain the chosen verb and status for each route draft',async({page,request})=>{
  await reset(request);await page.goto(origin+'/#draft-title');await draft(page);
  const method=page.locator('#route-check-method'),target=page.locator('#route-check-target');

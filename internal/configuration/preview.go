@@ -204,7 +204,7 @@ func VerifyPreview(ctx context.Context, ticket string, roots map[string]*ecdsa.P
 // PreviewCapabilitiesHash binds a sorted, closed advertised capability set.
 // It does not interpret a capability as a permission or grant.
 func PreviewCapabilitiesHash(capabilities []string) (string, error) {
-	if len(capabilities) < 1 || len(capabilities) > identity.MaxDeviceCapabilities {
+	if len(capabilities) < 1 || len(capabilities) > identity.MaxApprovedCapabilities {
 		return "", ErrInvalid
 	}
 	copy := append([]string(nil), capabilities...)

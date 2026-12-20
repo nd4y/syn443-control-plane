@@ -260,7 +260,7 @@ func TestCapabilitySchemaUpgradeAdmitsOptionalFeaturesThroughFifteenthRevision(t
 		}
 	}
 	after := c.snapshot(t)
-	overflow := c.call(t, "POST", capabilityBody(t, "rejected overflow", after, "extra.feature.v1"), 401)
+	overflow := c.call(t, "POST", capabilityBody(t, "rejected overflow", after, policy.RouteHTTPSBody, "extra.feature.v1"), 401)
 	if overflow.Body.String() != "{\"code\":\"identity_invalid\"}\n" {
 		t.Fatal("overflow was not rejected as a bounded invalid request")
 	}

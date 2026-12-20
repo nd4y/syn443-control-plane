@@ -200,6 +200,32 @@
             "http_method",
             "expected_status"
           ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "const": "https_body"
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^https://"
+            },
+            "expected_body_sha256": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "method",
+            "target",
+            "expected_body_sha256"
+          ]
         }
       ]
     },

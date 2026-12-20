@@ -279,6 +279,11 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 	var active, approved bool
 	var original []byte
 	e = tx.QueryRowContext(ctx, `SELECT id,owner,active,approved,request_body FROM identity_devices WHERE jkt=$1 FOR UPDATE`, thumb).Scan(&device, &actualOwner, &active, &approved, &original)
+	// An expanded declaration can only resume an independently approved
+	// device. It must never create a new row or overwrite a pending receipt.
+	if (errors.Is(e, sql.ErrNoRows) || e == nil && !approved) && len(declared) > identity.MaxDeviceCapabilities {
+		return result, identity.ErrInvalid
+	}
 	if errors.Is(e, sql.ErrNoRows) {
 		var count int
 		if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM identity_devices WHERE owner=$1 AND active`, owner).Scan(&count); e != nil {

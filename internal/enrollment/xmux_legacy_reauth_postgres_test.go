@@ -60,6 +60,31 @@ func TestCellularCapabilityReauthenticationRequiresRealApprovedAncestors(t *test
 	})
 }
 
+func TestHTTPSBodyReauthenticationRequiresRealApprovedAncestors(t *testing.T) {
+	legacy := makeLegacyCapabilityFixture()
+	xmux := append(slices.Clone(legacy), policy.RouteXHTTPXMux)
+	detector := append(slices.Clone(xmux), policy.CellularDetectionCapability)
+	body := append(slices.Clone(xmux), policy.RouteHTTPSBody)
+	both := append(slices.Clone(detector), policy.RouteHTTPSBody)
+	staged := [][]string{{policy.RouteXHTTPXMux}, {policy.CellularDetectionCapability}, {policy.RouteHTTPSBody}}
+	direct := [][]string{{policy.RouteXHTTPXMux, policy.CellularDetectionCapability, policy.RouteHTTPSBody}}
+	testLegacyCapabilityEnrollment(t, 19, []legacyCapabilityCase{
+		{"exact-nineteen", legacy, staged, both, http.StatusOK},
+		{"detector-first", legacy, staged, detector, http.StatusOK},
+		{"body-first", body, [][]string{{policy.CellularDetectionCapability}}, body, http.StatusOK},
+		{"approved-seventeen", legacy, staged, xmux, http.StatusOK},
+		{"approved-sixteen", legacy, staged, legacy, http.StatusOK},
+		{"direct-sixteen", legacy, direct, legacy, http.StatusOK},
+		{"skipped-seventeen", legacy, direct, xmux, http.StatusConflict},
+		{"never-approved-body-first", legacy, staged, body, http.StatusConflict},
+		{"invalid-projection", legacy, staged, append(slices.Clone(legacy), policy.RouteHTTPSBody), http.StatusConflict},
+	})
+	testLegacyCapabilityEnrollment(t, 18, []legacyCapabilityCase{
+		{"body-after-xmux", xmux, [][]string{{policy.RouteHTTPSBody}}, xmux, http.StatusOK},
+		{"fresh-body-no-predecessor", body, nil, xmux, http.StatusConflict},
+	})
+}
+
 func testLegacyCapabilityEnrollment(t *testing.T, latestCount int, cases []legacyCapabilityCase) {
 	t.Helper()
 	for _, tc := range cases {

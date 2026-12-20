@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
@@ -104,6 +105,20 @@ func TestAdaptiveNetworkRequiresActualPrimitiveDecisionKeyAndProbeAvailability(t
 	plan.Adaptive = nil
 	if err := adaptiveNetworkAvailable(plan, enrollment.ConfigurationTarget{}); err != nil {
 		t.Fatal("ordinary capability/rollout path was changed", err)
+	}
+}
+
+func TestAdaptiveNetworkRequiresHTTPSBodyCapability(t *testing.T) {
+	plan := adaptiveAuthorityPlan(t, []configuration.ProfileReference{{SourceID: "source-a", ProfileID: "profile-a"}})
+	plan.Network.RouteChecks[0].Checks = append(plan.Network.RouteChecks[0].Checks, configuration.OutboundCheck{
+		Method: "https_body", Target: "https://service.example.invalid/health", ExpectedBodySHA256: strings.Repeat("a", 64)})
+	target := enrollment.ConfigurationTarget{Capabilities: append(adaptiveAuthorityCapabilities(), policy.RouteHTTPSStatus)}
+	if err := adaptiveNetworkAvailable(plan, target); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("status check substituted for digest availability", err)
+	}
+	target.Capabilities = append(adaptiveAuthorityCapabilities(), policy.RouteHTTPSBody)
+	if err := adaptiveNetworkAvailable(plan, target); err != nil {
+		t.Fatal("independent body check capability rejected", err)
 	}
 }
 

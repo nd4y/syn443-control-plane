@@ -624,3 +624,17 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"control-openapi[.]json": "8dbb442a3395913a54c2ab835df411658a6e4c925ae2bc3b7485eef9a3aecbf5",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public control-openapi.json exact HTTPS body contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "0b92dec56601c755c111b99c3be3b6d4f526e0ceacb28ec8597facf39d1fdcf2",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public enrollment-openapi.json exact HTTPS body contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"enrollment-openapi[.]json": "5c46b2a46c3fde089d08aa54fc1ef77e779e596d0f53ba1c66fba34b4265cb96",?\s*$''']

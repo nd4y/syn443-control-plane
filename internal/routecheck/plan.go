@@ -19,16 +19,18 @@ import (
 
 var ErrInvalid = errors.New("route_check_invalid")
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+var bodyDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 const MaxBytes = 24000
 
 type Check struct {
-	Method            string `json:"method"`
-	Target            string `json:"target"`
-	ExpectedIP        string `json:"expected_ip,omitempty"`
-	ExpectedExitClass string `json:"expected_exit_class,omitempty"`
-	HTTPMethod        string `json:"http_method,omitempty"`
-	ExpectedStatus    int    `json:"expected_status,omitempty"`
+	Method             string `json:"method"`
+	Target             string `json:"target"`
+	ExpectedIP         string `json:"expected_ip,omitempty"`
+	ExpectedExitClass  string `json:"expected_exit_class,omitempty"`
+	HTTPMethod         string `json:"http_method,omitempty"`
+	ExpectedStatus     int    `json:"expected_status,omitempty"`
+	ExpectedBodySHA256 string `json:"expected_body_sha256,omitempty"`
 }
 type Plan struct {
 	Outbound string   `json:"outbound"`
@@ -173,7 +175,7 @@ func decode(raw []byte, dst any) error {
 }
 
 func (c *Check) UnmarshalJSON(raw []byte) error {
-	m, e := object(raw, "method target expected_ip expected_exit_class http_method expected_status", "method target")
+	m, e := object(raw, "method target expected_ip expected_exit_class http_method expected_status expected_body_sha256", "method target")
 	if e != nil {
 		return e
 	}
@@ -186,8 +188,10 @@ func (c *Check) UnmarshalJSON(raw []byte) error {
 	_, country := m["expected_exit_class"]
 	_, verb := m["http_method"]
 	_, status := m["expected_status"]
+	_, body := m["expected_body_sha256"]
 	if ip != (v.Method == "https_exit_ip") || country != (v.Method == "https_exit_country") ||
-		verb != (v.Method == "https_status") || status != (v.Method == "https_status") || !ValidTarget(Check(v)) {
+		verb != (v.Method == "https_status") || status != (v.Method == "https_status") ||
+		body != (v.Method == "https_body") || !ValidTarget(Check(v)) {
 		return ErrInvalid
 	}
 	*c = Check(v)
@@ -521,6 +525,15 @@ func ValidTarget(c Check) bool {
 	} else if c.HTTPMethod != "" || c.ExpectedStatus != 0 {
 		return false
 	}
+	// Body checks always use a trusted TLS GET and require a complete, uncompressed
+	// HTTP 200 body with Content-Length 1..4096. Only its digest is configurable.
+	if c.Method == "https_body" {
+		if !bodyDigest.MatchString(c.ExpectedBodySHA256) {
+			return false
+		}
+	} else if c.ExpectedBodySHA256 != "" {
+		return false
+	}
 	if c.Method == "https_exit_ip" {
 		a, e := netip.ParseAddr(c.ExpectedIP)
 		if len(c.ExpectedIP) > 45 || e != nil || a.Zone() != "" || a.Is4In6() {
@@ -540,7 +553,7 @@ func ValidTarget(c Check) bool {
 	case "tcp", "ssh_banner":
 		h, p, e := net.SplitHostPort(raw)
 		return e == nil && host(h, strings.HasPrefix(raw, "[")) && port(p)
-	case "tls", "https_204", "https_exit_ip", "https_exit_country", "https_status":
+	case "tls", "https_204", "https_exit_ip", "https_exit_country", "https_status", "https_body":
 		return httpsTarget(raw, c.Method == "https_exit_country")
 	default:
 		return false

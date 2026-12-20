@@ -1777,9 +1777,11 @@
       "text": "Для gstatic 204 задаются точный URL, ожидаемый status204 и отсутствие тела; для HTTP200 ресурса задаются собственные признаки корректного ответа. Redirect, captcha, WAF page или changed schema не засчитываются автоматически как успех. Секретные headers/auth не пересылаются на другой origin; для другой цели требуется отдельное явное назначение credentials. У 2ip.ru возможен redirect на другой домен: разрешённая цепочка redirects и актуальный parser должны быть явно проверены администратором, а не приниматься как стабильный API. [2ip](https://2ip.ru/), [пример gstatic probe](https://connectivitycheck.gstatic.com/generate_204).",
       "status": "partial",
       "evidence": [
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "internal/routecheck/https_body_test.go",
+        "internal/configuration/https_body_test.go"
       ],
-      "implementationScope": "Per-outbound TCP/SSH/TLS/HTTPS all-of profiles and bounded scoped status/check/cancel.",
+      "implementationScope": "Per-outbound TCP/SSH/TLS/HTTPS all-of profiles and bounded scoped status/check/cancel. The editor and signed policy bind an exact HTTPS 200 body digest to each check. Unapproved readers cannot receive the marked policy. Endpoint classification and device acceptance require client evidence.",
       "remainingScope": "Full traffic-rule plans, any/quorum/stages, exit attribution and profile editor."
     },
     {
@@ -4008,8 +4010,14 @@
     {
       "id": "AC60",
       "specRow": " Redirect/captcha/changed body и отказ probe target | Результат не принят за здоровый путь автоматически; endpoint failure отделён от proxy failure |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/routecheck/https_body_test.go",
+        "internal/configuration/https_body_test.go",
+        "internal/deviceprovisioning/https_body_postgres_test.go",
+        "web-tests/control.spec.js"
+      ],
+      "implementationScope": "The editor and signed policy bind an exact HTTPS 200 body digest to each check. Unapproved readers cannot receive the marked policy. Endpoint classification and device acceptance require client evidence."
     },
     {
       "id": "AC61",
