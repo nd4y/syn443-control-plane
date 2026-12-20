@@ -4015,11 +4015,12 @@
     {
       "id": "AC63",
       "specRow": " Worker crash между внешним действием, outbox и job ack | Нет потерянного задания/неконтролируемого повторного write; идемпотентность либо reconciliation подтверждены |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/enrollment/broker_postgres_test.go",
         "internal/catalog/store_postgres_test.go",
-        "internal/catalog/worker_crash_postgres_test.go"
+        "internal/catalog/worker_crash_postgres_test.go",
+        "docs/worker-and-release-acceptance.md#ac63"
       ]
     },
     {
