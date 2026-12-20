@@ -3,11 +3,13 @@ package configuration
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/policy"
+	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
 func networkGraph(t *testing.T) CompiledGraph {
@@ -40,6 +42,60 @@ func cloneNetwork(t *testing.T, s NetworkSettings) NetworkSettings {
 		t.Fatal(err)
 	}
 	return copy
+}
+
+func TestEditorChecksReachAndroidWithoutChangingTheAssignedTargets(t *testing.T) {
+	input, err := os.ReadFile("../../tools/testdata/route-check-delivery.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both profile IDs name HTTP proxies. The IDs are not protocol kinds.
+	resolve := func(ref ProfileReference) (subscriptions.Profile, error) {
+		node := graphNode("http")
+		switch ref {
+		case graphRef("http"):
+		case graphRef("optional"):
+			node["server_port"] = 8443
+		default:
+			return subscriptions.Profile{}, ErrInvalid
+		}
+		node["tag"] = ref.ProfileID
+		raw, err := json.Marshal(node)
+		return subscriptions.Profile{ID: ref.ProfileID, Kind: "http", Outbound: raw}, err
+	}
+	graph, err := CompileGraph(Graph{
+		Profiles: map[string]ProfileReference{"working": graphRef("http"), "optional": graphRef("optional")},
+		Balancers: map[string]Balancer{
+			"balanced": {Type: "selector", Members: []string{"working", "optional"}, Default: "working"},
+		},
+		Final: "working",
+	}, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := networkBase()
+	settings.RequiredNetworks = []string{"tcp"}
+	var expected []map[string]any
+	if json.Unmarshal(input, &expected) != nil || len(expected) != 3 ||
+		json.Unmarshal(input, &settings.RouteChecks) != nil {
+		t.Fatal("invalid route delivery fixture")
+	}
+	raw, err := CompileNetwork(graph, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Decode without typed defaults. A missing required=false or a reordered
+	// target must fail even when the client could supply a default.
+	var wire struct {
+		Checks []map[string]any `json:"route_checks"`
+	}
+	if json.Unmarshal(raw, &wire) != nil || !reflect.DeepEqual(wire.Checks, expected) {
+		t.Fatal("compiled Android route checks differ from the saved editor rows")
+	}
+	settings.RouteChecks[1].Outbound = settings.RouteChecks[0].Outbound
+	if _, err = CompileNetwork(graph, settings); err == nil {
+		t.Fatal("one route accepted the adjacent route's checks")
+	}
 }
 
 func TestNetworkPlanEmitsScopedPerOutboundHealthChecks(t *testing.T) {

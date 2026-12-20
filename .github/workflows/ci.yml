@@ -55,6 +55,16 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_product_requirements.py'
       - run: python3 -m unittest discover -s tools -p 'test_android_engine_build.py'
       - run: python3 tools/android_engine_build.py .android-register
+      - name: Compare the editor fixture with the Android ADB scenario
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: nd4y/syn443-android
+          ref: f7242a75fb7abb4d75d0e2fa0389399d91295245
+          path: .android-route-fixture
+          sparse-checkout: /tools/testdata/route-check-delivery.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: cmp tools/testdata/route-check-delivery.json .android-route-fixture/tools/testdata/route-check-delivery.json
       - run: python3 -m unittest discover -s tools -p 'test_nekobox_migration_preview.py'
       - run: python3 -m unittest discover -s tools -p 'test_overlay_image.py'
       - run: python3 -m unittest discover -s tools -p 'test_web_image_acceptance.py'
@@ -163,6 +173,7 @@ jobs:
             | all([
                 ["routecheck", "TestProbeTargetsUsePortableURISyntax"],
                 ["configuration", "TestNetworkPlanEmitsScopedPerOutboundHealthChecks"],
+                ["configuration", "TestEditorChecksReachAndroidWithoutChangingTheAssignedTargets"],
                 ["configuration", "TestExitCountryNetworkCompilerRejectsAmbiguousTargetsAndPredicates"],
                 ["configuration", "TestProbeAddressFamilyUsesEveryPossibleExit"],
                 ["configuration", "TestIncompatibleChainIsDistinctFromMalformedOrUnavailableInput"],

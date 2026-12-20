@@ -747,6 +747,33 @@ test('route checks editor changes only its private draft and restores saved chec
  state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
  expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
 });
+test('saved route checks match the Android delivery fixture',async({page,request})=>{
+ const rows=JSON.parse(readFileSync(new URL('../tools/testdata/route-check-delivery.json',import.meta.url),'utf8'));
+ await reset(request);await page.setViewportSize({width:393,height:852});
+ await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);
+ const value=structuredClone(plan);
+ value.graph.profiles={working:{sourceId:'source-a',profileId:'source-a_http'},optional:{sourceId:'source-a',profileId:'source-a_optional'}};
+ value.graph.balancers.balanced={type:'selector',members:['working','optional'],default:'working',interruptExisting:false};
+ value.graph.final='working';
+ const raw=page.locator('#plan');
+ await raw.fill(JSON.stringify(value));
+ for(const row of rows){
+  await page.locator('#route-check-path').selectOption(row.outbound);
+  await page.locator('#route-check-required').setChecked(row.required);
+  for(const check of row.checks){
+   await page.locator('#route-check-method').selectOption(check.method);
+   await page.locator('#route-check-target').fill(check.target);
+   await page.locator('#route-check-add').click();
+  }
+ }
+ expect(JSON.parse(await raw.inputValue()).network.routeChecks).toEqual(rows);
+ await page.locator('#save-draft').click();await expect(page.locator('#draft-version')).toContainText('Версия черновика: 1');
+ await raw.fill('{}');await page.locator('#open-draft').click();
+ await expect.poll(async()=>JSON.parse(await raw.inputValue()).network?.routeChecks).toEqual(rows);
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
+});
+
 test('each route retains only its own pending probe and required flag on a phone',async({page,request})=>{
  await reset(request);await page.setViewportSize({width:393,height:852});
  await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);
