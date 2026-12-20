@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/policy"
+	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
 func networkGraph(t *testing.T) CompiledGraph {
@@ -48,15 +49,27 @@ func TestEditorChecksReachAndroidWithoutChangingTheAssignedTargets(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	working, optional := graphNode("http"), graphNode("http")
-	optional["tag"], optional["server_port"] = graphRef("optional").ProfileID, 8443
+	// Both profile IDs name HTTP proxies. The IDs are not protocol kinds.
+	resolve := func(ref ProfileReference) (subscriptions.Profile, error) {
+		node := graphNode("http")
+		switch ref {
+		case graphRef("http"):
+		case graphRef("optional"):
+			node["server_port"] = 8443
+		default:
+			return subscriptions.Profile{}, ErrInvalid
+		}
+		node["tag"] = ref.ProfileID
+		raw, err := json.Marshal(node)
+		return subscriptions.Profile{ID: ref.ProfileID, Kind: "http", Outbound: raw}, err
+	}
 	graph, err := CompileGraph(Graph{
 		Profiles: map[string]ProfileReference{"working": graphRef("http"), "optional": graphRef("optional")},
 		Balancers: map[string]Balancer{
 			"balanced": {Type: "selector", Members: []string{"working", "optional"}, Default: "working"},
 		},
 		Final: "working",
-	}, graphResolver(map[string]map[string]any{"http": working, "optional": optional}))
+	}, resolve)
 	if err != nil {
 		t.Fatal(err)
 	}
