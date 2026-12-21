@@ -184,11 +184,21 @@ func (c capabilityFixture) readGeneration(t *testing.T, oidc bool, status int, v
 			t.Fatal("wrong reader schema")
 		}
 	}
-	var result CapabilitySnapshot
-	if err := identity.Decode(res.Body.Bytes(), &result, true); err != nil || result.AuthorityHash == "" {
+	// The HTTP response flattens the embedded CapabilityState. Use its
+	// actual wire keys with the strict decoder, including revision zero.
+	var wire struct {
+		Version       *int64   `json:"version"`
+		Hash          string   `json:"hash"`
+		Capabilities  []string `json:"capabilities"`
+		AuthorityHash string   `json:"authorityHash"`
+	}
+	if err := identity.Decode(res.Body.Bytes(), &wire, true); err != nil || wire.Version == nil || wire.Hash == "" || len(wire.Capabilities) == 0 || wire.AuthorityHash == "" {
 		t.Fatal("invalid authenticated capability snapshot", err)
 	}
-	return result
+	return CapabilitySnapshot{
+		CapabilityState: CapabilityState{Version: *wire.Version, Hash: wire.Hash, Capabilities: wire.Capabilities},
+		AuthorityHash:   wire.AuthorityHash,
+	}
 }
 
 func (c capabilityFixture) fullSnapshot(t *testing.T) CapabilitySnapshot {
@@ -266,9 +276,11 @@ func TestBodySnapshotRollbackRequiresRealPredecessorOnBothReadPaths(t *testing.T
 				expect(t, challenge, http.StatusUnauthorized)
 				enrolled := f.call(t, k, "POST", path, token, challenge.Header().Get("DPoP-Nonce"), raw)
 				expect(t, enrolled, http.StatusOK)
-				if err := identity.Decode(enrolled.Body.Bytes(), &c.session, true); err != nil || c.session.DeviceID != session.DeviceID || c.session.AccessToken == session.AccessToken {
+				var renewed Session
+				if err := identity.Decode(enrolled.Body.Bytes(), &renewed, true); err != nil || renewed.DeviceID != session.DeviceID || renewed.AccessToken == "" || renewed.AccessToken == session.AccessToken {
 					t.Fatal("wrong session on rollback", err)
 				}
+				c.session = renewed
 			}
 			var stored []byte
 			if err := fixtureOwner.QueryRow("SELECT request_body FROM identity_devices WHERE id=$1", session.DeviceID).Scan(&stored); err != nil || !bytes.Equal(stored, original) || !same(head, c.fullSnapshot(t)) {
