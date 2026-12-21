@@ -387,24 +387,43 @@ func TestRouteDiagnosticDeviceClockCoversDispatchAndExclusiveExpiry(t *testing.T
 }
 
 func TestRouteDiagnosticDevicePostcommitWithholdsRotatedAuthority(t *testing.T) {
-	for _, mode := range []string{"epoch", "generation", "grant", "empty-generation"} {
+	for _, mode := range []string{"epoch", "postcommit-deadline", "generation", "grant", "empty-generation"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newRouteDeviceFixture(t, mode != "empty-generation")
 			if mode != "empty-generation" {
 				f.offer(t)
 			}
-			var switched atomic.Bool
-			f.head = func(ctx context.Context) (int64, error) {
-				var committed int
-				query := `SELECT count(*) FROM managed_support_route_diagnostic_results`
-				if mode == "empty-generation" {
-					query = `SELECT count(*) FROM identity_replays`
+			transient := mode == "epoch" || mode == "postcommit-deadline"
+			var switched, expired atomic.Bool
+			var calls atomic.Int32
+			observe := func(head supportstatusauthority.EpochHead) supportstatusauthority.EpochHead {
+				return func(ctx context.Context) (int64, error) {
+					calls.Add(1)
+					epoch, err := head(ctx)
+					if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+						expired.Store(true)
+					}
+					return epoch, err
 				}
-				if err := fixtureOwner.QueryRowContext(ctx, query).Scan(&committed); err != nil {
+			}
+			f.head = observe(func(ctx context.Context) (int64, error) {
+				// This independent connection cannot see the result before COMMIT.
+				var committed int
+				var row *sql.Row
+				if mode == "empty-generation" {
+					row = fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM identity_replays`)
+				} else {
+					row = fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM managed_support_route_diagnostic_results WHERE command_id=$1`, f.command.CommandID)
+				}
+				if err := row.Scan(&committed); err != nil {
 					return 0, err
 				}
 				if committed > 0 {
-					if mode == "epoch" {
+					if transient {
+						switched.Store(true)
+						if mode == "postcommit-deadline" {
+							return 0, context.DeadlineExceeded
+						}
 						return f.owner.base.head.Load() + 1, nil
 					}
 					if switched.CompareAndSwap(false, true) {
@@ -420,14 +439,68 @@ func TestRouteDiagnosticDevicePostcommitWithholdsRotatedAuthority(t *testing.T) 
 					}
 				}
 				return f.owner.base.head.Load(), nil
-			}
+			})
 			path, raw := contract.DeviceOfferPath, []byte("{}")
 			if mode != "empty-generation" {
 				path, raw = contract.DeviceResultPath, f.result(t)
 			}
+			// Count the retry audit even on HTTP failure. It distinguishes a
+			// rejected transaction from a withheld postcommit response.
+			check := func(stage string, started time.Time, reply *httptest.ResponseRecorder, first []byte) []byte {
+				t.Helper()
+				elapsed := time.Since(started).Milliseconds()
+				var stored, receipt []byte
+				var accepted, retried int
+				var bound bool
+				err := fixtureOwner.QueryRowContext(t.Context(), `SELECT r.result,r.receipt,a.accepted,a.retried,COALESCE(a.bound,false)
+ FROM managed_support_route_diagnostic_commands c JOIN managed_support_route_diagnostic_results r ON r.command_id=c.id
+ CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE action='support.route-diagnostic.result.accept') AS accepted,
+   count(*) FILTER (WHERE action='support.route-diagnostic.result.accept.retry') AS retried,
+   bool_and(actor=c.device AND outcome='allowed' AND before_hash=r.permit_hash AND after_hash=r.result_hash) AS bound
+ FROM catalog_audit WHERE target=c.device AND request_id=c.request_id
+   AND action IN ('support.route-diagnostic.result.accept','support.route-diagnostic.result.accept.retry')) a
+ WHERE c.id=$1 AND c.device=$2`, f.command.CommandID, f.command.TargetDevice).Scan(&stored, &receipt, &accepted, &retried, &bound)
+				status, retries := http.StatusServiceUnavailable, 0
+				if first != nil {
+					status, retries = http.StatusOK, 1
+				}
+				switch {
+				case err != nil:
+					stage += "_read"
+				case !switched.Load():
+					stage += "_fault_not_reached"
+				case calls.Load() == 0:
+					if reply.Header().Get("Date") == "" {
+						stage += "_admission_or_clock"
+					} else {
+						stage += "_before_head"
+					}
+				case reply.Code != status:
+					if first != nil && retried == 0 {
+						stage += "_before_commit"
+					} else {
+						stage += "_after_commit"
+					}
+				case accepted != 1 || retried != retries || !bound:
+					stage += "_audit"
+				case !bytes.Equal(stored, raw) || len(receipt) == 0:
+					stage += "_storage"
+				case first != nil && (!bytes.Equal(first, receipt) || !bytes.Equal(first, reply.Body.Bytes())):
+					stage += "_receipt"
+				default:
+					return receipt
+				}
+				t.Fatalf("stage=%s head_calls=%d elapsed_ms=%d accept=%d retry=%d head_context_expired=%t",
+					stage, min(calls.Load(), 99), min(elapsed, 60000), min(accepted, 99), min(retried, 99), expired.Load())
+				return nil
+			}
+			started := time.Now()
 			reply := f.post(t, path, raw)
-			if reply.Code != 503 {
-				t.Fatal("late committed result projected", reply.Code)
+			var first []byte
+			if transient {
+				first = check("initial", started, reply, nil)
+			} else if reply.Code != http.StatusServiceUnavailable || !switched.Load() {
+				t.Fatal("postcommit authority change was not observed and withheld")
 			}
 			routeDeviceDenied(t, reply)
 			if mode == "empty-generation" {
@@ -435,12 +508,13 @@ func TestRouteDiagnosticDevicePostcommitWithholdsRotatedAuthority(t *testing.T) 
 			} else {
 				f.counts(t, 1, 1)
 			}
-			if mode == "epoch" {
-				f.head = f.owner.base.epoch
+			if transient {
+				f.head = observe(f.owner.base.epoch)
+				calls.Store(0)
+				expired.Store(false)
+				started = time.Now()
 				retry := f.post(t, path, raw)
-				if retry.Code != 200 {
-					t.Fatal("durable exact retry lost", retry.Code)
-				}
+				check("retry", started, retry, first)
 				f.counts(t, 1, 1)
 			}
 		})
