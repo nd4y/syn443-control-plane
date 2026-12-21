@@ -42,6 +42,12 @@ func run() error {
 		now, err := store.Now(step, time.Now())
 		if err == nil && !now.Before(nextSchedule) {
 			_, err = store.Schedule(step, now)
+			if err == catalog.ErrSkippedSources {
+				// The healthy subset committed. Preserve the periodic cadence and
+				// continue with the independently authorized queue.
+				fmt.Fprintln(os.Stderr, "source_records_skipped")
+				err = nil
+			}
 			if err == nil {
 				nextSchedule = now.Add(time.Minute)
 			}

@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +27,8 @@ type Store struct {
 	box                cipher.AEAD
 	macKey             []byte
 	DeviceFetchEnabled bool
+	scheduleAfter      *atomic.Pointer[schedulePosition]
+	claimAfter         *atomic.Pointer[claimPosition]
 }
 
 func (*Store) String() string   { return "CatalogStore([redacted])" }
@@ -44,7 +47,11 @@ func NewStore(db *sql.DB, key []byte) (*Store, error) {
 	}
 	h := hmac.New(sha256.New, key)
 	h.Write([]byte("catalog/private-hashes/v1"))
-	return &Store{DB: db, box: box, macKey: h.Sum(nil)}, nil
+	return &Store{
+		DB: db, box: box, macKey: h.Sum(nil),
+		scheduleAfter: new(atomic.Pointer[schedulePosition]),
+		claimAfter:    new(atomic.Pointer[claimPosition]),
+	}, nil
 }
 func (s *Store) seal(raw []byte, aad string) ([]byte, error) {
 	nonce := make([]byte, s.box.NonceSize())

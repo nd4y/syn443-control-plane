@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/egress"
@@ -32,6 +33,30 @@ func fetchFixture(t *testing.T, handler http.HandlerFunc) (FetchConfig, *httptes
 	roots.AddCert(s.Certificate())
 	return FetchConfig{URL: s.URL, Network: egress.Options{Roots: roots, Fixture: true, Networks: []netip.Prefix{netip.PrefixFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), 32)}}}, s
 }
+func TestFetchDeadlineHonoursEarlierParent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, limit := range []time.Duration{time.Minute, 3 * time.Second} {
+			parent, stop := context.WithTimeout(t.Context(), limit)
+			start := time.Now()
+			ctx, cancel := withFetchDeadline(parent)
+			want := min(limit, 30*time.Second)
+			if deadline, ok := ctx.Deadline(); !ok || deadline.Sub(start) != want {
+				t.Fatal("fetch changed the total time budget")
+			}
+			time.Sleep(want - time.Nanosecond)
+			if ctx.Err() != nil {
+				t.Fatal("fetch expired early")
+			}
+			<-ctx.Done()
+			if ctx.Err() != context.DeadlineExceeded || time.Since(start) != want {
+				t.Fatal("late or unrelated cancellation")
+			}
+			cancel()
+			stop()
+		}
+	})
+}
+
 func TestHTTPSGzipQuotaAndConditionalCache(t *testing.T) {
 	calls := atomic.Int32{}
 	config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +91,47 @@ func TestHTTPSGzipQuotaAndConditionalCache(t *testing.T) {
 		t.Fatal("fetch formatting disclosed credential")
 	}
 }
+
+func TestLastModifiedOnlySurvivesConditionalRevalidation(t *testing.T) {
+	const body = "http://proxy.example.invalid:443"
+	modified := fetchNow.Add(-time.Hour).Format(http.TimeFormat)
+	var calls atomic.Int32
+	config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if len(r.Header.Values("If-None-Match")) != 0 {
+			t.Error("sent an entity tag that the provider never supplied")
+		}
+		since := r.Header.Values("If-Modified-Since")
+		if calls.Add(1) == 1 {
+			if len(since) != 0 {
+				t.Error("first request was conditional")
+			}
+			w.Header().Set("Last-Modified", modified)
+			io.WriteString(w, body)
+			return
+		}
+		if len(since) != 1 || since[0] != modified {
+			t.Error("request lost the provider's modification date")
+		}
+		// The provider does not repeat its validator on a 304.
+		w.WriteHeader(http.StatusNotModified)
+	})
+	first, err := Fetch(t.Context(), config, Cache{}, fetchNow)
+	if err != nil || first.NotModified || string(first.Raw) != body || first.Cache != (Cache{LastModified: modified}) {
+		t.Fatal("missing initial Last-Modified response", err)
+	}
+	cache := first.Cache
+	for i := 1; i <= 2; i++ {
+		next, err := Fetch(t.Context(), config, cache, fetchNow.Add(time.Duration(i)*time.Minute))
+		if err != nil || !next.NotModified || len(next.Raw) != 0 || next.Cache != first.Cache {
+			t.Fatal("conditional response changed the validator or supplied a body", i, err)
+		}
+		cache = next.Cache
+	}
+	if calls.Load() != 3 {
+		t.Fatal("expected one full download and two conditional requests")
+	}
+}
+
 func TestFetchFailuresNeverReturnBodyOrURL(t *testing.T) {
 	for _, c := range []struct {
 		status                      int

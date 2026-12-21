@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"errors"
 	"slices"
 	"strconv"
 	"time"
@@ -55,18 +56,28 @@ func (s *Store) Queue(ctx context.Context, actor Actor, id string, expectedRevis
 		return result, ErrDenied
 	}
 	hash := s.hash([]byte(id+"\x00"+strconv.FormatInt(expectedRevision, 10)+"\x00"), raw)
-	var previousHash, phase, kind string
-	var previousRevision int64
-	e = tx.QueryRowContext(ctx, `SELECT id,body_hash,phase,kind,source_revision FROM catalog_jobs WHERE actor=$1 AND request_id=$2`, actor.ID, request).Scan(&result.ID, &previousHash, &phase, &kind, &previousRevision)
+	var receipt Job
+	var previousHash, reason string
+	var attempts int
+	e = tx.QueryRowContext(ctx, `SELECT id,source_id,source_revision,kind,phase,deadline,body_hash,attempts,reason
+		FROM catalog_jobs WHERE actor=$1 AND request_id=$2`, actor.ID, request).
+		Scan(&receipt.ID, &receipt.SourceID, &receipt.SourceRevision, &receipt.Kind, &receipt.Phase, &receipt.Deadline, &previousHash, &attempts, &reason)
 	if e == nil {
-		if previousHash != hash {
+		if previousHash != hash || receipt.SourceID != id || receipt.SourceRevision != expectedRevision {
 			return Job{}, ErrConflict
 		}
-		result.SourceID = id
-		result.SourceRevision = previousRevision
-		result.Phase = phase
-		result.Kind = kind
-		return result, tx.Commit()
+		// Keep the original deadline and the current phase. Only a current
+		// reader of this owner may also see the job's progress and outcome.
+		if e = authorize(ctx, tx, actor, "sources.read", "user", source.Owner, now.Unix(), false); e == nil {
+			receipt.Attempts = attempts
+			receipt.Reason = reason
+		} else if e != ErrDenied {
+			return Job{}, e
+		}
+		if e = tx.Commit(); e != nil {
+			return Job{}, ErrUnavailable
+		}
+		return receipt, nil
 	}
 	if e != sql.ErrNoRows {
 		return result, ErrUnavailable
@@ -123,6 +134,15 @@ func (s *Store) enqueue(ctx context.Context, tx *sql.Tx, source Source, actor, r
 	return Job{ID: id, SourceID: source.ID, SourceRevision: source.Revision, Kind: kind, Phase: "queued", Deadline: now + 900, BaseSnapshot: source.ActiveSnapshot, ResourceRevision: resourceRevision}, nil
 }
 
+// ErrSkippedSources means the transaction committed only verified jobs.
+// Kept separate from transaction failures so the worker can still drain jobs.
+var ErrSkippedSources = errors.New("catalog_skipped_unreadable_sources")
+
+type schedulePosition struct {
+	next int64
+	id   string
+}
+
 // Schedule's source row locks and the unique active-job index prevent replica
 // duplication. It schedules work, never performs provider I/O in a transaction.
 func (s *Store) Schedule(ctx context.Context, now time.Time) (int, error) {
@@ -131,30 +151,46 @@ func (s *Store) Schedule(ctx context.Context, now time.Time) (int, error) {
 		return 0, ErrUnavailable
 	}
 	defer tx.Rollback()
-	rows, e := tx.QueryContext(ctx, `SELECT id FROM catalog_sources s WHERE enabled AND valid_until>$1
+	// A full page of damaged rows must not hide all later work. Keep only
+	// a bounded position in this process. No invalid record is ever rewritten.
+	var start *schedulePosition
+	if s.scheduleAfter != nil {
+		start = s.scheduleAfter.Load()
+	}
+	var after schedulePosition
+	if start != nil {
+		after = *start
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT id,next_sync FROM catalog_sources s WHERE enabled AND valid_until>$1
+ AND (NOT $3::boolean OR (s.next_sync,s.id)>($4::bigint,$5::text))
  AND (mode='server' AND next_sync<=$1 OR mode='device' AND $2 AND fetch_device_id<>'' AND fetch_modes ? 'wifi' AND next_sync<=$1
  OR mode='resource' AND EXISTS(SELECT 1 FROM catalog_resources r WHERE r.id=s.resource_id AND r.enabled AND (s.next_sync<=$1 OR s.last_resource_revision<>r.revision)))
  AND NOT EXISTS(SELECT 1 FROM catalog_jobs j WHERE j.source_id=s.id AND j.phase IN('queued','running'))
- ORDER BY next_sync,id LIMIT 16 FOR UPDATE OF s SKIP LOCKED`, now.Unix(), s.DeviceFetchEnabled)
+ ORDER BY next_sync,id LIMIT 16 FOR UPDATE OF s SKIP LOCKED`, now.Unix(), s.DeviceFetchEnabled, start != nil, after.next, after.id)
 	if e != nil {
 		return 0, ErrUnavailable
 	}
-	var ids []string
+	var page []schedulePosition
 	for rows.Next() {
-		var id string
-		if rows.Scan(&id) != nil {
+		var pos schedulePosition
+		if rows.Scan(&pos.id, &pos.next) != nil {
 			rows.Close()
 			return 0, ErrUnavailable
 		}
-		ids = append(ids, id)
+		page = append(page, pos)
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
 		return 0, ErrUnavailable
 	}
-	for _, id := range ids {
-		source, e := s.readSource(ctx, tx, id, false)
+	count := 0
+	for _, pos := range page {
+		id := pos.id
+		source, e := s.readSourceRecord(ctx, tx, id, false)
+		if e == errStoredSource {
+			continue
+		}
 		if e != nil {
 			return 0, e
 		}
@@ -168,8 +204,24 @@ func (s *Store) Schedule(ctx context.Context, now time.Time) (int, error) {
 		if _, e = tx.ExecContext(ctx, `UPDATE catalog_sources SET next_sync=$2 WHERE id=$1`, id, nextSourceSync(source, now.Unix())); e != nil {
 			return 0, ErrUnavailable
 		}
+		count++
 	}
-	return len(ids), tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	skipped := count != len(page)
+	if s.scheduleAfter != nil {
+		var next *schedulePosition
+		if skipped && len(page) == 16 {
+			last := page[len(page)-1]
+			next = &last
+		}
+		s.scheduleAfter.CompareAndSwap(start, next)
+	}
+	if skipped {
+		return count, ErrSkippedSources
+	}
+	return count, nil
 }
 
 // An interrupted fetch preserves its attempt and the original absolute deadline.
@@ -184,6 +236,11 @@ func (s *Store) releaseInterrupted(ctx context.Context, job Job, now time.Time) 
 		return ErrUnavailable
 	}
 	return nil
+}
+
+type claimPosition struct {
+	ready, created int64
+	id             string
 }
 
 func (s *Store) Claim(ctx context.Context, now time.Time) (Job, error) {
@@ -221,12 +278,59 @@ func (s *Store) Claim(ctx context.Context, now time.Time) (Job, error) {
 	if running >= 8 {
 		return job, tx.Commit()
 	}
-	e = tx.QueryRowContext(ctx, `SELECT id,source_id,source_revision,kind,phase,attempts,deadline,COALESCE(base_snapshot,''),resource_revision FROM catalog_jobs WHERE (phase='queued' OR phase='running' AND lease_until<=$1) AND (kind<>'device' OR payload IS NOT NULL) AND not_before<=$1 AND deadline>$1 AND attempts<8 ORDER BY not_before,created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`, now.Unix()).Scan(&job.ID, &job.SourceID, &job.SourceRevision, &job.Kind, &job.Phase, &job.Attempts, &job.Deadline, &job.BaseSnapshot, &job.ResourceRevision)
-	if e == sql.ErrNoRows {
-		return Job{}, tx.Commit()
+	// A worker with the wrong key must not spend the attempts of healthy jobs.
+	// Keep the normal single-row claim fast and inspect at most eight unreadable
+	// records under the budget lock. A later claim resumes past a full bad page.
+	// JobInput still rechecks current authority and the lease before provider I/O.
+	var start *claimPosition
+	if s.claimAfter != nil {
+		start = s.claimAfter.Load()
 	}
-	if e != nil {
-		return Job{}, ErrUnavailable
+	var after claimPosition
+	if start != nil {
+		after = *start
+	}
+	const maxCandidates = 8
+	for i := 0; i < maxCandidates; i++ {
+		var next claimPosition
+		e = tx.QueryRowContext(ctx, `SELECT id,source_id,source_revision,kind,phase,attempts,deadline,COALESCE(base_snapshot,''),resource_revision,not_before,created_at
+ FROM catalog_jobs
+ WHERE (NOT $2::boolean OR (not_before,created_at,id)>($3::bigint,$4::bigint,$5::text))
+ AND (phase='queued' OR phase='running' AND lease_until<=$1) AND (kind<>'device' OR payload IS NOT NULL) AND not_before<=$1 AND deadline>$1 AND attempts<8
+ ORDER BY not_before,created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`, now.Unix(), start != nil || i > 0, after.ready, after.created, after.id).
+			Scan(&job.ID, &job.SourceID, &job.SourceRevision, &job.Kind, &job.Phase, &job.Attempts, &job.Deadline, &job.BaseSnapshot, &job.ResourceRevision, &next.ready, &next.created)
+		if e == sql.ErrNoRows {
+			if tx.Commit() != nil {
+				return Job{}, ErrUnavailable
+			}
+			if s.claimAfter != nil {
+				s.claimAfter.CompareAndSwap(start, nil)
+			}
+			if i > 0 {
+				return Job{}, ErrUnavailable
+			}
+			return Job{}, nil
+		}
+		if e != nil {
+			return Job{}, ErrUnavailable
+		}
+		// Never acquire a source lock after a job lock. This is only a readability
+		// check on the committed record, not an authorization or a lease.
+		_, e = s.readSourceRecord(ctx, tx, job.SourceID, false)
+		if e == nil {
+			break
+		}
+		if e != errStoredSource {
+			return Job{}, ErrUnavailable
+		}
+		next.id = job.ID
+		if i == maxCandidates-1 {
+			if tx.Commit() == nil && s.claimAfter != nil {
+				s.claimAfter.CompareAndSwap(start, &next)
+			}
+			return Job{}, ErrUnavailable
+		}
+		after = next
 	}
 	job.Phase = "running"
 	job.Attempts++
@@ -236,7 +340,13 @@ func (s *Store) Claim(ctx context.Context, now time.Time) (Job, error) {
 	if e != nil {
 		return Job{}, ErrUnavailable
 	}
-	return job, tx.Commit()
+	if tx.Commit() != nil {
+		return Job{}, ErrUnavailable
+	}
+	if s.claimAfter != nil && start != nil {
+		s.claimAfter.CompareAndSwap(start, nil)
+	}
+	return job, nil
 }
 func jobCurrent(ctx context.Context, tx *sql.Tx, job Job, now int64) error {
 	var phase, lease, sourceID, kind, base string

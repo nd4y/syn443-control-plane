@@ -198,28 +198,31 @@ func (s *Store) ListJobs(ctx context.Context, actor Actor, sourceID, after strin
 }
 
 func (s *Store) GetJob(ctx context.Context, actor Actor, id string, now time.Time) (JobView, error) {
-	result := JobView{ObservedAt: now.Unix()}
 	if !identifier.MatchString(id) {
-		return result, ErrInvalid
+		return JobView{}, ErrInvalid
 	}
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		return result, ErrUnavailable
+		return JobView{}, ErrUnavailable
 	}
 	defer tx.Rollback()
+	result := JobView{ObservedAt: now.Unix()}
 	j := &result.Job
 	if e = tx.QueryRowContext(ctx, `SELECT id,source_id,source_revision,kind,phase,attempts,deadline,reason,lease_until FROM catalog_jobs WHERE id=$1`, id).Scan(&j.ID, &j.SourceID, &j.SourceRevision, &j.Kind, &j.Phase, &j.Attempts, &j.Deadline, &j.Reason, &result.LeaseExpiresAt); e == sql.ErrNoRows {
-		return result, ErrDenied
+		return JobView{}, ErrDenied
 	}
 	if e != nil {
-		return result, ErrUnavailable
+		return JobView{}, ErrUnavailable
 	}
 	source, e := s.readSource(ctx, tx, j.SourceID, false)
 	if e != nil {
-		return result, e
+		return JobView{}, e
 	}
 	if e = authorize(ctx, tx, actor, "sources.read", "user", source.Owner, now.Unix(), false); e != nil {
-		return result, e
+		return JobView{}, e
 	}
-	return result, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return JobView{}, ErrUnavailable
+	}
+	return result, nil
 }
