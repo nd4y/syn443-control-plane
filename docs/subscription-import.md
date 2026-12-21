@@ -73,20 +73,26 @@ The management preview must explain that control metadata was excluded.
 ## Identity and limits
 
 Profile IDs are HMAC-SHA256 identities scoped to a source and its private random
-32-byte salt. Names/order/tags do not participate; actual outbound changes produce
-a new candidate identity. A plain password hash is never published as an ID.
+32-byte salt. When the feed has no stable external ID, the worker matches
+the normalized outbound within that source. It excludes the display tag and
+the position in the feed. A changed outbound produces a new identity.
+A plain password hash is never published as an ID.
 Credential rotation without a provider stable-ID mapping therefore requires
-normal candidate/dependency review. Exact duplicate identities are ambiguous.
+normal candidate/dependency review. Two identical outbounds under different
+names are ambiguous.
+The worker rejects the entire candidate. The operator sees the reason in
+job details and history while the previous approved snapshot stays active.
 
-Input and decoded content are capped at10MiB,5000 profiles,24 nested containers,
-200000 JSON/YAML values,256 members per object and64KiB per string. URI lines are
-capped at8192 bytes. Duplicate JSON keys/query parameters, nonfinite numbers,
-multiple YAML documents, aliases/anchors/merge keys and custom YAML tags fail.
-The maintained YAML parser is `go.yaml.in/yaml/v3`3.0.6, pinned with Go checksum
+Input and decoded content are capped at 10 MiB, 5,000 profiles, 24 nested
+containers, 200,000 JSON/YAML values, 256 members per object and 64 KiB per
+string. URI lines are capped at 8,192 bytes. Duplicate JSON keys or query
+parameters, nonfinite numbers, multiple YAML documents, aliases, anchors,
+merge keys and custom YAML tags fail.
+The maintained YAML parser is `go.yaml.in/yaml/v3` 3.0.6, pinned with Go checksum
 database hashes; its license is MIT/Apache-2.0 as distributed by upstream.
 
 The pure promotion assessment quarantines an empty candidate, removal of any
-referenced profile, or removal of more than20% of the old IDs. Exactly20% is
+referenced profile, or removal of more than 20% of the old IDs. Exactly 20% is
 allowed when unreferenced. Persistence must bind any operator review to the exact
 candidate hash and source revision and cannot approve dangling dependencies.
 Explicit provider revocation/expiry is a separate authority and cannot be turned

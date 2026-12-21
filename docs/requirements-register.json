@@ -357,16 +357,20 @@
     {
       "id": "SUB-07",
       "text": "Профиль имеет стабильный ID в пространстве своего источника. Дедупликация не склеивает учётные данные разных пользователей и источников. Переименование и перестановка строк не должны терять ручные назначения. При отсутствии внешнего ID используется документированное сопоставление; неоднозначность показывается оператору.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/subscription-import.md",
         "internal/subscriptions/import.go",
         "internal/subscriptions/import_test.go",
         "internal/subscriptions/quarantine.go",
-        "internal/subscriptions/quarantine_test.go"
+        "internal/subscriptions/quarantine_test.go",
+        "internal/catalog/http_postgres_test.go",
+        "internal/catalog/resource_postgres_test.go",
+        "internal/deviceprovisioning/profile_dependencies_postgres_test.go",
+        "web-tests/source-review.spec.js",
+        "docs/TESTING.md#source-profile-identity"
       ],
-      "implementationScope": "Bounded all-or-nothing URI/base64/sing-box/Xray/Mihomo profile normalization with explicit field matrix, private source-scoped HMAC IDs and pure candidate-removal quarantine assessment; Actions acceptance pending.",
-      "remainingScope": "Persistent source/grant/snapshot management, fetch modes, sync/reconciliation, exact candidate review, compiler/publication and administrative/device flows remain required for full M3."
+      "implementationScope": "Stable source-scoped references retain both manually assigned hops across a rename and reorder. Tests compare the signed engine bytes after renewal, keep separate accounts and sources apart, and display duplicate ambiguity in job details and history without replacing the active snapshot."
     },
     {
       "id": "SUB-08",
@@ -4475,7 +4479,7 @@
     "date": "2026-12-21",
     "inventory": "docs/implementation-status.md",
     "androidSource": "5292786b4f23b87879ef10cb438c5ba875d35c91",
-    "controlPlaneSource": "a9d6c84a00ed97ca490bc1948556615ca83fac26",
-    "scope": "The Android register includes evidence from run 50752532241 on the e429e6c4 tree. Control Plane main run 50822168547 verifies the provider and subscription contract on a9d6c84a. See docs/TESTING.md and docs/verified-policy-and-routing.md for the scope of the selected reports."
+    "controlPlaneSource": "1e673eb2560133ee94eba3638d2b2f125202e4cf",
+    "scope": "The Android register includes evidence from run 50752532241 on the e429e6c4 tree. Control Plane main run 50822168547 verifies the provider and subscription contract on a9d6c84a. See docs/TESTING.md and docs/verified-policy-and-routing.md for the scope of the selected reports. Main run 50853831679 covers source identity, signed references and operator feedback on 1e673eb2."
   }
 }
