@@ -45,12 +45,16 @@ func chatOther(t *testing.T, f *fixture, subject string) chatClient {
 	return c
 }
 func chatCall(t *testing.T, f *fixture, c chatClient, action string, value any, status int) *httptest.ResponseRecorder {
+	t.Helper()
 	raw, e := json.Marshal(value)
 	if e != nil {
 		t.Fatal(e)
 	}
 	r := f.call(t, c.key, "POST", "/v1/chat/"+action, c.session.AccessToken, c.session.Nonce, raw)
-	expect(t, r, status)
+	if r.Code != status {
+		// A response may contain a message or an attachment chunk.
+		t.Fatalf("chat status %d, expected %d", r.Code, status)
+	}
 	return r
 }
 func chatSelf(t *testing.T, f *fixture, c chatClient) string {
@@ -180,16 +184,118 @@ func TestChatTwentyFiveMiBResumeCommitAndPrivateDownload(t *testing.T) {
 	chatCall(t, f, c, "send", supportchat.SendRequest{Conversation: id, ClientID: chatID("b"), Attachments: []string{upload}}, 200)
 	chatCall(t, f, c, "send", supportchat.SendRequest{Conversation: id, ClientID: chatID("c"), Attachments: []string{upload}}, 409)
 	r := chatCall(t, f, c, "download", map[string]any{"attachment": upload, "part": 99}, 200)
+	requireChatDownload(t, r, chunk)
+	chatCall(t, f, other, "download", map[string]any{"attachment": upload, "part": 0}, 403)
+	chatCall(t, f, c, "uploads/cancel", map[string]any{"upload": upload}, 409)
+}
+
+func requireChatDownload(t *testing.T, r *httptest.ResponseRecorder, want []byte) {
+	t.Helper()
+	response := r.Result()
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("chat download status %d", response.StatusCode)
+	}
+	for header, expected := range map[string]string{
+		"Content-Type":           "application/json",
+		"Content-Disposition":    `attachment; filename="chunk.json"`,
+		"X-Content-Type-Options": "nosniff",
+		"Cache-Control":          "no-store",
+	} {
+		if values := response.Header.Values(header); len(values) != 1 || values[0] != expected {
+			t.Fatalf("unsafe chat download header %s", header)
+		}
+	}
 	var out struct {
 		Data   []byte `json:"data"`
 		SHA256 string `json:"sha256"`
 	}
-	if identity.DecodeAttachmentChunk(r.Body.Bytes(), &out) != nil || !bytes.Equal(out.Data, chunk) || out.SHA256 != supportchat.Hash(chunk) || r.Header().Get("X-Content-Type-Options") != "nosniff" || r.Header().Get("Content-Disposition") == "" {
-		t.Fatal("download integrity or headers")
+	if identity.DecodeAttachmentChunk(r.Body.Bytes(), &out) != nil || !bytes.Equal(out.Data, want) || out.SHA256 != supportchat.Hash(want) {
+		t.Fatal("chat download integrity")
 	}
-	chatCall(t, f, other, "download", map[string]any{"attachment": upload, "part": 0}, 403)
-	chatCall(t, f, c, "uploads/cancel", map[string]any{"upload": upload}, 409)
 }
+
+func TestChatLinkedAttachmentRechecksDownloadAuthorityForEveryPart(t *testing.T) {
+	f, owner := chatSetup(t)
+	conversation := chatSelf(t, f, owner)
+	secondKey := key(t)
+	secondSession, _, _ := f.register(t, secondKey)
+	second := chatClient{secondKey, secondSession, owner.owner}
+	other := chatOther(t, f, "synthetic-other")
+	admin := chatOther(t, f, "synthetic-admin")
+	chatAdmin(t, admin, true)
+
+	// The file is opaque, even if the payload looks like active content.
+	first := bytes.Repeat([]byte(" "), supportchat.ChunkBytes)
+	copy(first, "<html><svg onload='synthetic()'></svg>")
+	last := []byte("</html>")
+	upload := chatBegin(t, f, owner, conversation, chatID("a"), append(first, last...), "application/octet-stream", "file")
+	for part, data := range [][]byte{first, last} {
+		chatCall(t, f, owner, "uploads/part", map[string]any{"upload": upload, "part": part, "data": data, "sha256": supportchat.Hash(data)}, 200)
+	}
+	chatCall(t, f, owner, "uploads/complete", map[string]any{"upload": upload}, 200)
+	partRequest := func(part int) []byte {
+		body, err := json.Marshal(map[string]any{"attachment": upload, "part": part})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	device := func(client chatClient, part int) *httptest.ResponseRecorder {
+		return f.call(t, client.key, "POST", "/v1/chat/download", client.session.AccessToken, client.session.Nonce, partRequest(part))
+	}
+	denied := func(r *httptest.ResponseRecorder) {
+		t.Helper()
+		var failure struct {
+			Code string `json:"code"`
+		}
+		if r.Code != http.StatusForbidden || len(r.Header().Values("Content-Disposition")) != 0 ||
+			identity.Decode(r.Body.Bytes(), &failure, true) != nil || failure.Code != "access_denied" {
+			t.Fatal("download denial exposed data or differed from the fixed refusal")
+		}
+	}
+	// Completion alone must not make staged bytes available by attachment ID.
+	denied(device(owner, 0))
+	denied(device(admin, 0))
+	denied(device(other, 0))
+	chatCall(t, f, owner, "send", supportchat.SendRequest{Conversation: conversation, ClientID: chatID("b"), Attachments: []string{upload}}, 200)
+
+	token := random()
+	thumb, err := identity.PublicJWK(&admin.key.PublicKey).Thumbprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.api.ChatVerifier = &verifier{principals: map[string]identity.Principal{
+		token: {Issuer: f.grant.Issuer, Subject: "synthetic-admin", Thumbprint: thumb},
+	}}
+	const webPath = "/v1/admin/chat/download"
+	challenge := f.call(t, admin.key, "POST", webPath, token, "", partRequest(0))
+	nonce := challenge.Header().Get("DPoP-Nonce")
+	if challenge.Code != http.StatusUnauthorized || nonce == "" {
+		t.Fatal("missing chat download challenge")
+	}
+	web := func(part int) *httptest.ResponseRecorder {
+		return f.call(t, admin.key, "POST", webPath, token, nonce, partRequest(part))
+	}
+	requireChatDownload(t, device(owner, 0), first)
+	requireChatDownload(t, device(admin, 0), first)
+	requireChatDownload(t, web(0), first)
+	denied(device(other, 0))
+	chatAdmin(t, admin, false)
+	denied(device(admin, 1))
+	denied(web(1))
+	requireChatDownload(t, device(second, 1), last)
+	if _, err := fixtureOwner.Exec(`UPDATE identity_devices SET active=false WHERE id=$1`, owner.session.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	denied(device(owner, 0))
+	denied(device(owner, 1))
+	denied(device(other, 1))
+	// A second authorized device can still read the same immutable attachment.
+	requireChatDownload(t, device(second, 0), first)
+	requireChatDownload(t, device(second, 1), last)
+}
+
 func TestChatUploadLimitsExpiryQuotaAndMediaSignature(t *testing.T) {
 	f, c := chatSetup(t)
 	id := chatSelf(t, f, c)

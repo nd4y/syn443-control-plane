@@ -45,6 +45,36 @@ function jpegSegment(marker,payload){
 }
 
 for (const surface of ['standalone', 'console']) {
+ test(`chat downloads hostile file content as inert bytes with a safe basename on ${surface}`,async({page})=>{
+  const input=Buffer.from('<html><svg><title>synthetic attachment</title></svg></html>');
+  await page.addInitScript(()=>{
+   const create=URL.createObjectURL.bind(URL);
+   URL.createObjectURL=blob=>{
+    const url=create(blob);
+    window.fixturePreparedFile={url,type:blob.type};
+    return url;
+   };
+  });
+  await page.route('**/chat/messages',async route=>{
+   const response=await route.fetch();
+   const json=await response.json();
+   for(const row of json.messages)for(const item of row.attachments)item.name='../other\\unsafe.html';
+   await route.fulfill({response,json});
+  });
+  const el=await openPreviewChat(page,surface,[{name:'fixture.bin',mimeType:'application/octet-stream',buffer:input}]);
+  const row=el('messages');
+  await expect(row.getByRole('button',{name:/Предпросмотр:|Показать первый кадр:/})).toHaveCount(0);
+  await expect(row.locator('iframe,object,embed,script,svg')).toHaveCount(0);
+  await row.getByRole('button',{name:/^Скачать: attachment\.bin/}).click();
+  const link=el('download-ready').getByRole('link',{name:'Сохранить файл: attachment.bin'});
+  await expect(link).toHaveAttribute('download','attachment.bin');
+  expect(await link.evaluate(a=>window.fixturePreparedFile.url===a.href&&window.fixturePreparedFile.type)).toBe('application/octet-stream');
+  const event=page.waitForEvent('download');
+  await link.click();
+  const saved=await event;
+  expect(saved.suggestedFilename()).toBe('attachment.bin');
+  expect(await fs.readFile(await saved.path())).toEqual(input);
+ });
  test(`JPEG photo preview strips metadata and renders a bounded raster on ${surface}`,async({page})=>{
   await page.addInitScript(()=>{
    const decode=window.createImageBitmap.bind(window);

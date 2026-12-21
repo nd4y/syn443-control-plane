@@ -525,11 +525,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, status)
 			return
 		}
-		if !strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") || !json.Valid(data) {
+		media, _, mediaErr := mime.ParseMediaType(res.Header.Get("Content-Type"))
+		if mediaErr != nil || media != "application/json" || !json.Valid(data) {
 			fail(w, 502)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if !control && action == "download" {
+			// This is a JSON chunk, not the supplied file. Never use the
+			// upstream disposition or a message field as a response header.
+			w.Header().Set("Content-Disposition", `attachment; filename="chunk.json"`)
+		}
 		_, _ = w.Write(data)
 		return
 	}
