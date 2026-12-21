@@ -15,6 +15,20 @@ const MaxProfiles = 5000
 
 var ErrInvalid = errors.New("subscription_invalid")
 var ErrUnsupported = errors.New("subscription_unsupported")
+
+// Keep the broad category for existing callers. Worker receipts may contain
+// only static codes. An attacker can put a credential even in a field name.
+type unsupportedProfile string
+
+func (e unsupportedProfile) Error() string { return string(e) }
+func (e unsupportedProfile) Unwrap() error { return ErrUnsupported }
+
+const (
+	ErrProtocol         unsupportedProfile = "subscription_unsupported_protocol"
+	ErrField            unsupportedProfile = "subscription_unsupported_field"
+	ErrXrayUserMetadata unsupportedProfile = "subscription_xray_user_metadata"
+)
+
 var ErrAmbiguous = errors.New("subscription_ambiguous")
 var sourceID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,48}$`)
 

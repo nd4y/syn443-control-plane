@@ -3620,6 +3620,9 @@ const unreadableReasons={
  subscription_empty_response:'Источник вернул пустой ответ',
  subscription_invalid:'Не удалось прочитать подписку',
  subscription_unsupported:'Не поддерживается формат подписки, протокол или поле профиля',
+ subscription_unsupported_protocol:'Протокол профиля не поддерживается. Запросите профиль с поддерживаемым протоколом',
+ subscription_unsupported_field:'Параметр профиля не поддерживается. Сверьте параметры со списком поддерживаемых полей',
+ subscription_xray_user_metadata:'В профиле Xray не поддерживаются поля level и email. Запросите экспорт без этих полей',
  subscription_ambiguous:'В подписке есть одинаковые профили или противоречивые параметры подключения',
  subscription_size_limit:'Ответ превысил допустимый размер'
 };

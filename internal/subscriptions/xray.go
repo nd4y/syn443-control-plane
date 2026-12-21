@@ -11,7 +11,7 @@ func fromXray(m map[string]any) (map[string]any, error) {
 		return nil, nil
 	}
 	if protocol != "vless" && protocol != "http" && protocol != "socks" {
-		return nil, ErrUnsupported
+		return nil, ErrProtocol
 	}
 	if e = only(m, "protocol tag settings streamSettings"); e != nil {
 		return nil, e
@@ -33,7 +33,7 @@ func fromXray(m map[string]any) (map[string]any, error) {
 	}
 	servers, ok := settings[key].([]any)
 	if !ok || len(servers) != 1 {
-		return nil, ErrUnsupported
+		return nil, ErrField
 	}
 	server, e := object(servers[0])
 	if e != nil {
@@ -47,11 +47,16 @@ func fromXray(m map[string]any) (map[string]any, error) {
 	if users, ok := server["users"]; ok {
 		a, ok := users.([]any)
 		if !ok || len(a) != 1 {
-			return nil, ErrUnsupported
+			return nil, ErrField
 		}
 		user, e := object(a[0])
 		if e != nil {
 			return nil, e
+		}
+		_, level := user["level"]
+		_, email := user["email"]
+		if level || email {
+			return nil, ErrXrayUserMetadata
 		}
 		if protocol == "vless" {
 			if e = only(user, "id encryption flow"); e != nil {
@@ -104,7 +109,7 @@ func fromXray(m map[string]any) (map[string]any, error) {
 		}
 		if security != "" && security != "none" {
 			if security != "tls" && security != "reality" {
-				return nil, ErrUnsupported
+				return nil, ErrField
 			}
 			key := "tlsSettings"
 			fields := "serverName allowInsecure alpn fingerprint"
@@ -132,15 +137,18 @@ func fromXray(m map[string]any) (map[string]any, error) {
 				tls["reality"] = map[string]any{"enabled": true, "public_key": t["publicKey"], "short_id": t["shortId"]}
 			}
 			out["tls"] = tls
-		} else if s["tlsSettings"] != nil || s["realitySettings"] != nil {
-			return nil, ErrInvalid
 		}
-		if security != "tls" && s["tlsSettings"] != nil || security != "reality" && s["realitySettings"] != nil {
-			return nil, ErrUnsupported
+		for _, kind := range []string{"tls", "reality"} {
+			if _, present := s[kind+"Settings"]; present && security != kind {
+				if security == "" || security == "none" {
+					return nil, ErrInvalid
+				}
+				return nil, ErrField
+			}
 		}
 		if network != "" && network != "tcp" && network != "raw" {
 			if protocol != "vless" {
-				return nil, ErrUnsupported
+				return nil, ErrField
 			}
 			key := ""
 			fields := ""
@@ -156,7 +164,7 @@ func fromXray(m map[string]any) (map[string]any, error) {
 				key = "xhttpSettings"
 				fields = "host path mode headers xmux extra"
 			default:
-				return nil, ErrUnsupported
+				return nil, ErrField
 			}
 			v, e := object(s[key])
 			if e != nil {
@@ -182,8 +190,8 @@ func fromXray(m map[string]any) (map[string]any, error) {
 			out["transport"] = tr
 		}
 		for _, kind := range []string{"ws", "grpc", "xhttp"} {
-			if network != kind && s[kind+"Settings"] != nil {
-				return nil, ErrUnsupported
+			if _, present := s[kind+"Settings"]; present && network != kind {
+				return nil, ErrField
 			}
 		}
 	}

@@ -274,6 +274,57 @@ test('mobile source job reads the nested receipt and rejects a substituted resul
  }
 });
 
+test('mobile quarantine distinguishes unsupported profile protocols fields and Xray metadata in history and job details',async({page,request})=>{
+ const source=await openQuarantine(page,request,()=>{throw Error('unexpected review');});
+ const cases=[
+  ['subscription_unsupported_protocol','Протокол профиля не поддерживается. Запросите профиль с поддерживаемым протоколом'],
+  ['subscription_unsupported_field','Параметр профиля не поддерживается. Сверьте параметры со списком поддерживаемых полей'],
+  ['subscription_xray_user_metadata','В профиле Xray не поддерживаются поля level и email. Запросите экспорт без этих полей'],
+ ];
+ const jobs=cases.map(([reason],i)=>({
+  id:String(i).repeat(128),sourceId:source.id,sourceRevision:source.revision,kind:'fetch',phase:'failed',attempts:1,reason,
+  protocol:'synthetic-protocol',field:'synthetic-field',level:'synthetic-level',email:'synthetic-metadata',
+  message:'<a href="#synthetic-link">synthetic-detail</a>'
+ }));
+ let current;
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action==='job.list'){
+   expect(payload).toEqual({sourceId:source.id,after:''});
+   return route.fulfill({json:{sourceId:source.id,next:'',jobs:jobs.map((job,i)=>({job,updatedAt:1800000020-i,nextAttemptAt:0}))}});
+  }
+  if(action==='source.sync'){
+   expect(payload).toEqual({id:source.id,revision:source.revision});
+   return route.fulfill({json:{id:current.id,sourceId:source.id,sourceRevision:source.revision,kind:'fetch',phase:'queued',attempts:0,reason:''}});
+  }
+  if(action==='job.get'){
+   expect(payload).toEqual({id:current.id});
+   return route.fulfill({json:{job:current,observedAt:1800000020,leaseExpiresAt:0}});
+  }
+  return route.fallback();
+ });
+ await page.locator('#source-history').click();
+ const history=page.locator('#source-history-list'),items=history.locator('li'),panel=page.locator('#job-status');
+ await expect(items).toHaveCount(cases.length);
+ async function checkReceipt(section,message,id){
+  await expect(section).toContainText('Карантин · '+message+'. Утвердить этот ответ нельзя.');
+  await expect(section).toContainText(id);
+  await expect(section).not.toContainText(/synthetic-|subscription_|Не поддерживается формат подписки/);
+  await expect(section.locator('button,a')).toHaveCount(0);
+  expect(await section.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ }
+ for(const [i,[,message]] of cases.entries()){
+  current=jobs[i];
+  await checkReceipt(items.nth(i),message,current.id);
+  await page.locator('#sync-source').click();
+  await expect(panel).toContainText('В очереди');
+  await page.locator('#source-job').click();
+  await checkReceipt(panel,message,current.id);
+ }
+ expect(await history.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await expect(page.locator('#source-review-approve')).toBeDisabled();
+});
+
 test('mobile quarantine receipts preserve the older parsed candidate during approval',async({page,request})=>{
  const decisions=[];
  const source=await openQuarantine(page,request,async(route,body,source)=>{

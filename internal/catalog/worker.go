@@ -220,7 +220,13 @@ func readResourceAssignment(ctx context.Context, job Job, source Source, salt []
 }
 
 func sourceFailure(e error) (string, bool) {
-	for _, known := range []error{subscriptions.ErrInvalid, subscriptions.ErrUnsupported, subscriptions.ErrAmbiguous, subscriptions.ErrTLS, subscriptions.ErrAccess, subscriptions.ErrRevoked, subscriptions.ErrExpired, subscriptions.ErrExhausted, subscriptions.ErrEmpty, subscriptions.ErrSize} {
+	// Match specific import failures before their shared ErrUnsupported parent.
+	// Only the known code can leave the worker, never the input or wrapper text.
+	for _, known := range []error{
+		subscriptions.ErrInvalid, subscriptions.ErrProtocol, subscriptions.ErrField, subscriptions.ErrXrayUserMetadata,
+		subscriptions.ErrUnsupported, subscriptions.ErrAmbiguous, subscriptions.ErrTLS, subscriptions.ErrAccess,
+		subscriptions.ErrRevoked, subscriptions.ErrExpired, subscriptions.ErrExhausted, subscriptions.ErrEmpty, subscriptions.ErrSize,
+	} {
 		if errors.Is(e, known) {
 			return known.Error(), true
 		}

@@ -267,6 +267,7 @@ expected.update({
     'mobile source approval retry stops after access is revoked and the candidate is cleared',
     'mobile quarantine distinguishes an unreadable refresh from a reviewable source version',
     'mobile quarantine receipts preserve the older parsed candidate during approval',
+    'mobile quarantine distinguishes unsupported profile protocols fields and Xray metadata in history and job details',
     'mobile source job reads the nested receipt and rejects a substituted result',
     'mobile quarantine history rejects mismatched and nonterminal receipts without retaining stale data',
 })

@@ -211,3 +211,23 @@ func TestWorkerFailureClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerImportFailuresExposeOnlyKnownCodes(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		want  string
+	}{
+		{subscriptions.ErrProtocol, "subscription_unsupported_protocol"},
+		{subscriptions.ErrField, "subscription_unsupported_field"},
+		{subscriptions.ErrXrayUserMetadata, "subscription_xray_user_metadata"},
+		{subscriptions.ErrUnsupported, "subscription_unsupported"},
+	} {
+		reason, permanent := sourceFailure(fmt.Errorf("untrusted wrapper: %w", tc.cause))
+		if !permanent || reason != tc.want {
+			t.Fatal("import error lost its specific code or leaked wrapper text")
+		}
+		if reason, permanent := sourceFailure(errors.New(tc.want)); reason != "subscription_fetch_unavailable" || permanent {
+			t.Fatal("an untyped error impersonated a terminal import failure")
+		}
+	}
+}

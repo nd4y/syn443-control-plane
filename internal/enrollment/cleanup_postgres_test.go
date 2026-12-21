@@ -41,6 +41,120 @@ func TestFreshIdentityCanRevokeLostOutcomeWithoutOldPrivateKey(t *testing.T) {
 		t.Fatal("revoked registration revived")
 	}
 }
+
+func TestFreshEnrollmentRejectsRevokedAndForeignDeviceIDs(t *testing.T) {
+	f := newFixture(t, 1)
+	primary := f.grant
+	owner := Owner(primary.Issuer, primary.Subject)
+	oldKey := key(t)
+	old, _, _ := f.register(t, oldKey)
+	oldThumb, _ := identity.PublicJWK(&oldKey.PublicKey).Thumbprint()
+
+	f.grant.Subject = "other-synthetic-user"
+	if err := Authorize(context.Background(), fixtureOwner, f.grant, f.now); err != nil {
+		t.Fatal(err)
+	}
+	otherOwner := Owner(f.grant.Issuer, f.grant.Subject)
+	otherKey := key(t)
+	other, _, _ := f.register(t, otherKey)
+	otherThumb, _ := identity.PublicJWK(&otherKey.PublicKey).Thumbprint()
+	f.grant = primary
+
+	// The previous private key is no longer available. Revoke via a fresh
+	// authenticated identity and keep its live challenge for enrollment.
+	fresh := key(t)
+	token := f.token(fresh)
+	jwk := identity.PublicJWK(&fresh.PublicKey)
+	thumb, _ := jwk.Thumbprint()
+	revoke, _ := json.Marshal(Cleanup{random(), []string{oldThumb}})
+	const cleanup = "/v1/identity/devices/revoke"
+	challenge := f.call(t, fresh, "POST", cleanup, token, "", revoke)
+	expect(t, challenge, 401)
+	nonce := challenge.Header().Get("DPoP-Nonce")
+	if nonce == "" {
+		t.Fatal("missing identity challenge")
+	}
+	expect(t, f.call(t, fresh, "POST", cleanup, token, nonce, revoke), 204)
+
+	requireBinding := func(session Session, account, fingerprint string, active bool) {
+		t.Helper()
+		var bound bool
+		err := fixtureOwner.QueryRow(`SELECT EXISTS (
+			SELECT 1 FROM identity_devices d JOIN identity_sessions s ON s.device=d.id
+			WHERE d.id=$1 AND d.owner=$2 AND d.jkt=$3 AND d.active=$4 AND s.active=$4
+			AND s.access_hash=$5 AND s.refresh_hash=$6)`, session.DeviceID, account, fingerprint, active,
+			identity.Hash([]byte(session.AccessToken)), identity.Hash([]byte(session.RefreshToken))).Scan(&bound)
+		if err != nil || !bound {
+			t.Fatal("unexpected device or session binding", err)
+		}
+	}
+	checkState := func(issued int) {
+		t.Helper()
+		requireBinding(old, owner, oldThumb, false)
+		requireBinding(other, otherOwner, otherThumb, true)
+		var devices, sessions, receipts int
+		err := fixtureOwner.QueryRow(`SELECT (SELECT count(*) FROM identity_devices),
+			(SELECT count(*) FROM identity_sessions),
+			(SELECT count(*) FROM identity_requests WHERE kind='enroll' AND jkt=$1)`, thumb).
+			Scan(&devices, &sessions, &receipts)
+		if err != nil || devices != 2+issued || sessions != 2+issued || receipts != issued {
+			t.Fatal("unexpected enrollment, session or receipt count", err)
+		}
+	}
+	checkState(0)
+	const path = "/v1/devices/enroll"
+	request := Request{random(), jwk, []string{"engine-config.v1", "tun.lease.v1", "policy.keybound.v2"}}
+	for _, id := range []string{old.DeviceID, other.DeviceID} {
+		body, err := json.Marshal(struct {
+			Request
+			DeviceID string `json:"deviceId"`
+		}{request, id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Sign the full body including the unsolicited ID. An invalid signature
+		// or stale challenge would not exercise the closed request schema.
+		proof := signed(t, fresh, "POST", f.origin+path, token, nonce, body, f.now)
+		verified, err := identity.VerifyProof(proof, identity.ProofContext{
+			Method: "POST", URI: f.origin + path, Token: token, Nonce: nonce, BodyHash: identity.Hash(body), Now: f.now,
+		})
+		if err != nil || verified.Thumbprint != thumb {
+			t.Fatal("unexpected enrollment proof")
+		}
+		response := f.rawCall("POST", path, token, proof, body)
+		var refusal struct {
+			Code string `json:"code"`
+		}
+		if response.Code != 401 || response.Header().Get("DPoP-Nonce") != "" ||
+			identity.Decode(response.Body.Bytes(), &refusal, true) != nil || refusal.Code != "identity_invalid" {
+			t.Fatal("unsolicited device ID did not receive the closed rejection")
+		}
+		checkState(0)
+	}
+
+	// The same request ID, key and challenge must work without the deviceId
+	// field. A lost-reply retry must not mint a second device or session.
+	clean, _ := json.Marshal(request)
+	var issued Session
+	for attempt := 0; attempt < 2; attempt++ {
+		response := f.call(t, fresh, "POST", path, token, nonce, clean)
+		var session Session
+		if response.Code != 200 || identity.Decode(response.Body.Bytes(), &session, true) != nil ||
+			!idPattern.MatchString(session.DeviceID) || session.DeviceID == old.DeviceID || session.DeviceID == other.DeviceID {
+			t.Fatal("fresh enrollment did not return a new device")
+		}
+		if attempt == 0 {
+			issued = session
+		} else if session != issued {
+			t.Fatal("enrollment retry changed the session")
+		}
+		checkState(1)
+		requireBinding(session, owner, thumb, true)
+	}
+	expect(t, f.call(t, fresh, "GET", "/v1/device/policy", issued.AccessToken, issued.Nonce, nil), 202)
+	expect(t, f.call(t, otherKey, "GET", "/v1/device/policy", other.AccessToken, other.Nonce, nil), 202)
+}
+
 func TestOwnerCleanupCannotRevokeAnotherUserAndWorksAfterAssignmentDenial(t *testing.T) {
 	f := newFixture(t, 2)
 	ownKey := key(t)

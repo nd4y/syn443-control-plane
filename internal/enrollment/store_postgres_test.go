@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -305,6 +306,101 @@ func TestEnrollmentSessionAndPublication(t *testing.T) {
 		t.Fatal("AEAD purpose swap")
 	}
 }
+
+// Publish exactly once. All later requests hit the restricted API role and
+// advance only the fixture clock, never a background policy renewal.
+func publishedAccessFixture(t *testing.T) (*fixture, *ecdsa.PrivateKey, Session) {
+	t.Helper()
+	f, k, s := newRefreshBoundaryFixture(t)
+	if err := f.publisher().RunOnce(context.Background(), f.now); err != nil {
+		t.Fatal(err)
+	}
+	return f, k, s
+}
+
+func TestDevicePolicyRejectsBearerWithOtherwiseValidProof(t *testing.T) {
+	f, k, s := publishedAccessFixture(t)
+	uri := f.origin + "/v1/device/policy"
+	proof := signed(t, k, http.MethodGet, uri, s.AccessToken, s.Nonce, nil, f.now)
+	call := func(scheme string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, uri, nil)
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.Header.Set("Authorization", scheme+" "+s.AccessToken)
+		r.Header.Set("DPoP", proof)
+		w := httptest.NewRecorder()
+		f.api.ServeHTTP(w, r)
+		return w
+	}
+	// The rejected scheme must not consume the proof. Only the scheme
+	// changes on the second request, and a third use is a genuine replay.
+	if w := call("Bearer"); w.Code != http.StatusUnauthorized || w.Body.String() != "{\"code\":\"identity_invalid\"}\n" {
+		t.Fatal("Bearer must be rejected despite valid key, nonce and token binding")
+	}
+	if w := call("DPoP"); w.Code != http.StatusOK {
+		t.Fatalf("same proof with the correct scheme returned %d", w.Code)
+	}
+	if w := call("DPoP"); w.Code != http.StatusUnauthorized || w.Body.String() != "{\"code\":\"proof_replayed\"}\n" {
+		t.Fatal("accepted proof must be single use")
+	}
+}
+
+func TestDeviceAccessExpiresExactlyAtTenMinutes(t *testing.T) {
+	f, k, s := publishedAccessFixture(t)
+	start := f.now
+	if s.AccessUntilMs != start.Add(10*time.Minute).UnixMilli() {
+		t.Fatal("initial access lifetime must be ten minutes")
+	}
+	requireRefreshBoundaryStored(t, f, s, 1, 0)
+	f.now = start.Add(599 * time.Second)
+	if w := f.call(t, k, http.MethodGet, "/v1/device/policy", s.AccessToken, s.Nonce, nil); w.Code != http.StatusOK {
+		t.Fatalf("last valid second returned %d", w.Code)
+	}
+	// A fresh proof excludes replay or a stale iat as the reason for denial.
+	f.now = start.Add(600 * time.Second)
+	w := f.call(t, k, http.MethodGet, "/v1/device/policy", s.AccessToken, s.Nonce, nil)
+	if w.Code != http.StatusForbidden || w.Body.String() != "{\"code\":\"access_denied\"}\n" {
+		t.Fatal("access must be denied at the exact deadline")
+	}
+	requireRefreshBoundaryStored(t, f, s, 1, 0)
+}
+
+func TestDeviceSessionRefreshPreservesSignedOfflineDeadline(t *testing.T) {
+	f, k, s := publishedAccessFixture(t)
+	thumb, err := identity.PublicJWK(&k.PublicKey).Thumbprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(session Session) *httptest.ResponseRecorder {
+		return f.call(t, k, http.MethodGet, "/v1/device/policy", session.AccessToken, session.Nonce, nil)
+	}
+	first := read(s)
+	if first.Code != http.StatusOK {
+		t.Fatalf("initial policy returned %d", first.Code)
+	}
+	issued, err := policy.VerifyBound(first.Body.String(), f.api.Roots, s.DeviceID, thumb, f.now)
+	if err != nil || issued.OfflineUntilMs != f.now.Add(time.Hour).UnixMilli() {
+		t.Fatal("expected the original signed one-hour lease")
+	}
+	deadline := time.UnixMilli(issued.OfflineUntilMs)
+	f.now = deadline.Add(-2 * time.Second)
+	_, body := refreshBoundaryRequest(t)
+	next := refreshBoundarySession(t, f.call(t, k, http.MethodPost, refreshBoundaryPath, s.RefreshToken, s.Nonce, body))
+	requireRefreshBoundaryRotation(t, s, next, f.now.Add(10*time.Minute).UnixMilli())
+	f.now = deadline.Add(-time.Second)
+	current := read(next)
+	if current.Code != http.StatusOK || !bytes.Equal(first.Body.Bytes(), current.Body.Bytes()) {
+		t.Fatal("rotated credentials must still deliver the identical signed publication")
+	}
+	f.now = deadline
+	if _, err := policy.VerifyBound(current.Body.String(), f.api.Roots, next.DeviceID, thumb, f.now); err == nil {
+		t.Fatal("the signed bundle must expire at the original deadline")
+	}
+	if w := read(next); w.Code != http.StatusServiceUnavailable || w.Body.String() != "{\"code\":\"temporarily_unavailable\"}\n" {
+		t.Fatal("live access must not allow delivery of an expired publication")
+	}
+	requireRefreshBoundaryStored(t, f, next, 2, 1)
+}
+
 func TestRefreshRotationReuseAndRevoke(t *testing.T) {
 	f := newFixture(t, 1)
 	k := key(t)
