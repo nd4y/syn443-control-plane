@@ -3622,7 +3622,7 @@ const unreadableReasons={
  subscription_empty_response:'Источник вернул пустой ответ',
  subscription_invalid:'Не удалось прочитать подписку',
  subscription_unsupported:'Формат подписки не поддерживается',
- subscription_ambiguous:'Не удалось однозначно определить формат подписки',
+ subscription_ambiguous:'В подписке есть одинаковые профили или противоречивые параметры подключения',
  subscription_size_limit:'Ответ превысил допустимый размер'
 };
 async function sourceHistory(more=false){

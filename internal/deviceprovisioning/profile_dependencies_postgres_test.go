@@ -5,25 +5,28 @@ package deviceprovisioning
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
+	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
-func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) {
+func manualProfileRefresh(t *testing.T, n networkFixture) func(string, []string) catalog.Source {
+	t.Helper()
 	ctx := context.Background()
-	n, c, p, publisher := layerPublisherFixture(t)
 	store, err := catalog.NewStore(fixtureSourceWorker, bytes.Repeat([]byte{81}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	worker := catalog.Worker{Store: store, Clock: func() time.Time { return n.f.now }}
-	refresh := func(operation string, lines []string) catalog.Source {
+	return func(operation string, lines []string) catalog.Source {
 		t.Helper()
 		job, err := n.api.Queue(ctx, n.actor, n.source.ID, n.source.Revision, operation, []byte(strings.Join(lines, "\n")), n.f.now)
 		if err != nil {
@@ -39,6 +42,125 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 		}
 		return source
 	}
+}
+
+func TestSQLPublishedReferencesSurviveProfileRenameAndReorder(t *testing.T) {
+	ctx := t.Context()
+	n, control, proposal, publisher := layerPublisherFixture(t)
+	refresh := manualProfileRefresh(t, n)
+	initial := refresh("initial-chain", []string{
+		"http://entry.example.invalid:443#first", "http://proxy.example.invalid:443#second",
+	})
+	original, err := n.api.GetSnapshot(ctx, n.actor, n.source.ID, initial.ActiveSnapshot, n.f.now)
+	if err != nil || len(original.Profiles) != 2 || original.Profiles[0].Name != "first" || original.Profiles[1].Name != "second" {
+		t.Fatal("expected two selectable profiles", err)
+	}
+	entry := configuration.ProfileReference{SourceID: n.source.ID, ProfileID: original.Profiles[0].ID}
+	exit := configuration.ProfileReference{SourceID: n.source.ID, ProfileID: original.Profiles[1].ID}
+	if entry == exit || exit != n.ref {
+		t.Fatal("profile names changed the existing exit or merged the two hops")
+	}
+	graph, err := json.Marshal(configuration.Graph{
+		Profiles:  map[string]configuration.ProfileReference{"entry": entry, "exit": exit},
+		Chains:    map[string]configuration.Chain{"tunnel": {DialOrder: []string{"entry", "exit"}}},
+		Balancers: map[string]configuration.Balancer{}, Final: "tunnel",
+	})
+	change := &proposal.Bundles[0].Layers[0].Changes[1]
+	if err != nil || change.Path != "/graph" {
+		t.Fatal("expected an editable graph layer", err)
+	}
+	change.Value = graph
+	preview := prepareLayerPreview(t, n, control, proposal, publisher, "chain preview")
+	queueLayerPublish(t, n, control, preview, "chain publish")
+	if err := publisher.RunOnce(ctx, n.f.now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	authority := &NetworkAuthority{Sources: publisher.Sources, Layers: &SQLNetworkLayers{
+		Store: publisher.Store, ControlOrigin: control.Origin, Roots: publisher.Roots,
+	}}
+	n.publisher.Configurations = authority
+	issue := func(at time.Time, snapshot string, revision int64) []byte {
+		t.Helper()
+		target := n.target
+		target.CurrentRevision = revision - 1
+		prepared, err := authority.Prepare(ctx, target, at)
+		if err != nil {
+			t.Fatal("prepare the original assignment", err)
+		}
+		fence, ok := prepared.Fence.(*networkFence)
+		if !ok || fence.sources == nil {
+			t.Fatal("manual selection lost its source fence")
+		}
+		if deps := fence.sources.Dependencies(); len(deps) != 1 || deps[0].SourceID != n.source.ID || deps[0].SnapshotID != snapshot {
+			t.Fatal("preparation did not resolve the current snapshot")
+		}
+		if err := n.publisher.RunOnce(ctx, at); err != nil {
+			t.Fatal(err)
+		}
+		var ciphertext []byte
+		var actual, sourceRevision int64
+		var sourceHash string
+		if err := fixtureOwner.QueryRowContext(ctx, `SELECT revision,publication,publication_source_revision,publication_source_hash
+			FROM identity_devices WHERE id=$1`, target.Device).Scan(&actual, &ciphertext, &sourceRevision, &sourceHash); err != nil ||
+			actual != revision || sourceRevision != 1 || sourceHash != preview.Preview.DraftHash {
+			t.Fatal("device policy did not renew from the original approval", err)
+		}
+		plain, err := n.publisher.Store.Open(ciphertext, fmt.Sprintf("publication/v1/%s/%d", target.Device, revision))
+		if err != nil {
+			t.Fatal(err)
+		}
+		verified, err := policy.VerifyBound(string(plain), publisher.Roots, target.Device, target.Thumbprint, at)
+		if err != nil || verified.Revision != revision {
+			t.Fatal("invalid device-bound policy", err)
+		}
+		engine, err := base64.RawURLEncoding.Strict().DecodeString(verified.EngineConfigB64)
+		if err != nil || !bytes.Equal(engine, prepared.EngineConfig) {
+			t.Fatal("signed engine differs from the prepared selection", err)
+		}
+		return engine
+	}
+	before := issue(n.f.now.Add(2*time.Second), initial.ActiveSnapshot, 2)
+
+	// Only the provider feed changes. Never rebuild or reapprove the graph.
+	n.f.now = n.f.now.Add(3 * time.Second)
+	next := refresh("reordered-chain", []string{
+		"http://proxy.example.invalid:443#renamed-exit", "http://entry.example.invalid:443#renamed-entry",
+	})
+	updated, err := n.api.GetSnapshot(ctx, n.actor, n.source.ID, next.ActiveSnapshot, n.f.now)
+	if err != nil || next.ActiveSnapshot == initial.ActiveSnapshot || updated.Snapshot.State != "active" || len(updated.Profiles) != 2 ||
+		updated.Profiles[0].Name != "renamed-exit" || updated.Profiles[0].ID != exit.ProfileID ||
+		updated.Profiles[1].Name != "renamed-entry" || updated.Profiles[1].ID != entry.ProfileID {
+		t.Fatal("refresh lost the original manual references", err)
+	}
+	after := issue(n.f.now.Add(10*time.Minute), next.ActiveSnapshot, 3)
+	if !bytes.Equal(before, after) {
+		t.Fatal("renaming and reordering changed the signed route")
+	}
+	var issued struct {
+		Route     struct{ Final string }
+		Outbounds []struct{ Tag, Server, Detour string }
+	}
+	if err := json.Unmarshal(after, &issued); err != nil || issued.Route.Final != "tunnel" {
+		t.Fatal("signed route lost the selected chain", err)
+	}
+	var hasEntry, hasExit bool
+	for _, out := range issued.Outbounds {
+		switch out.Tag {
+		case "entry":
+			hasEntry = out.Server == "entry.example.invalid" && out.Detour == ""
+		case "tunnel":
+			hasExit = out.Server == "proxy.example.invalid" && out.Detour == "entry"
+		}
+	}
+	if !hasEntry || !hasExit {
+		t.Fatal("signed route substituted or reversed a manually selected hop")
+	}
+}
+
+func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) {
+	ctx := context.Background()
+	n, c, p, publisher := layerPublisherFixture(t)
+	refresh := manualProfileRefresh(t, n)
 
 	lines := []string{
 		"http://entry.example.invalid:443#entry", "http://proxy.example.invalid:443",
