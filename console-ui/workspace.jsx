@@ -685,7 +685,7 @@ function Sources() {
       <Button id="source-job" variant="secondary" isDisabled>
         Проверить задание
       </Button>
-      <pre id="job-status"></pre>
+      <p id="job-status" role="status"></p>
       <label htmlFor="source-import-file">Файл подписки до 10 МиБ</label>
       <input id="source-import-file" type="file" disabled />
       <Button id="source-import" variant="secondary" isDisabled>

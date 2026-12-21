@@ -1055,6 +1055,7 @@ jobs:
                 "TestSQLConcurrentScheduleAndClaimsDoNotDuplicate",
                 ("TestSQLClaimRequiresReadableSourceBeforeSpendingAttempts" + ("", "/wrong_key", "/damaged_prefix")),
                 ("TestSQLScheduledIntegrityFailureIsLocalAndBounded" + ("", "/damaged_1", "/damaged_16")),
+                "TestSQLDuplicateProfileReasonReachesJobAndHistory",
                 "TestSQLJobQuotasDeadlineAndCancelledTransaction",
                 "TestSQLLeaseReclaimAndLostQueueResponse",
                 "TestSQLQueueReplayRechecksReadGrantAndRejectsConflict",

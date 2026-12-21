@@ -266,17 +266,17 @@ const server=http.createServer(async(req,res)=>{
   const value={...source,revision:source.revision+1,state:source.enabled?'pending':'disabled'};sources.set(value.id,value);operations.set(body.requestId,{raw,value});
   if(failSave){failSave=false;send(503,{});}else send(200,value);break;
  }
- case 'source.sync':{const old=operations.get(body.requestId);if(old){send(old.raw===raw?200:409,old.value);break;}const source=sources.get(p.id);if(!source||source.revision!==p.revision){send(409,{});break;}const value={id:'job-a',phase:'queued',sourceId:p.id};jobs.set(value.id,value);operations.set(body.requestId,{raw,value});send(200,value);break;}
+ case 'source.sync':{const old=operations.get(body.requestId);if(old){send(old.raw===raw?200:409,old.value);break;}const source=sources.get(p.id);if(!source||source.revision!==p.revision){send(409,{});break;}const value={id:'job-a',phase:'queued',sourceId:p.id,sourceRevision:p.revision,kind:'fetch',attempts:0,reason:''};jobs.set(value.id,value);operations.set(body.requestId,{raw,value});send(200,value);break;}
  case 'source.import':{
   const old=operations.get(body.requestId);if(old){send(old.raw===raw?200:409,old.value);break;}
   const source=sources.get(p.id);
   if(source?.mode!=='manual'||source.revision!==p.revision||Buffer.from(p.data,'base64').toString()!=='http://proxy.example.invalid:443'){send(400,{});break;}
-  const value={id:'synthetic-import-job',phase:'queued',sourceId:p.id};
+  const value={id:'synthetic-import-job',phase:'queued',sourceId:p.id,sourceRevision:p.revision,kind:'manual',attempts:0,reason:''};
   jobs.set(value.id,value);operations.set(body.requestId,{raw,value});
   if(options.importFailOnce){options.importFailOnce=false;send(503,{});}else send(200,value);
   break;
  }
- case 'job.get':{const job=jobs.get(p.id);send(job?200:403,job?{...job,phase:'succeeded'}:{});break;}
+ case 'job.get':{const job=jobs.get(p.id);send(job?200:403,job?{job:{...job,phase:'succeeded',attempts:1},leaseExpiresAt:0,observedAt:1800000020}:{});break;}
  case 'job.list':{
   if(!sources.has(p.sourceId)||!['','job-19'].includes(p.after)){send(403,{});break;}
   const rows=Array.from({length:p.after?1:20},(_,i)=>({job:{

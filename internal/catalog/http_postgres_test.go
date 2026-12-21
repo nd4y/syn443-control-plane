@@ -361,6 +361,71 @@ func TestSQLAdminHTTPCatalogActionsAndManualWorker(t *testing.T) {
 	}
 }
 
+func TestSQLDuplicateProfileReasonReachesJobAndHistory(t *testing.T) {
+	f := adminHTTPFixture(t)
+	f.API.Clock = func() time.Time { return f.Now }
+	worker := Worker{Store: f.Worker, Clock: f.API.Clock}
+	var source Source
+	created := f.call(t, "source.put", map[string]any{"source": sourceExample(f.Now), "secret": SecretPatch{Operation: "keep"}}, 200)
+	if err := json.Unmarshal(created, &source); err != nil || source.Revision != 1 {
+		t.Fatal("manual source not created", err)
+	}
+	process := func(raw string) Job {
+		t.Helper()
+		wire := f.call(t, "source.import", map[string]any{"id": source.ID, "revision": source.Revision, "data": []byte(raw)}, 200)
+		var queued Job
+		if err := json.Unmarshal(wire, &queued); err != nil || queued.ID == "" || queued.Phase != "queued" {
+			t.Fatal("manual import not queued", err)
+		}
+		job, err := worker.ProcessOne(t.Context())
+		if err != nil || job.ID != queued.ID || job.SourceID != source.ID {
+			t.Fatal("worker did not process the addressed import", err)
+		}
+		return job
+	}
+	const original = "http://working.example.invalid:443#Working"
+	first := process(original)
+	snapshot := map[string]string{"id": source.ID, "snapshot": ""}
+	before := f.call(t, "source.snapshot", snapshot, 200)
+	var active SnapshotView
+	if err := json.Unmarshal(before, &active); err != nil || first.Phase != "succeeded" || active.Snapshot.ID == "" ||
+		active.Snapshot.State != "active" || len(active.Profiles) != 1 || active.Profiles[0].Name != "Working" {
+		t.Fatal("missing working profile before ambiguous upload", err)
+	}
+
+	f.Now = f.Now.Add(time.Second)
+	const duplicate = "http://duplicate.example.invalid:443#FirstLabel\nhttp://duplicate.example.invalid:443#SecondLabel"
+	rejected := process(duplicate)
+	if rejected.ID == first.ID || rejected.Phase != "failed" || rejected.Reason != "subscription_ambiguous" {
+		t.Fatal("two names for one profile did not produce the ambiguity receipt")
+	}
+	detail := f.call(t, "job.get", map[string]string{"id": rejected.ID}, 200)
+	history := f.call(t, "job.list", map[string]string{"sourceId": source.ID, "after": ""}, 200)
+	for _, wire := range [][]byte{detail, history} {
+		for _, marker := range []string{".example.invalid", "FirstLabel", "SecondLabel", base64.StdEncoding.EncodeToString([]byte(original)), base64.StdEncoding.EncodeToString([]byte(duplicate))} {
+			if bytes.Contains(wire, []byte(marker)) {
+				t.Fatal("job response exposed profile input")
+			}
+		}
+	}
+	var view JobView
+	if err := json.Unmarshal(detail, &view); err != nil || view.Job.ID != rejected.ID || view.Job.SourceID != source.ID ||
+		view.Job.Phase != "failed" || view.Job.Reason != "subscription_ambiguous" || view.LeaseExpiresAt != 0 {
+		t.Fatal("job.get lost the terminal ambiguity reason", err)
+	}
+	var page JobHistoryPage
+	if err := json.Unmarshal(history, &page); err != nil || page.SourceID != source.ID || len(page.Jobs) != 2 ||
+		page.Jobs[0].Job != view.Job || page.Jobs[0].NextAttemptAt != 0 || page.Jobs[1].Job.ID != first.ID || page.Jobs[1].Job.Phase != "succeeded" {
+		t.Fatal("job.list lost the failed import or the prior success", err)
+	}
+	var current SourceDetail
+	if err := json.Unmarshal(f.call(t, "source.get", map[string]string{"id": source.ID}, 200), &current); err != nil ||
+		current.State != "quarantined" || current.ActiveSnapshot != active.Snapshot.ID ||
+		!bytes.Equal(before, f.call(t, "source.snapshot", snapshot, 200)) {
+		t.Fatal("ambiguous upload replaced the working snapshot", err)
+	}
+}
+
 func TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource(t *testing.T) {
 	f := adminHTTPFixture(t)
 	source := sourceExample(f.Now)

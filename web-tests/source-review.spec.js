@@ -239,6 +239,41 @@ test('mobile quarantine distinguishes an unreadable refresh from a reviewable so
  expect(actions).not.toContain('source.snapshot');
 });
 
+test('mobile source job reads the nested receipt and rejects a substituted result',async({page,request})=>{
+ const source=await openQuarantine(page,request,()=>{throw Error('unexpected review');});
+ const queued={id:'a'.repeat(128),sourceId:source.id,sourceRevision:source.revision,kind:'fetch',phase:'queued',attempts:0,reason:''};
+ const failed={...queued,phase:'failed',attempts:1,reason:'subscription_ambiguous',extra:'synthetic-untrusted-field'};
+ let reply;
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action==='source.sync'){
+   expect(payload).toEqual({id:source.id,revision:source.revision});
+   return route.fulfill({json:queued});
+  }
+  if(action!=='job.get')return route.fallback();
+  expect(payload).toEqual({id:queued.id});
+  return route.fulfill({json:reply});
+ });
+ const panel=page.locator('#job-status'),refresh=page.locator('#source-job');
+ await page.locator('#sync-source').click();
+ await expect(panel).toContainText('В очереди');
+ const view={job:failed,observedAt:1800000020,leaseExpiresAt:0};
+ for(const invalid of [failed,{...view,job:{...failed,id:'other'}},{...view,job:{...failed,sourceId:'other'}},
+                       {...view,job:{...failed,sourceRevision:2}},{...view,job:{...failed,attempts:9}}]){
+  reply=view;
+  await refresh.click();
+  await expect(panel).toContainText('Карантин · В подписке есть одинаковые профили');
+  await expect(panel).toContainText('Утвердить этот ответ нельзя');
+  await expect(panel).toContainText(queued.id);
+  await expect(panel).not.toContainText('synthetic-untrusted-field');
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  reply=invalid;
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(panel).toBeEmpty();
+ }
+});
+
 test('mobile quarantine receipts preserve the older parsed candidate during approval',async({page,request})=>{
  const decisions=[];
  const source=await openQuarantine(page,request,async(route,body,source)=>{
