@@ -1,5 +1,30 @@
 # Testing and release gates
 
+## Provider and subscription acceptance
+
+The [pull request](https://github.com/nd4y/syn443-control-plane/actions/runs/50818532433)
+and [main](https://github.com/nd4y/syn443-control-plane/actions/runs/50822168547)
+reports for the same source tree each contain a run and a pass for all
+57 selected tests and subtests. These results cover a read-only adapter
+and synthetic assignments.
+
+- SUB-06. The [Go tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50822168547/job/156847896461) compare the exact output of full
+  sing-box, Xray and Mihomo imports with a standalone profile. Source-level
+  routing and DNS have no authority. A forbidden control inside a profile
+  rejects the entire input. The importer cannot approve route changes.
+- EXT-03. The worker checks the capability set, the authorized source,
+  the assigned user and the full-read checkpoint. Test cases include
+  wrong IDs, changed revisions, a missing adapter and ambiguous failures.
+  The [PostgreSQL tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50822168547/job/156847896508) verify the two-request read
+  and the revisions saved on success. Credential failure cannot revoke
+  a user's assignment.
+- EXT-05. Two Remnawave records and two disabled panel types share a
+  synthetic catalog. Tests verify the assignment and credential boundaries
+  after switching instances. Type or version substitution is rejected.
+
+EXT-06 and EXT-10 defer running a second panel and implementing any new
+adapter. These results do not certify a live provider or a deployed release.
+
 [Trust boundaries](trust-boundaries.md) lists the required security outcomes for
 both race-test streams and the remaining release checks.
 

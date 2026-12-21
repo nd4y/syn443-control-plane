@@ -343,16 +343,16 @@
     {
       "id": "SUB-06",
       "text": "Чужой полный конфиг разбирается как недоверенный источник профилей. Его маршруты, DNS, локальные listeners, external controllers, ссылки на файлы, скрипты и удалённые rule sets не получают автоматического приоритета над нашей политикой. Импорт маршрутов возможен только отдельным проверенным действием администратора.",
-      "status": "implemented",
+      "status": "verified",
       "evidence": [
         "docs/subscription-import.md",
         "internal/subscriptions/import.go",
         "internal/subscriptions/import_test.go",
         "internal/subscriptions/quarantine.go",
-        "internal/subscriptions/quarantine_test.go"
+        "internal/subscriptions/quarantine_test.go",
+        "docs/TESTING.md#provider-and-subscription-acceptance"
       ],
-      "implementationScope": "Subscription import returns only normalized profiles. Full sing-box, Xray and Mihomo configurations cannot install routes or DNS, start listeners, copy controllers or scripts, or load external files and rule sets. Outbound control fields fail the import. Administrators configure routing separately.",
-      "remainingScope": "Verify the profile-only fixtures and inline-material boundary checks in Actions."
+      "implementationScope": "Subscription import returns only normalized profiles. Full sing-box, Xray and Mihomo configurations cannot install routes or DNS, start listeners, copy controllers or scripts, or load external files and rule sets. Outbound control fields fail the import. Administrators configure routing separately. The selected Actions cases passed on both the PR and main at a9d6c84a."
     },
     {
       "id": "SUB-07",
@@ -489,7 +489,7 @@
     {
       "id": "EXT-03",
       "text": "Контракт ResourceAdapter описывает discovery/capabilities, проверку соединения, чтение каталога и назначений, получение разрешённых конфигов/метаданных, нормализацию ошибок и sync checkpoints. Изменяющие операции вынесены в необязательные capabilities. API конкретного провайдера, включая login/token/session, не раскрывается Android-клиенту.",
-      "status": "implemented",
+      "status": "verified",
       "evidence": [
         "docs/remnawave-resource.md#assignment-reader-contract",
         "internal/resources/resource.go",
@@ -500,10 +500,10 @@
         "internal/catalog/worker.go",
         "internal/catalog/resource.go",
         "internal/catalog/resource_test.go",
-        "internal/catalog/resource_postgres_test.go"
+        "internal/catalog/resource_postgres_test.go",
+        "docs/TESTING.md#provider-and-subscription-acceptance"
       ],
-      "implementationScope": "Version 1 supports a local capability query, connectivity checked on the authorized assignment read, the bound catalog, quota and link metadata and full-read checkpoints. Only a matching result can affect a source. Writes, provider credentials and raw errors are outside the device contract.",
-      "remainingScope": "Verify the adapter, worker and PostgreSQL scenarios in Actions."
+      "implementationScope": "Version 1 supports a local capability query, connectivity checked on the authorized assignment read, the bound catalog, quota and link metadata and full-read checkpoints. Only a matching result can affect a source. Writes, provider credentials and raw errors are outside the device contract. The selected Actions cases passed on both the PR and main at a9d6c84a."
     },
     {
       "id": "EXT-04",
@@ -522,16 +522,16 @@
     {
       "id": "EXT-05",
       "text": "Архитектура предусматривает несколько ResourceInstance одного типа и смешанные panel.remnawave, panel.x-ui, panel.3x-ui. Для x-ui и 3x-ui фиксируются отдельные типы/версии контрактов: совместимость конкретных API не предполагается. Диспетчер и хранение не завязываются на глобальный единственный URL/token Remnawave.",
-      "status": "implemented",
+      "status": "verified",
       "evidence": [
         "docs/remnawave-resource.md#mixed-panel-contracts",
         "internal/catalog/resource_postgres_test.go",
         "internal/resources/resource_test.go",
         "internal/resources/resource.go",
-        "internal/catalog/resource.go"
+        "internal/catalog/resource.go",
+        "docs/TESTING.md#provider-and-subscription-acceptance"
       ],
-      "implementationScope": "Each instance has its own ID, contract type and version. The mixed catalog test switches between two Remnawave instances, checks the assignment and credentials of each, and rejects substitutions of either planned contract. EXT-06 and EXT-10 restrict v1 to one active panel and synthetic checks.",
-      "remainingScope": "Verify the combined registry and PostgreSQL scenario in Actions."
+      "implementationScope": "Each instance has its own ID, contract type and version. The mixed catalog test switches between two Remnawave instances, checks the assignment and credentials of each, and rejects substitutions of either planned contract. EXT-06 and EXT-10 restrict v1 to one active panel and synthetic checks. The selected Actions cases passed on both the PR and main at a9d6c84a."
     },
     {
       "id": "EXT-06",
@@ -4475,7 +4475,7 @@
     "date": "2026-12-21",
     "inventory": "docs/implementation-status.md",
     "androidSource": "5292786b4f23b87879ef10cb438c5ba875d35c91",
-    "controlPlaneSource": "d87bdc126c90fb7e6e06fb2593c82a3fe2d792e7",
-    "scope": "The pinned Android register adds the evidence from run 50752532241 to the merged e429e6c4 source. Control Plane run 50758583176 covers d87bdc12. See docs/verified-policy-and-routing.md for the accepted reports and open physical checks."
+    "controlPlaneSource": "a9d6c84a00ed97ca490bc1948556615ca83fac26",
+    "scope": "The Android register includes evidence from run 50752532241 on the e429e6c4 tree. Control Plane main run 50822168547 verifies the provider and subscription contract on a9d6c84a. See docs/TESTING.md and docs/verified-policy-and-routing.md for the scope of the selected reports."
   }
 }
