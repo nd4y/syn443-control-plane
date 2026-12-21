@@ -1,4 +1,4 @@
-"""Require refresh-boundary evidence and bound each PostgreSQL root test."""
+"""Require refresh and device recovery evidence and bound each PostgreSQL root test."""
 import json
 from pathlib import Path
 import re
@@ -7,7 +7,8 @@ import sys
 PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/enrollment'
 SUPPORT_CHAT = 'github.com/nd4y/syn443-control-plane/internal/supportchat'
 SOURCE = 'internal/enrollment/session_boundary_postgres_test.go'
-REQUIRED = frozenset({
+CLEANUP_SOURCE = 'internal/enrollment/cleanup_postgres_test.go'
+REFRESH_REQUIRED = frozenset({
     'TestRefreshBoundaryReceiptRequiresOriginalRotation',
     'TestRefreshBoundaryLastTenMinutesCapsAccessAtAbsoluteFamilyDeadline',
     'TestRefreshBoundaryUsesCurrentLockedDeadlineAfterLookupSnapshotBecomesStale',
@@ -16,15 +17,29 @@ REQUIRED = frozenset({
     'TestRefreshBoundaryEarlyAndLateCachedReplaysKeepExactSessionAndGeneration',
     'TestRefreshBoundaryRepeatedFreshRotationsNeverExtendAbsoluteFamily',
 })
+CLEANUP_REQUIRED = frozenset({
+    'TestFreshIdentityCanRevokeLostOutcomeWithoutOldPrivateKey',
+    'TestFreshEnrollmentRejectsRevokedAndForeignDeviceIDs',
+})
+REQUIRED = REFRESH_REQUIRED | CLEANUP_REQUIRED
+
+
+def source_names(path):
+    source = path.read_text(encoding='utf-8')
+    assert re.search(r'^//go:build postgres$', source, re.M), 'PostgreSQL source guard missing'
+    assert re.search(r'^package enrollment$', source, re.M), 'Substituted enrollment source package'
+    names = re.findall(r'^func (Test[A-Za-z0-9_]+)\(t \*testing\.T\) \{', source, re.M)
+    assert len(names) == len(set(names)), 'Repeated enrollment source root'
+    return set(names)
 
 
 def verify_source_names(root):
-    source = (Path(root)/SOURCE).read_text(encoding='utf-8')
-    assert re.search(r'^//go:build postgres$', source, re.M), 'PostgreSQL source guard missing'
-    assert re.search(r'^package enrollment$', source, re.M), 'Substituted refresh-boundary source package'
-    names = re.findall(r'^func (Test[A-Za-z0-9_]+)\(t \*testing\.T\) \{', source, re.M)
-    assert len(names) == len(set(names)), 'Repeated refresh-boundary source root'
-    assert len(names) == 7 and set(names) == REQUIRED, 'Refresh-boundary source/evidence name mismatch'
+    refresh = source_names(Path(root)/SOURCE)
+    assert len(refresh) == 7 and refresh == REFRESH_REQUIRED, 'Refresh-boundary source/evidence name mismatch'
+    # Cleanup also contains unrelated admission tests. Require the two exact
+    # recovery roots here without changing the closed refresh-boundary set.
+    cleanup = source_names(Path(root)/CLEANUP_SOURCE)
+    assert len(CLEANUP_REQUIRED) == 2 and cleanup & REQUIRED == CLEANUP_REQUIRED, 'Device recovery source/evidence name mismatch'
 
 
 def closed_pairs(pairs):
@@ -59,18 +74,18 @@ def verify(lines):
             assert type(elapsed) in (int, float) and 0 <= elapsed < 120, \
                 'PostgreSQL root test requires a duration in [0, 120) seconds'
         if name in REQUIRED:
-            assert package == PACKAGE, 'Substituted refresh-boundary package'
+            assert package == PACKAGE, 'Substituted enrollment package'
         if package != PACKAGE:
             continue
         if isinstance(name, str) and name.startswith('TestRefreshBoundary') and '/' not in name:
-            assert name in REQUIRED, 'Unregistered refresh-boundary root'
+            assert name in REFRESH_REQUIRED, 'Unregistered refresh-boundary root'
         if name in states and action in ('run', 'pass'):
-            assert not completed, 'Refresh-boundary outcome after package completion'
+            assert not completed, 'Enrollment outcome after package completion'
             states[name].append(action)
         elif name is None and action == 'pass':
             assert all(value == ['run', 'pass'] for value in states.values()), 'Incomplete enrollment package'
             completed.append(action)
-    assert all(value == ['run', 'pass'] for value in states.values()), 'Missing/repeated/out-of-order refresh-boundary root'
+    assert all(value == ['run', 'pass'] for value in states.values()), 'Missing/repeated/out-of-order enrollment root'
     assert completed == ['pass'], 'Enrollment package did not complete exactly once'
     return len(states)
 
@@ -80,4 +95,4 @@ if __name__ == '__main__':
     path = Path(sys.argv[1])
     assert path.is_file() and 0 < path.stat().st_size <= 64*1024*1024, 'Invalid refresh-boundary evidence file'
     verify_source_names(Path(__file__).resolve().parent.parent)
-    print(f'{verify(path.read_text(encoding="utf-8").splitlines())} actual PostgreSQL refresh-boundary roots passed')
+    print(f'{verify(path.read_text(encoding="utf-8").splitlines())} actual PostgreSQL refresh and device recovery roots passed')
