@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -148,6 +149,34 @@ func TestPreparedDecisionRevisionRequiresNegotiatedApprovedConfiguration(t *test
 			t.Fatal("an invalid revision and capability pair escaped preparation")
 		}
 	}
+}
+
+func TestPreparedNetworkRejectsHiddenDepthAndUnspecifiedPayloadBeforeSigning(t *testing.T) {
+	nodes := []map[string]any{{"tag": "entry", "type": "direct"}}
+	previous := "entry"
+	for i := 0; i < 15; i++ {
+		tag := "group_" + strconv.Itoa(i)
+		nodes = append(nodes, map[string]any{"tag": tag, "type": "selector", "outbounds": []string{previous}, "default": previous})
+		previous = tag
+	}
+	exit := map[string]any{"tag": "exit", "type": "vless", "server": "example.invalid", "server_port": 443,
+		"uuid": "00000000-0000-0000-0000-000000000000", "detour": previous, "network": "tcp"}
+	nodes = append(nodes, exit)
+	check := func(valid bool) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"outbounds": nodes, "route": map[string]any{"final": "exit"}})
+		if err != nil || (validatePreparedNetwork(raw) == nil) != valid {
+			t.Fatal("prepared network did not enforce Android transport bounds", err)
+		}
+	}
+	check(true)
+	exit["network"] = ""
+	check(false)
+	delete(exit, "network")
+	check(true)
+	nodes = append(nodes, map[string]any{"tag": "middle", "type": "socks", "server": "example.invalid", "server_port": 1080, "detour": previous})
+	exit["detour"] = "middle"
+	check(false)
 }
 
 func TestPreparedConfigurationRejectsUnfencedUnsupportedAndNativeAuthorityInputs(t *testing.T) {

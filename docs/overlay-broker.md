@@ -269,6 +269,13 @@ are disabled. The original delivery operation can still acknowledge erasure.
 The publisher processes up to 32 closed authorizations and 32 stale envelopes
 per poll, skipping locked rows. Expiry, withdrawal and device retirement erase
 the provider value locally and stop delivery even during a provider outage.
+If an issued key disappears, the provider reports different ownership, or the
+pinned resource no longer authorizes the job, the worker disables delivery in
+the same transaction that removes the stored setup value. Existing wrapped
+copies can only be acknowledged for erasure. The worker retains the operation
+for reconciliation. A missing key alone cannot authorize replacement or peer
+deletion. Temporary inspection failures preserve the original deadline and
+never trigger another create request.
 An early ACK, including abandonment before first fetch, also withdraws the key.
 The provider worker independently checks whether a registration raced cleanup.
 Only a device or account withdrawal or a retired namespace requests peer deletion.
