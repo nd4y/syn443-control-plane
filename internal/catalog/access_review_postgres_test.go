@@ -146,6 +146,10 @@ func TestSQLProviderDenialRetiresPendingReview(t *testing.T) {
 				return strings.Join(names, "\n")
 			}
 			quota := fmt.Sprintf("upload=0;download=9;total=10;expire=%d", now.Add(90*time.Second).Unix())
+			if tc.name == "expired-during-no-content" {
+				// Only the recovery candidate will have a recorded expiry.
+				quota = "upload=0;download=9;total=10"
+			}
 			first := refresh("original", response{200, profiles(10), quota, false}, "")
 			head := refresh("exact-twenty", response{200, profiles(8), quota, false}, "")
 			if head.ActiveSnapshot == first.ActiveSnapshot || head.State != "active" || snapshot(head.ActiveSnapshot).Snapshot.Count != 8 {
@@ -158,6 +162,15 @@ func TestSQLProviderDenialRetiresPendingReview(t *testing.T) {
 				t.Fatal("two removals out of eight were not isolated")
 			}
 			review := Review{source.ID, source.Revision, candidate.ID, candidate.Hash, head.ActiveSnapshot, true}
+			if tc.name == "expired" {
+				// A 304 describes the approved head, not the pending candidate.
+				got := refresh("pending-counters", response{304, "", "upload=0;download=2;total=10", false}, "subscription_invalid")
+				if got.State != "quarantined" || got.AccessState != "allowed" ||
+					got.ActiveSnapshot != head.ActiveSnapshot || got.CandidateSnapshot != candidate.ID {
+					t.Fatal("a conditional response discarded a pending review before expiry")
+				}
+				selection(got, true)
+			}
 			for _, status := range []int{401, 403} {
 				failed := refresh(fmt.Sprintf("auth-%d", status), response{code: status}, "subscription_access_denied")
 				if failed.State != "quarantined" || failed.AccessState != "allowed" ||
@@ -243,12 +256,17 @@ func TestSQLProviderDenialRetiresPendingReview(t *testing.T) {
 				t.Fatal("a fresh smaller response must await its own review")
 			}
 			selection(fresh, false)
-			missing := refresh("no-proof-during-review", response{200, profiles(8), "", true}, "subscription_invalid")
-			if missing.State != "quarantined" || missing.AccessState != "unknown" ||
-				missing.CandidateSnapshot != fresh.CandidateSnapshot || missing.ActiveSnapshot != fresh.ActiveSnapshot {
-				t.Fatal("a missing header inherited the blocked predecessor's quota")
+			for _, probe := range []struct{ key, header string }{
+				{"no-proof-during-review", ""},
+				{"counters-during-review", "upload=0;download=2;total=10"},
+			} {
+				missing := refresh(probe.key, response{200, profiles(8), probe.header, true}, "subscription_invalid")
+				if missing.State != "quarantined" || missing.AccessState != "unknown" ||
+					missing.CandidateSnapshot != fresh.CandidateSnapshot || missing.ActiveSnapshot != fresh.ActiveSnapshot {
+					t.Fatal("incomplete metadata inherited the blocked predecessor's quota")
+				}
+				selection(missing, false)
 			}
-			selection(missing, false)
 			if _, err = api.ReviewSnapshot(ctx, actor, review, "prior", now); !errors.Is(err, ErrConflict) {
 				t.Fatal("identical profile bytes authorized a retired review", err)
 			}
@@ -276,6 +294,112 @@ func TestSQLProviderDenialRetiresPendingReview(t *testing.T) {
 	}
 }
 
+func TestSQLProviderCountersCannotExtendConfirmedExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name, suffix string
+		status       int
+	}{
+		{"full", "", 200},
+		{"full-zero", ";expire=0", 200},
+		{"conditional", "", 304},
+		{"conditional-zero", ";expire=0", 304},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, store, actor, start := databaseFixture(t)
+			ctx := t.Context()
+			deadline := start.Add(time.Minute)
+			renewal := deadline.Add(time.Hour)
+			var requests atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				status, quota := 200, "upload=0;download=2;total=10"+tc.suffix
+				switch request := requests.Add(1); request {
+				case 1:
+					quota = fmt.Sprintf("upload=0;download=1;total=10;expire=%d", deadline.Unix())
+				case 2, 3:
+					if r.Header.Get("If-None-Match") != `"known"` {
+						t.Error("missing working validator")
+					}
+					status = tc.status
+				case 4, 5:
+					if r.Header.Get("If-None-Match") != "" {
+						t.Error("expired source supplied a validator")
+					}
+					if request == 5 {
+						quota = fmt.Sprintf("upload=0;download=3;total=10;expire=%d", renewal.Unix())
+					}
+				}
+				w.Header().Set("Subscription-Userinfo", quota)
+				if status == http.StatusNotModified {
+					w.WriteHeader(status)
+					return
+				}
+				w.Header().Set("ETag", `"known"`)
+				_, _ = fmt.Fprint(w, "http://one.example.invalid:443")
+			}))
+			t.Cleanup(server.Close)
+			ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+			credential, err := json.Marshal(FetchCredential{URL: server.URL, RootCA: string(ca), AllowedNetworks: []string{"127.0.0.1/32"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := sourceExample(start)
+			source.Mode = "server"
+			source, err = api.PutSource(ctx, actor, source, SecretPatch{Operation: "replace", Value: credential}, "create", start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refresh := func(key string, at time.Time, reason string) (Source, Snapshot) {
+				t.Helper()
+				queued, err := api.Queue(ctx, actor, source.ID, source.Revision, key, nil, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				worker := Worker{Store: store, FixtureLoopback: true, Clock: func() time.Time { return at }}
+				job, err := worker.ProcessOne(ctx)
+				if err != nil || job.ID != queued.ID || reason == "" && job.Phase != "succeeded" ||
+					reason != "" && (job.Phase != "failed" || job.Reason != reason) {
+					t.Fatal(key, "unexpected worker outcome", job.Phase, job.Reason, err)
+				}
+				got, err := api.GetSource(ctx, actor, source.ID, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				view, err := api.GetSnapshot(ctx, actor, source.ID, got.ActiveSnapshot, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got, view.Snapshot
+			}
+			_, initial := refresh("original", start, "")
+			before := deadline.Add(-time.Second)
+			active, head := refresh("before", before, "")
+			if head.ID == initial.ID || !head.Quota.Known || head.Quota.Used != 2 || head.Quota.Limit != 10 ||
+				head.Quota.ObservedAt != before.Unix() || head.Quota.ExpiresAt != deadline.Unix() || head.ValidUntil != deadline.Unix() {
+				t.Fatal("refreshed counters did not retain the original deadline")
+			}
+			if until, err := sourceSelectionValid(active, head, "wifi", before); err != nil || until != deadline.Unix() {
+				t.Fatal("wrong signing window before expiry", err)
+			}
+			if _, err := sourceSelectionValid(active, head, "wifi", deadline); !errors.Is(err, ErrDenied) {
+				t.Fatal("signing still allowed at expiry", err)
+			}
+			blocked, _ := refresh("at-expiry", deadline, "subscription_expired")
+			again, _ := refresh("after-expiry", deadline.Add(time.Second), "subscription_invalid")
+			for _, got := range []Source{blocked, again} {
+				if got.State != "expired" || got.AccessState != "expired" || got.ActiveSnapshot != head.ID || got.CandidateSnapshot != "" {
+					t.Fatal("counters without a future date restored expired access")
+				}
+			}
+			at := deadline.Add(2 * time.Second)
+			restored, next := refresh("renewed", at, "")
+			if until, err := sourceSelectionValid(restored, next, "wifi", at); err != nil || until != renewal.Unix() ||
+				next.ID == head.ID || next.Quota.ExpiresAt != renewal.Unix() || requests.Load() != 5 {
+				t.Fatal("fresh expiry did not restore eligibility", err)
+			}
+		})
+	}
+}
+
 func TestSQLReviewUsesFreshCandidateAfterNaturalExpiry(t *testing.T) {
 	for _, scenario := range []string{"fresh", "candidate_expired", "source_expired"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -286,6 +410,9 @@ func TestSQLReviewUsesFreshCandidateAfterNaturalExpiry(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				expires, body := candidateExpiry, "http://one.example.invalid:443"
 				switch requests.Add(1) {
+				case 4:
+					w.Header().Set("Subscription-Userinfo", "upload=0;download=2;total=10")
+					fallthrough
 				case 3:
 					_, _ = fmt.Fprint(w, body)
 					return
@@ -322,9 +449,9 @@ func TestSQLReviewUsesFreshCandidateAfterNaturalExpiry(t *testing.T) {
 				if err != nil || job.ID != q.ID {
 					t.Fatal("provider response was not processed", err)
 				}
-				if id == "no-quota" {
+				if id == "no-quota" || id == "counters-only" {
 					if job.Phase != "failed" || job.Reason != "subscription_invalid" {
-						t.Fatal("missing quota inherited an expired deadline", job.Phase, job.Reason)
+						t.Fatal("incomplete metadata inherited an expired deadline", job.Phase, job.Reason)
 					}
 				} else if job.Phase != "succeeded" {
 					t.Fatal("provider response failed", job.Reason)
@@ -345,10 +472,12 @@ func TestSQLReviewUsesFreshCandidateAfterNaturalExpiry(t *testing.T) {
 				pending.ActiveSnapshot != initial.ActiveSnapshot || pending.CandidateSnapshot == pending.ActiveSnapshot {
 				t.Fatal("the expired head hid a fresh candidate")
 			}
-			again := refresh("no-quota", headExpiry)
-			if again.State != "quarantined" || again.AccessState != "allowed" ||
-				again.ActiveSnapshot != pending.ActiveSnapshot || again.CandidateSnapshot != pending.CandidateSnapshot {
-				t.Fatal("a missing quota retired a fresh review")
+			for _, key := range []string{"no-quota", "counters-only"} {
+				again := refresh(key, headExpiry)
+				if again.State != "quarantined" || again.AccessState != "allowed" ||
+					again.ActiveSnapshot != pending.ActiveSnapshot || again.CandidateSnapshot != pending.CandidateSnapshot {
+					t.Fatal("incomplete metadata retired a fresh review")
+				}
 			}
 			old, err := api.GetSnapshot(ctx, actor, source.ID, pending.ActiveSnapshot, headExpiry)
 			if err != nil {
@@ -379,7 +508,7 @@ func TestSQLReviewUsesFreshCandidateAfterNaturalExpiry(t *testing.T) {
 				t.Fatal("unexpected review outcome", err)
 			}
 			after, err := api.GetSource(ctx, actor, source.ID, at)
-			if err != nil || requests.Load() != 3 {
+			if err != nil || requests.Load() != 4 {
 				t.Fatal("provider was consulted again", err)
 			}
 			if want != nil {
@@ -494,10 +623,22 @@ func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
 			const one = "http://one.example.invalid:443"
 			const full = one + "\nhttp://two.example.invalid:443"
 			const ok = `{"status":200,"etag":"\"known\""}`
-			first, _ := deliver("original", ok, full, "", false)
+			original := ok
+			deadline := now.Add(time.Minute).Unix()
+			if tc.name == "expired" {
+				original = fmt.Sprintf(`{"status":200,"etag":"\"known\"","quota":"upload=0;download=1;total=10;expire=%d"}`, deadline)
+			}
+			first, _ := deliver("original", original, full, "", false)
+			if tc.name == "expired" {
+				first, _ = deliver("device-counters", `{"status":304,"quota":"upload=0;download=2;total=10"}`, "", "", false)
+			}
 			working, err := api.GetSnapshot(ctx, actor, source.ID, first.ActiveSnapshot, now)
 			if err != nil || len(working.Profiles) != 2 {
 				t.Fatal("missing working device snapshot", err)
+			}
+			if tc.name == "expired" && (working.Snapshot.Quota.Used != 2 || working.Snapshot.Quota.ExpiresAt != deadline ||
+				working.Snapshot.ValidUntil != deadline) {
+				t.Fatal("device revalidation lost the approved expiry or fresh counters")
 			}
 			reader := *store
 			reader.DB = fixturePublisher

@@ -301,17 +301,25 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 		if redirected {
 			result.Cache = Cache{}
 		}
-		kind, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-		if kind == "text/html" {
-			if rejected.Quota.Known {
-				if n, err := io.Copy(io.Discard, io.LimitReader(res.Body, MaxBytes+1)); err != nil || n > MaxBytes {
-					rejected = Fetched{}
-				}
-			}
+		// A second field or an invalid declaration cannot turn an error
+		// page into a usable candidate, even if the body resembles a URI.
+		types := res.Header.Values("Content-Type")
+		if len(types) > 1 || len(res.Header.Values("Content-Encoding")) > 1 {
 			res.Body.Close()
-			return rejected, ErrInvalid
+			return Fetched{}, ErrInvalid
 		}
-		reader := io.Reader(io.LimitReader(res.Body, MaxBytes+1))
+		html := false
+		if len(types) == 1 {
+			kind, _, err := mime.ParseMediaType(types[0])
+			major, minor, ok := strings.Cut(kind, "/")
+			if err != nil || !ok || major == "*" || minor == "*" {
+				res.Body.Close()
+				return Fetched{}, ErrInvalid
+			}
+			html = kind == "text/html"
+		}
+		wire := &io.LimitedReader{R: res.Body, N: MaxBytes + 1}
+		var reader io.Reader = wire
 		var zipped *gzip.Reader
 		encoding := strings.ToLower(strings.TrimSpace(res.Header.Get("Content-Encoding")))
 		if encoding == "gzip" {
@@ -325,16 +333,31 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 			res.Body.Close()
 			return Fetched{}, ErrUnsupported
 		}
+		if html {
+			// Preserve a confirmed deadline only after a complete, bounded
+			// representation, including gzip trailer and checksum validation.
+			if rejected.Quota.Known {
+				n, err := io.Copy(io.Discard, io.LimitReader(reader, MaxBytes+1))
+				if err != nil || wire.N == 0 || n > MaxBytes {
+					rejected = Fetched{}
+				}
+			}
+			if zipped != nil {
+				zipped.Close()
+			}
+			res.Body.Close()
+			return rejected, ErrInvalid
+		}
 		raw, e := io.ReadAll(io.LimitReader(reader, MaxBytes+1))
 		if zipped != nil {
 			zipped.Close()
 		}
 		res.Body.Close()
+		if wire.N == 0 || len(raw) > MaxBytes {
+			return Fetched{}, ErrSize
+		}
 		if e != nil {
 			return Fetched{}, ErrFetch
-		}
-		if len(raw) > MaxBytes {
-			return Fetched{}, ErrSize
 		}
 		if len(strings.TrimSpace(string(raw))) == 0 {
 			return rejected, ErrEmpty

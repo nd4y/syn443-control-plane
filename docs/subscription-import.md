@@ -5,11 +5,14 @@ manual imports. The operator can inspect a job and its source history in the
 control console. A rejected import cannot replace a previously approved snapshot.
 
 The server fetch component validates HTTPS and every resolved address on each new
-connection. It rejects proxy environment settings, metadata/special addresses,
+connection. Before TLS, the connected TCP peer must match the selected IP
+and port, including when DNS returned multiple approved answers. A mismatch
+closes the connection immediately. An ordinary connection failure can still
+try the next approved address within the same deadline. It rejects proxy environment settings, metadata/special addresses,
 ungranted private destinations, cross-origin credentials and unapproved redirects.
 Owner-configured literal-loopback fixtures are separate from production grants.
 The complete fetch/redirect/read has a 30-second bound and 10 MiB compressed and
-decompressed limits. ETag/Last-Modified apply to the exact original URL;
+decompressed limits. The exact boundary is allowed in each representation. ETag/Last-Modified apply to the exact original URL;
 redirected sources use a full fetch rather than rebinding another URL's validators.
 Provider quota/expiry metadata is bounded and distinguishes unknown from zero.
 Explicit gone/expired access differs from retryable errors and empty candidates.
@@ -111,6 +114,10 @@ The server worker checks the provider deadline again at completion. A single
 valid expiry on a complete empty response, HTTP 204 or rejected HTML can
 therefore retire access even if it was still in the future at job start.
 No response body or cache validator from these failures can be promoted.
+A duplicate or malformed media type and conflicting encodings invalidate
+the candidate. A compressed HTML response can supply a future expiry only
+after bounded decoding and successful checksum verification. Updating only
+the transfer counters never extends a previous positive expiry.
 A future deadline, malformed or ambiguous quota or interrupted body cannot
 establish that expiry during the fetch. A denial already established from
 the provider at the start of the job still takes precedence.

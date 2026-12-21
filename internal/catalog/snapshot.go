@@ -169,15 +169,35 @@ func (s *Store) Complete(ctx context.Context, job Job, profiles []subscriptions.
 			return Snapshot{}, e
 		}
 		previous = values
-		if !quota.Known && old.Quota.Known {
-			// A recovery candidate is awaiting review. Its predecessor no
-			// longer supplies authoritative quota or expiry information.
-			expired := old.Quota.ExpiresAt > 0 && old.Quota.ExpiresAt <= now.Unix()
-			pending := current.CandidateSnapshot != "" && current.CandidateSnapshot != current.ActiveSnapshot
-			if current.AccessState == "unknown" || expired && pending {
+		pending := current.CandidateSnapshot != "" && current.CandidateSnapshot != current.ActiveSnapshot
+		missingQuota := !quota.Known && old.Quota.Known
+		missingExpiry := quota.ExpiresAt == 0 && old.Quota.ExpiresAt > 0
+		if current.AccessState == "unknown" && pending && quota.ExpiresAt == 0 && old.Quota.ExpiresAt == 0 {
+			// The first confirmed deadline may belong to a recovery candidate
+			// while the previous, denied head had no recorded expiry.
+			var rawQuota []byte
+			var candidate subscriptions.Quota
+			if err := tx.QueryRowContext(ctx, `SELECT quota FROM catalog_snapshots WHERE source_id=$1 AND id=$2`,
+				source.ID, current.CandidateSnapshot).Scan(&rawQuota); err != nil || json.Unmarshal(rawQuota, &candidate) != nil {
+				return Snapshot{}, ErrUnavailable
+			}
+			if candidate.ExpiresAt > 0 {
 				return Snapshot{}, subscriptions.ErrInvalid
 			}
-			result.Quota = old.Quota
+		}
+		if missingQuota || missingExpiry {
+			// Inheriting the predecessor's deadline must not replace a
+			// pending review or retire it when the predecessor expires.
+			if current.AccessState == "unknown" || pending && missingExpiry {
+				return Snapshot{}, subscriptions.ErrInvalid
+			}
+			if missingQuota {
+				result.Quota = old.Quota
+			} else {
+				// Fresh counters do not renew a confirmed deadline, even on
+				// a conditional refresh or an explicit zero expiry.
+				result.Quota.ExpiresAt = old.Quota.ExpiresAt
+			}
 		}
 	}
 	result.ValidUntil = min(current.ValidUntil, now.Unix()+current.MaxStaleSeconds)
