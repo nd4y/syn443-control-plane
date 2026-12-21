@@ -233,7 +233,7 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 			redirected = true
 			continue
 		}
-		if res.StatusCode != 200 && res.StatusCode != 304 {
+		if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNotModified && res.StatusCode != http.StatusNoContent {
 			res.Body.Close()
 			switch res.StatusCode {
 			case 401, 403:
@@ -244,6 +244,11 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 				return result, ErrFetch
 			}
 		}
+		// An ambiguous quota must not authorize reuse or retire a working source.
+		if len(res.Header.Values("Subscription-Userinfo")) > 1 {
+			res.Body.Close()
+			return Fetched{}, ErrInvalid
+		}
 		result.Quota, e = ParseQuota(res.Header.Get("Subscription-Userinfo"), now)
 		if e != nil {
 			res.Body.Close()
@@ -252,6 +257,12 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 		if e = result.Quota.Restriction(now); e != nil {
 			res.Body.Close()
 			return Fetched{}, e
+		}
+		// A provider can still confirm expiry or exhaustion on a body-free
+		// response. Its validators never describe the last usable snapshot.
+		if res.StatusCode == http.StatusNoContent {
+			res.Body.Close()
+			return Fetched{}, ErrEmpty
 		}
 		result.Cache = Cache{ETag: res.Header.Get("ETag"), LastModified: res.Header.Get("Last-Modified")}
 		if !safeHeader(result.Cache.ETag, 1024) || !safeHeader(result.Cache.LastModified, 128) {

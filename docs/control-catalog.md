@@ -114,6 +114,15 @@ For a known allowance, `source.snapshot` includes `trafficBytes.used` and
 `trafficBytes.limit` as unsigned decimal strings. The largest counter is
 `18446744073709551615`. A zero limit denotes an unlimited allowance. The
 existing numeric fields in `snapshot.quota` are retained for compatible clients.
+For an empty 200 or 204 the device v2 result must include `empty: true`, the
+status and optionally the quota header. Any body, ETag or modification date
+invalidates this result. An unmarked empty 200 still fails frame validation.
+The worker and server fetch path both check expiry and exhaustion first.
+An empty response alone cannot replace the last usable snapshot or update
+its validators. A 304 still requires the current conditional snapshot.
+Upgrade the catalog worker and enrollment API together before deploying the
+new Android client. Older servers reject the new frame without importing it.
+
 The console uses `snapshot.quota.observedAt` for the time the provider reported
 the counters. A later subscription fetch can update `snapshot.observedAt`
 without refreshing those counters. An unknown quota omits `trafficBytes`.

@@ -27,6 +27,7 @@ func (DeviceFetchValidators) GoString() string { return "DeviceFetchValidators([
 
 type deviceProviderMetadata struct {
 	Status       int    `json:"status"`
+	Empty        bool   `json:"empty,omitempty"`
 	ETag         string `json:"etag,omitempty"`
 	LastModified string `json:"lastModified,omitempty"`
 	Quota        string `json:"quota,omitempty"`
@@ -87,7 +88,7 @@ func readDeviceProviderResult(raw []byte) (deviceProviderMetadata, []byte, error
 		return metadata, nil, ErrInvalid
 	}
 	for name, value := range fields {
-		if (name != "status" && name != "etag" && name != "lastModified" && name != "quota") ||
+		if (name != "status" && name != "empty" && name != "etag" && name != "lastModified" && name != "quota") ||
 			bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			return metadata, nil, ErrInvalid
 		}
@@ -99,6 +100,15 @@ func readDeviceProviderResult(raw []byte) (deviceProviderMetadata, []byte, error
 		return metadata, nil, ErrInvalid
 	}
 	body := raw[prefix+size:]
+	// Only an explicit empty response may omit a successful provider body.
+	// A truncated 200 must still fail, and no validators may be replaced.
+	if _, present := fields["empty"]; present {
+		if !metadata.Empty || (metadata.Status != http.StatusOK && metadata.Status != http.StatusNoContent) ||
+			len(body) != 0 || fields["etag"] != nil || fields["lastModified"] != nil {
+			return metadata, nil, ErrInvalid
+		}
+		return metadata, body, nil
+	}
 	switch metadata.Status {
 	case http.StatusOK:
 		if len(body) == 0 || len(body) > MaxDeviceFetchBytes {

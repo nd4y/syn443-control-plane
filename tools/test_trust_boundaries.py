@@ -21,7 +21,7 @@ def fixture(stage):
 
 class TrustEvidenceTest(unittest.TestCase):
     def test_catalog_and_both_logs(self):
-        for stage, count in [('core', 12), ('postgres', 7)]:
+        for stage, count in [('core', 15), ('postgres', 7)]:
             self.assertEqual(verify(fixture(stage), stage), count)
             for pkg, tests in STAGES[stage].items():
                 directory = Path(__file__).resolve().parents[1] / 'internal' / pkg

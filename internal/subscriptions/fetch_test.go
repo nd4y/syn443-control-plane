@@ -93,6 +93,35 @@ func TestFetchFailuresNeverReturnBodyOrURL(t *testing.T) {
 		}
 	}
 }
+func TestEmptySourceChecksRestrictionsBeforeQuarantineWithoutReplacingValidators(t *testing.T) {
+	expired := fmt.Sprintf("upload=1;download=2;total=0;expire=%d", fetchNow.Unix()-1)
+	for _, code := range []int{http.StatusOK, http.StatusNoContent} {
+		for _, test := range []struct {
+			headers []string
+			want    error
+		}{
+			{nil, ErrEmpty},
+			{[]string{"upload=1;download=2;total=4"}, ErrEmpty},
+			{[]string{expired}, ErrExpired},
+			{[]string{"upload=1;download=2;total=3"}, ErrExhausted},
+			{[]string{"upload=1"}, ErrInvalid},
+			{[]string{expired, "upload=1;download=2;total=4"}, ErrInvalid},
+		} {
+			config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("ETag", `"never-adopt"`)
+				for _, value := range test.headers {
+					w.Header().Add("Subscription-Userinfo", value)
+				}
+				w.WriteHeader(code)
+			})
+			got, err := Fetch(context.Background(), config, Cache{ETag: `"previous"`}, fetchNow)
+			if !errors.Is(err, test.want) || len(got.Raw) != 0 || got.NotModified || got.Cache != (Cache{}) {
+				t.Fatalf("status %d got %v, want %v without a candidate or new validators", code, err, test.want)
+			}
+		}
+	}
+}
+
 func TestSourceSizeAndCompressedBombAreBounded(t *testing.T) {
 	for _, compressed := range []bool{false, true} {
 		config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
