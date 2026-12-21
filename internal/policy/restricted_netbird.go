@@ -22,11 +22,6 @@ func restrictedTag(tag string) bool {
 func validRestrictedPlan(root map[string]json.RawMessage, nodes []map[string]json.RawMessage, caps map[string]bool) bool {
 	// OutboundsV1 has already checked aliases, local fields and the single
 	// managed identity. The broker may still need to fill the setup reference.
-	for key := range root {
-		if binding.IsRestrictedDetour(key) {
-			return false
-		}
-	}
 	marked := false
 	for _, node := range nodes {
 		raw, present := node["restricted_detour"]

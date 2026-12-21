@@ -38,6 +38,45 @@ func restrictedNetBirdFixture(t *testing.T) (policy.Payload, time.Time, []string
 	return p, now, added
 }
 
+func TestRestrictedDetourMarkerPlacementBeforeSigning(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, withPeer := range []bool{false, true} {
+		p, now := adaptivePolicyFixture(t)
+		if withPeer {
+			p, now, _ = restrictedNetBirdFixture(t)
+		}
+		for _, field := range []string{"X-Note", "restricted_detour", "RESTRICTED_DETOUR", "restr\u0131cted_detour", "re\u017ftricted_detour"} {
+			for _, location := range []string{"headers", "array"} {
+				q := p
+				replaceAdaptivePolicyEngine(t, &q, func(root map[string]any) {
+					m := map[string]string{field: "restricted_detour"}
+					if location == "array" {
+						root["extra"] = []any{[]any{m}}
+						return
+					}
+					root["outbounds"] = append(root["outbounds"].([]any), map[string]any{
+						"type": "vless", "tag": "extra", "server": "proxy.example.invalid", "server_port": 443,
+						"uuid":      "00000000-0000-4000-8000-000000000002",
+						"transport": map[string]any{"type": "ws", "headers": m},
+					})
+				})
+				raw, err := json.Marshal(q)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wire, err := policy.Sign(raw, "fixture-root", key, q.TargetDevice, q.Revision, now)
+				want := field == "X-Note"
+				if (err == nil) != want || (wire != "") != want {
+					t.Fatalf("marker placement: peer=%t location=%s key=%q accepted=%t", withPeer, location, field, err == nil)
+				}
+			}
+		}
+	}
+}
+
 func TestRestrictedNetBirdPolicyRequiresOneNegotiatedPeerAndVLESSExit(t *testing.T) {
 	p, now, added := restrictedNetBirdFixture(t)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

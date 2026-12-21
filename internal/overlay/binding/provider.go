@@ -4,6 +4,7 @@
 package binding
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -44,7 +45,7 @@ func (p ProviderType) CheckV1(engine EngineRef) error {
 // repeated selector members are not additional SDK instances.
 func OutboundsV1(root map[string]json.RawMessage) ([]map[string]json.RawMessage, error) {
 	for key := range root {
-		if key != "outbounds" && strings.EqualFold(key, "outbounds") {
+		if key != "outbounds" && (strings.EqualFold(key, "outbounds") || IsRestrictedDetour(key) || !noNestedDetour(root[key])) {
 			return nil, ErrUnsupported
 		}
 	}
@@ -82,6 +83,38 @@ func IsRestrictedDetour(key string) bool {
 	return strings.EqualFold(foldI.Replace(key), "restricted_detour")
 }
 
+// Android checks every object key before parsing the plan. Only classify
+// may admit the marker, directly on a managed peer. Walk the remaining
+// preflighted containers once, preserving number syntax and string values.
+func noNestedDetour(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' && raw[0] != '[' {
+		return true
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var value any
+	return d.Decode(&value) == nil && noDetourKey(value)
+}
+
+func noDetourKey(value any) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, child := range v {
+			if IsRestrictedDetour(key) || !noDetourKey(child) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if !noDetourKey(child) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func classify(node map[string]json.RawMessage) (bool, error) {
 	var kind string
 	if json.Unmarshal(node["type"], &kind) != nil || strings.TrimSpace(kind) == "" {
@@ -89,7 +122,8 @@ func classify(node map[string]json.RawMessage) (bool, error) {
 	}
 	managed, hasManaged := node["managed"]
 	for field := range node {
-		if IsRestrictedDetour(field) && (field != "restricted_detour" || kind != NetBirdWire || !hasManaged) {
+		if !noNestedDetour(node[field]) ||
+			IsRestrictedDetour(field) && (field != "restricted_detour" || kind != NetBirdWire || !hasManaged) {
 			return false, ErrUnsupported
 		}
 		folded := foldI.Replace(field)

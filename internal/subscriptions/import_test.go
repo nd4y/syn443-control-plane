@@ -44,6 +44,23 @@ func document(m ...map[string]any) []byte {
 	b, _ := json.Marshal(map[string]any{"outbounds": m})
 	return b
 }
+func TestTransportHeadersReserveRestrictedDetourOnlyAsKey(t *testing.T) {
+	for _, kind := range []string{"ws", "xhttp"} {
+		for _, name := range []string{"X-Source", "restricted_detour", "Restricted_Detour", "restr\u0130cted_detour"} {
+			row := proxy("vless")
+			row["transport"] = map[string]any{"type": kind, "path": "/transport", "headers": map[string]string{name: "restricted_detour"}}
+			got, err := Import("source-a", salt(), "singbox", document(row))
+			if name == "X-Source" {
+				if err != nil || len(got) != 1 || !bytes.Contains(got[0].Outbound, []byte("restricted_detour")) {
+					t.Fatal("ordinary header value changed or rejected", kind)
+				}
+			} else if err == nil || len(got) != 0 {
+				t.Fatal("reserved header accepted", kind, name)
+			}
+		}
+	}
+}
+
 func TestVLESSExplicitNetworkMustSelectAPayloadTransport(t *testing.T) {
 	for _, value := range []string{"", " ", "both", "TCP"} {
 		row := proxy("vless")
