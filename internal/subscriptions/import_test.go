@@ -322,6 +322,28 @@ func TestXrayAndMihomo(t *testing.T) {
 	}
 }
 
+func TestMihomoRejectsCustomTagsOnValidProfiles(t *testing.T) {
+	const valid = "proxies: [{name: Edge, type: http, server: proxy.example.invalid, port: 443}]"
+	profiles, err := Import("source-a", salt(), "mihomo", []byte(valid))
+	if err != nil || len(profiles) != 1 || profiles[0].Name != "Edge" || profiles[0].Kind != "http" {
+		t.Fatal("untagged control did not import a working profile", err)
+	}
+	for _, test := range []struct {
+		node string
+		want error
+	}{
+		{"[", ErrInvalid},
+		{"{", ErrInvalid},
+		{"proxy.example.invalid", ErrUnsupported},
+	} {
+		tagged := strings.Replace(valid, test.node, "!custom "+test.node, 1)
+		got, err := Import("source-a", salt(), "mihomo", []byte(tagged))
+		if !errors.Is(err, test.want) || len(got) != 0 {
+			t.Fatal("custom YAML tag did not reject the full profile", test.node, err)
+		}
+	}
+}
+
 func TestProfileCountBoundary(t *testing.T) {
 	var lines []string
 	for i := 0; i < MaxProfiles; i++ {

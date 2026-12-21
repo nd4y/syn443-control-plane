@@ -171,6 +171,20 @@ jobs:
           jq -es '
             map(select(.Action != "output")) as $events
             | all([
+                ["subscriptions", "TestLastModifiedOnlySurvivesConditionalRevalidation"],
+                ["subscriptions", "TestMihomoRejectsCustomTagsOnValidProfiles"],
+                ["subscriptions", "TestHTTPSGzipQuotaAndConditionalCache"],
+                ["subscriptions", "TestSourceSizeAndCompressedBombAreBounded"],
+                ["subscriptions", "TestProfileCountBoundary"],
+                ["subscriptions", "TestFetchInputAndCancellationBounds"],
+                ["subscriptions", "TestFetchDeadlineHonoursEarlierParent"],
+                ["subscriptions", "TestRedirectValidationAndNoCrossOriginCredentialOrCache"],
+                ["subscriptions", "TestRedirectCycleAndUnsolicited304CannotRebindCache"],
+                ["egress", "TestEveryDNSAnswerAndEveryNewConnection"],
+                ["egress", "TestAddressScopeAndMetadataDenial"],
+                ["egress", "TestExplicitNetworkGrantCountBoundary"],
+                ["egress", "TestTLSAndOriginBoundaries"],
+                ["catalog", "TestSourceRefreshAndRetryDelaysStayBounded"],
                 ["resources", "TestAssignmentReadContract"],
                 ["resources", "TestAssignmentFailureIsUnambiguous"],
                 ["remnawave", "TestReadAssignmentUsesScopedProtectedAPI"],
