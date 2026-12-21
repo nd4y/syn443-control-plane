@@ -542,16 +542,16 @@
     {
       "id": "EXT-07",
       "text": "Типы без реализованного адаптера имеют статус planned/not_implemented. Их нельзя активировать как working ресурс, публиковать клиенту как работоспособную интеграцию или показывать успешный health/sync. Полученный неподдержанный тип даёт структурированный отказ; UI может показывать его только как планируемую возможность.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
-        "docs/remnawave-resource.md",
-        "internal/resources/resource.go",
-        "internal/remnawave/client.go",
-        "internal/remnawave/client_test.go",
-        "cmd/resource-inspect/main_test.go"
+        "docs/remnawave-resource.md#planned-providers",
+        "internal/catalog/resource_postgres_test.go",
+        "internal/chatweb/control_test.go",
+        "internal/overlay/binding/provider_test.go",
+        "internal/policy/bundle_test.go",
+        "web-tests/control.spec.js"
       ],
-      "implementationScope": "Single owner-configured readonly Remnawave3.4 adapter, scoped IDs and protected bounded HTTPS/CLI with synthetic acceptance tests.",
-      "remainingScope": "Persistent resource/account/grant management, discovery/sync/normalization/publication/admin UI and live operator acceptance; multiple enabled panels and other adapters are not implemented."
+      "implementationScope": "Actions 50708530179 verified the v1 planned-resource contract. The four reserved providers remain inactive, cannot launch work or supply a signed transport, and appear read-only in the console. No second adapter is included."
     },
     {
       "id": "EXT-08",
