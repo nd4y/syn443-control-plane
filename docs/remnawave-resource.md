@@ -178,6 +178,24 @@ hostname. Fixture flags are not device/admin resource-credential fields.
 
 The source editor associates a selected SYN443 owner with the exact resource ID and external user ID from the catalog. These fields remain fixed when editing an existing source. The catalog checks scoped read and write grants independently. A successful save response must confirm the same binding and next revision before the console clears its pending request.
 
+## Planned providers
+
+The catalog reserves `panel.x-ui`, `panel.3x-ui`, `overlay.tailscale` and
+`overlay.zerotier`. Operators can inspect their planned status. No connection
+or successful health check follows from a saved descriptor. An authorized
+attempt to activate an unimplemented provider returns `not_implemented`.
+The permission checks apply before this response, so unauthorized callers
+cannot use it to discover a resource.
+
+The [catalog tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50708530179/job/156478141177)
+check access, activation and the absence of scheduled work. The
+[console and signer tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50708530179/job/156478141156)
+check that unsupported requests stop before any upstream call and that
+ordinary routes and adaptive catalogs reject provider names in place of
+transport types. A transport can still use a display label that matches a
+panel name. The [browser tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50708530179/job/156478141212)
+verify the planned label and read-only controls on the source editor.
+
 ## Version 1 provider boundaries
 
 [Control Plane checks on 98ad7739](https://github.com/nd4y/syn443-control-plane/actions/runs/50561721668)
