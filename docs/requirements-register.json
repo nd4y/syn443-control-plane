@@ -3500,8 +3500,11 @@
     {
       "id": "AC06",
       "specRow": " Неверная подпись, чужой адресат, replay, несовместимая capability | Кандидат не активируется, предыдущая разрешённая версия работает |",
-      "status": "planned",
-      "evidence": []
+      "status": "verified",
+      "evidence": [
+        "docs/verified-policy-and-routing.md#ac06"
+      ],
+      "implementationScope": "Five rejected policy updates kept the authorized tunnel usable from a separate UID. A subsequent authorized revision committed. Android run 50752532241 and Control Plane run 50758583176."
     },
     {
       "id": "AC07",
@@ -3568,8 +3571,11 @@
       "status": "partial",
       "evidence": [
         "internal/configuration/netbird.go",
-        "internal/configuration/carrier_test.go"
-      ]
+        "internal/configuration/carrier_test.go",
+        "docs/verified-policy-and-routing.md#remaining-checks"
+      ],
+      "implementationScope": "In Android run 50752532241 the same peers delivered via direct P2P, fallback relay and direct P2P again after recovery. The isolated VLESS test confirmed the selected path and no direct fallback with the entrance down.",
+      "remainingScope": "Real provider provisioning, default-interval recovery timing, and physical Wi-Fi and restricted cellular acceptance remain open."
     },
     {
       "id": "AC15",
@@ -3871,15 +3877,17 @@
     {
       "id": "AC42",
       "specRow": " Запросы на planned panel/overlay типы и неподдержанную цепочку | Структурированный not_implemented/unsupported, нет upstream запроса, бинарника или ложного Connected; реальная интеграция x-ui/3x-ui/Tailscale/ZeroTier не требуется |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/configuration/carrier_test.go",
         "internal/deviceprovisioning/layer_http_postgres_test.go",
         "web-tests/control-layer.spec.js",
         "internal/catalog/resource_postgres_test.go",
         "internal/chatweb/control_test.go",
-        "docs/implementation-status.md#publication-history-and-provider-operations"
-      ]
+        "docs/implementation-status.md#publication-history-and-provider-operations",
+        "docs/verified-policy-and-routing.md#ac42"
+      ],
+      "implementationScope": "The server refused reserved providers and unsupported chains. Android showed no false connection and the native and APK inventories excluded deferred engines. Android run 50752532241 and Control Plane run 50758583176."
     },
     {
       "id": "AC43",
@@ -3947,12 +3955,13 @@
     {
       "id": "AC51",
       "specRow": " Поддельный/несовместимый DSL bundle, бесконечная ветка, запрещённое действие | Policy отклонена до активации, hard invariants сохранены; исполняемый код не загружается |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/policy/decision_bundle_test.go#TestFailoverProgramHasIndependentSignatureExactScopeAndConservativeBounds",
-        "internal/policy/adaptive_policy_test.go#TestAdaptivePolicyRequiresExactEnvelopeCapabilitySchemaAndConfigureScope"
+        "internal/policy/adaptive_policy_test.go#TestAdaptivePolicyRequiresExactEnvelopeCapabilitySchemaAndConfigureScope",
+        "docs/verified-policy-and-routing.md#ac51"
       ],
-      "implementationScope": "Failover program tests reject foreign signatures, mismatched policy bindings and unsafe thresholds at issuance or verification. Adaptive policy tests reject incompatible evaluator revisions and capability sets. Coverage is limited to the supported declarative programs."
+      "implementationScope": "The supported declarative format rejected forbidden, unbounded, forged and incompatible inputs. Each emulator retained a working reserve after all four nested refusals. Android run 50752532241 and Control Plane run 50758583176."
     },
     {
       "id": "AC52",
@@ -3996,14 +4005,16 @@
     {
       "id": "AC57",
       "specRow": " Разные проверки домашнего/RU/NON_RU и произвольных иных маршрутов | Targets/методы задаются данными, нет жёсткой привязки к 2ip/gstatic; интерфейсы server/client/ADB согласованы |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/configuration/network_test.go",
         "internal/configuration/check_plan_test.go",
         "internal/chatweb/assets/control/app.js",
         "web-tests/control.spec.js",
-        "docs/route-check-profiles-v2.md"
-      ]
+        "docs/route-check-profiles-v2.md",
+        "docs/verified-policy-and-routing.md#ac57"
+      ],
+      "implementationScope": "The editor and compiler delivered the same per-outbound targets used by the Android ADB, selective probe and recovery scenarios. Android run 50752532241 and Control Plane run 50758583176."
     },
     {
       "id": "AC58",
@@ -4139,9 +4150,11 @@
         "internal/invitation/boundaries_postgres_test.go",
         "internal/deviceprovisioning/invitations_postgres_test.go",
         "internal/enrollment/store_postgres_test.go",
-        "internal/enrollment/session_boundary_postgres_test.go"
+        "internal/enrollment/session_boundary_postgres_test.go",
+        "docs/verified-policy-and-routing.md"
       ],
-      "remainingScope": "The disposable PostgreSQL tests reject replayed status proofs, unauthorized key substitution and revoked invitations. They overlap a competing claim with rightful approval and verify the original key remains bound. They classify reuse after refresh rotation and retain the original identity on exact retries. A lost Android Keystore key and this sequence on an enrolled handset remain open."
+      "remainingScope": "Verify loss and recovery with a separate physical test enrollment while preserving existing device keys.",
+      "implementationScope": "PostgreSQL replay, exact refresh receipt, competing claim and ownership checks passed in run 50758583176. Android run 50752532241 covered absent and replaced keys after restart using an isolated alias."
     },
     {
       "id": "AC71",
