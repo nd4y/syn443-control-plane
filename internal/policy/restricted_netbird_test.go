@@ -4,16 +4,21 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
-func TestRestrictedNetBirdPolicyRequiresOneNegotiatedPeerAndVLESSExit(t *testing.T) {
+func restrictedNetBirdFixture(t *testing.T) (policy.Payload, time.Time, []string) {
+	t.Helper()
 	p, now := adaptivePolicyFixture(t)
 	added := []string{policy.NetBirdRestricted, policy.CellularDetectionCapability, "overlay.credentials.v1", "netbird.direct", "netbird.vless"}
 	p.RequiredCapabilities = append(p.RequiredCapabilities, added...)
@@ -30,6 +35,11 @@ func TestRestrictedNetBirdPolicyRequiresOneNegotiatedPeerAndVLESSExit(t *testing
 				"managed": map[string]any{"overlayId": "mesh", "resourceId": "resource-a", "networkId": "network-a", "identityEpoch": 1, "setupReference": identity.Hash([]byte("synthetic-reference")), "setupVersion": 1}},
 		)
 	})
+	return p, now, added
+}
+
+func TestRestrictedNetBirdPolicyRequiresOneNegotiatedPeerAndVLESSExit(t *testing.T) {
+	p, now, added := restrictedNetBirdFixture(t)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +122,116 @@ func TestRestrictedNetBirdPolicyRequiresOneNegotiatedPeerAndVLESSExit(t *testing
 				}
 			})
 			deny(t, q)
+		})
+	}
+}
+
+func TestRestrictedNetBirdSigningRechecksAllCarrierDependencies(t *testing.T) {
+	base, now, _ := restrictedNetBirdFixture(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		valid bool
+	}{
+		{"mixed-prefix", true}, {"four-hops", true}, {"five-hops", false},
+		{"empty", false}, {"null", false}, {"missing", false}, {"case", false},
+		{"self", false}, {"cycle", false}, {"peer", false}, {"adaptive", false},
+		{"duplicate-member", false}, {"foreign-default", false}, {"selector-detour", false},
+		{"shared-non-vless-exit", false}, {"urltest", false}, {"xhttp-download", false},
+		{"h3-through-socks", true}, {"h3-through-mixed", false}, {"h2-through-mixed", true},
+		{"depth-16", true}, {"depth-17", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := base
+			replaceAdaptivePolicyEngine(t, &q, func(root map[string]any) {
+				nodes := root["outbounds"].([]any)
+				group := nodes[len(nodes)-2].(map[string]any)
+				exit := nodes[len(nodes)-3].(map[string]any)
+				entry := map[string]any{"type": "http", "tag": "entry", "server": "entry.example.invalid", "server_port": 443}
+				socks := map[string]any{"type": "socks", "tag": "socks", "server": "socks.example.invalid", "server_port": 1080}
+				prefix := map[string]any{"type": "selector", "tag": "prefix", "outbounds": []string{"entry", "socks"}, "default": "entry", "interrupt_exist_connections": false}
+				nodes = append(nodes, entry, socks, prefix)
+				exit["detour"] = "prefix"
+				switch tc.name {
+				case "four-hops", "five-hops":
+					entry["detour"] = "socks"
+					if tc.name == "five-hops" {
+						socks["detour"] = "extra"
+						nodes = append(nodes, map[string]any{"type": "http", "tag": "extra", "server": "extra.example.invalid", "server_port": 443})
+					}
+				case "empty":
+					exit["detour"] = ""
+				case "null":
+					exit["detour"] = nil
+				case "missing":
+					entry["detour"] = "absent"
+				case "case":
+					entry["Detour"] = "managed"
+				case "self":
+					exit["detour"] = "gateway"
+				case "cycle":
+					entry["detour"] = "Pool_A"
+				case "peer":
+					entry["detour"] = "mesh"
+				case "adaptive":
+					entry["detour"] = "managed"
+				case "duplicate-member":
+					prefix["outbounds"] = []string{"entry", "entry"}
+				case "foreign-default":
+					prefix["default"] = "direct"
+				case "selector-detour":
+					prefix["detour"] = "entry"
+				case "shared-non-vless-exit":
+					group["outbounds"] = []string{"gateway", "prefix"}
+				case "urltest":
+					prefix["type"] = "urltest"
+					delete(prefix, "default")
+					prefix["url"] = "https://check.example.invalid/"
+				case "xhttp-download":
+					exit["transport"] = map[string]any{"type": "xhttp", "download": map[string]any{"detour": "socks", "server": "down.example.invalid", "server_port": 443}}
+				case "h3-through-socks", "h3-through-mixed", "h2-through-mixed":
+					alpn := []string{"h3", "h2"}
+					if tc.name == "h2-through-mixed" {
+						slices.Reverse(alpn)
+					}
+					if tc.name == "h3-through-socks" {
+						exit["detour"] = "socks"
+					}
+					exit["transport"] = map[string]any{"type": "xhttp"}
+					exit["tls"] = map[string]any{"enabled": true, "alpn": alpn}
+				case "depth-16", "depth-17":
+					// Pool_A -> gateway -> prefix -> entry already uses
+					// four edges from the peer. Also visit the shared exit
+					// on a short path first to exercise cached heights.
+					count := 12
+					if tc.name == "depth-17" {
+						count++
+					}
+					prev := "gateway"
+					for i := 0; i < count; i++ {
+						name := fmt.Sprintf("nested-%d", i)
+						nodes = append(nodes, map[string]any{"type": "selector", "tag": name, "outbounds": []string{prev}})
+						prev = name
+					}
+					group["outbounds"] = []string{"gateway", prev}
+				}
+				root["outbounds"] = nodes
+			})
+			engine, err := base64.RawURLEncoding.Strict().DecodeString(q.EngineConfigB64)
+			if err != nil || (configuration.ValidateAdaptiveIssuedEngine(engine) == nil) != tc.valid {
+				t.Fatal("fixture differs from the managed issuer boundary")
+			}
+			raw, err := json.Marshal(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := policy.Sign(raw, "fixture-root", key, q.TargetDevice, q.Revision, now)
+			if (err == nil) != tc.valid || (wire != "") != tc.valid {
+				t.Fatal("signing decision diverged from the managed issuer", err)
+			}
 		})
 	}
 }

@@ -20,12 +20,29 @@ import (
 
 const acceptAdaptiveXMux = "X-SYN443-Accept-Adaptive-XMux"
 const acceptCellularDetection = "X-SYN443-Accept-Cellular-Detection"
+const acceptRestrictedNetBird = "X-SYN443-Accept-NetBird-Restricted"
 const acceptHTTPSBody = "X-SYN443-Accept-HTTPS-Body"
 const deviceCapabilitySchemaHeader = "X-SYN443-Device-Capability-Schema"
 
 func acceptedFeature(r *http.Request, header string) bool {
 	values := r.Header.Values(header)
 	return len(values) == 1 && values[0] == "1"
+}
+
+// A device downgrade can retain server-side approval for a newer client.
+// Require its current reader to understand every marked representation.
+func acceptsPolicyRepresentation(r *http.Request, required []string) bool {
+	for _, marker := range [...]struct{ capability, header string }{
+		{policy.RouteXHTTPXMux, acceptAdaptiveXMux},
+		{policy.CellularDetectionCapability, acceptCellularDetection},
+		{policy.NetBirdRestricted, acceptRestrictedNetBird},
+		{policy.RouteHTTPSBody, acceptHTTPSBody},
+	} {
+		if hasCapability(required, marker.capability) && !acceptedFeature(r, marker.header) {
+			return false
+		}
+	}
+	return true
 }
 
 func deviceCapabilitySchema(r *http.Request) string {
@@ -646,15 +663,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if hasCapability(assigned.RequiredCapabilities, policy.CellularDetectionCapability) || hasCapability(assigned.RequiredCapabilities, policy.RouteHTTPSBody) {
 		w.Header().Set(deviceCapabilitySchemaHeader, deviceCapabilitySchema(r))
 	}
-	for _, marker := range [...]struct{ capability, header string }{
-		{policy.RouteXHTTPXMux, acceptAdaptiveXMux},
-		{policy.CellularDetectionCapability, acceptCellularDetection},
-		{policy.RouteHTTPSBody, acceptHTTPSBody},
-	} {
-		if hasCapability(assigned.RequiredCapabilities, marker.capability) && !acceptedFeature(r, marker.header) {
-			failure(w, errClientCapabilityRequired)
-			return
-		}
+	if !acceptsPolicyRepresentation(r, assigned.RequiredCapabilities) {
+		failure(w, errClientCapabilityRequired)
+		return
 	}
 	if witness != "" {
 		if _, err := policy.VerifyMeasurementScope(witness, bundle, assigned, a.Roots, now); err == nil {

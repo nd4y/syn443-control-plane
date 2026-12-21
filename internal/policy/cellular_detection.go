@@ -79,7 +79,7 @@ func (p CellularProbeEndpoint) address() (netip.Addr, bool) {
 	}
 	if p.SPKISHA256 != "" {
 		pin, err := base64.RawURLEncoding.Strict().DecodeString(p.SPKISHA256)
-		if err != nil || len(pin) != 32 {
+		if err != nil || len(pin) != 32 || base64.RawURLEncoding.EncodeToString(pin) != p.SPKISHA256 {
 			return netip.Addr{}, false
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
+	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
 // NetBirdRestricted binds an explicit fallback to one managed direct peer.
@@ -64,7 +65,7 @@ func validRestrictedPlan(root map[string]json.RawMessage, nodes []map[string]jso
 		if canonical, err := binding.ManagementOrigin(origin); err != nil || canonical != origin {
 			return false
 		}
-		if !restrictedTCPExit(nodes, detour) {
+		if !restrictedTCPExit(root["outbounds"], detour) {
 			return false
 		}
 		marked = true
@@ -72,56 +73,161 @@ func validRestrictedPlan(root map[string]json.RawMessage, nodes []map[string]jso
 	return marked == caps[NetBirdRestricted]
 }
 
-// Recheck selection at the signing boundary, even for a supplied template.
-// The compiler checks all carrier dependencies, the private hop budget and
-// XHTTP download legs. Here every selectable final exit must speak VLESS TCP.
-func restrictedTCPExit(nodes []map[string]json.RawMessage, start string) bool {
-	byTag := make(map[string]map[string]json.RawMessage, len(nodes))
-	for _, node := range nodes {
-		var tag string
-		if json.Unmarshal(node["tag"], &tag) != nil || tag == "" || byTag[tag] != nil {
+// Depth counts dependency edges from the peer. Physical hops include the
+// peer itself, so only three more proxies fit in its underlay.
+type restrictedPath struct {
+	height, hops              int
+	tcp, udp, ipv4Only, vless bool
+}
+
+var restrictedDependencyTag = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+
+// Recheck the whole reachable underlay for offline signing, even when the
+// configuration compiler was not involved. A selector may appear both as a
+// prefix and as an exit. Cache its capabilities, not a role-specific verdict.
+func restrictedTCPExit(raw json.RawMessage, start string) bool {
+	value, err := subscriptions.DecodeJSON(raw)
+	nodes, ok := value.([]any)
+	if err != nil || !ok || len(nodes) == 0 || len(nodes) > 64 {
+		return false
+	}
+	byTag := make(map[string]map[string]any, len(nodes))
+	for _, entry := range nodes {
+		node, _ := entry.(map[string]any)
+		tag, _ := node["tag"].(string)
+		if !restrictedDependencyTag.MatchString(tag) || byTag[tag] != nil {
 			return false
 		}
 		byTag[tag] = node
 	}
-	// Cache the longest suffix, including shared subgraphs. Zero denotes a
-	// current ancestor until its full set of descendants has been checked.
-	levels := map[string]int{}
-	var visit func(string) int
-	visit = func(tag string) int {
-		if height, ok := levels[tag]; ok {
-			return height
+	cache := map[string]restrictedPath{}
+	var visit func(string, int) restrictedPath
+	visit = func(tag string, depth int) restrictedPath {
+		if depth > 16 || byTag[tag] == nil {
+			return restrictedPath{}
 		}
+		if path, seen := cache[tag]; seen {
+			return path
+		}
+		cache[tag] = restrictedPath{} // A back edge cannot prove a path.
 		node := byTag[tag]
-		var kind string
-		if json.Unmarshal(node["type"], &kind) != nil {
-			return 0
-		}
-		if kind == "vless" {
-			var network string
-			if raw, ok := node["network"]; ok && (json.Unmarshal(raw, &network) != nil || network != "tcp") {
-				return 0
+		kind, _ := node["type"].(string)
+		path := restrictedPath{height: 1, tcp: true, udp: true}
+		switch kind {
+		case "direct":
+			if tag != "direct" || len(node) != 2 {
+				return restrictedPath{}
 			}
-			return 1
-		}
-		if kind != "selector" && kind != "urltest" {
-			return 0
-		}
-		var children []string
-		if json.Unmarshal(node["outbounds"], &children) != nil || len(children) == 0 || len(children) > 16 {
-			return 0
-		}
-		levels[tag] = 0
-		longest := 0
-		for _, child := range children {
-			depth := visit(child)
-			if depth == 0 || depth >= 16 {
-				return 0
+		case "selector":
+			members := restrictedMembers(node)
+			if len(members) == 0 {
+				return restrictedPath{}
 			}
-			longest = max(longest, depth)
+			path.vless = true
+			for _, member := range members {
+				child := visit(member, depth+1)
+				if child.height == 0 {
+					return restrictedPath{}
+				}
+				path.height = max(path.height, child.height+1)
+				path.hops = max(path.hops, child.hops)
+				path.tcp = path.tcp && child.tcp
+				path.udp = path.udp && child.udp
+				path.ipv4Only = path.ipv4Only || child.ipv4Only
+				path.vless = path.vless && child.vless
+			}
+		case "vless", "http", "socks", "ssh":
+			// This decoded copy is private. Validate the profile without
+			// its graph edge, exactly as for an issued adaptive outbound.
+			detour, present := node["detour"]
+			delete(node, "detour")
+			if subscriptions.ValidateOutbound(node) != nil {
+				return restrictedPath{}
+			}
+			path.hops = 1
+			path.vless = kind == "vless"
+			path.tcp = node["network"] != "udp"
+			path.ipv4Only = kind == "socks" && (node["version"] == "4" || node["version"] == "4a")
+			path.udp = path.vless && node["network"] != "tcp" || kind == "socks" && !path.ipv4Only
+			if present {
+				name, _ := detour.(string)
+				prefix := visit(name, depth+1)
+				if prefix.height == 0 || !prefix.carries(node) {
+					return restrictedPath{}
+				}
+				path.height += prefix.height
+				path.hops += prefix.hops
+				path.udp = path.udp && (path.vless || prefix.udp)
+			}
+		default:
+			// No other SDK, adaptive owner or URL-test group can carry
+			// traffic for the managed adaptive NetBird underlay.
+			return restrictedPath{}
 		}
-		levels[tag] = longest + 1
-		return levels[tag]
+		if path.height > 16 || path.hops > 3 {
+			return restrictedPath{}
+		}
+		cache[tag] = path
+		return path
 	}
-	return visit(start) > 0
+	path := visit(start, 1)
+	return path.vless && path.tcp
+}
+
+func restrictedMembers(node map[string]any) []string {
+	for key := range node {
+		switch key {
+		case "tag", "type", "outbounds", "default":
+		case "interrupt_exist_connections":
+			if _, ok := node[key].(bool); !ok {
+				return nil
+			}
+		default:
+			return nil
+		}
+	}
+	raw, _ := node["outbounds"].([]any)
+	if len(raw) == 0 || len(raw) > 16 {
+		return nil
+	}
+	seen := map[string]bool{}
+	members := make([]string, len(raw))
+	for i, entry := range raw {
+		name, _ := entry.(string)
+		if name == "" || seen[name] {
+			return nil
+		}
+		seen[name] = true
+		members[i] = name
+	}
+	if def, present := node["default"]; present {
+		name, _ := def.(string)
+		if !seen[name] {
+			return nil
+		}
+	}
+	return members
+}
+
+// Match the compiler's carrier check. XHTTP with first ALPN h3 uses UDP
+// unless REALITY selects HTTP/2. A separate download leg is unsupported
+// in the adaptive profile schema and is rejected by ValidateOutbound.
+func (p restrictedPath) carries(node map[string]any) bool {
+	server, _ := node["server"].(string)
+	if p.ipv4Only && strings.Contains(server, ":") {
+		return false
+	}
+	transport, _ := node["transport"].(map[string]any)
+	tls, _ := node["tls"].(map[string]any)
+	reality, _ := tls["reality"].(map[string]any)
+	if transport["type"] == "xhttp" && tls["enabled"] == true && reality["enabled"] != true {
+		first, _ := tls["alpn"].(string)
+		if protocols, ok := tls["alpn"].([]any); ok && len(protocols) > 0 {
+			first, _ = protocols[0].(string)
+		}
+		if first == "h3" {
+			return p.udp
+		}
+	}
+	return p.tcp
 }
