@@ -238,7 +238,7 @@ func TestRefreshBoundaryReceiptRequiresOriginalRotation(t *testing.T) {
 	f, k, original := newRefreshBoundaryFixture(t)
 	_, first := refreshBoundaryRequest(t)
 	previous := refreshBoundarySession(t, f.call(t, k, "POST", refreshBoundaryPath, original.RefreshToken, original.Nonce, first))
-	_, body := refreshBoundaryRequest(t)
+	id, body := refreshBoundaryRequest(t)
 	response := f.call(t, k, "POST", refreshBoundaryPath, previous.RefreshToken, previous.Nonce, body)
 	current := refreshBoundarySession(t, response)
 	requireRefreshBoundaryStored(t, f, current, 3, 2)
@@ -261,6 +261,22 @@ func TestRefreshBoundaryReceiptRequiresOriginalRotation(t *testing.T) {
 	}
 	if readRefreshBoundaryState(t, f, current.DeviceID) != before {
 		t.Fatal("exact retry changed durable session state")
+	}
+
+	// Simulate an unexpired receipt written by the previous release.
+	result, err := fixtureOwner.ExecContext(context.Background(),
+		"UPDATE identity_requests SET body_hash=$1 WHERE kind='refresh' AND request_id=$2",
+		identity.Hash(body), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatal("expected one synthetic legacy receipt")
+	}
+	legacy := f.call(t, k, "POST", refreshBoundaryPath, previous.RefreshToken, current.Nonce, body)
+	if legacy.Code != http.StatusConflict || legacy.Body.String() != "{\"code\":\"idempotency_conflict\"}\n" ||
+		readRefreshBoundaryState(t, f, current.DeviceID) != before {
+		t.Fatal("body-only receipts must fail closed without changing session state")
 	}
 }
 

@@ -32,17 +32,24 @@ client session has recovered.
 
 ## Mandatory evidence
 
-`internal/enrollment/session_boundary_postgres_test.go` has six closed root
+`internal/enrollment/session_boundary_postgres_test.go` has seven closed root
 cases. The existing disposable PostgreSQL fixture tests the last seconds and
 ten-minute boundary, a live locked deadline versus a stale lookup, a shortened
 account, at/past-deadline denial without mutation, byte-exact early/late cached
-replays, and repeated fresh rotations without extending the family. Fixture
-owner SQL only prepares synthetic account/deadline state; registration and
-refresh use the restricted API role with real signed proofs.
+replays, repeated rotations within the family deadline and the original input
+of a lost response. Fixture owner SQL prepares synthetic account and deadline
+state and one legacy receipt. Registration and refresh use the restricted API
+role with real signed proofs.
+
+A new proof may use a fresh nonce and jti. The receipt binds the signed body,
+session and original input token digest. A mismatched rotation or an old
+body-only receipt returns HTTP 409 without changing session state. Before
+deployment or rollback, let pending refresh receipts expire on the current
+version. Confirm that no live receipts remain before admitting writes.
 
 The existing enrollment Actions job captures the actual `go test` JSON stream
 with `GOFLAGS=-json` and shell `pipefail`. The source-bound
-`tools/check_session_boundary_evidence.py` requires all six enrollment roots to
+`tools/check_session_boundary_evidence.py` requires all seven enrollment roots to
 run and pass exactly once, followed by one enrollment-package completion. It
 rejects substituted packages, repeated/out-of-order roots, any failed/skipped
 test or package, malformed metadata and evidence errors. Its five unit cases

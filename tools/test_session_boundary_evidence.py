@@ -14,7 +14,7 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
     def run_rows(self, rows):
         return verify([json.dumps(row) for row in rows])
 
-    def test_all_six_exact_roots_need_run_pass_and_one_complete_enrollment_package(self):
+    def test_all_seven_exact_roots_need_run_pass_and_one_complete_enrollment_package(self):
         self.assertEqual(7, self.run_rows(self.rows()))
         for name in REQUIRED:
             for action in ('run', 'pass'):
