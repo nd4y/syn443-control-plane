@@ -23,8 +23,17 @@ restart resets this position. Job deadlines remain absolute.
 | --- | --- | --- |
 | URI and standard/raw base64 URI lines | HTTP/HTTPS CONNECT, SOCKS4/4a/5, VLESS, SSH | credentials, VLESS UUID/flow/encryption/packet encoding, TLS SNI/ALPN/uTLS/Reality, WS path/Host, gRPC service, XHTTP host/path/mode and XMux |
 | sing-box JSON `outbounds` | HTTP, SOCKS, VLESS, SSH | explicit bounded outbound allowlist; inline SSH key/passphrase/host keys, TLS inline trust certificates and versions |
-| Xray JSON `outbounds` | HTTP, SOCKS, VLESS | exactly one server/user per outbound; explicit TLS/Reality and WS/gRPC/XHTTP mappings including XMux |
+| Xray JSON `outbounds` | HTTP, SOCKS, VLESS | one server, one VLESS user (HTTP and SOCKS allow anonymous access), explicit TLS/Reality and WS/gRPC/XHTTP mappings including XMux |
 | Mihomo YAML `proxies` | HTTP, SOCKS5, VLESS, SSH | explicit field mapping including TLS/Reality and WS/gRPC/XHTTP with XMux |
+
+URI and base64 inputs require UTF-8 after percent decoding, including
+credentials, tags and query values. A Mihomo port must be an integer from
+1 to 65535 before conversion. Fractional values are never rounded.
+
+Xray VLESS users support `id`, `encryption` and `flow`. HTTP and SOCKS users
+support `user` and `pass`. The runtime has no equivalent of Xray per-user
+`level` or `email`. These fields reject the import even when empty or zero.
+The operator must review the source before retrying. No partial list is saved.
 
 XHTTP connection reuse is imported from sing-box `transport.xmux`, Xray
 `xhttpSettings.xmux` or `xhttpSettings.extra.xmux`, VLESS share-link
