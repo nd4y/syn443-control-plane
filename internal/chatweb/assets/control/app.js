@@ -3405,11 +3405,9 @@ async function retry(){
      ||view.revision!==attempted.shares.revision+1||recipientKey(view.recipients)!==recipientKey(attempted.shares.recipients))throw Error('invalid');
   showSourceShares(view);status('Получатели источника сохранены.');
  }else if(['sync','import'].includes(pendingKind)){
-  if(result.sourceId!==sourceIdentity?.id||typeof result.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(result.id)
-      ||typeof result.phase!=='string'||!Object.hasOwn(jobStates,result.phase))throw Error('invalid');
+  showSourceJob(result);
   sourceJob=result.id;
-  $('job-status').textContent=JSON.stringify({id:result.id,sourceId:result.sourceId,phase:result.phase},null,2);
-  status('Задание принято. Проверьте результат в истории источника.');
+  status(['queued','running'].includes(result.phase)?'Задание принято. Проверьте результат в истории источника.':'Получен результат задания.');
  }else if(pendingKind.startsWith('layer-')){
   acceptLayerMutation(pendingKind,result);
  }else{
@@ -3622,9 +3620,28 @@ const unreadableReasons={
  subscription_empty_response:'Источник вернул пустой ответ',
  subscription_invalid:'Не удалось прочитать подписку',
  subscription_unsupported:'Формат подписки не поддерживается',
- subscription_ambiguous:'Не удалось однозначно определить формат подписки',
+ subscription_ambiguous:'В подписке есть одинаковые профили или противоречивые параметры подключения',
  subscription_size_limit:'Ответ превысил допустимый размер'
 };
+function showSourceJob(job,expected){
+ if(!sourceIdentity||!job||job.sourceId!==sourceIdentity.id||job.sourceRevision!==sourceRevision
+     ||typeof job.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(job.id)||expected!==undefined&&job.id!==expected
+     ||typeof job.phase!=='string'||!Object.hasOwn(jobStates,job.phase)
+     ||!Number.isInteger(job.attempts)||job.attempts<0||job.attempts>8
+     ||typeof job.reason!=='string'||!/^[a-z_]{0,64}$/.test(job.reason))throw Error('invalid');
+ const rejected=job.phase==='failed'&&Object.hasOwn(unreadableReasons,job.reason);
+ const summary=rejected?'Карантин · '+unreadableReasons[job.reason]+'. Утвердить этот ответ нельзя.':jobStates[job.phase];
+ $('job-status').textContent=summary+' · Задание '+job.id+' · Версия '+job.sourceRevision+' · Попыток '+job.attempts;
+}
+async function refreshSourceJob(){
+ const id=sourceJob,selected=sourceIdentity,revision=sourceRevision;
+ if(!id||!selected)throw Error('invalid');
+ $('job-status').replaceChildren();
+ const view=await action('job.get',{id});
+ if(sourceJob!==id||sourceIdentity!==selected||sourceRevision!==revision)return;
+ showSourceJob(view?.job,id);
+ status('Состояние задания обновлено.');
+}
 async function sourceHistory(more=false){
  const selected=sourceIdentity,sourceId=selected?.id,revision=sourceRevision;
  if(!sourceId||more&&!sourceHistoryNext)throw Error('invalid');
@@ -4102,7 +4119,7 @@ $('provider-impact-confirm').onchange=updateProviderControls;
 $('provider-edit-save').onclick=()=>work(saveProvider);
 for(const id of ['source-id','source-owner','source-resource'])$(id).addEventListener('input',updateProviderControls);
 $('sync-source').onclick=()=>work(async()=>{if(pending||!sourceIdentity)throw Error('invalid');pendingKind='sync';pending=envelope('source.sync',{id:sourceIdentity.id,revision:sourceRevision});await retry();});
-$('source-job').onclick=()=>work(async()=>{if(!sourceJob)throw Error('invalid');$('job-status').textContent=JSON.stringify(await action('job.get',{id:sourceJob}),null,2);status('Состояние задания обновлено.');});
+$('source-job').onclick=()=>work(refreshSourceJob);
 $('source-history').onclick=()=>work(()=>sourceHistory());
 $('source-history-more').onclick=()=>work(()=>sourceHistory(true));
 $('source-import-file').onchange=controls;

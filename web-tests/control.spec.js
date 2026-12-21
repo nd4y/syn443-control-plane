@@ -1174,7 +1174,7 @@ async function newSource(page){await page.locator('#owner').fill('synthetic-user
 test('source editor saves metadata without exposing prior secrets and tracks sync job',async({page,request})=>{
  await reset(request);await page.goto(origin+'/#sources-title');await expect(page.locator('#new-source')).toBeEnabled();await newSource(page);const id=await page.locator('#source-id').inputValue();
  await page.locator('#save-source').click();await expect(page.locator('#source-version')).toContainText('Версия источника: 1');await expect(page.locator('#source-secret')).toHaveValue('');await expect(page.locator('#source-secret-operation')).toHaveValue('keep');
- await page.locator('#sync-source').click();await expect(page.locator('#job-status')).toContainText('queued');await page.locator('#source-job').click();await expect(page.locator('#job-status')).toContainText('succeeded');
+ await page.locator('#sync-source').click();await expect(page.locator('#job-status')).toContainText('В очереди');await page.locator('#source-job').click();await expect(page.locator('#job-status')).toContainText('Завершено');
  const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();expect(state.sources.find(s=>s.id===id).name).toBe('Provider subscription');expect(state.operations).toBe(2);expect(state.calls).not.toContain('configuration.publish');
  await page.locator('#load-sources').click();await page.locator('#sources li').filter({hasText:'Provider subscription'}).getByRole('button',{name:'Настроить источник'}).click();await expect(page.locator('#source-secret')).toHaveValue('');await expect(page.locator('#source-id')).toBeDisabled();
 });
@@ -1207,7 +1207,7 @@ test('device subscription saves an immutable Wi-Fi binding without retaining the
  await expect(page.locator('#source-version')).toContainText('Версия источника: 1');
  await expect(binding).toHaveValue('device-a');await expect(binding).toBeDisabled();
  await expect(page.locator('#source-mode')).toBeDisabled();await expect(page.locator('#source-secret')).toHaveValue('');
- await page.locator('#sync-source').click();await expect(page.locator('#job-status')).toContainText('queued');
+ await page.locator('#sync-source').click();await expect(page.locator('#job-status')).toContainText('В очереди');
  const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
  expect(state.sources.find(s=>s.id===id)).toMatchObject({mode:'device',fetchDeviceId:'device-a',networkModes:['wifi']});
  expect(state.calls.filter(call=>call==='source.put')).toHaveLength(1);

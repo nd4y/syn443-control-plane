@@ -165,6 +165,12 @@ func ValidateFetchConfig(config FetchConfig) error {
 	}
 	return nil
 }
+
+// One budget covers resolution, redirects and reading the complete response.
+func withFetchDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, 30*time.Second)
+}
+
 func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time) (Fetched, error) {
 	var result Fetched
 	initial, allowed, headers, e := prepareFetch(config)
@@ -174,7 +180,7 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 	if !safeHeader(cached.ETag, 1024) || !safeHeader(cached.LastModified, 128) {
 		return result, ErrInvalid
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := withFetchDeadline(ctx)
 	defer cancel()
 	current := config.URL
 	redirected := false

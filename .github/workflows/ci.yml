@@ -171,6 +171,20 @@ jobs:
           jq -es '
             map(select(.Action != "output")) as $events
             | all([
+                ["subscriptions", "TestLastModifiedOnlySurvivesConditionalRevalidation"],
+                ["subscriptions", "TestMihomoRejectsCustomTagsOnValidProfiles"],
+                ["subscriptions", "TestHTTPSGzipQuotaAndConditionalCache"],
+                ["subscriptions", "TestSourceSizeAndCompressedBombAreBounded"],
+                ["subscriptions", "TestProfileCountBoundary"],
+                ["subscriptions", "TestFetchInputAndCancellationBounds"],
+                ["subscriptions", "TestFetchDeadlineHonoursEarlierParent"],
+                ["subscriptions", "TestRedirectValidationAndNoCrossOriginCredentialOrCache"],
+                ["subscriptions", "TestRedirectCycleAndUnsolicited304CannotRebindCache"],
+                ["egress", "TestEveryDNSAnswerAndEveryNewConnection"],
+                ["egress", "TestAddressScopeAndMetadataDenial"],
+                ["egress", "TestExplicitNetworkGrantCountBoundary"],
+                ["egress", "TestTLSAndOriginBoundaries"],
+                ["catalog", "TestSourceRefreshAndRetryDelaysStayBounded"],
                 ["resources", "TestAssignmentReadContract"],
                 ["resources", "TestAssignmentFailureIsUnambiguous"],
                 ["remnawave", "TestReadAssignmentUsesScopedProtectedAPI"],
@@ -1041,6 +1055,7 @@ jobs:
                 "TestSQLConcurrentScheduleAndClaimsDoNotDuplicate",
                 ("TestSQLClaimRequiresReadableSourceBeforeSpendingAttempts" + ("", "/wrong_key", "/damaged_prefix")),
                 ("TestSQLScheduledIntegrityFailureIsLocalAndBounded" + ("", "/damaged_1", "/damaged_16")),
+                "TestSQLDuplicateProfileReasonReachesJobAndHistory",
                 "TestSQLJobQuotasDeadlineAndCancelledTransaction",
                 "TestSQLLeaseReclaimAndLostQueueResponse",
                 "TestSQLQueueReplayRechecksReadGrantAndRejectsConflict",
@@ -1413,7 +1428,7 @@ jobs:
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants" and (.Action == "run" or .Action == "pass" or .Action == "skip" or .Action == "fail")) | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           python3 tools/check_exit_country_evidence.py exit-country-postgres-tests.jsonl --stage postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestConfigurationHTTPExternalSourceReplacementPreservesDeviceContract" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
-          jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action == "pass")) | map(.Test) | contains(["TestSQLPublishedReferencesProtectSourceUntilRouteReplacement","TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal/static","TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal/adaptive","TestConfigurationPublisherRollsBackFailureAtEveryPersistentBoundary/managed_configuration_profile_refs"])' exit-country-postgres-tests.jsonl
+          jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action == "pass")) | map(.Test) | contains(["TestSQLPublishedReferencesProtectSourceUntilRouteReplacement","TestSQLPublishedReferencesSurviveProfileRenameAndReorder","TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal/static","TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal/adaptive","TestConfigurationPublisherRollsBackFailureAtEveryPersistentBoundary/managed_configuration_profile_refs"])' exit-country-postgres-tests.jsonl
           python3 tools/check_adaptive_runtime_evidence.py exit-country-postgres-tests.jsonl --stage postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestSQLInternalFailoverCannotUseProfilesApprovedForAnotherMode/measurements_follow_approved_program_and_actual_cohort" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestSQLRolloutPreflightRequiresExactApprovedCohortsAndComparableRuntime" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
