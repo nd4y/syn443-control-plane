@@ -1,10 +1,11 @@
-"""Require the seven actual PostgreSQL refresh-boundary outcomes and completion."""
+"""Require refresh-boundary evidence and bound each PostgreSQL root test."""
 import json
 from pathlib import Path
 import re
 import sys
 
 PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/enrollment'
+SUPPORT_CHAT = 'github.com/nd4y/syn443-control-plane/internal/supportchat'
 SOURCE = 'internal/enrollment/session_boundary_postgres_test.go'
 REQUIRED = frozenset({
     'TestRefreshBoundaryReceiptRequiresOriginalRotation',
@@ -51,6 +52,12 @@ def verify(lines):
         assert 'Test' not in row or isinstance(name, str) and name, 'Invalid refresh-boundary test identity'
         assert action not in ('fail', 'skip', 'error', 'build-fail'), 'Failed/skipped/error enrollment evidence'
         assert row.get('Error') in (None, ''), 'Error in enrollment evidence'
+        # Go reports Elapsed in seconds on pass. Package completion covers the
+        # whole suite, and subtest durations are already included in their root.
+        if action == 'pass' and package in (PACKAGE, SUPPORT_CHAT) and name and '/' not in name:
+            elapsed = row.get('Elapsed')
+            assert type(elapsed) in (int, float) and 0 <= elapsed < 120, \
+                'PostgreSQL root test requires a duration in [0, 120) seconds'
         if name in REQUIRED:
             assert package == PACKAGE, 'Substituted refresh-boundary package'
         if package != PACKAGE:

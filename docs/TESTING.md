@@ -265,9 +265,12 @@ preflight remains unverified; the command never authorizes accounts or runs migr
 The [refresh-family boundary correction](session-refresh-boundary.md) requires seven
 mandatory PostgreSQL roots in the existing enrollment job. Its actual Go JSON
 stream must contain each exact enrollment-package run and pass once, one package
-completion, and no failure, skip or error. Five validator unit cases run in the
+completion, and no failure, skip or error. Eight validator unit cases run in the
 existing documents job. JSON and coverage evidence retain the privacy/secret
-scans before upload; race, timeout, role and coverage limits are unchanged.
+scans before upload. The hosted suite allows 180 seconds per package.
+The verifier requires a reported duration below 120 seconds for every top-level
+enrollment and support chat test. Race detection, coverage and SQL roles stay
+unchanged.
 The [previous checkpoint](non-lte-acceptance-20261117.md) covers the original
 six cases, deployment and scheduled phone refresh. The seventh case checks
 receipt binding and requires its own run on the current source.

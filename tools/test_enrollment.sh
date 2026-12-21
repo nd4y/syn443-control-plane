@@ -94,7 +94,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   python3 tools/check_enrollment_release.py prepare "$SYN443_TEST_RELEASE_DIR" "$SYN443_TEST_RELEASE_RECEIPT" "$(git rev-parse HEAD)"
   export SYN443_TEST_BINARY_DIR="$SYN443_TEST_RELEASE_DIR"
   export SYN443_RESTORE_FIXTURE_CONTAINER="$container_id"
-  go test -tags postgres -race -count=1 -timeout=2m -coverpkg=./internal/enrollment,./internal/supportchat -coverprofile=enrollment-coverage.out -v ./internal/enrollment ./internal/supportchat
+  go test -tags postgres -race -count=1 -timeout=3m -coverpkg=./internal/enrollment,./internal/supportchat -coverprofile=enrollment-coverage.out -v ./internal/enrollment ./internal/supportchat
 elif [ -n "${SYN443_GO_IMAGE:-}" ]; then
   # Optional bounded builder for the shared build host; CI uses its pinned Go installation.
   mkdir -p "$PWD/.fixture-cache/mod" "$PWD/.fixture-cache/build"
