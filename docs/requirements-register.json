@@ -4465,10 +4465,10 @@
     "verified": "All clauses and required acceptance proved for the declared scope."
   },
   "evidenceSnapshot": {
-    "date": "2026-12-20",
+    "date": "2026-12-21",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "9beb1673ab85743e66faa21eef2911da31dbfeca",
-    "controlPlaneSource": "98bba7baa6b5db0ae1a2f5d45e7c06d1cb564c8e",
-    "scope": "Control Plane run 50575112900 and Android run 50585817338. See docs/android-failure-acceptance.md for AC19. The pinned Android register predates this acceptance. Each case keeps its own evidence and boundaries."
+    "androidSource": "5292786b4f23b87879ef10cb438c5ba875d35c91",
+    "controlPlaneSource": "d87bdc126c90fb7e6e06fb2593c82a3fe2d792e7",
+    "scope": "The pinned Android register adds the evidence from run 50752532241 to the merged e429e6c4 source. Control Plane run 50758583176 covers d87bdc12. See docs/verified-policy-and-routing.md for the accepted reports and open physical checks."
   }
 }
