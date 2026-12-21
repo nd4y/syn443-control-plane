@@ -118,6 +118,13 @@ For an empty 200 or 204 the device v2 result must include `empty: true`, the
 status and optionally the quota header. Any body, ETag or modification date
 invalidates this result. An unmarked empty 200 still fails frame validation.
 The worker and server fetch path both check expiry and exhaustion first.
+For a nonempty HTTP 200 labelled text/html the device sends only status,
+`html: true` and an optional quota in the signed v2 result. In particular,
+a profile-looking login page cannot be promoted as a provider response.
+The server rejects combinations with empty, validators, other statuses or
+a payload. It rechecks expiry at completion before reporting invalid content.
+Older clients did not send the media type. Their raw bytes do not establish
+whether the provider marked the response as HTML.
 An empty response alone cannot replace the last usable snapshot or update
 its validators. A 304 still requires the current conditional snapshot.
 Upgrade the catalog worker and enrollment API together before deploying the

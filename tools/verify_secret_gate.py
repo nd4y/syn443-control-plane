@@ -42,6 +42,8 @@ with tempfile.TemporaryDirectory() as directory:
     (work / 'unreviewed.json').unlink()
     target.write_text(json.dumps({'enrollment-openapi.json': enrollment_digest}, indent=2))
     scan(0)
+    target.write_text(json.dumps({'other-enrollment-openapi.json': enrollment_digest}, indent=2))
+    scan(1)
     target.write_text(json.dumps({'enrollment-openapi.json': ('0' if enrollment_digest[0] != '0' else '1') + enrollment_digest[1:]}, indent=2))
     scan(1)
     target.unlink()
