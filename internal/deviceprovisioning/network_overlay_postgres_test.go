@@ -13,7 +13,40 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
+	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
+
+// Exercise the preparation boundary with a synthetic target. This test does
+// not grant an enrolled device any capabilities or publish a policy.
+func TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets(t *testing.T) {
+	n := networkFixtureWithSource(t, newFixture(t), "vless://11111111-2222-4333-8444-555555555555@exit.example.invalid:443")
+	plan := adaptiveAuthorityPlan(t, []configuration.ProfileReference{n.ref})
+	plan.Graph.Profiles["exit"] = n.ref
+	plan.Graph.NetBird = &configuration.NetBirdNode{Tag: "home", OverlayID: "home", ResourceID: "overlay-resource", NetworkID: "tenant",
+		IdentityEpoch: 1, ManagementURL: "https://overlay.example.invalid", Mode: "direct", RestrictedDetour: "exit"}
+	plan.Network.CellularDetection = adaptiveCellularGrant()
+	configureAdaptiveNetworkFixture(t, &n, plan)
+	overlay := []string{"overlay.credentials.v1", "netbird.direct", "netbird.vless", policy.NetBirdRestricted}
+	target := n.target
+	target.Capabilities = slices.Concat(adaptiveAuthorityCapabilities(), []string{policy.CellularDetectionCapability}, overlay)
+	for _, missing := range overlay {
+		old := target
+		old.Capabilities = slices.DeleteFunc(slices.Clone(target.Capabilities), func(c string) bool { return c == missing })
+		if got, err := n.authority.Prepare(t.Context(), old, n.f.now); got != nil || !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal("unsupported target received a configuration", missing, err)
+		}
+	}
+	prepared, err := n.authority.Prepare(t.Context(), target, n.f.now)
+	if err != nil || prepared == nil || !bytes.Contains(prepared.EngineConfig, []byte(`"restricted_detour":"exit"`)) {
+		t.Fatal("capable target lost the approved alternative", err)
+	}
+	got, want := slices.Clone(prepared.RequiredCapabilities), slices.Clone(target.Capabilities)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatal("prepared requirements did not bind the exact capabilities")
+	}
+}
 
 func TestSQLApprovedNetworkNetBirdRequiresAdvertisedCredentialModuleAndRetainsSourceFence(t *testing.T) {
 	n := newNetworkFixture(t)

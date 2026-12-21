@@ -13,6 +13,8 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
 )
 
 var uuid = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -556,7 +558,7 @@ func validateTransport(m map[string]any) error {
 			return ErrInvalid
 		}
 		for k, v := range h {
-			if len(k) == 0 || len(k) > 128 || strings.ContainsAny(k, "\r\n\x00:") {
+			if len(k) == 0 || len(k) > 128 || binding.IsRestrictedDetour(k) || strings.ContainsAny(k, "\r\n\x00:") {
 				return ErrInvalid
 			}
 			if !stringsValue(v, 4096) {

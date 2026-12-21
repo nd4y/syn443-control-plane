@@ -57,6 +57,9 @@ func DecodeNetworkPlan(raw []byte) (NetworkPlan, error) {
 	if _, e = DecodeNetworkSettings(networkRaw); e != nil || (plan.Network.HomeProof != nil || plan.Network.ModeSelection != nil || plan.Network.CellularDetection != nil) && plan.Adaptive == nil {
 		return NetworkPlan{}, ErrInvalid
 	}
+	if plan.Graph.NetBird != nil && plan.Graph.NetBird.RestrictedDetour != "" && plan.Network.CellularDetection == nil {
+		return NetworkPlan{}, ErrInvalid
+	}
 	if plan.Adaptive != nil {
 		if _, e := DecodeAdaptivePlan(*plan.Adaptive, plan.Graph); e != nil {
 			return NetworkPlan{}, ErrInvalid

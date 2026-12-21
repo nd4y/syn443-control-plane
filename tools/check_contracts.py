@@ -165,6 +165,13 @@ assert {"if":{"properties":{"method":{"const":"https_body"}}},
         "else":{"not":{"required":["expected_body_sha256"]}}} in legacy_check["allOf"]
 body_payload = json.loads((root/"contracts/v1/policy-payload.schema.json").read_bytes())
 assert "route.https-body.v1" in body_payload["properties"]["requiredCapabilities"]["items"]["enum"]
+restricted = "netbird.restricted.v1"
+assert body_payload["properties"]["requiredCapabilities"]["items"]["enum"].count(restricted) == 1
+restricted_rule, = (item["then"]["properties"] for item in body_payload["allOf"]
+                    if item.get("if") == {"properties": {"requiredCapabilities": {"contains": {"const": restricted}}}})
+assert restricted_rule["schemaVersion"] == {"const": 2} and restricted_rule["operation"] == {"const": "configure"}
+assert restricted_rule["requiredCapabilities"] == {"allOf": [{"contains": {"const": item}} for item in (
+    "netbird.direct", "netbird.vless", "overlay.credentials.v1", "network.cellular-detection.v1", "route.adaptive-tcp.v1")]}
 print("HTTP control Action uses the same closed check profile and exact XOR row")
 
 reconnect = json.loads((root / "contracts/v1/support-reconnect.schema.json").read_text())["$defs"]

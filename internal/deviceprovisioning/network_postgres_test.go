@@ -60,6 +60,11 @@ func newNetworkFixture(t *testing.T) networkFixture {
 
 func networkFixtureWithGrant(t *testing.T, f *fixture) networkFixture {
 	t.Helper()
+	return networkFixtureWithSource(t, f, "http://proxy.example.invalid:443")
+}
+
+func networkFixtureWithSource(t *testing.T, f *fixture, profile string) networkFixture {
+	t.Helper()
 	bridge, _, deviceStore := f.bridge(t)
 	state := f.approved(t)
 	if e := bridge.Prepare(context.Background(), f.now); e != nil {
@@ -87,7 +92,7 @@ func networkFixtureWithGrant(t *testing.T, f *fixture) networkFixture {
 	if e != nil {
 		t.Fatal(e)
 	}
-	job, e := api.Queue(context.Background(), actor, source.ID, source.Revision, "import-network", []byte("http://proxy.example.invalid:443"), f.now)
+	job, e := api.Queue(context.Background(), actor, source.ID, source.Revision, "import-network", []byte(profile), f.now)
 	if e != nil {
 		t.Fatal(e)
 	}

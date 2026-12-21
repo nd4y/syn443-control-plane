@@ -204,6 +204,9 @@ func TestOutboundDepthChecksIndependentDownloadAndEveryGroupBranch(t *testing.T)
 		{"parallel detours", `{"type":"vless","tag":"exit","detour":"level14","transport":{"type":"xhttp","download":{"detour":"level15","server":"example.invalid","server_port":443}}}`, true},
 		{"long download", `{"type":"vless","tag":"exit","detour":"level0","transport":{"type":"xhttp","download":{"detour":"level16","server":"example.invalid","server_port":443}}}`, false},
 		{"long alternative", `{"type":"urltest","tag":"exit","outbounds":["level0","level16"]}`, false},
+		{"restricted boundary", `{"type":"netbird","tag":"home","connection_mode":"direct","restricted_detour":"level15"}`, true},
+		{"long restricted", `{"type":"netbird","tag":"home","connection_mode":"direct","restricted_detour":"level16"}`, false},
+		{"restricted cycle", `{"type":"netbird","tag":"home","connection_mode":"direct","restricted_detour":"home"}`, false},
 		{"cycle", `{"type":"direct","tag":"exit","detour":"exit"}`, false},
 		{"missing child", `{"type":"direct","tag":"exit","detour":"absent"}`, false},
 	} {

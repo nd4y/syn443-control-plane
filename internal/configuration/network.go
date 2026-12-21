@@ -571,6 +571,10 @@ func CompileNetwork(graph CompiledGraph, settings NetworkSettings) (json.RawMess
 	if settings.SchemaVersion != 1 || len(graph.Outbounds) < 1 || len(graph.Outbounds) > 64 || len(settings.Rules) > 128 || len(settings.DNSServers) > 16 || len(settings.DNSRules) > 64 {
 		return nil, ErrInvalid
 	}
+	if slices.Contains(graph.RequiredEngineFeatures, "netbird.restricted.v1") &&
+		(settings.CellularDetection == nil || !slices.Contains(graph.RequiredEngineFeatures, "adaptive-tcp")) {
+		return nil, ErrInvalid
+	}
 	capability, ok := graph.Capabilities[graph.Final]
 	if !ok || requireNetwork(capability, settings.RequiredNetworks) != nil {
 		return nil, ErrInvalid

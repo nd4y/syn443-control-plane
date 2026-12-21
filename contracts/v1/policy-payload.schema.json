@@ -79,6 +79,7 @@
           "policy.es256.v1",
           "netbird.direct",
           "netbird.vless",
+          "netbird.restricted.v1",
           "tun.lease.v1",
           "policy.keybound.v2",
           "overlay.credentials.v1",
@@ -245,6 +246,20 @@
         "schemaVersion": {"const": 2},
         "operation": {"const": "configure"},
         "requiredCapabilities": {"contains": {"const": "route.adaptive-tcp.v1"}}
+      }}
+    },
+    {
+      "if": {"properties": {"requiredCapabilities": {"contains": {"const": "netbird.restricted.v1"}}}},
+      "then": {"properties": {
+        "schemaVersion": {"const": 2},
+        "operation": {"const": "configure"},
+        "requiredCapabilities": {"allOf": [
+          {"contains": {"const": "netbird.direct"}},
+          {"contains": {"const": "netbird.vless"}},
+          {"contains": {"const": "overlay.credentials.v1"}},
+          {"contains": {"const": "network.cellular-detection.v1"}},
+          {"contains": {"const": "route.adaptive-tcp.v1"}}
+        ]}
       }}
     },
     {

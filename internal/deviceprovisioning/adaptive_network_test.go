@@ -156,15 +156,19 @@ func TestModeSelectionRequiresTheAssignedAdaptiveClientCapability(t *testing.T) 
 	}
 }
 
-func TestCellularDetectorPublicationRequiresTheActualDeviceCapability(t *testing.T) {
-	plan := adaptiveAuthorityPlan(t, []configuration.ProfileReference{{SourceID: "src", ProfileID: "one"}})
-	plan.Network.CellularDetection = &policy.CellularDetectionGrant{
+func adaptiveCellularGrant() *policy.CellularDetectionGrant {
+	return &policy.CellularDetectionGrant{
 		Control: policy.CellularProbeEndpoint{Address: "8.8.8.8", Hostname: "control.example.invalid", Port: 443, Path: "/probe"},
 		Comparisons: []policy.CellularProbeEndpoint{
 			{Address: "1.1.1.1", Hostname: "one.example.invalid", Port: 443, Path: "/probe"},
 			{Address: "9.9.9.9", Hostname: "two.example.invalid", Port: 443, Path: "/probe"},
 		},
 	}
+}
+
+func TestCellularDetectorPublicationRequiresTheActualDeviceCapability(t *testing.T) {
+	plan := adaptiveAuthorityPlan(t, []configuration.ProfileReference{{SourceID: "src", ProfileID: "one"}})
+	plan.Network.CellularDetection = adaptiveCellularGrant()
 	target := enrollment.ConfigurationTarget{Capabilities: append(adaptiveAuthorityCapabilities(), policy.NetworkModeSelection)}
 	if err := adaptiveNetworkAvailable(plan, target); !errors.Is(err, enrollment.ErrDenied) {
 		t.Fatal("manual mode capability unexpectedly authorized detector traffic", err)
@@ -176,5 +180,34 @@ func TestCellularDetectorPublicationRequiresTheActualDeviceCapability(t *testing
 	plan.Adaptive = nil
 	if err := adaptiveNetworkAvailable(plan, target); !errors.Is(err, configuration.ErrInvalid) {
 		t.Fatal("grant accepted without an adaptive plan", err)
+	}
+}
+
+func TestNetBirdRestrictedRequirementsAreAtomicAndBounded(t *testing.T) {
+	base := append(adaptiveAuthorityCapabilities(), policy.CellularDetectionCapability, policy.NetworkModeSelection,
+		policy.HomeWiFiProof, policy.RouteExitIP, policy.RouteHTTPSStatus)
+	overlay := []string{"overlay.credentials.v1", "netbird.direct", "netbird.vless", "netbird.restricted.v1"}
+	peer := &configuration.NetBirdNode{Mode: "direct", RestrictedDetour: "exit"}
+	all := slices.Concat(base, overlay)
+	target := enrollment.ConfigurationTarget{Capabilities: slices.Clone(all)}
+	if got, err := completeNetworkRequirements(slices.Clone(base), peer, target); err != nil || len(got) != 16 || !slices.Equal(got, all) {
+		t.Fatal("complete bounded underlay requirements were lost", err)
+	}
+	for _, missing := range overlay {
+		old := target
+		old.Capabilities = slices.DeleteFunc(slices.Clone(all), func(c string) bool { return c == missing })
+		if got, err := completeNetworkRequirements(slices.Clone(base), peer, old); got != nil || !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal("partial overlay authorization", missing, err)
+		}
+	}
+	target.Capabilities = append(target.Capabilities, policy.RouteHTTPSBody)
+	if got, err := completeNetworkRequirements(append(base, policy.RouteHTTPSBody), peer, target); got != nil || !errors.Is(err, configuration.ErrInvalid) {
+		t.Fatal("seventeenth requirement admitted or silently dropped", err)
+	}
+	for _, legacy := range []*configuration.NetBirdNode{{Mode: "direct"}, {Mode: "vless", Detour: "exit"}} {
+		target.Capabilities = slices.Concat(base, overlay[:1])
+		if got, err := completeNetworkRequirements(slices.Clone(base), legacy, target); err != nil || !slices.Equal(got, target.Capabilities) {
+			t.Fatal("fixed underlay unexpectedly required automatic switching", legacy.Mode, err)
+		}
 	}
 }
