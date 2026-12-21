@@ -1,7 +1,7 @@
 {
-  "androidRevision": "9beb1673ab85743e66faa21eef2911da31dbfeca",
-  "versionCode": 202,
-  "versionName": "0.9.174-probe-budget",
+  "androidRevision": "5292786b4f23b87879ef10cb438c5ba875d35c91",
+  "versionCode": 220,
+  "versionName": "0.9.192-reserve-confirmation",
   "engines": {
     "sing-box": "f4cd71253d9ce90126dcd78d58dd7428a6e622a0",
     "NetBird": "cf017119711184a0661062a0c8ac2043e4e8d411"

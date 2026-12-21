@@ -52,11 +52,16 @@ with `GOFLAGS=-json` and shell `pipefail`. The source-bound
 `tools/check_session_boundary_evidence.py` requires all seven enrollment roots to
 run and pass exactly once, followed by one enrollment-package completion. It
 rejects substituted packages, repeated/out-of-order roots, any failed/skipped
-test or package, malformed metadata and evidence errors. Its five unit cases
+test or package, malformed metadata and evidence errors. Its eight unit cases
 also check missing outcomes, source-name drift and duplicate JSON fields.
 The JSON log and ordinary coverage file pass the existing public-data and
-secret scans before the existing artifact is uploaded. No new job or relaxed
-resource, race, timeout, role or coverage limit is introduced.
+secret scans before the existing artifact is uploaded. The hosted Go command has a 180-second
+deadline per package. A 120-second package deadline previously ended two runs
+after 240 and 248 top-level enrollment tests. The verifier checks each
+top-level enrollment and support chat test after completion. It rejects a
+missing, negative, non-numeric or non-finite duration and any value at or
+above 120 seconds. The package timer terminates a hung binary. Request timers,
+resource limits, race detection, roles and coverage thresholds are unchanged.
 
 The six actual PostgreSQL outcomes passed Actions43994599921 on source
 `54893d535ccba1aee1e1c52744f84b714838de5a`; protected main477856b7 passed
