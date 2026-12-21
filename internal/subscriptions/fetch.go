@@ -311,7 +311,8 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 			res.Body.Close()
 			return rejected, ErrInvalid
 		}
-		reader := io.Reader(io.LimitReader(res.Body, MaxBytes+1))
+		wire := &io.LimitedReader{R: res.Body, N: MaxBytes + 1}
+		var reader io.Reader = wire
 		var zipped *gzip.Reader
 		encoding := strings.ToLower(strings.TrimSpace(res.Header.Get("Content-Encoding")))
 		if encoding == "gzip" {
@@ -330,11 +331,11 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 			zipped.Close()
 		}
 		res.Body.Close()
+		if wire.N == 0 || len(raw) > MaxBytes {
+			return Fetched{}, ErrSize
+		}
 		if e != nil {
 			return Fetched{}, ErrFetch
-		}
-		if len(raw) > MaxBytes {
-			return Fetched{}, ErrSize
 		}
 		if len(strings.TrimSpace(string(raw))) == 0 {
 			return rejected, ErrEmpty

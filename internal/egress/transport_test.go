@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -170,4 +171,112 @@ func TestExplicitNetworkGrantCountBoundary(t *testing.T) {
 	if _, e = NewTransport("https://127.0.0.1", Options{Fixture: true, Networks: append(networks, networks[0])}); e == nil {
 		t.Fatal("network grant count exceeded")
 	}
+}
+
+type observedPeer struct {
+	net.Conn
+	addr   net.Addr
+	closes int
+}
+
+func (c *observedPeer) RemoteAddr() net.Addr { return c.addr }
+func (c *observedPeer) Close() error         { c.closes++; return nil }
+
+// Exercise the transport's real selection and refusal paths without any sockets.
+func dialProvider(t *testing.T, answers []netip.Addr, dial connect) (net.Conn, error) {
+	t.Helper()
+	const address = "provider.example.invalid:8443"
+	resolve := func(_ context.Context, network, host string) ([]netip.Addr, error) {
+		if network != "ip" || host != "provider.example.invalid" {
+			t.Fatal("unexpected resolver request")
+		}
+		return answers, nil
+	}
+	tr, err := newTransportWithDial("https://"+address, Options{}, resolve, dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.CloseIdleConnections()
+	return tr.DialContext(t.Context(), "tcp", address)
+}
+
+func TestVerifiedTCPPeerMatchesSelectedAddressAndPort(t *testing.T) {
+	v4 := netip.AddrFrom4([4]byte{8, 8, 8, 8})
+	mapped := netip.AddrFrom16(v4.As16())
+	v6 := netip.MustParseAddr("2606:4700:4700::1111")
+	for _, test := range []struct {
+		name           string
+		selected, peer netip.Addr
+	}{
+		{"ipv4", v4, v4},
+		{"mapped_peer", v4, mapped},
+		{"mapped_answer", mapped, v4},
+		{"ipv6", v6, v6},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			peer := &observedPeer{addr: &net.TCPAddr{IP: test.peer.AsSlice(), Port: 8443}}
+			got, err := dialProvider(t, []netip.Addr{test.selected}, func(_ context.Context, network, address string) (net.Conn, error) {
+				if network != "tcp" || address != net.JoinHostPort(test.selected.Unmap().String(), "8443") {
+					t.Fatal("dial did not use the selected numeric endpoint")
+				}
+				return peer, nil
+			})
+			if err != nil || got != peer || peer.closes != 0 {
+				t.Fatal("matching peer was not handed to the caller")
+			}
+			_ = got.Close()
+		})
+	}
+}
+
+func TestMismatchedTCPPeerIsClosedWithoutTryingAnotherAnswer(t *testing.T) {
+	selected := netip.MustParseAddr("2606:4700:4700::1111")
+	other := netip.AddrFrom4([4]byte{8, 8, 8, 8})
+	for _, test := range []struct {
+		name string
+		addr net.Addr
+	}{
+		{"other_allowed_answer", &net.TCPAddr{IP: other.AsSlice(), Port: 8443}},
+		{"private_address", &net.TCPAddr{IP: loopback().AsSlice(), Port: 8443}},
+		{"wrong_port", &net.TCPAddr{IP: selected.AsSlice(), Port: 443}},
+		{"wrapped_port", &net.TCPAddr{IP: selected.AsSlice(), Port: 8443 + 65536}},
+		{"unexpected_zone", &net.TCPAddr{IP: selected.AsSlice(), Port: 8443, Zone: "unexpected"}},
+		{"missing_address", nil},
+		{"nil_tcp_address", (*net.TCPAddr)(nil)},
+		{"missing_ip", &net.TCPAddr{Port: 8443}},
+		{"non_tcp", &net.UDPAddr{IP: selected.AsSlice(), Port: 8443}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			peer := &observedPeer{addr: test.addr}
+			dials := 0
+			got, err := dialProvider(t, []netip.Addr{selected, other}, func(context.Context, string, string) (net.Conn, error) {
+				dials++
+				return peer, nil
+			})
+			if got != nil || err != ErrAddress || peer.closes != 1 || dials != 1 {
+				t.Fatal("peer mismatch must close exactly once and stop before TLS")
+			}
+		})
+	}
+}
+
+func TestTCPDialFailureStillTriesNextApprovedAnswer(t *testing.T) {
+	first := netip.MustParseAddr("2606:4700:4700::1111")
+	second := netip.AddrFrom4([4]byte{8, 8, 8, 8})
+	peer := &observedPeer{addr: &net.TCPAddr{IP: second.AsSlice(), Port: 8443}}
+	dials := 0
+	got, err := dialProvider(t, []netip.Addr{first, second}, func(_ context.Context, _, address string) (net.Conn, error) {
+		dials++
+		if address == net.JoinHostPort(first.String(), "8443") {
+			return nil, ErrUnavailable
+		}
+		if address != net.JoinHostPort(second.String(), "8443") {
+			t.Fatal("unexpected dial target")
+		}
+		return peer, nil
+	})
+	if err != nil || got != peer || peer.closes != 0 || dials != 2 {
+		t.Fatal("ordinary dial failure prevented the next approved attempt")
+	}
+	_ = got.Close()
 }

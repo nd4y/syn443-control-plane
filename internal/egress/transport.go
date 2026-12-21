@@ -86,13 +86,29 @@ func permitted(ip netip.Addr, options Options) bool {
 }
 
 type lookup func(context.Context, string, string) ([]netip.Addr, error)
+type connect func(context.Context, string, string) (net.Conn, error)
+
+// A different answer from the same DNS result is not the selected peer.
+// Compare the port as an int before any conversion could truncate it.
+func matchesTCPPeer(addr net.Addr, selected netip.Addr, port int) bool {
+	peer, ok := addr.(*net.TCPAddr)
+	if !ok || peer == nil || peer.Port != port || peer.Zone != "" || selected.Zone() != "" {
+		return false
+	}
+	actual, ok := netip.AddrFromSlice(peer.IP)
+	return ok && actual.Unmap() == selected.Unmap()
+}
 
 func NewTransport(endpoint string, options Options) (*http.Transport, error) {
 	return newTransport(endpoint, options, net.DefaultResolver.LookupNetIP)
 }
 func newTransport(endpoint string, options Options, resolve lookup) (*http.Transport, error) {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	return newTransportWithDial(endpoint, options, resolve, dialer.DialContext)
+}
+func newTransportWithDial(endpoint string, options Options, resolve lookup, dial connect) (*http.Transport, error) {
 	u, e := url.Parse(endpoint)
-	if e != nil || len(endpoint) > 8192 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" || len(options.Networks) > 16 || resolve == nil {
+	if e != nil || len(endpoint) > 8192 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" || len(options.Networks) > 16 || resolve == nil || dial == nil {
 		return nil, ErrInvalid
 	}
 	host := u.Hostname()
@@ -149,8 +165,15 @@ func newTransport(endpoint string, options Options, resolve lookup) (*http.Trans
 			if ctx.Err() != nil {
 				return nil, ErrUnavailable
 			}
-			conn, e := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(ip.Unmap().String(), port))
+			conn, e := dial(ctx, "tcp", net.JoinHostPort(ip.Unmap().String(), port))
 			if e == nil {
+				if conn == nil {
+					return nil, ErrAddress
+				}
+				if !matchesTCPPeer(conn.RemoteAddr(), ip, n) {
+					_ = conn.Close()
+					return nil, ErrAddress
+				}
 				return conn, nil
 			}
 		}

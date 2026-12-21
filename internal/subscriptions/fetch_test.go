@@ -244,6 +244,71 @@ func TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody(t *testing.T) {
 	}
 }
 
+func TestFetchAcceptsExactBodyLimit(t *testing.T) {
+	for _, encoding := range []string{"identity", "gzip"} {
+		t.Run(encoding, func(t *testing.T) {
+			body := bytes.Repeat([]byte("a"), MaxBytes)
+			config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Encoding", encoding)
+				var writer io.Writer = w
+				if encoding == "gzip" {
+					gz := gzip.NewWriter(w)
+					defer gz.Close()
+					writer = gz
+				}
+				_, _ = writer.Write(body)
+			})
+			got, err := Fetch(t.Context(), config, Cache{}, fetchNow)
+			if err != nil || !bytes.Equal(got.Raw, body) {
+				t.Fatal("exact decoded body limit was not preserved", err)
+			}
+		})
+	}
+}
+
+func TestFetchEnforcesCompressedLimitIndependently(t *testing.T) {
+	// Pad a valid stored gzip member to an exact wire size without increasing
+	// the decoded body. A single extra byte must not become a successful EOF.
+	body := bytes.Repeat([]byte("x"), MaxBytes-4096)
+	encode := func(padding int) []byte {
+		var buf bytes.Buffer
+		gz, err := gzip.NewWriterLevel(&buf, gzip.NoCompression)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gz.Extra = make([]byte, padding)
+		if _, err = gz.Write(body); err != nil {
+			t.Fatal(err)
+		}
+		if err = gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	padding := MaxBytes - len(encode(1)) + 1
+	if padding < 1 || padding > 65534 {
+		t.Fatal("invalid gzip fixture size")
+	}
+	for _, extra := range []int{0, 1} {
+		wire := encode(padding + extra)
+		if len(wire) != MaxBytes+extra {
+			t.Fatal("unexpected wire size")
+		}
+		config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			_, _ = w.Write(wire)
+		})
+		got, err := Fetch(t.Context(), config, Cache{}, fetchNow)
+		if extra == 0 {
+			if err != nil || !bytes.Equal(got.Raw, body) {
+				t.Fatal("valid compressed boundary failed", err)
+			}
+		} else if !errors.Is(err, ErrSize) || len(got.Raw) != 0 {
+			t.Fatal("oversized compressed response released data", err)
+		}
+	}
+}
+
 func TestSourceSizeAndCompressedBombAreBounded(t *testing.T) {
 	for _, compressed := range []bool{false, true} {
 		config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
