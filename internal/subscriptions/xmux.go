@@ -104,7 +104,7 @@ func normalizeXMux(raw any, format xmuxFormat) (map[string]any, error) {
 		}
 	}
 	if len(normalized) != len(settings) {
-		return nil, ErrUnsupported
+		return nil, ErrField
 	}
 	if concurrency > 0 && connections > 0 {
 		return nil, ErrAmbiguous
@@ -130,7 +130,7 @@ func applyXrayXMux(transport, settings map[string]any) error {
 			return err
 		}
 		if _, exists := settings["xmux"]; !exists {
-			return ErrUnsupported
+			return ErrField
 		}
 		if headers, exists := settings["headers"]; exists {
 			transport["headers"] = headers

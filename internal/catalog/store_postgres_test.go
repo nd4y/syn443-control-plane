@@ -227,6 +227,75 @@ func TestSQLWorkingSnapshotAndQuarantinePreserveLastGood(t *testing.T) {
 		t.Fatalf("expired snapshot state=%q error=%v", read.State, e)
 	}
 }
+func TestSQLWorkerQuarantinesUnsupportedImportsWithoutReplacingSnapshot(t *testing.T) {
+	const working = "https://working.example.invalid:443"
+	const xray = `{"outbounds":[{"protocol":"http","settings":{"servers":[{"address":"working.example.invalid","port":443}]}}]}`
+	const user = `{"outbounds":[{"protocol":"http","settings":{"servers":[{"address":"proxy.example.invalid","port":443,"users":[{"user":"fixture","pass":"opaque",%s}]}]}}]}`
+	for _, tc := range []struct {
+		name, format, valid, rejected, reason string
+	}{
+		{"protocol", "uri", working, working + "\nunknown://proxy.example.invalid:443", "subscription_unsupported_protocol"},
+		{"field", "uri", working, working + "\nhttps://proxy.example.invalid?secret=opaque", "subscription_unsupported_field"},
+		{"level", "xray", xray, fmt.Sprintf(user, `"level":0`), "subscription_xray_user_metadata"},
+		{"email", "xray", xray, fmt.Sprintf(user, `"email":"opaque"`), "subscription_xray_user_metadata"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			api, store, actor, now := databaseFixture(t)
+			base := sourceExample(now)
+			base.Format = tc.format
+			source := mustSource(t, api, actor, base, "create", now)
+			worker := Worker{Store: store, Clock: func() time.Time { return now }}
+			submit := func(request, payload string) Job {
+				t.Helper()
+				queued, err := api.Queue(ctx, actor, source.ID, source.Revision, request, []byte(payload), now)
+				if err != nil {
+					t.Fatal("manual import queue failed")
+				}
+				job, err := worker.ProcessOne(ctx)
+				if err != nil || job.ID != queued.ID {
+					t.Fatal("worker did not finish the queued import")
+				}
+				return job
+			}
+			if submit("initial", tc.valid).Phase != "succeeded" {
+				t.Fatal("valid import failed")
+			}
+			previous, err := api.GetSource(ctx, actor, source.ID, now)
+			if err != nil || previous.State != "active" || previous.ActiveSnapshot == "" || previous.AccessState != "allowed" {
+				t.Fatal("missing authorized baseline")
+			}
+			now = now.Add(time.Second)
+			job := submit("reject", tc.rejected)
+			if job.Phase != "failed" || job.Reason != tc.reason {
+				t.Fatal("worker did not return the expected terminal code")
+			}
+			view, err := api.GetJob(ctx, actor, job.ID, now)
+			if err != nil || view.Job.Phase != "failed" || view.Job.Reason != tc.reason || view.Job.Attempts != 1 || view.LeaseExpiresAt != 0 {
+				t.Fatal("unexpected public job receipt")
+			}
+			current, err := api.GetSource(ctx, actor, source.ID, now)
+			if err != nil || current.State != "quarantined" || current.AccessState != previous.AccessState ||
+				current.ActiveSnapshot != previous.ActiveSnapshot || current.CandidateSnapshot != previous.CandidateSnapshot {
+				t.Fatal("unsupported import changed snapshot authority")
+			}
+			active, err := api.GetSnapshot(ctx, actor, source.ID, "", now)
+			if err != nil || active.Snapshot.ID != previous.ActiveSnapshot || active.Snapshot.State != "active" || len(active.Profiles) != 1 {
+				t.Fatal("working snapshot no longer readable")
+			}
+			var erased bool
+			var snapshots, receipts int
+			err = fixtureOwner.QueryRowContext(ctx, `SELECT payload IS NULL AND lease='',
+				(SELECT count(*) FROM catalog_snapshots WHERE source_id=$1),
+				(SELECT count(*) FROM catalog_audit WHERE target=$1 AND request_id=$2 AND action='source.sync' AND outcome=$3)
+				FROM catalog_jobs WHERE id=$2`, source.ID, job.ID, tc.reason).Scan(&erased, &snapshots, &receipts)
+			if err != nil || !erased || snapshots != 1 || receipts != 1 {
+				t.Fatal("failed import retained input, published a partial snapshot or lost its audit receipt")
+			}
+		})
+	}
+}
+
 func TestSQLReferenceRemovalAndConfirmedExpiry(t *testing.T) {
 	api, worker, actor, now := databaseFixture(t)
 	ctx := context.Background()

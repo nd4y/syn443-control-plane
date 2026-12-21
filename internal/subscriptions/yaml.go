@@ -131,7 +131,7 @@ func fromMihomo(raw []byte) ([]byte, error) {
 			kind = "socks"
 		}
 		if kind != "http" && kind != "socks" && kind != "vless" && kind != "ssh" {
-			return nil, ErrUnsupported
+			return nil, ErrProtocol
 		}
 		// Check the source type before JSON marshaling rounds integral floats.
 		if !port(m["port"]) {
@@ -187,7 +187,7 @@ func fromMihomo(raw []byte) ([]byte, error) {
 		} else {
 			for _, k := range []string{"servername", "sni", "skip-cert-verify", "alpn", "client-fingerprint", "reality-opts"} {
 				if _, ok := m[k]; ok {
-					return nil, ErrUnsupported
+					return nil, ErrField
 				}
 			}
 		}
@@ -197,7 +197,7 @@ func fromMihomo(raw []byte) ([]byte, error) {
 		}
 		if network != "" && network != "tcp" {
 			if kind != "vless" {
-				return nil, ErrUnsupported
+				return nil, ErrField
 			}
 			key := network + "-opts"
 			tr := map[string]any{"type": network}
@@ -214,7 +214,7 @@ func fromMihomo(raw []byte) ([]byte, error) {
 			case "xhttp":
 				fields = "path host mode headers reuse-settings"
 			default:
-				return nil, ErrUnsupported
+				return nil, ErrField
 			}
 			if e = only(v, fields); e != nil {
 				return nil, e
@@ -237,7 +237,7 @@ func fromMihomo(raw []byte) ([]byte, error) {
 		for _, kind := range []string{"ws", "grpc", "xhttp"} {
 			if network != kind {
 				if _, ok := m[kind+"-opts"]; ok {
-					return nil, ErrUnsupported
+					return nil, ErrField
 				}
 			}
 		}

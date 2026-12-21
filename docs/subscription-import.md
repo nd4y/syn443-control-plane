@@ -55,6 +55,57 @@ settings fail explicitly. No partially imported source is returned. Insecure TLS
 is rejected. SSH requires an explicit host key and password or inline private key.
 The complete protocol/transport matrix still needs separate native acceptance.
 
+### Field matrix
+
+These are input names, including capitalization. The importer rejects a
+profile if a field is unknown, used with the wrong transport, or has the
+wrong type. Document-level controls are handled separately below. A profile
+name is a label, up to 256 bytes. A port is an integer from 1 through 65535.
+The supported field set describes conversion. Publication and engine checks
+still apply to the resulting combination.
+
+| Source | Common fields | Protocol-specific fields |
+| --- | --- | --- |
+| URI / base64 | Host, port, optional fragment label. Standard base64 accepts padded and unpadded input. One URI per nonempty line, up to 8192 bytes each. | `http`, `https`, `socks`, `socks4`, `socks4a`, `socks5` accept optional user info and no query. `ssh` uses user info plus `hostKey`, `privateKey`, `privateKeyPassphrase`. `vless` takes a UUID as the user, `flow`, `encryption`, `packetEncoding` and the options below. |
+| sing-box | `outbounds[]` with `type`, `tag`, `server`, `server_port` | HTTP and SOCKS accept `username`, `password`. SOCKS accepts `version` (4, 4a or 5). VLESS accepts `uuid`, `flow`, `encryption`, `packet_encoding`, `network` (tcp or udp). SSH accepts `user`, `password`, `private_key`, `private_key_passphrase`, `host_key`, `host_key_algorithms`, `client_version`. |
+| Xray | `outbounds[]` with `protocol`, `tag`, `settings`, `streamSettings`. One server with `address` and `port`. | HTTP and SOCKS use `settings.servers` with optional `users` containing one `user` and `pass` entry. VLESS uses `settings.vnext` with one `users` entry containing `id`, optional `encryption` and `flow`. |
+| Mihomo | `proxies[]` with `type`, `name`, `server`, `port` | HTTP, SOCKS (`socks` or `socks5`) and SSH accept `username` and `password`. SSH also accepts `private-key`, `private-key-passphrase`, `host-key`, `host-key-algorithms`, `client-version`. VLESS accepts `uuid` and `flow`. |
+
+URI default ports are 80 for HTTP, 443 for HTTPS and 22 for SSH. Other
+schemes require a port. The only nonempty VLESS flow is `xtls-rprx-vision`.
+Packet encoding supports `xudp` or `packetaddr`. SSH requires a pinned host
+key and a password or inline private key. Omit unused SSH query parameters.
+Do not supply empty key material.
+
+| Source | TLS and Reality | VLESS transport |
+| --- | --- | --- |
+| VLESS URI | `security` (none, tls, reality), `sni`, `alpn`, `fp`. Only Reality accepts `pbk` and `sid`. | `type` (tcp, ws, grpc, xhttp). WS and XHTTP use `host`, `path`. gRPC uses `serviceName`. XHTTP also accepts `mode`, `extra` as encoded JSON with `xmux` and optional `headers`. |
+| sing-box | `tls` with `enabled` true, `server_name`, `insecure` false, `alpn`, `min_version`, `max_version`, inline `certificate`, `utls` (enabled, fingerprint), `reality` (enabled, public_key, short_id). Nested enable flags must be true. | `transport.type` selects ws (`path`, `headers`, `max_early_data`, `early_data_header_name`), grpc (`service_name`) or xhttp (`host`, `path`, `mode`, `headers`, `xmux`). Omit transport for TCP. |
+| Xray streamSettings | `security` selects none, tls or reality. `tlsSettings` supports `serverName`, `allowInsecure` false, `alpn`, `fingerprint`. `realitySettings` supports `serverName`, `fingerprint`, `publicKey`, `shortId`. | `network` or `method` selects tcp, raw, ws, grpc or xhttp. `wsSettings` accepts `path`, `headers`. `grpcSettings` accepts `serviceName`. `xhttpSettings` accepts `host`, `path`, `mode`, `headers`, `xmux`, `extra` with the precedence restrictions below. Omit unselected blocks even if null. |
+| Mihomo | `tls` true enables `servername` or `sni`, `skip-cert-verify` false, `alpn`, `client-fingerprint`, `reality-opts` (`public-key`, `short-id`). | `network` selects tcp, ws, grpc or xhttp. `ws-opts` accepts `path`, `headers`. `grpc-opts` accepts `grpc-service-name`. `xhttp-opts` accepts `host`, `path`, `mode`, `headers`, `reuse-settings`. |
+
+TLS settings apply to HTTP and VLESS. XHTTP modes are `auto`, `packet-up`,
+`stream-up`, `stream-one` or omitted. XMux fields map as follows.
+
+| sing-box | Xray and share links | Mihomo |
+| --- | --- | --- |
+| `max_concurrency` | `maxConcurrency` | `max-concurrency` |
+| `max_connections` | `maxConnections` | `max-connections` |
+| `c_max_reuse_times` | `cMaxReuseTimes` | `c-max-reuse-times` |
+| `h_max_request_times` | `hMaxRequestTimes` | `h-max-request-times` |
+| `h_max_reusable_secs` | `hMaxReusableSecs` | `h-max-reusable-secs` |
+| `h_keep_alive_period` | `hKeepAlivePeriod` | `h-keep-alive-period` |
+
+### Resolving a rejected input
+
+The mobile job view and source history distinguish unsupported protocols,
+unsupported fields and Xray user metadata. Correct the input using the
+matrix and run a new refresh. A raw provider key or value may itself be
+secret, so it is never copied to an error receipt. Older undifferentiated
+receipts keep their original message. Invalid Unicode escapes reject the
+complete document before decoding. Valid surrogate pairs and explicit
+replacement characters preserve the original credential and profile identity.
+
 ## SUB-06 - profile-only import
 
 After bounded document validation, the importer reads only `outbounds` in

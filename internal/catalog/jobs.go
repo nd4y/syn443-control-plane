@@ -431,8 +431,15 @@ func (s *Store) Cancel(ctx context.Context, actor Actor, id, request string, now
 	return tx.Commit()
 }
 func (s *Store) Fail(ctx context.Context, job Job, reason string, permanent bool, now time.Time) error {
-	allowed := map[string]bool{"subscription_fetch_unavailable": true, "subscription_tls_failed": true, "subscription_access_denied": true, "subscription_access_revoked": true, "subscription_expired": true, "quota_exhausted": true, "subscription_empty_response": true, "subscription_size_limit": true, "subscription_invalid": true, "subscription_unsupported": true, "subscription_ambiguous": true, "resource_unavailable": true, "resource_denied": true}
-	if !allowed[reason] {
+	quarantine := false
+	switch reason {
+	case "subscription_access_denied", "subscription_empty_response", "subscription_invalid", "subscription_ambiguous",
+		"subscription_size_limit", "subscription_unsupported", "subscription_unsupported_protocol",
+		"subscription_unsupported_field", "subscription_xray_user_metadata":
+		quarantine = true
+	case "subscription_fetch_unavailable", "subscription_tls_failed", "subscription_access_revoked",
+		"subscription_expired", "quota_exhausted", "resource_unavailable", "resource_denied":
+	default:
 		reason = "subscription_fetch_unavailable"
 	}
 	tx, e := s.DB.BeginTx(ctx, nil)
@@ -472,7 +479,7 @@ func (s *Store) Fail(ctx context.Context, job Job, reason string, permanent bool
 		state = "quota_exhausted"
 		access = "quota_exhausted"
 	}
-	if reason == "subscription_access_denied" || reason == "subscription_empty_response" || reason == "subscription_invalid" || reason == "subscription_unsupported" || reason == "subscription_ambiguous" || reason == "subscription_size_limit" {
+	if quarantine {
 		// An unreadable response has no profiles to approve. Keep its
 		// terminal job and audit outcome as the quarantine receipt. Never
 		// retry under the same receipt or change either snapshot pointer.

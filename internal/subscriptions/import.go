@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -34,7 +35,7 @@ func only(m map[string]any, keys string) error {
 			}
 		}
 		if !found {
-			return ErrUnsupported
+			return ErrField
 		}
 	}
 	return nil
@@ -87,7 +88,7 @@ func validateInlineMaterial(value any) error {
 			s := strings.TrimSpace(line)
 			if materialReference.MatchString(s) ||
 				(strings.ContainsAny(s, "/\\") && strings.ContainsAny(s, "._-")) {
-				return ErrUnsupported
+				return ErrField
 			}
 		}
 	}
@@ -114,9 +115,47 @@ func validSSHHostPins(value any) bool {
 	return true
 }
 
+func jsonEscapeUnit(raw []byte) (rune, bool) {
+	if len(raw) < 6 || raw[0] != '\\' || raw[1] != 'u' {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(string(raw[2:6]), 16, 16)
+	return rune(n), err == nil
+}
+
+// encoding/json replaces isolated UTF-16 surrogates with U+FFFD. Check the
+// wire escapes before decoding keys or values so distinct credentials cannot
+// collapse into the same profile. The decoder still enforces JSON syntax.
+func validJSONScalarEscapes(raw []byte) bool {
+	for len(raw) > 0 {
+		i := bytes.IndexByte(raw, '\\')
+		if i < 0 {
+			return true
+		}
+		raw = raw[i:]
+		if len(raw) >= 2 && raw[1] != 'u' {
+			raw = raw[2:] // Skip the whole escape, including a literal backslash.
+			continue
+		}
+		first, ok := jsonEscapeUnit(raw)
+		if !ok {
+			return false
+		}
+		raw = raw[6:]
+		if utf16.IsSurrogate(first) {
+			second, ok := jsonEscapeUnit(raw)
+			if !ok || utf16.DecodeRune(first, second) == utf8.RuneError {
+				return false
+			}
+			raw = raw[6:]
+		}
+	}
+	return true
+}
+
 // DecodeJSON checks ignored metadata as well, without losing duplicate keys.
 func DecodeJSON(raw []byte) (any, error) {
-	if len(raw) == 0 || len(raw) > MaxBytes || !utf8.Valid(raw) {
+	if len(raw) == 0 || len(raw) > MaxBytes || !utf8.Valid(raw) || !validJSONScalarEscapes(raw) {
 		return nil, ErrInvalid
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -348,7 +387,7 @@ func ValidateOutbound(m map[string]any) error {
 	case "ssh":
 		fields += " user password private_key private_key_passphrase host_key host_key_algorithms client_version"
 	default:
-		return ErrUnsupported
+		return ErrProtocol
 	}
 	if e = only(m, fields); e != nil {
 		return e
@@ -368,18 +407,18 @@ func ValidateOutbound(m map[string]any) error {
 			return ErrInvalid
 		}
 		if f, _ := m["flow"].(string); f != "" && f != "xtls-rprx-vision" {
-			return ErrUnsupported
+			return ErrField
 		}
 		if n, present := m["network"]; present && n != "tcp" && n != "udp" {
-			return ErrUnsupported
+			return ErrField
 		}
 		if p, _ := m["packet_encoding"].(string); p != "" && p != "xudp" && p != "packetaddr" {
-			return ErrUnsupported
+			return ErrField
 		}
 	}
 	if kind == "socks" {
 		if s, _ := m["version"].(string); s != "" && s != "5" && s != "4" && s != "4a" {
-			return ErrUnsupported
+			return ErrField
 		}
 	}
 	if kind == "ssh" {
@@ -438,7 +477,7 @@ func validateTLS(t map[string]any) error {
 			return ErrInvalid
 		}
 		if b {
-			return ErrUnsupported
+			return ErrField
 		}
 	}
 	if v, ok := t["alpn"]; ok && !stringsValue(v, 65536) {
@@ -501,7 +540,7 @@ func validateTransport(m map[string]any) error {
 	case "xhttp":
 		fields += " host path mode headers xmux"
 	default:
-		return ErrUnsupported
+		return ErrField
 	}
 	if e = only(m, fields); e != nil {
 		return e
@@ -542,7 +581,7 @@ func validateTransport(m map[string]any) error {
 	if kind == "xhttp" {
 		mode, _ := m["mode"].(string)
 		if mode != "" && mode != "auto" && mode != "packet-up" && mode != "stream-up" && mode != "stream-one" {
-			return ErrUnsupported
+			return ErrField
 		}
 		if value, exists := m["xmux"]; exists {
 			if _, err := normalizeXMux(value, xmuxCanonical); err != nil {
@@ -568,7 +607,7 @@ func parseURI(raw string) (map[string]any, error) {
 		kind = "socks"
 	}
 	if kind != "http" && kind != "socks" && kind != "vless" && kind != "ssh" {
-		return nil, ErrUnsupported
+		return nil, ErrProtocol
 	}
 	p := u.Port()
 	if p == "" {
@@ -618,7 +657,7 @@ func parseURI(raw string) (map[string]any, error) {
 			}
 		}
 		if !found {
-			return nil, ErrUnsupported
+			return nil, ErrField
 		}
 	}
 	if u.User != nil {
@@ -657,14 +696,14 @@ func parseURI(raw string) (map[string]any, error) {
 		}
 	}
 	if kind == "ssh" {
-		if s := q.Get("hostKey"); s != "" {
-			m["host_key"] = s
-		}
-		if s := q.Get("privateKey"); s != "" {
-			m["private_key"] = s
-		}
-		if s := q.Get("privateKeyPassphrase"); s != "" {
-			m["private_key_passphrase"] = s
+		for key, target := range map[string]string{"hostKey": "host_key", "privateKey": "private_key", "privateKeyPassphrase": "private_key_passphrase"} {
+			if !q.Has(key) {
+				continue
+			}
+			if q.Get(key) == "" {
+				return nil, ErrInvalid
+			}
+			m[target] = q.Get(key)
 		}
 	}
 	security := q.Get("security")
@@ -673,15 +712,15 @@ func parseURI(raw string) (map[string]any, error) {
 	}
 	if security != "reality" {
 		if _, ok := q["pbk"]; ok {
-			return nil, ErrUnsupported
+			return nil, ErrField
 		}
 		if _, ok := q["sid"]; ok {
-			return nil, ErrUnsupported
+			return nil, ErrField
 		}
 	}
 	if security != "" && security != "none" {
 		if security != "tls" && security != "reality" {
-			return nil, ErrUnsupported
+			return nil, ErrField
 		}
 		tls := map[string]any{"enabled": true}
 		if s := q.Get("sni"); s != "" {
@@ -724,7 +763,7 @@ func parseURI(raw string) (map[string]any, error) {
 			if (key == "mode" || key == "extra") && transport == "xhttp" {
 				continue
 			}
-			return nil, ErrUnsupported
+			return nil, ErrField
 		}
 		if transport != "" && transport != "tcp" {
 			tr := map[string]any{"type": transport}
@@ -754,7 +793,7 @@ func parseURI(raw string) (map[string]any, error) {
 					}
 				}
 			default:
-				return nil, ErrUnsupported
+				return nil, ErrField
 			}
 			m["transport"] = tr
 		}
