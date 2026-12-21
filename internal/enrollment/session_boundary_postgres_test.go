@@ -234,6 +234,36 @@ func TestRefreshBoundaryEarlyAndLateCachedReplaysKeepExactSessionAndGeneration(t
 	}
 }
 
+func TestRefreshBoundaryReceiptRequiresOriginalRotation(t *testing.T) {
+	f, k, original := newRefreshBoundaryFixture(t)
+	_, first := refreshBoundaryRequest(t)
+	previous := refreshBoundarySession(t, f.call(t, k, "POST", refreshBoundaryPath, original.RefreshToken, original.Nonce, first))
+	_, body := refreshBoundaryRequest(t)
+	response := f.call(t, k, "POST", refreshBoundaryPath, previous.RefreshToken, previous.Nonce, body)
+	current := refreshBoundarySession(t, response)
+	requireRefreshBoundaryStored(t, f, current, 3, 2)
+	before := readRefreshBoundaryState(t, f, current.DeviceID)
+
+	// Keep the signed request bytes, key, current nonce and session fixed.
+	// Neither a more distant ancestor nor the newly issued token is the input.
+	for _, other := range []string{original.RefreshToken, current.RefreshToken} {
+		conflict := f.call(t, k, "POST", refreshBoundaryPath, other, current.Nonce, body)
+		if conflict.Code != http.StatusConflict || conflict.Body.String() != "{\"code\":\"idempotency_conflict\"}\n" {
+			t.Fatal("a different rotation must yield only an idempotency conflict")
+		}
+		if readRefreshBoundaryState(t, f, current.DeviceID) != before {
+			t.Fatal("rotation conflict changed durable session state")
+		}
+	}
+	retry := f.call(t, k, "POST", refreshBoundaryPath, previous.RefreshToken, current.Nonce, body)
+	if refreshBoundarySession(t, retry) != current || !bytes.Equal(retry.Body.Bytes(), response.Body.Bytes()) {
+		t.Fatal("a conflict must not consume the exact lost-response retry")
+	}
+	if readRefreshBoundaryState(t, f, current.DeviceID) != before {
+		t.Fatal("exact retry changed durable session state")
+	}
+}
+
 func TestRefreshBoundaryRepeatedFreshRotationsNeverExtendAbsoluteFamily(t *testing.T) {
 	f, k, original := newRefreshBoundaryFixture(t)
 	f.now = time.Unix(original.RefreshUntilMs/1000-90, 0)

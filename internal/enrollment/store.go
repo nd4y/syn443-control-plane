@@ -482,7 +482,12 @@ func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash stri
 	if e != nil {
 		return result, e
 	}
-	result, found, e := s.cached(ctx, tx, b.Owner, b.Jkt, "refresh", id, bodyHash, now.Unix())
+	// A fresh DPoP proof can legitimately use a new nonce and jti on retry.
+	// The input rotation, session and signed body must still be identical.
+	// Keep only a domain-separated digest in the existing receipt column.
+	presentedHash := identity.Hash([]byte(token))
+	receiptHash := identity.Hash([]byte("refresh/v2\x00" + b.Session + "\x00" + presentedHash + "\x00" + bodyHash))
+	result, found, e := s.cached(ctx, tx, b.Owner, b.Jkt, "refresh", id, receiptHash, now.Unix())
 	if e != nil {
 		return result, e
 	}
@@ -493,7 +498,7 @@ func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash stri
 	if e = tx.QueryRowContext(ctx, `SELECT refresh_hash FROM identity_sessions WHERE id=$1`, b.Session).Scan(&currentHash); e != nil {
 		return result, e
 	}
-	if currentHash != identity.Hash([]byte(token)) {
+	if currentHash != presentedHash {
 		_, e = tx.ExecContext(ctx, `UPDATE identity_sessions SET active=false WHERE id=$1`, b.Session)
 		if e != nil {
 			return result, e
@@ -512,7 +517,7 @@ func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash stri
 	if e != nil {
 		return result, e
 	}
-	if e = s.cache(ctx, tx, b.Owner, b.Jkt, "refresh", id, bodyHash, b.Session, result, now.Unix()); e != nil {
+	if e = s.cache(ctx, tx, b.Owner, b.Jkt, "refresh", id, receiptHash, b.Session, result, now.Unix()); e != nil {
 		return result, e
 	}
 	return result, tx.Commit()

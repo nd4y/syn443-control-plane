@@ -15,7 +15,7 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
         return verify([json.dumps(row) for row in rows])
 
     def test_all_six_exact_roots_need_run_pass_and_one_complete_enrollment_package(self):
-        self.assertEqual(6, self.run_rows(self.rows()))
+        self.assertEqual(7, self.run_rows(self.rows()))
         for name in REQUIRED:
             for action in ('run', 'pass'):
                 event = dict(Action=action, Package=PACKAGE, Test=name)
@@ -62,7 +62,7 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
         harmless = [dict(Action='output', Package=PACKAGE, Output='synthetic public output'),
                     dict(Action='run', Package=PACKAGE, Test=name+'/remaining_1_seconds'),
                     dict(Action='pass', Package=PACKAGE, Test=name+'/remaining_1_seconds')]
-        self.assertEqual(6, self.run_rows(harmless+self.rows()))
+        self.assertEqual(7, self.run_rows(harmless+self.rows()))
 
     def test_malformed_duplicate_unbound_and_non_json_metadata_is_rejected(self):
         for raw in ('[]', 'null', '{}', 'not JSON',
