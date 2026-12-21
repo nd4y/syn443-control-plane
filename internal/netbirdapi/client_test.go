@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -447,6 +448,52 @@ func TestDisablePreservesUsageCounterAndInspectsIdentityWithoutReturningASecret(
 	meta, e := c.InspectOwned(context.Background(), tag(), "key-a")
 	if e != nil || !meta.Revoked || meta.UsedTimes != 1 || meta.Secret != "" || puts.Load() != 1 {
 		t.Fatal("idempotent readback/secret boundary", e)
+	}
+}
+
+func TestInspectOwnedRefusalKeepsAuthorityErrorsDistinctFromTransientFailures(t *testing.T) {
+	for _, stage := range []string{"account", "key"} {
+		for _, tc := range []struct {
+			status int
+			code   string
+		}{
+			{http.StatusUnauthorized, "access_denied"},
+			{http.StatusForbidden, "access_denied"},
+			{http.StatusTooManyRequests, "rate_limited"},
+			{http.StatusServiceUnavailable, "provider_unavailable"},
+		} {
+			t.Run(fmt.Sprintf("%s/%d", stage, tc.status), func(t *testing.T) {
+				paths := []string{"/api/accounts"}
+				if stage == "key" {
+					paths = append(paths, "/api/setup-keys/key-a")
+				}
+				var step atomic.Int32
+				c, _, calls := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+					i := int(step.Add(1)) - 1
+					if r.Method != http.MethodGet || i >= len(paths) || r.RequestURI != paths[i] {
+						t.Error("unexpected inspection request")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					if i == len(paths)-1 {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(tc.status)
+					}
+					if r.URL.Path == "/api/accounts" {
+						writeJSON(w, []map[string]string{{"id": "account-a"}})
+					} else {
+						writeJSON(w, keyExample())
+					}
+				})
+				key, err := c.InspectOwned(context.Background(), tag(), "key-a")
+				if got := wantError(t, err, false).Code; got != tc.code {
+					t.Fatalf("inspection error = %s, want %s", got, tc.code)
+				}
+				if !reflect.DeepEqual(key, SetupKey{}) || int(calls.Load()) != len(paths) {
+					t.Fatal("failed inspection returned key material or changed request count")
+				}
+			})
+		}
 	}
 }
 

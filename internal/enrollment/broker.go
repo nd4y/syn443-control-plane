@@ -356,6 +356,8 @@ func providerCode(e error) string {
 		switch p.Code {
 		case "not_found":
 			return "provider_absent"
+		case "access_denied":
+			return "provider_access_denied"
 		case "ownership_ambiguous", "ownership_mismatch", "peer_identity_mismatch", "account_mismatch":
 			return "provider_ownership"
 		case "cancelled":
@@ -480,7 +482,7 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 		key, err := provider.InspectOwned(ctx, j.operation, j.providerID)
 		if err != nil {
 			code := providerCode(err)
-			if code == "provider_absent" || code == "provider_ownership" {
+			if code == "provider_absent" || code == "provider_ownership" || code == "provider_access_denied" {
 				return s.brokerLostAuthority(ctx, j, code, current())
 			}
 			return s.finishBroker(ctx, j, "issued", netbirdapi.SetupKey{}, nil, code, current())
