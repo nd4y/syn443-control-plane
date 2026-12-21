@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -227,6 +228,19 @@ func (p Payload) validate(now time.Time, signing bool) error {
 	return p.Activation.Validate()
 }
 
+func validActivationPort(u *url.URL) bool {
+	// Port() reports an empty string for both a missing port and a trailing colon.
+	// Only bracketed IPv6 hosts can contain additional colons.
+	if strings.HasSuffix(u.Host, ":") || strings.Contains(u.Hostname(), ":") && !strings.HasPrefix(u.Host, "[") {
+		return false
+	}
+	if u.Port() == "" {
+		return true
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	return err == nil && port > 0
+}
+
 // Validate checks the same bounded activation contract used by signed policies.
 // A portable configuration cannot relax the required HTTPS or local deadlines.
 func (g Gate) Validate() error {
@@ -244,7 +258,8 @@ func (g Gate) Validate() error {
 		switch c.Type {
 		case "https_204":
 			u, e := url.Parse(c.Target)
-			if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || !ascii(c.Target) || len(c.Target) > 2048 || c.Port != 0 || c.Expected != "" {
+			if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
+				!ascii(c.Target) || len(c.Target) > 2048 || c.Port != 0 || c.Expected != "" || !validActivationPort(u) {
 				return bad
 			}
 			requiredHTTPS = requiredHTTPS || c.Required

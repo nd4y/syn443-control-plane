@@ -234,6 +234,32 @@ func TestLockedDeviceSignatureFixture(t *testing.T) {
 		t.Fatal("cross-platform device-key fixture", e)
 	}
 }
+func TestActivationHTTPSPortPreservesExactTarget(t *testing.T) {
+	_, p, now := sample(t)
+	const path = "/probe%2Fraw?check=a%2Bb&check=two+values"
+	for _, host := range []string{"probe.example.invalid", "[2001:db8::7]"} {
+		for _, suffix := range []string{"", ":1", ":443", ":8443", ":65535", ":", ":0", ":00000", ":65536", ":9999999999", ":-1", ":80:443"} {
+			target := "https://" + host + suffix + path
+			p.Activation.Checks[0].Target = target
+			raw, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := Decode(raw, now)
+			switch suffix {
+			case "", ":1", ":443", ":8443", ":65535":
+				if err != nil || got.Activation.Checks[0].Target != target {
+					t.Errorf("valid target rejected or changed: %s", target)
+				}
+			default:
+				if err == nil {
+					t.Errorf("invalid target accepted: %s", target)
+				}
+			}
+		}
+	}
+}
+
 func TestDecodeNegativeAndBoundary(t *testing.T) {
 	raw, original, now := sample(t)
 	if _, e := Decode(raw, now); e != nil {

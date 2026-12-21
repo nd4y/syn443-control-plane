@@ -12,6 +12,51 @@ func fixtureProviderResult(metadata, body string) []byte {
 	return append(append(p, metadata...), body...)
 }
 
+func TestVersionedDeviceProviderExplicitEmptyResponse(t *testing.T) {
+	const quota = "upload=1;download=2;total=10"
+	for _, tc := range []struct {
+		frame     string
+		status    int
+		wantQuota string
+	}{
+		{`{"status":200,"empty":true}`, http.StatusOK, ""},
+		{`{"status":204,"empty":true}`, http.StatusNoContent, ""},
+		{`{"status":200,"quota":"` + quota + `","empty":true}`, http.StatusOK, quota},
+		{`{"empty":true,"status":204,"quota":"` + quota + `"}`, http.StatusNoContent, quota},
+	} {
+		meta, body, err := readDeviceProviderResult(fixtureProviderResult(tc.frame, ""))
+		if err != nil || meta != (deviceProviderMetadata{Status: tc.status, Empty: true, Quota: tc.wantQuota}) || len(body) != 0 {
+			t.Fatal("explicit empty response lost", tc.status, err)
+		}
+	}
+	for i, frame := range []string{
+		`{"status":204}`, `{"empty":true}`, `{"status":200,"quota":"ok"}`,
+		`{"status":200,"empty":false}`, `{"status":204,"empty":"true"}`,
+		`{"status":200,"empty":1}`, `{"status":200,"empty":null}`,
+		`{"status":204,"Empty":true}`, `{"status":204,"empty":true,"empty":true}`,
+		`{"status":204,"empty":true,"quota":null}`, `{"status":200,"empty":true,"quota":1}`,
+		`{"status":200,"empty":true,"quota":"\tbad"}`, `{"status":200,"empty":true,"body":""}`,
+		`{"status":204,"empty":true,"etag":""}`, `{"status":200,"empty":true,"lastModified":""}`,
+		`{"status":200,"empty":true,"etag":"\"known\""}`,
+		`{"status":304,"empty":true}`, `{"status":304,"empty":false}`,
+		`{"status":410,"empty":true}`, `{"status":206,"empty":true}`, `{"status":503,"empty":true}`,
+	} {
+		if _, _, err := readDeviceProviderResult(fixtureProviderResult(frame, "")); err != ErrInvalid {
+			t.Fatal("accepted invalid empty metadata", i)
+		}
+	}
+	for i, raw := range [][]byte{
+		nil,
+		fixtureProviderResult(`{"status":200,"empty":true}`, " "),
+		fixtureProviderResult(`{"status":204,"empty":true}`, "\x00"),
+		fixtureProviderResult(`{"status":200,"empty":false}`, "http://proxy.example.invalid:443"),
+	} {
+		if _, _, err := readDeviceProviderResult(raw); err != ErrInvalid {
+			t.Fatal("accepted invalid provider body", i)
+		}
+	}
+}
+
 func TestVersionedDeviceProviderResultBoundsAndLegacyBody(t *testing.T) {
 	const body = "http://proxy.example.invalid:443"
 	for _, input := range [][]byte{[]byte(body), fixtureProviderResult(`{"status":200,"etag":"W/\"known\""}`, body)} {

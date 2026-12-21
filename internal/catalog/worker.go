@@ -84,6 +84,11 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 			if e == nil {
 				e = quota.Restriction(now)
 			}
+			// A confirmed expiry or exhausted quota takes precedence over an
+			// empty response. Otherwise quarantine without importing profiles.
+			if e == nil && result.Empty {
+				e = subscriptions.ErrEmpty
+			}
 			if e != nil {
 				break
 			}

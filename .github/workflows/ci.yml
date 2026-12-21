@@ -1028,6 +1028,7 @@ jobs:
                 "TestSQLReferenceRemovalAndConfirmedExpiry",
                 "TestSQLWorkingSnapshotAndQuarantinePreserveLastGood",
                 ("TestSQLReviewUsesFreshCandidateAfterNaturalExpiry" + ("", "/fresh", "/candidate_expired", "/source_expired")),
+                ("TestSQLDeviceReviewWaitsForProviderOutcome" + ("/empty-expired", "/empty-exhausted")),
                 (("TestSQLProviderDenialRetiresPendingReview", "TestSQLDeviceReviewWaitsForProviderOutcome")
                   + ("", "/revoked", "/expired", "/quota_exhausted"))
               ][];

@@ -359,8 +359,14 @@ func TestSQLReviewUsesFreshCandidateAfterNaturalExpiry(t *testing.T) {
 }
 
 func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
-	for _, denial := range []string{"revoked", "expired", "quota_exhausted"} {
-		t.Run(denial, func(t *testing.T) {
+	for _, tc := range []struct{ name, denial, reason string }{
+		{"revoked", "revoked", "subscription_access_revoked"},
+		{"expired", "expired", "subscription_expired"},
+		{"quota_exhausted", "quota_exhausted", "quota_exhausted"},
+		{"empty-expired", "expired", "subscription_expired"},
+		{"empty-exhausted", "quota_exhausted", "quota_exhausted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			api, store, actor, now := databaseFixture(t)
 			api.DeviceFetchEnabled, store.DeviceFetchEnabled = true, true
 			ctx := t.Context()
@@ -388,7 +394,7 @@ func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
 				}
 			}
 			var review Review
-			deliver := func(request, metadata, body string, pending bool) (Source, func()) {
+			deliver := func(request, metadata, body, reason string, pending bool) (Source, func()) {
 				t.Helper()
 				queued, err := api.Queue(ctx, actor, source.ID, source.Revision, request, nil, now)
 				if err != nil {
@@ -402,6 +408,9 @@ func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
 				})
 				if lease.JobID != queued.ID || lease.Lease == "" || request == "old-validator" && lease.Validators != nil {
 					t.Fatal("invalid lease or obsolete validators")
+				}
+				if (request == "reduced" || request == "denial") && (lease.Validators == nil || lease.Validators.ETag != `"known"`) {
+					t.Fatal("empty response discarded the approved snapshot validator")
 				}
 				if pending {
 					if _, err = api.ReviewSnapshot(ctx, actor, review, "during-lease", now); !errors.Is(err, ErrConflict) {
@@ -422,8 +431,13 @@ func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
 					}
 				}
 				job, err := worker.ProcessOne(ctx)
-				if err != nil || job.ID != lease.JobID || job.Phase != "succeeded" && job.Phase != "failed" {
-					t.Fatal("missing device receipt", err)
+				if err != nil || job.ID != lease.JobID ||
+					reason == "" && job.Phase != "succeeded" || reason != "" && (job.Phase != "failed" || job.Reason != reason) {
+					t.Fatal(request, "wrong device receipt", job.Phase, job.Reason, err)
+				}
+				receipt, err := api.GetJob(ctx, actor, job.ID, now)
+				if err != nil || receipt.Job.Phase != job.Phase || reason != "" && receipt.Job.Reason != reason || receipt.LeaseExpiresAt != 0 {
+					t.Fatal(request, "missing terminal device receipt", err)
 				}
 				got, err := api.GetSource(ctx, actor, source.ID, now)
 				if err != nil {
@@ -434,35 +448,64 @@ func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
 			const one = "http://one.example.invalid:443"
 			const full = one + "\nhttp://two.example.invalid:443"
 			const ok = `{"status":200,"etag":"\"known\""}`
-			first, _ := deliver("original", ok, full, false)
-			reduced, _ := deliver("reduced", ok, one, false)
+			first, _ := deliver("original", ok, full, "", false)
+			working, err := api.GetSnapshot(ctx, actor, source.ID, first.ActiveSnapshot, now)
+			if err != nil || len(working.Profiles) != 2 {
+				t.Fatal("missing working device snapshot", err)
+			}
+			reader := *store
+			reader.DB = fixturePublisher
+			prepare := func() (*PreparedSelection, error) {
+				refs := []ProfileReference{{source.ID, working.Profiles[0].ID}}
+				return reader.PrepareSelection(ctx, SelectionTarget{source.Owner, source.FetchDeviceID}, refs, "wifi", now.Add(time.Hour).Unix(), now)
+			}
+			empty, _ := deliver("empty-200", `{"status":200,"empty":true}`, "", "subscription_empty_response", false)
+			if empty.State != "quarantined" || empty.AccessState != "allowed" || empty.ActiveSnapshot != first.ActiveSnapshot || empty.CandidateSnapshot != first.CandidateSnapshot {
+				t.Fatal("empty response replaced a working snapshot or created an empty candidate")
+			}
+			reduced, _ := deliver("reduced", ok, one, "", false)
 			view, err := api.GetSnapshot(ctx, actor, reduced.ID, reduced.CandidateSnapshot, now)
 			if err != nil || reduced.State != "quarantined" || first.ActiveSnapshot == reduced.CandidateSnapshot {
 				t.Fatal("missing review", err)
 			}
 			review = Review{source.ID, source.Revision, view.Snapshot.ID, view.Snapshot.Hash, first.ActiveSnapshot, true}
-			for _, status := range []int{401, 403} {
-				got, _ := deliver(fmt.Sprintf("auth-%d", status), fmt.Sprintf(`{"status":%d}`, status), "", false)
+			for _, status := range []int{401, 403, 204} {
+				meta, reason := fmt.Sprintf(`{"status":%d}`, status), "subscription_access_denied"
+				if status == 204 {
+					meta, reason = `{"status":204,"empty":true,"quota":"upload=0;download=1;total=10"}`, "subscription_empty_response"
+				}
+				got, _ := deliver(fmt.Sprintf("status-%d", status), meta, "", reason, false)
 				if got.State != "quarantined" || got.AccessState != "allowed" || got.CandidateSnapshot != review.Candidate || got.ActiveSnapshot != review.Active {
-					t.Fatal("a device authorization failure revoked access or dropped the pending candidate")
+					t.Fatal("a device failure revoked access or dropped the pending candidate")
 				}
 			}
+			held, err := prepare()
+			if err != nil || held == nil || lockSelection(t, held, now) != nil {
+				t.Fatal("empty response disabled the working selection", err)
+			}
 			meta, body := `{"status":410}`, ""
-			switch denial {
+			switch tc.name {
 			case "expired":
 				meta, body = fmt.Sprintf(`{"status":200,"quota":"upload=1;download=1;total=10;expire=%d"}`, now.Unix()), "<html>expired</html>"
 			case "quota_exhausted":
 				meta, body = `{"status":200,"quota":"upload=1;download=9;total=10"}`, "<html>quota</html>"
+			case "empty-expired":
+				meta = fmt.Sprintf(`{"status":204,"empty":true,"quota":"upload=1;download=1;total=10;expire=%d"}`, now.Unix())
+			case "empty-exhausted":
+				meta = `{"status":200,"empty":true,"quota":"upload=1;download=9;total=10"}`
 			}
-			blocked, replay := deliver("denial", meta, body, true)
-			if blocked.State != denial || blocked.AccessState != denial || blocked.CandidateSnapshot != "" {
+			blocked, replay := deliver("denial", meta, body, tc.reason, true)
+			if blocked.State != tc.denial || blocked.AccessState != tc.denial || blocked.CandidateSnapshot != "" || blocked.ActiveSnapshot != review.Active {
 				t.Fatal("authoritative signed outcome was dropped", blocked.State)
 			}
-			stillDenied, _ := deliver("old-validator", `{"status":304}`, "", false)
-			if stillDenied.State != denial || stillDenied.ActiveSnapshot != review.Active {
+			if fresh, err := prepare(); !errors.Is(err, ErrDenied) || fresh != nil || lockSelection(t, held, now) == nil {
+				t.Fatal("provider denial left a usable selection", err)
+			}
+			stillDenied, _ := deliver("old-validator", `{"status":304}`, "", "subscription_invalid", false)
+			if stillDenied.State != tc.denial || stillDenied.ActiveSnapshot != review.Active {
 				t.Fatal("old validators restored access")
 			}
-			restored, _ := deliver("new-proof", fmt.Sprintf(`{"status":200,"quota":"upload=0;download=1;total=10;expire=%d"}`, now.Add(time.Hour).Unix()), full, false)
+			restored, _ := deliver("new-proof", fmt.Sprintf(`{"status":200,"quota":"upload=0;download=1;total=10;expire=%d"}`, now.Add(time.Hour).Unix()), full, "", false)
 			replay()
 			after, err := api.GetSource(ctx, actor, source.ID, now)
 			if err != nil || restored.State != "active" || restored.ActiveSnapshot == review.Active ||
