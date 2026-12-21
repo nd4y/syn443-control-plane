@@ -3619,7 +3619,7 @@ const unreadableReasons={
  subscription_access_denied:'Не удалось получить доступ к источнику',
  subscription_empty_response:'Источник вернул пустой ответ',
  subscription_invalid:'Не удалось прочитать подписку',
- subscription_unsupported:'Формат подписки не поддерживается',
+ subscription_unsupported:'Не поддерживается формат подписки, протокол или поле профиля',
  subscription_ambiguous:'В подписке есть одинаковые профили или противоречивые параметры подключения',
  subscription_size_limit:'Ответ превысил допустимый размер'
 };

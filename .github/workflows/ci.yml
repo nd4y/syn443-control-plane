@@ -200,7 +200,7 @@ jobs:
           for scenario in TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody/{empty,whitespace,no-content,html-type,html-body,duplicate,malformed,no-expiry,unauthorized,interrupted,interrupted-html}; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/subscriptions" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
-          for scenario in TestUntrustedFullConfigImportsProfilesOnly/{singbox,xray,mihomo} TestProfileControlsRejectTheWholeSubscription TestInlineTrustMaterialRejectsReferencesAndPreservesBytes/{private_key,certificate}; do
+          for scenario in TestUntrustedFullConfigImportsProfilesOnly/{singbox,xray,mihomo} TestProfileControlsRejectTheWholeSubscription TestDecodedURIFieldsMustRemainUTF8/{uri,base64} TestMihomoPortMustBeIntegerBeforeConversion TestXrayUserFieldBoundary/{vless-email,vless-empty,vless-level,vless-object,http-level,socks-level} TestInlineTrustMaterialRejectsReferencesAndPreservesBytes/{private_key,certificate}; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/subscriptions" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
           for scenario in TestGraphLongChainNamesPreserveIssuedHopOrder TestGraphLongChainNamesKeepSelectorIndicesAndSharedPrefixesDistinct TestGraphRejectsOversizedAndReservedChainAliases TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughReachableSOCKS4Exit TestAdaptiveIssuedRouteRejectsUnrepresentableIPVersionAndInvert; do

@@ -303,6 +303,86 @@ func TestJSONAndURIFailClosed(t *testing.T) {
 	}
 }
 
+func TestDecodedURIFieldsMustRemainUTF8(t *testing.T) {
+	const address = "second.example.invalid:8080"
+	const suffix = "@" + address
+	for _, format := range []string{"uri", "base64"} {
+		t.Run(format, func(t *testing.T) {
+			encode := func(line string) []byte {
+				raw := []byte("http://first.example.invalid:443\n" + line)
+				if format == "base64" {
+					return []byte(base64.StdEncoding.EncodeToString(raw))
+				}
+				return raw
+			}
+			for _, line := range []string{
+				"http://%FF:test" + suffix,
+				"http://test:%FE" + suffix,
+				"http://test:%FF" + suffix,
+				"http://" + address + "#%FF",
+				"vless://" + syntheticID() + suffix + "?type=xhttp&path=%2F%FF",
+				"ssh://user" + suffix + "?hostKey=ssh-ed25519%20fixture&privateKey=fixture&privateKeyPassphrase=%FF",
+			} {
+				if got, err := Import("source-a", salt(), format, encode(line)); !errors.Is(err, ErrInvalid) || got != nil {
+					t.Fatal("invalid decoded bytes must reject all profiles", err)
+				}
+			}
+			good := imported(t, format, encode("http://%C3%A9:%E2%82%AC"+suffix+"#%C3%A4"))
+			var out map[string]any
+			if len(good) != 2 || good[1].Name != "ä" || json.Unmarshal(good[1].Outbound, &out) != nil ||
+				out["username"] != "é" || out["password"] != "€" {
+				t.Fatal("decoded UTF-8 changed")
+			}
+		})
+	}
+}
+
+func TestMihomoPortMustBeIntegerBeforeConversion(t *testing.T) {
+	source := func(port string) []byte {
+		return []byte("weight: 1.5\nproxies: [{type: http, server: proxy.example.invalid, port: " + port + "}]")
+	}
+	if len(imported(t, "mihomo", source("443"))) != 1 {
+		t.Fatal("valid integer rejected")
+	}
+	for _, p := range []string{"443.0", "443.0000000000000000001", "443.5", "0", "65536"} {
+		if got, err := Import("source-a", salt(), "mihomo", source(p)); !errors.Is(err, ErrInvalid) || got != nil {
+			t.Fatal("invalid port survived conversion", err)
+		}
+	}
+}
+
+func TestXrayUserFieldBoundary(t *testing.T) {
+	const first = `{"protocol":"http","settings":{"servers":[{"address":"first.example.invalid","port":443}]}}`
+	for _, tc := range []struct{ name, protocol, extra string }{
+		{"vless-email", "vless", `,"email":"fixture"`},
+		{"vless-empty", "vless", `,"email":""`},
+		{"vless-level", "vless", `,"level":7`},
+		{"vless-object", "vless", `,"level":{"unknown":1}`},
+		{"http-level", "http", `,"level":0`},
+		{"socks-level", "socks", `,"level":1`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key, auth, stream := "servers", `"user":"fixture","pass":"synthetic"`, ""
+			if tc.protocol == "vless" {
+				key, auth = "vnext", `"id":"`+syntheticID()+`","encryption":"none"`
+				stream = `,"streamSettings":{"network":"xhttp","xhttpSettings":{"path":"/edge","mode":"packet-up"}}`
+			}
+			source := func(extra string) []byte {
+				return []byte(fmt.Sprintf(`{"outbounds":[%s,{"protocol":%q,"settings":{%q:[{"address":"second.example.invalid","port":443,"users":[{%s%s}]}]}%s}]}`,
+					first, tc.protocol, key, auth, extra, stream))
+			}
+			clean := imported(t, "xray", source(""))
+			if len(clean) != 2 || clean[1].Kind != tc.protocol {
+				t.Fatal("supported Xray user missing")
+			}
+			got, err := Import("source-a", salt(), "xray", source(tc.extra))
+			if !errors.Is(err, ErrUnsupported) || got != nil {
+				t.Fatal("unsupported user field must reject the entire import", err)
+			}
+		})
+	}
+}
+
 func TestXrayAndMihomo(t *testing.T) {
 	x := map[string]any{"outbounds": []any{map[string]any{"protocol": "vless", "tag": "Xray", "settings": map[string]any{"vnext": []any{map[string]any{"address": "proxy.example.invalid", "port": 443, "users": []any{map[string]any{"id": syntheticID(), "encryption": "none"}}}}}, "streamSettings": map[string]any{"network": "xhttp", "security": "tls", "tlsSettings": map[string]any{"serverName": "cover.example.invalid", "alpn": []string{"h2", "h3"}}, "xhttpSettings": map[string]any{"path": "/transport", "mode": "packet-up"}}}, map[string]any{"protocol": "freedom"}}}
 	raw, _ := json.Marshal(x)
