@@ -3,6 +3,7 @@ package catalog
 import (
 	"encoding/binary"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +54,45 @@ func TestVersionedDeviceProviderExplicitEmptyResponse(t *testing.T) {
 	} {
 		if _, _, err := readDeviceProviderResult(raw); err != ErrInvalid {
 			t.Fatal("accepted invalid provider body", i)
+		}
+	}
+}
+
+func TestVersionedDeviceProviderExplicitHTMLResponse(t *testing.T) {
+	const quota = "upload=1;download=2;total=10;expire=99"
+	for _, tc := range []struct{ frame, quota string }{
+		{`{"html":true,"status":200}`, ""},
+		{`{"html":true,"quota":"` + quota + `","status":200}`, quota},
+	} {
+		meta, body, err := readDeviceProviderResult(fixtureProviderResult(tc.frame, ""))
+		if err != nil || meta != (deviceProviderMetadata{Status: http.StatusOK, HTML: true, Quota: tc.quota}) || len(body) != 0 {
+			t.Fatal("explicit HTML rejection lost")
+		}
+	}
+	for i, frame := range []string{
+		`{"html":true}`, `{"html":true,"status":"200"}`,
+		`{"status":200,"html":false}`, `{"status":200,"html":null}`,
+		`{"status":200,"html":"true"}`, `{"status":200,"html":1}`,
+		`{"status":200,"HTML":true}`, `{"status":200,"html":true,"html":true}`,
+		`{"status":200,"html":true,"empty":true}`, `{"status":200,"html":true,"empty":false}`,
+		`{"status":200,"html":false,"empty":true}`, `{"status":200,"html":null,"empty":true}`,
+		`{"status":200,"html":true,"etag":""}`, `{"status":200,"html":true,"lastModified":""}`,
+		`{"status":200,"html":true,"etag":"\"known\""}`, `{"status":200,"html":true,"body":""}`,
+		`{"status":200,"html":true,"quota":""}`, `{"status":200,"html":true,"quota":"  "}`,
+		`{"status":200,"html":true,"quota":null}`, `{"status":200,"html":true,"quota":123}`,
+		`{"status":200,"html":true,"quota":"bad\tvalue"}`,
+		`{"status":200,"html":true,"quota":"` + strings.Repeat("x", 1025) + `"}`,
+		`{"status":204,"html":true}`, `{"status":304,"html":true}`,
+		`{"status":401,"html":true}`, `{"status":410,"html":true}`, `{"status":503,"html":true}`,
+	} {
+		if _, _, err := readDeviceProviderResult(fixtureProviderResult(frame, "")); err != ErrInvalid {
+			t.Fatal("invalid HTML metadata accepted", i)
+		}
+	}
+	for _, marker := range []string{"true", "false", "null"} {
+		raw := fixtureProviderResult(`{"status":200,"html":`+marker+`}`, "http://node.example.invalid:443")
+		if _, _, err := readDeviceProviderResult(raw); err != ErrInvalid {
+			t.Fatal("HTML marker allowed provider bytes", marker)
 		}
 	}
 }

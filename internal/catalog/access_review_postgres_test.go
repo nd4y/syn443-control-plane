@@ -400,6 +400,11 @@ func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
 		{"quota_exhausted", "quota_exhausted", "quota_exhausted"},
 		{"empty-expired", "expired", "subscription_expired"},
 		{"empty-exhausted", "quota_exhausted", "quota_exhausted"},
+		{"html-expired", "expired", "subscription_expired"},
+		{"html-exhausted", "quota_exhausted", "quota_exhausted"},
+		{"expired-during-empty", "expired", "subscription_expired"},
+		{"expired-during-no-content", "expired", "subscription_expired"},
+		{"expired-during-html", "expired", "subscription_expired"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api, store, actor, now := databaseFixture(t)
@@ -413,7 +418,13 @@ func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
 				t.Fatal(err)
 			}
 			scope := DeviceFetchScope{source.Owner, source.FetchDeviceID}
-			worker := Worker{Store: store, Clock: func() time.Time { return now }}
+			var elapsed time.Duration
+			worker := Worker{Store: store, Clock: func() time.Time {
+				at := now
+				now = now.Add(elapsed)
+				elapsed = 0
+				return at
+			}}
 			transaction := func(run func(*sql.Tx) error) {
 				t.Helper()
 				tx, err := fixtureWorker.BeginTx(ctx, nil)
@@ -514,6 +525,23 @@ func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
 					t.Fatal("a device failure revoked access or dropped the pending candidate")
 				}
 			}
+			if tc.name == "expired-during-html" {
+				for _, tc := range []struct{ key, metadata string }{
+					{"html-plain", `{"html":true,"status":200}`},
+					{"html-future", fmt.Sprintf(`{"html":true,"quota":"upload=1;download=1;total=10;expire=%d","status":200}`, now.Add(time.Hour).Unix())},
+					{"html-ambiguous", `{"html":true,"quota":"upload=1;download=1;total=10;expire=1;expire=2","status":200}`},
+				} {
+					got, _ := deliver(tc.key, tc.metadata, "", "subscription_invalid", false)
+					if got.State != "quarantined" || got.AccessState != "allowed" ||
+						got.CandidateSnapshot != review.Candidate || got.ActiveSnapshot != review.Active {
+						t.Fatal("HTML replaced an approved snapshot or pending review")
+					}
+				}
+				var snapshots int
+				if err := fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM catalog_snapshots WHERE source_id=$1`, source.ID).Scan(&snapshots); err != nil || snapshots != 2 {
+					t.Fatal("HTML created an importable snapshot", err)
+				}
+			}
 			held, err := prepare()
 			if err != nil || held == nil || lockSelection(t, held, now) != nil {
 				t.Fatal("empty response disabled the working selection", err)
@@ -528,9 +556,24 @@ func TestSQLDeviceReviewWaitsForProviderOutcome(t *testing.T) {
 				meta = fmt.Sprintf(`{"status":204,"empty":true,"quota":"upload=1;download=1;total=10;expire=%d"}`, now.Unix())
 			case "empty-exhausted":
 				meta = `{"status":200,"empty":true,"quota":"upload=1;download=9;total=10"}`
+			case "html-expired":
+				meta = fmt.Sprintf(`{"status":200,"html":true,"quota":"upload=1;download=1;total=10;expire=%d"}`, now.Unix())
+			case "html-exhausted":
+				meta = `{"status":200,"html":true,"quota":"upload=1;download=9;total=10"}`
+			case "expired-during-empty", "expired-during-no-content", "expired-during-html":
+				// Valid on claim, expired by the worker's completion clock.
+				elapsed = 2 * time.Second
+				status, marker := 200, "empty"
+				if tc.name == "expired-during-no-content" {
+					status = 204
+				} else if tc.name == "expired-during-html" {
+					marker = "html"
+				}
+				meta = fmt.Sprintf(`{"status":%d,"%s":true,"quota":"upload=1;download=1;total=10;expire=%d"}`, status, marker, now.Add(time.Second).Unix())
 			}
 			blocked, replay := deliver("denial", meta, body, tc.reason, true)
-			if blocked.State != tc.denial || blocked.AccessState != tc.denial || blocked.CandidateSnapshot != "" || blocked.ActiveSnapshot != review.Active {
+			if blocked.LastSync != now.Unix() || blocked.State != tc.denial || blocked.AccessState != tc.denial ||
+				blocked.CandidateSnapshot != "" || blocked.ActiveSnapshot != review.Active {
 				t.Fatal("authoritative signed outcome was dropped", blocked.State)
 			}
 			if fresh, err := prepare(); !errors.Is(err, ErrDenied) || fresh != nil || lockSelection(t, held, now) == nil {

@@ -114,13 +114,16 @@ func TestDeviceSourceFetchUsesBoundSessionAndRestrictedCatalogViews(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	submitV2 := func(lease catalog.DeviceFetchLease, metadata, provider string) {
-		t.Helper()
+	frameV2 := func(lease catalog.DeviceFetchLease, metadata, provider string) []byte {
 		data := []byte(lease.JobID + "\n" + lease.Lease + "\n")
 		data = append(data, 0, 'S', '4', '4', '3', 2)
 		data = binary.BigEndian.AppendUint16(data, uint16(len(metadata)))
 		data = append(data, metadata...)
-		data = append(data, provider...)
+		return append(data, provider...)
+	}
+	submitV2 := func(lease catalog.DeviceFetchLease, metadata, provider string) {
+		t.Helper()
+		data := frameV2(lease, metadata, provider)
 		proof := signed(t, ownerKey, "POST", f.origin+deviceFetchV2ResultPath, session.AccessToken, session.Nonce, data, f.now)
 		expect(t, postAt(deviceFetchV2ResultPath, session, proof, data), http.StatusNoContent)
 	}
@@ -143,6 +146,27 @@ func TestDeviceSourceFetchUsesBoundSessionAndRestrictedCatalogViews(t *testing.T
 	}
 	submitV2(full, `{"status":200,"etag":"\"fixture-v2\"","quota":"upload=1; download=2; total=10; expire=0"}`, "http://node.example.invalid:443")
 	firstV2 := process(full)
+	sync("v2-html")
+	htmlLease := claim(deviceFetchV2ClaimPath)
+	const htmlMarker = `{"html":true,"quota":"upload=1;download=2;total=10","status":200}`
+	htmlFrame := frameV2(htmlLease, htmlMarker, "")
+	htmlProof := signed(t, ownerKey, "POST", f.origin+deviceFetchV2ResultPath, session.AccessToken, session.Nonce, htmlFrame, f.now)
+	// A different, valid status cannot reuse the HTML proof. Even a correctly
+	// signed HTML rejection cannot include an otherwise importable profile.
+	expect(t, postAt(deviceFetchV2ResultPath, session, htmlProof, frameV2(htmlLease, `{"status":410}`, "")), http.StatusUnauthorized)
+	mixed := frameV2(htmlLease, htmlMarker, "http://node.example.invalid:443")
+	mixedProof := signed(t, ownerKey, "POST", f.origin+deviceFetchV2ResultPath, session.AccessToken, session.Nonce, mixed, f.now)
+	expect(t, postAt(deviceFetchV2ResultPath, session, mixedProof, mixed), http.StatusUnauthorized)
+	expect(t, postAt(deviceFetchV2ResultPath, session, htmlProof, htmlFrame), http.StatusNoContent)
+	rejected, err := (&catalog.Worker{Store: catalogStore, Clock: func() time.Time { return f.now }}).ProcessOne(ctx)
+	if err != nil || rejected.ID != htmlLease.JobID || rejected.Phase != "failed" || rejected.Reason != "subscription_invalid" {
+		t.Fatal("HTML marker did not reach quarantine", err)
+	}
+	afterHTML, err := catalogStore.GetSource(ctx, actor, source.ID, f.now)
+	if err != nil || afterHTML.State != "quarantined" || afterHTML.AccessState != "allowed" ||
+		afterHTML.ActiveSnapshot != firstV2.ActiveSnapshot || afterHTML.CandidateSnapshot != firstV2.CandidateSnapshot {
+		t.Fatal("HTML rejection changed the approved source", err)
+	}
 	sync("v2-refresh")
 	legacyLease := claim(deviceFetchClaimPath)
 	conditional := claim(deviceFetchV2ClaimPath)

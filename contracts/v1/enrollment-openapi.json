@@ -376,7 +376,7 @@
         "parameters": [{"name": "DPoP", "in": "header", "required": true, "schema": {"type": "string", "minLength": 1, "maxLength": 16384}}],
         "requestBody": {
           "required": true,
-          "description": "The original job and lease prefix, then NUL S443 0x02, a two-byte big-endian JSON length, metadata and optional provider bytes. Metadata is at most 4096 bytes. A nonempty 200 or a body-free 304 may carry etag, lastModified and quota. A 304 requires the active snapshot. An empty 200 or 204 must explicitly carry empty=true, status and optional quota only, with no body or cache validators. Confirmed expiry or quota exhaustion takes precedence over empty response handling. A provider error (401, 403, 404, 410, 429 or 5xx) sends only status. The proof binds the complete frame.",
+          "description": "The original job and lease prefix, then NUL S443 0x02, a two-byte big-endian JSON length, metadata and optional provider bytes. Metadata is at most 4096 bytes. A nonempty non-HTML 200 or a body-free 304 may carry etag, lastModified and quota. A nonempty HTTP 200 explicitly identified as text/html must carry status=200, html=true and optional quota only, with no empty marker, body or cache validators. A 304 requires the active snapshot. An empty 200 or 204 must explicitly carry empty=true, status and optional quota only, with no body or cache validators. Confirmed expiry or quota exhaustion takes precedence over empty response and HTML quarantine. A provider error (401, 403, 404, 410, 429 or 5xx) sends only status. The proof binds the complete frame.",
           "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary", "minLength": 110, "maxLength": 10489952}}}
         },
         "responses": {

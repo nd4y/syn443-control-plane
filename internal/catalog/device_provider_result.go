@@ -28,6 +28,7 @@ func (DeviceFetchValidators) GoString() string { return "DeviceFetchValidators([
 type deviceProviderMetadata struct {
 	Status       int    `json:"status"`
 	Empty        bool   `json:"empty,omitempty"`
+	HTML         bool   `json:"html,omitempty"`
 	ETag         string `json:"etag,omitempty"`
 	LastModified string `json:"lastModified,omitempty"`
 	Quota        string `json:"quota,omitempty"`
@@ -88,7 +89,7 @@ func readDeviceProviderResult(raw []byte) (deviceProviderMetadata, []byte, error
 		return metadata, nil, ErrInvalid
 	}
 	for name, value := range fields {
-		if (name != "status" && name != "empty" && name != "etag" && name != "lastModified" && name != "quota") ||
+		if (name != "status" && name != "empty" && name != "html" && name != "etag" && name != "lastModified" && name != "quota") ||
 			bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			return metadata, nil, ErrInvalid
 		}
@@ -100,8 +101,16 @@ func readDeviceProviderResult(raw []byte) (deviceProviderMetadata, []byte, error
 		return metadata, nil, ErrInvalid
 	}
 	body := raw[prefix+size:]
-	// Only an explicit empty response may omit a successful provider body.
-	// A truncated 200 must still fail, and no validators may be replaced.
+	// Only explicit rejection markers may omit a 200 body. They never
+	// carry profiles or replace validators for the approved snapshot.
+	if _, present := fields["html"]; present {
+		if !metadata.HTML || metadata.Status != http.StatusOK || fields["empty"] != nil ||
+			(fields["quota"] != nil && strings.TrimSpace(metadata.Quota) == "") ||
+			len(body) != 0 || fields["etag"] != nil || fields["lastModified"] != nil {
+			return metadata, nil, ErrInvalid
+		}
+		return metadata, body, nil
+	}
 	if _, present := fields["empty"]; present {
 		if !metadata.Empty || (metadata.Status != http.StatusOK && metadata.Status != http.StatusNoContent) ||
 			len(body) != 0 || fields["etag"] != nil || fields["lastModified"] != nil {
