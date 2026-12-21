@@ -421,6 +421,13 @@
         ],
         "parameters": [
           {
+            "name": "X-SYN443-Accept-HTTPS-Body",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "A single 1 opts in to the 19/16 schema hint. A policy requiring route.https-body.v1 also needs this opt-in. Existing device approvals remain mandatory."
+          },
+          {
             "name": "X-SYN443-Accept-Measurement-Scope",
             "in": "header",
             "required": false,
@@ -486,8 +493,8 @@
             "headers": {
               "Cache-Control": {"schema": {"const": "no-store"}},
               "X-SYN443-Device-Capability-Schema": {
-                "description": "Optional only for client_capability_required after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1. Literal API-generation maxima: 18 capabilities and 15 approved history revisions. It is not a per-device row, approval, enrollment permission or classic rollout hint. All unrelated failures omit it.",
-                "schema": {"type": "string", "const": "18/15"}
+                "description": "Optional only for client_capability_required after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1 or route.https-body.v1. Clients that opt in to HTTPS body checks receive 19/16. Legacy clients receive 18/15. It is not a per-device row, approval, enrollment permission or classic rollout hint. All unrelated failures omit it.",
+                "schema": {"type": "string", "enum": ["18/15", "19/16"]}
               }
             },
             "content": {
@@ -515,8 +522,8 @@
             "description": "Device/key-scoped payload version2: ES256/JCS policy binds targetDevice and keyThumbprint to the client-owned P-256 key. A registration response device ID alone is insufficient.",
             "headers": {
               "X-SYN443-Device-Capability-Schema": {
-                "description": "Optional only after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1. Literal API-generation maxima: 18 capabilities and 15 approved history revisions. It is not a per-device row, approval, enrollment permission or classic rollout hint. Classic and XMUX-only policies omit it; signed body and ETag are unchanged.",
-                "schema": {"type": "string", "const": "18/15"}
+                "description": "Optional only after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1 or route.https-body.v1. Clients that opt in to HTTPS body checks receive 19/16. Legacy clients receive 18/15. It is not a per-device row, approval, enrollment permission or classic rollout hint. Classic and XMUX-only policies omit it; signed body and ETag are unchanged.",
+                "schema": {"type": "string", "enum": ["18/15", "19/16"]}
               },
               "X-SYN443-Measurement-Scope": {
                 "description": "Optional compact ES256 JWS of type syn443-measurement-scope+jws issued by the same policy signer. Binds an opaque diagnostic scope to the SHA-256 of these exact response body bytes, target device, key thumbprint, revision and validity interval. Absence or a failed verification leaves historical measurements unavailable for reuse.",
@@ -840,6 +847,13 @@
         ],
         "parameters": [
           {
+            "name": "X-SYN443-Accept-HTTPS-Body",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "A single 1 requests the full current approval, up to 19 names and revision 16. Without it, a body-capable head requires an exact historical declaration for legacy login or returns 409."
+          },
+          {
             "name": "DPoP",
             "in": "header",
             "required": true,
@@ -873,7 +887,7 @@
             }
           },
           "409": {
-            "description": "Stale expected capability hash, changed request body/ID or a forbidden downgrade."
+            "description": "No compatible approved predecessor. The client must support the current inventory."
           },
           "503": {
             "description": "Temporary identity/database/capacity/delivery failure; no fallback config.",
@@ -889,13 +903,13 @@
             "description": "Admission budget exceeded. Fixed text response, Retry-After seconds."
           },
           "200": {
-            "description": "Current approved device availability.",
+            "description": "Current approval or the last compatible historical declaration.",
             "headers": {
               "X-SYN443-Device-Capability-Schema": {
-                "description": "Maximum supported capability count and approved-history revision for this authenticated API. Proposals still require independent approval.",
+                "description": "Maximum capability count and approved history revision. Clients that opt in to HTTPS body checks receive 19/16. Legacy clients receive 18/15. Proposals still require independent approval.",
                 "schema": {
                   "type": "string",
-                  "const": "18/15"
+                  "enum": ["18/15", "19/16"]
                 }
               }
             },
@@ -908,7 +922,7 @@
             }
           }
         },
-        "description": "Own approved device availability only. Original enrollment evidence stays immutable. GET returns current approved set; POST queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted."
+        "description": "Own approved device availability only. Original enrollment evidence stays immutable. A legacy read never changes the head. Writes require the current hash and independent publisher approval. No session, grant, configuration, VPN activation or permission is granted."
       },
       "post": {
         "operationId": "capabilityRequestDevice",
@@ -978,7 +992,7 @@
             }
           }
         },
-        "description": "Own approved device availability only. Original enrollment evidence stays immutable. GET returns current approved set; POST queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted.",
+        "description": "Own approved device availability only. Original enrollment evidence stays immutable. POST requires the actual current hash and queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1000,6 +1014,13 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-SYN443-Accept-HTTPS-Body",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "A single 1 requests the full current approval, up to 19 names and revision 16. Without it, a body-capable head requires an exact historical declaration for legacy login or returns 409."
+          },
           {
             "name": "DPoP",
             "in": "header",
@@ -1034,7 +1055,7 @@
             }
           },
           "409": {
-            "description": "Stale expected capability hash, changed request body/ID or a forbidden downgrade."
+            "description": "No compatible approved predecessor. The client must support the current inventory."
           },
           "503": {
             "description": "Temporary identity/database/capacity/delivery failure; no fallback config.",
@@ -1050,7 +1071,7 @@
             "description": "Admission budget exceeded. Fixed text response, Retry-After seconds."
           },
           "200": {
-            "description": "Current availability or bounded request receipt; queued is not approved and approved availability is not VPN activation.",
+            "description": "Current approval or the last compatible historical declaration.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1060,7 +1081,7 @@
             }
           }
         },
-        "description": "Own approved device availability only. Original enrollment evidence stays immutable. GET returns current approved set; POST queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted."
+        "description": "Own approved device availability only. Original enrollment evidence stays immutable. A legacy read never changes the head. Writes require the current hash and independent publisher approval. No session, grant, configuration, VPN activation or permission is granted."
       },
       "post": {
         "operationId": "capabilityRequestIdentity",
@@ -1130,7 +1151,7 @@
             }
           }
         },
-        "description": "Own approved device availability only. Original enrollment evidence stays immutable. GET returns current approved set; POST queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted.",
+        "description": "Own approved device availability only. Original enrollment evidence stays immutable. POST requires the actual current hash and queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1525,7 +1546,8 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 18,
+            "maxItems": 19,
+            "description": "New keys declare at most 18 capabilities. The upper bound of 19 is reserved for an existing key with a matching approved inventory.",
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -1753,7 +1775,7 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 18,
+            "maxItems": 19,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -1775,7 +1797,7 @@
           "version": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 15
+            "maximum": 16
           },
           "hash": {
             "type": "string",
@@ -1784,7 +1806,7 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 18,
+            "maxItems": 19,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -1821,7 +1843,7 @@
           "version": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 15
+            "maximum": 16
           },
           "hash": {
             "type": "string",

@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,64 @@ func TestConsoleSettingsProjectsOnlyCredentialFreeFields(t *testing.T) {
 	payload.Operation = "release"
 	if payload.ConsoleSettings() != nil {
 		t.Fatal("release policy exposed native settings")
+	}
+}
+
+func TestConsoleSettingsCannotEraseAnUnrepresentableDetour(t *testing.T) {
+	for _, detour := range []string{"syn443_hop_" + strings.Repeat("a", 52) + "_1", "invalid.tag"} {
+		engine := `{"outbounds":[{"type":"http","tag":"entry"},{"type":"ssh","tag":"` + detour +
+			`","detour":"entry"},{"type":"vless","tag":"exit","detour":"` + detour + `"}],"route":{"final":"exit"}}`
+		p := Payload{Operation: "configure", EngineConfigB64: base64.RawURLEncoding.EncodeToString([]byte(engine))}
+		if p.ConsoleSettings() != nil {
+			t.Fatal("unrepresentable hop must never appear as a standalone exit")
+		}
+	}
+}
+
+func TestConsoleSettingsRejectsUnrepresentableSelectorPaths(t *testing.T) {
+	name := strings.Repeat("x", 52)
+	long := "syn443_hop_" + name + "_1"
+	const prefix = `{"outbounds":[{"type":"http","tag":"entry"},{"type":"direct","tag":"direct"},`
+	for _, tc := range []struct{ name, nodes string }{
+		// Legacy [entry, socks, direct] ends in an alias with no detour.
+		{"legacy-direct-alias", `{"type":"socks","tag":"` + long + `","detour":"entry"},` +
+			`{"type":"selector","tag":"` + name + `","outbounds":["` + long + `"],"default":"` + long + `"}`},
+		// Exercise each field independently, even without a matching long tag.
+		{"known-hop", `{"type":"socks","tag":"` + long + `","detour":"entry"}`},
+		{"detour", `{"type":"socks","tag":"exit","detour":"` + long + `"}`},
+		{"default", `{"type":"selector","tag":"pick","outbounds":["entry","direct"],"default":"` + long + `"}`},
+		{"selector-member", `{"type":"selector","tag":"pick","outbounds":["entry","` + long + `","direct"],"default":"direct"}`},
+		{"urltest-member", `{"type":"urltest","tag":"pick","outbounds":["` + long + `","entry"]}`},
+		{"empty-member", `{"type":"selector","tag":"pick","outbounds":["","direct"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := []byte(prefix + tc.nodes + `]}`)
+			if !json.Valid(engine) {
+				t.Fatal("malformed projection fixture")
+			}
+			p := Payload{Operation: "configure", EngineConfigB64: base64.RawURLEncoding.EncodeToString(engine)}
+			if p.ConsoleSettings() != nil {
+				t.Fatal("an incomplete selector path must not be projected")
+			}
+		})
+	}
+}
+
+func TestConsoleSettingsKeepsSelectorOrderAtTagLimit(t *testing.T) {
+	hop := "syn443_hop_" + strings.Repeat("x", 51) + "_1"
+	engine := `{"outbounds":[{"type":"http","tag":"entry"},{"type":"socks","tag":"` + hop + `","detour":"entry"},` +
+		`{"type":"urltest","tag":"auto","outbounds":["` + hop + `","entry"]},` +
+		`{"type":"selector","tag":"pick","outbounds":["auto","` + hop + `"],"default":"` + hop + `"}],"route":{"final":"pick"}}`
+	p := Payload{Operation: "configure", EngineConfigB64: base64.RawURLEncoding.EncodeToString([]byte(engine))}
+	view := p.ConsoleSettings()
+	if view == nil || view.RouteFinal != "pick" || len(view.Outbounds) != 4 {
+		t.Fatal("valid selector path lost at the 64-character boundary")
+	}
+	nodes := view.Outbounds
+	if nodes[0].Tag != "entry" || nodes[1].Tag != hop || nodes[1].Detour != "entry" ||
+		nodes[2].Tag != "auto" || nodes[2].Default != "" || !slices.Equal(nodes[2].Members, []string{hop, "entry"}) ||
+		nodes[3].Tag != "pick" || nodes[3].Default != hop || !slices.Equal(nodes[3].Members, []string{"auto", hop}) {
+		t.Fatal("issued order, upstream or default changed")
 	}
 }
 

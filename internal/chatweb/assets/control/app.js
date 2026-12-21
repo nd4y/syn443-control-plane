@@ -115,11 +115,12 @@ function issuedProgramSuffix(issued){
  return '';
 }
 const supportedPolicyAlgorithms=new Set(['m1-local-v1',confirmedDecision,'m4-graph-tcp-v1']);
-const routeCheckMethods={tcp:'TCP',tls:'TLS',https_204:'HTTPS 204',https_status:'Код ответа HTTPS',ssh_banner:'SSH banner',https_exit_ip:'IP выхода по HTTPS',https_exit_country:'Страна выхода по HTTPS'};
+const routeCheckMethods={tcp:'TCP',tls:'TLS',https_204:'HTTPS 204',https_status:'Код ответа HTTPS',https_body:'Содержимое ответа HTTPS',ssh_banner:'SSH banner',https_exit_ip:'IP выхода по HTTPS',https_exit_country:'Страна выхода по HTTPS'};
 const exitCountryLabels={RU:'Россия',NON_RU:'За пределами России'};
 function sameRouteCheck(a,b){
  return a?.method===b.method&&a.target===b.target&&a.expected_ip===b.expected_ip&&
-  a.expected_exit_class===b.expected_exit_class&&a.http_method===b.http_method&&a.expected_status===b.expected_status;
+  a.expected_exit_class===b.expected_exit_class&&a.http_method===b.http_method&&a.expected_status===b.expected_status&&
+  a.expected_body_sha256===b.expected_body_sha256;
 }
 // Validate the original route target. Browser URL parsing can silently rewrite
 // numeric hosts, paths, escapes and empty ports before the operator sees them.
@@ -158,10 +159,10 @@ function validProbeHTTPS(target){
  }catch{return false;}
 }
 const referenceFields=['source','profile','health','dns'];
-const personalFields=['management','overlay','resource','network','epoch','suffix','prefix'];
+const personalFields=['management','overlay','resource','network','epoch','suffix','prefix','netbird-mode','ice-timeout'];
 let referenceTarget=null,referenceRecipient=null;
 function resetReferenceFields(fields){
- for(const field of fields)$('reference-'+field).value='';
+ for(const field of fields)$('reference-'+field).value=field==='netbird-mode'?'direct':'';
 }
 function currentReferenceTarget(){
  if(!authenticated||opened||referenceRecipient||revision!==0||$('plan').value.trim()||$('target-kind').value!=='device'||
@@ -178,6 +179,9 @@ function updateReferenceForm(){
  $('reference-controls').disabled=target===null||busy||!!pending;
  const personal=$('reference-kind').value==='personal';
  $('reference-personal').hidden=!personal;$('reference-personal').disabled=!personal;
+ const direct=$('reference-netbird-mode').value==='direct';
+ $('reference-direct-note').hidden=!direct;$('reference-vless-note').hidden=direct;
+ $('reference-ice-timeout').disabled=!personal||!direct;$('reference-ice-help').hidden=!direct;
 }
 function referenceDomain(value){
  const labels=value.split('.');
@@ -209,7 +213,16 @@ function buildReferencePlan(){
   const epoch=field('epoch',v=>/^[1-9]\d{0,15}$/.test(v)&&Number.isSafeInteger(Number(v)),'Введите положительную версию идентичности.');
   const suffix=field('suffix',referenceDomain,'Введите внутренний DNS-суффикс без точки в начале и конце.');
   const prefix=field('prefix',referencePrefix,'Введите адрес сети IPv4 с длиной префикса от 1 до 32.');
-  graph.netbird={tag:'home',overlayId,resourceId,networkId,identityEpoch:Number(epoch),managementUrl,mode:'direct'};
+  const mode=field('netbird-mode',v=>v==='direct'||v==='vless','Выберите способ подключения NetBird.');
+  graph.netbird={tag:'home',overlayId,resourceId,networkId,identityEpoch:Number(epoch),managementUrl,mode};
+  if(mode==='vless')graph.netbird.detour=graph.final;
+  else{
+   const seconds=$('reference-ice-timeout');
+   if(seconds.value!==''){
+    if(!validIceTimeout(seconds.value)){seconds.focus();throw Error('Введите целое число секунд от 2 до 30 или оставьте поле пустым.');}
+    graph.netbird.directIceTimeoutSeconds=Number(seconds.value);
+   }
+  }
   network.dnsServers.home={transport:'netbird',outbound:'home'};
   network.dnsRules=[{id:'private-names',match:{domainSuffixes:[suffix]},server:'home'}];
   network.rules=[{id:'private-network',ipPrefixes:[prefix],matchAll:false,action:'route',outbound:'home'}];
@@ -217,6 +230,7 @@ function buildReferencePlan(){
  return {schemaVersion:1,graph,network,activation:{timeoutSeconds:60,allowDegraded:false,checks:[{id:'internet',type:'https_204',target,required:true}]}};
 }
 $('reference-kind').onchange=()=>{resetReferenceFields(personalFields);updateReferenceForm();};
+$('reference-netbird-mode').onchange=updateReferenceForm;
 $('reference-apply').onclick=()=>{
  if(busy||pending||!referenceTarget||currentReferenceTarget()!==referenceTarget)return;
  try{
@@ -255,6 +269,72 @@ function routeDraft(){
 }
 const homeFields = ['address','hostname','port','pin'];
 let networkDocument, networkSubject;
+function validIceTimeout(value){return /^(?:[2-9]|[12]\d|30)$/.test(value);}
+function meshExits(graph){
+ const exits=new Set();
+ for(const part of ['profiles','chains','balancers']){
+  for(const tag of Object.keys(graph[part]||{})){
+   if(/^[A-Za-z0-9_-]{1,64}$/.test(tag)&&tag!=='direct'&&!tag.startsWith('syn443_')&&tag!==graph.netbird.tag)exits.add(tag);
+  }
+ }
+ return [...exits].sort();
+}
+function toggleMeshMode(){
+ const direct=$('mesh-mode').value==='direct';
+ $('mesh-direct').hidden=!direct;
+ $('mesh-emergency').hidden=direct;
+ $('mesh-ice').disabled=!direct;
+ $('mesh-detour').disabled=direct;
+ $('mesh-feedback').textContent='';
+}
+function showMeshPath(state,changed){
+ const form=$('mesh-path'), graph=state?.value.graph, node=graph?.netbird;
+ const enabled=!!node&&typeof node.tag==='string'&&['direct','vless'].includes(node.mode);
+ form.hidden=!enabled;
+ form.disabled=!enabled||busy||!!pending;
+ if(!changed&&enabled)return;
+ const exit=$('mesh-detour');
+ exit.replaceChildren(new Option('Выберите выход',''));
+ if(enabled)for(const tag of meshExits(graph))exit.add(new Option(tag,tag));
+ exit.value=enabled&&node.mode==='vless'?node.detour||'':'';
+ $('mesh-mode').value=enabled?node.mode:'direct';
+ $('mesh-ice').value=enabled&&node.mode==='direct'&&Number.isInteger(node.directIceTimeoutSeconds)?String(node.directIceTimeoutSeconds):'';
+ toggleMeshMode();
+}
+$('mesh-mode').onchange=toggleMeshMode;
+$('mesh-apply').onclick=()=>{
+ if(!authenticated||busy||pending||networkDocument!==$('plan').value||networkSubject!==profileSubject()||$('mesh-path').disabled)return;
+ const state=routeDraft(), node=state.value.graph.netbird;
+ const mode=$('mesh-mode').value, seconds=$('mesh-ice').value, exit=$('mesh-detour').value;
+ const notice=$('mesh-feedback');
+ if(!node||!['direct','vless'].includes(mode))return;
+ if(mode==='direct'){
+  if(seconds!==''&&!validIceTimeout(seconds)){
+   notice.textContent='Введите целое число секунд от 2 до 30 или оставьте поле пустым.';
+   $('mesh-ice').focus();return;
+  }
+  delete node.detour;
+  if(seconds==='')delete node.directIceTimeoutSeconds;
+  else node.directIceTimeoutSeconds=Number(seconds);
+ }else{
+  if(!meshExits(state.value.graph).includes(exit)){
+   notice.textContent='Укажите выход для VLESS в этом черновике.';
+   $('mesh-detour').focus();return;
+  }
+  delete node.directIceTimeoutSeconds;
+  node.detour=exit;
+ }
+ node.mode=mode;
+ const next=JSON.stringify(state.value,null,2);
+ if(new TextEncoder().encode(next).length>262144){notice.textContent='План превышает допустимый размер.';return;}
+ $('plan').value=next;
+ $('plan').dispatchEvent(new Event('input',{bubbles:true}));
+ // Keep the inactive setting only while editing this exact local document.
+ // A different subject, new JSON, logout or reloaded draft resets both fields.
+ if(mode==='vless'&&validIceTimeout(seconds))$('mesh-ice').value=seconds;
+ if(mode==='direct'&&exit)$('mesh-detour').value=exit;
+ notice.textContent='Путь NetBird записан в черновик. Сохраните его и проверьте перед публикацией.';
+};
 function showHomeProof(current, changed) {
  const form=$('home-proof'), enabled=!!current?.value.adaptive;
  form.hidden=!enabled;
@@ -433,7 +513,7 @@ $('cellular-detection').onkeydown=event=>{
 // Unsubmitted parameters belong to one route in the current private draft.
 const probeEntryDefaults={
  'route-check-method':'tcp','route-check-target':'','route-check-ip':'',
- 'route-check-verb':'HEAD','route-check-status':'200','route-check-country-class':'',
+ 'route-check-verb':'HEAD','route-check-status':'200','route-check-digest':'','route-check-country-class':'',
 };
 const probeEntries=new Map();
 let probeEntrySubject=null,probeEntryPath='';
@@ -480,6 +560,7 @@ function drawRouteChecks(){
  let state;
  if(authenticated){try{state=routeDraft();}catch{ /* An incomplete raw draft has no editable fields. */ }}
  showHomeProof(state,changed);
+ showMeshPath(state,changed);
  showModeSelection(state,changed);
  showCellularDetection(state,changed);
  if(!state){selectProbeEntry(null,'',null);return;}
@@ -496,12 +577,13 @@ function drawRouteChecks(){
  selectProbeEntry(JSON.stringify([subject,revision]),select.value,state.tags);
  $('route-check-exit').hidden=$('route-check-method').value!=='https_exit_ip';
  $('route-check-http').hidden=$('route-check-method').value!=='https_status';
+ $('route-check-content').hidden=$('route-check-method').value!=='https_body';
  $('route-check-country').hidden=$('route-check-method').value!=='https_exit_country';
  if(routeProfileEdit&&routeProfileEdit.path!==select.value)closeRouteProfile();
  $('route-profile-open').disabled=busy||!!pending||!(selected?.profile||selected?.checks?.length);
  if(selected)$('route-check-required').checked=selected.required===true;
  $('route-profile-note').hidden=!selected?.profile;
- for(const id of ['route-check-method','route-check-target','route-check-ip','route-check-verb','route-check-status','route-check-country-class','route-check-add']){
+ for(const id of ['route-check-method','route-check-target','route-check-ip','route-check-verb','route-check-status','route-check-digest','route-check-country-class','route-check-add']){
   $(id).disabled=!!selected?.profile;
  }
  editor.disabled=busy||!!pending||!state.tags.size;
@@ -534,6 +616,7 @@ function drawRouteChecks(){
    const method=Object.hasOwn(routeCheckMethods,item.method)?routeCheckMethods[item.method]:item.method;
    let expected='';
    if(item.method==='https_exit_ip'&&typeof item.expected_ip==='string')expected=` · ${item.expected_ip}`;
+   if(item.method==='https_body')expected=' · GET · 200 · SHA-256';
    if(item.method==='https_status')expected=` · ${item.http_method} · ${item.expected_status}`;
    if(item.method==='https_exit_country'&&Object.hasOwn(exitCountryLabels,item.expected_exit_class))expected=` · ${exitCountryLabels[item.expected_exit_class]}`;
    li.textContent=`${row.outbound} · ${method} · ${item.target}${expected}${row.required===true?' · обязательная':''} `;
@@ -736,7 +819,7 @@ async function previewRouteConditions(){
   owner.requestHash=await routeConditionsHash(raw);if(!current()){discard();return;}
   const value=await request(routeConditionsPreviewPath,raw,owner.controller.signal);
   if(!current()){discard();return;}const lines=routeConditionsPreviewLabels(value,owner);if(!current()){discard();return;}
-  const methods={tcp:'TCP',tls:'TLS',https_204:'HTTPS 204',https_status:'HTTPS статус',ssh_banner:'SSH',https_exit_ip:'IP выхода',https_exit_country:'Страна выхода'};
+  const methods={tcp:'TCP',tls:'TLS',https_204:'HTTPS 204',https_status:'HTTPS статус',https_body:'Содержимое ответа HTTPS',ssh_banner:'SSH',https_exit_ip:'IP выхода',https_exit_country:'Страна выхода'};
   const leaves=[...profile.leaves].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
   for(const [index,leaf] of leaves.entries())textItem($('route-profile-preview-leaves'),`Проверка ${index+1}: ${methods[leaf.check?.method]||'Назначенная проверка'}`);
   for(const line of lines)textItem($('route-profile-preview-conditions'),line);
@@ -919,7 +1002,7 @@ function erase(){
  assignedRouteActions=false;assignedRouteResults=false;
  clearCohortPreview();$('cohort-device').value='';
  resetReplay();clearDevices(true);clearInventory();clearLayers();clearTelemetry();referenceRecipient=null;pending=null;revision=0;opened=null;next='';listedOwner='';clearSource();
- for(const id of ['owner','inventory-device','draft-id','target-id','base-hash','plan','route-check-target','route-check-ip','route-check-country-class'])$(id).value='';
+ for(const id of ['owner','inventory-device','draft-id','target-id','base-hash','plan','route-check-target','route-check-ip','route-check-digest','route-check-country-class'])$(id).value='';
  $('target-kind').value='device';$('base-revision').value='0';$('draft-version').textContent='Новый черновик';
  clearSourceSnapshot();
  for(const id of ['sources','inventory-status'])$(id).replaceChildren();
@@ -3181,7 +3264,7 @@ function showDraft(draft){
   baseHash:draft.baseHash,text,cellularDetection:draft.plan?.adaptive?draft.plan.network?.cellularDetection:null};revision=draft.revision;
  selectProbeEntry(null,'',null);
  $('draft-id').value=draft.id;$('target-kind').value=draft.targetKind;$('target-id').value=draft.targetId;
- $('base-revision').value=String(draft.baseRevision);$('base-hash').value=draft.baseHash;$('plan').value=text;$('route-check-target').value='';$('route-check-ip').value='';$('route-check-country-class').value='';
+ $('base-revision').value=String(draft.baseRevision);$('base-hash').value=draft.baseHash;$('plan').value=text;$('route-check-target').value='';$('route-check-ip').value='';$('route-check-digest').value='';$('route-check-country-class').value='';
  $('draft-version').textContent=`Версия черновика: ${draft.revision}`;
 }
 function clearSourceSnapshot(){
@@ -3690,7 +3773,7 @@ addEventListener('hashchange',()=>{
  setNavExpanded(false);
  if(authenticated&&!pending&&linkedDevice())void work(openLinkedDevice);
 });$('open-draft').onclick=()=>work(openDraft);
-$('new-draft').onclick=()=>work(async()=>{referenceRecipient=null;revision=0;opened=null;$('draft-id').value=crypto.randomUUID();$('target-kind').value='device';$('target-id').value='';$('base-revision').value='0';$('base-hash').value='';$('plan').value='';$('route-check-target').value='';$('route-check-ip').value='';$('route-check-country-class').value='';$('draft-version').textContent='Новый черновик';status('Новый личный черновик. Выберите адресата и заполните план.');});
+$('new-draft').onclick=()=>work(async()=>{referenceRecipient=null;revision=0;opened=null;$('draft-id').value=crypto.randomUUID();$('target-kind').value='device';$('target-id').value='';$('base-revision').value='0';$('base-hash').value='';$('plan').value='';$('route-check-target').value='';$('route-check-ip').value='';$('route-check-digest').value='';$('route-check-country-class').value='';$('draft-version').textContent='Новый черновик';status('Новый личный черновик. Выберите адресата и заполните план.');});
 $('draft-form').onsubmit=event=>{event.preventDefault();work(save);};$('retry-save').onclick=()=>work(retry);
 $('plan').oninput=()=>{selectProbeEntry(null,'',null);drawRouteChecks();layerControls();};
 for(const id of ['draft-id','target-id','target-kind','base-revision','base-hash'])$(id).addEventListener('input',()=>{drawRouteChecks();layerControls();});
@@ -3965,7 +4048,7 @@ $('route-check-required').onchange=()=>{
   row.required=value;applyRouteChecks(current);
  });
 };
-$('route-check-method').onchange=()=>{$('route-check-ip').value='';$('route-check-country-class').value='';drawRouteChecks();};
+$('route-check-method').onchange=()=>{$('route-check-ip').value='';$('route-check-digest').value='';$('route-check-country-class').value='';drawRouteChecks();};
 $('route-check-add').onclick=()=>{
  const path=$('route-check-path').value,method=$('route-check-method').value,target=$('route-check-target').value;
  const expectedIP=$('route-check-ip').value.trim();
@@ -3983,6 +4066,11 @@ $('route-check-add').onclick=()=>{
    if(!/^[0-9a-fA-F:.]{2,45}$/.test(expectedIP))throw Error('invalid');
    check.expected_ip=expectedIP;
   }
+  if(method==='https_body'){
+   const digest=$('route-check-digest').value;
+   if(!/^[0-9a-fA-F]{64}$/.test(digest))throw Error('invalid');
+   check.expected_body_sha256=digest.toLowerCase();
+  }
   if(method==='https_status'){
    const verb=$('route-check-verb').value,code=$('route-check-status').value;
    if(!['HEAD','GET'].includes(verb)||!/^[2-5][0-9]{2}$/.test(code))throw Error('invalid');
@@ -3991,7 +4079,7 @@ $('route-check-add').onclick=()=>{
   let group=current.checks.find(row=>row.outbound===path);
   if(!group){if(current.checks.length>=16)throw Error('invalid');group={outbound:path,required,checks:[]};current.checks.push(group);}
   if(group.profile||group.checks.length>=4||group.checks.some(row=>sameRouteCheck(row,check)))throw Error('invalid');
-  group.required=required;group.checks.push(check);applyRouteChecks(current);$('route-check-target').value='';$('route-check-ip').value='';
+  group.required=required;group.checks.push(check);applyRouteChecks(current);$('route-check-target').value='';$('route-check-ip').value='';$('route-check-digest').value='';
  });
 };
 $('discard-save').onclick=()=>work(async()=>{const kind=pendingKind,expected=kind==='source'?JSON.parse(pending).payload.source:sourceIdentity;pending=null;if(kind==='resource')await inspectProvider();else if(kind.startsWith('layer-')){layerPreview=null;layerJob=null;await loadLayerDraft();}else if(kind==='draft')await openDraft();else if(expected)showSource(await action('source.get',{id:expected.id}),expected);});

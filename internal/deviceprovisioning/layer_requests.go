@@ -538,7 +538,7 @@ func (c *ConfigurationControl) get(ctx context.Context, actor, id string, author
 		return r, e
 	}
 	r.Result = append(json.RawMessage(nil), rawResult...)
-	if r.State == "rejected" && r.Error == "configuration_denied" && rawResult == nil && catalog.ConfigurationReviewRequested(ctx) {
+	if r.State == "rejected" && r.Error == "configuration_denied" && rawResult == nil && catalog.ConfigurationRejectionRequested(ctx) {
 		unsupported, until, err := unsupportedChainReview(ctx, tx, actor, id, action, kind, target, current().Unix())
 		if err != nil {
 			return r, err

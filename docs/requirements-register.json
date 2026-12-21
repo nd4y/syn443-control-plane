@@ -800,9 +800,11 @@
         "web-tests/control.spec.js",
         "internal/configuration/graph.go",
         "internal/configuration/carrier_test.go",
-        "internal/configuration/network.go"
+        "internal/configuration/network.go",
+        "internal/configuration/graph_issued_path_test.go",
+        "internal/policy/issued_settings_test.go"
       ],
-      "implementationScope": "The declaration predicate checks mode, features, directed edges, distinct hops and a maximum of four slots. The device card displays configured detours in connection order and identifies dynamic selection.",
+      "implementationScope": "The declaration predicate checks mode, features, directed edges, distinct hops and a maximum of four slots. The device card displays configured detours in connection order and identifies dynamic selection. Long names use bounded internal hop labels. An invalid detour prevents a misleading shortened projection. Previously persisted views may require a new publication.",
       "remainingScope": "Associate actual runtime selection and exit observations with the issued path, and verify protected-socket and DNS bootstrap behavior for each supported physical chain."
     },
     {
@@ -813,9 +815,13 @@
         "docs/implementation-status.md#android-vpn-lifecycle-and-address-families",
         "internal/configuration/graph.go",
         "internal/configuration/carrier_test.go",
-        "internal/configuration/network.go"
+        "internal/configuration/network.go",
+        "internal/configuration/adaptive_compile.go",
+        "internal/configuration/adaptive_issued.go",
+        "internal/configuration/adaptive_ipv6_test.go"
       ],
-      "remainingScope": "Hosted Android emulator checks cover IPv4 and explicit IPv6 denial or tunneled egress. Physical dual-stack and transport-specific release acceptance remain open."
+      "remainingScope": "Hosted Android emulator checks cover IPv4 and explicit IPv6 denial or tunneled egress. Physical dual-stack and transport-specific release acceptance remain open.",
+      "implementationScope": "Explicit IPv6 routing checks include every reachable exit of an adaptive group both at compilation and independent issuance. External dual-stack acceptance remains open."
     },
     {
       "id": "PROTO-04",
@@ -836,6 +842,11 @@
       "text": "В обычной сети используются прямые management/signal и P2P пути. Relay разрешён только после неудачи прямого соединения или потери пути; начальный direct ICE timeout - 8 секунд, настраиваемый в проверяемом диапазоне. После relay сохраняются ограниченные попытки вернуться к P2P. Такое предпочтение соответствует модели NetBird. [Как работает NetBird](https://docs.netbird.io/about-netbird/how-netbird-works).",
       "status": "partial",
       "evidence": [
+        "docs/TESTING.md#transport-capabilities-and-direct-ice",
+        "console-ui/workspace.jsx",
+        "internal/chatweb/assets/control/app.js",
+        "web-tests/control-layer.spec.js",
+        "web-tests/control.spec.js",
         "docs/implementation-status.md#evidence-index-and-register-semantics",
         "docs/netbird-resource.md",
         "internal/netbirdapi/client.go",
@@ -855,6 +866,11 @@
       "text": "В ограниченной сети при разрешённой автоматике включается отдельный проверенный вариант NetBird через VLESS. Внешние соединения этого варианта должны идти через выбранный VLESS путь без скрытого direct bootstrap; неподдержанные UDP-пути не обходят прокси. В UI явно различаются direct/through VLESS и P2P/relay. Это разные свойства соединения.",
       "status": "partial",
       "evidence": [
+        "docs/TESTING.md#transport-capabilities-and-direct-ice",
+        "console-ui/workspace.jsx",
+        "internal/chatweb/assets/control/app.js",
+        "web-tests/control-layer.spec.js",
+        "web-tests/control.spec.js",
         "docs/implementation-status.md#evidence-index-and-register-semantics",
         "docs/netbird-resource.md",
         "internal/netbirdapi/client.go",
@@ -1767,9 +1783,11 @@
       "text": "Для gstatic 204 задаются точный URL, ожидаемый status204 и отсутствие тела; для HTTP200 ресурса задаются собственные признаки корректного ответа. Redirect, captcha, WAF page или changed schema не засчитываются автоматически как успех. Секретные headers/auth не пересылаются на другой origin; для другой цели требуется отдельное явное назначение credentials. У 2ip.ru возможен redirect на другой домен: разрешённая цепочка redirects и актуальный parser должны быть явно проверены администратором, а не приниматься как стабильный API. [2ip](https://2ip.ru/), [пример gstatic probe](https://connectivitycheck.gstatic.com/generate_204).",
       "status": "partial",
       "evidence": [
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "internal/routecheck/https_body_test.go",
+        "internal/configuration/https_body_test.go"
       ],
-      "implementationScope": "Per-outbound TCP/SSH/TLS/HTTPS all-of profiles and bounded scoped status/check/cancel.",
+      "implementationScope": "Per-outbound TCP/SSH/TLS/HTTPS all-of profiles and bounded scoped status/check/cancel. The editor and signed policy bind an exact HTTPS 200 body digest to each check. Unapproved readers cannot receive the marked policy. Endpoint classification and device acceptance require client evidence.",
       "remainingScope": "Full traffic-rule plans, any/quorum/stages, exit attribution and profile editor."
     },
     {
@@ -3998,8 +4016,14 @@
     {
       "id": "AC60",
       "specRow": " Redirect/captcha/changed body и отказ probe target | Результат не принят за здоровый путь автоматически; endpoint failure отделён от proxy failure |",
-      "status": "planned",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "internal/routecheck/https_body_test.go",
+        "internal/configuration/https_body_test.go",
+        "internal/deviceprovisioning/https_body_postgres_test.go",
+        "web-tests/control.spec.js"
+      ],
+      "implementationScope": "The editor and signed policy bind an exact HTTPS 200 body digest to each check. Unapproved readers cannot receive the marked policy. Endpoint classification and device acceptance require client evidence."
     },
     {
       "id": "AC61",

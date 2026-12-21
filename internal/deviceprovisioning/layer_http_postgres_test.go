@@ -122,6 +122,9 @@ func TestConfigurationHTTPRejectsUnsupportedChainWithoutChangingLegacyReceipts(t
 			t.Fatal("wrong publisher rejection", err)
 		}
 		read(queued.ID, op+" web", expected, "1")
+		read(queued.ID, op+" native reasons", expected, "reasons")
+		read(queued.ID, op+" mixed", "configuration_denied", "reasons", "1")
+		read(queued.ID, op+" invalid", "configuration_denied", "reason")
 		read(queued.ID, op+" native", "configuration_denied")
 		read(queued.ID, op+" duplicate", "configuration_denied", "1", "1")
 		legacy := ConfigurationRequestView{ID: queued.ID, State: "rejected", Error: "configuration_denied"}
@@ -166,6 +169,7 @@ func TestConfigurationHTTPRejectsUnsupportedChainWithoutChangingLegacyReceipts(t
 		t.Fatal(err)
 	}
 	read(id, "lost preview grant", "configuration_denied", "1")
+	read(id, "lost native preview grant", "configuration_denied", "reasons")
 }
 
 func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
@@ -209,6 +213,10 @@ func TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll(t *testing.T) {
 	var result ConfigurationPreviewResult
 	if identity.DecodeConfiguration(ready.Result, &result) != nil {
 		t.Fatal("HTTP preview result")
+	}
+	var mobile ConfigurationRequestView
+	if json.Unmarshal(call("configuration.request.get", "mobile read preview", map[string]string{"id": queued.ID}, 200, "reasons"), &mobile) != nil || !reflect.DeepEqual(ready, mobile) {
+		t.Fatal("rejection-only negotiation changed the signed native preview")
 	}
 	// The previous Control API returned this SQL value verbatim. Verify the
 	// exact installed Android shape even when only the publisher is upgraded.

@@ -3486,7 +3486,8 @@
                     "ssh_banner",
                     "https_exit_ip",
                     "https_exit_country",
-                    "https_status"
+                    "https_status",
+                    "https_body"
                   ]
                 },
                 "target": {
@@ -3516,6 +3517,12 @@
                   "type": "integer",
                   "minimum": 200,
                   "maximum": 599
+                },
+                "expected_body_sha256": {
+                  "type": "string",
+                  "minLength": 64,
+                  "maxLength": 64,
+                  "pattern": "^[0-9a-f]{64}$"
                 }
               },
               "allOf": [
@@ -3593,6 +3600,32 @@
                             "expected_status"
                           ]
                         }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "method": {
+                        "const": "https_body"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "expected_body_sha256"
+                    ],
+                    "properties": {
+                      "target": {
+                        "pattern": "^https://"
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "expected_body_sha256"
                       ]
                     }
                   }
@@ -4599,6 +4632,32 @@
               "target",
               "http_method",
               "expected_status"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "const": "https_body"
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "pattern": "^https://"
+              },
+              "expected_body_sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "method",
+              "target",
+              "expected_body_sha256"
             ]
           }
         ]

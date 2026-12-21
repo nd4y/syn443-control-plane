@@ -192,7 +192,7 @@ func TestPreviewBoundsRecipientManifestAndCapabilitySet(t *testing.T) {
 	if e != nil || a != b || input[0] != "policy.keybound.v2" || !previewDigest.MatchString(a) {
 		t.Fatal("capability hash unstable or input mutated")
 	}
-	full := make([]string, identity.MaxDeviceCapabilities)
+	full := make([]string, identity.MaxApprovedCapabilities)
 	for i := range full {
 		full[i] = strings.Repeat("x", i+1)
 	}

@@ -23,11 +23,23 @@ print(f'Contract {lock["version"]}: hashes, {len(data["cases"])} valid and {len(
 # Restrict schema metadata to the authorized capability snapshot and the
 # two documented responses in the marked policy read.
 enrollment_api = json.loads((root / "contracts/v1/enrollment-openapi.json").read_text())
+inventory_schemas = enrollment_api["components"]["schemas"]
+for name in ("Enroll", "CapabilityInput", "CapabilitySnapshot"):
+    assert inventory_schemas[name]["properties"]["capabilities"]["maxItems"] == 19
+for name in ("CapabilitySnapshot", "CapabilityRequest"):
+    assert inventory_schemas[name]["properties"]["version"]["maximum"] == 16
 hint = "X-SYN443-Device-Capability-Schema"
 for path, methods in enrollment_api["paths"].items():
     for method, action in methods.items():
         if not isinstance(action, dict):
             continue
+        proof_marker = [p for p in action.get("parameters", []) if p.get("name") == "X-SYN443-Accept-HTTPS-Body"]
+        negotiated = method == "get" and path in {"/v1/device/policy", "/v1/device/capabilities", "/v1/devices/capabilities"}
+        assert len(proof_marker) == int(negotiated)
+        if negotiated:
+            marker, = proof_marker
+            assert marker["in"] == "header" and marker["required"] is False
+            assert marker["schema"] == {"type": "string", "const": "1"}
         for status, response in action.get("responses", {}).items():
             header = response.get("headers", {}).get(hint)
             expected = method == "get" and (
@@ -36,7 +48,7 @@ for path, methods in enrollment_api["paths"].items():
             )
             assert (header is not None) == expected
             if expected:
-                assert header["schema"] == {"type": "string", "const": "18/15"}
+                assert header["schema"] == {"type": "string", "enum": ["18/15", "19/16"]}
 
 # LOG-07 is a data/model contract, not an enabled endpoint or trusted permit.
 assert {"support-status.schema.json", "support-status-vectors.json"} <= lock["files"].keys()
@@ -136,6 +148,23 @@ profile_row=profile_api["PlanOutboundChecks"]
 assert profile_row["additionalProperties"] is False and profile_row["required"]==["outbound","required"]
 assert profile_row["properties"]["profile"]=={"$ref":"#/components/schemas/RouteCheckProfileV2"}
 assert profile_row["oneOf"]==[{"required":["checks"],"not":{"required":["profile"]}},{"required":["profile"],"not":{"required":["checks"]}}]
+body_digest = {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"}
+body_checks = [item for item in profile_schema["$defs"]["check"]["oneOf"]
+               if item["properties"]["method"].get("const") == "https_body"]
+assert len(body_checks) == 1
+body_check = body_checks[0]
+assert body_check["additionalProperties"] is False
+assert set(body_check["properties"]) == set(body_check["required"]) == {"method", "target", "expected_body_sha256"}
+assert body_check["properties"]["expected_body_sha256"] == body_digest
+assert body_check["properties"]["target"]["pattern"] == "^https://"
+legacy_check = profile_row["properties"]["checks"]["items"]
+assert "https_body" in legacy_check["properties"]["method"]["enum"]
+assert legacy_check["properties"]["expected_body_sha256"] == body_digest
+assert {"if":{"properties":{"method":{"const":"https_body"}}},
+        "then":{"required":["expected_body_sha256"],"properties":{"target":{"pattern":"^https://"}}},
+        "else":{"not":{"required":["expected_body_sha256"]}}} in legacy_check["allOf"]
+body_payload = json.loads((root/"contracts/v1/policy-payload.schema.json").read_bytes())
+assert "route.https-body.v1" in body_payload["properties"]["requiredCapabilities"]["items"]["enum"]
 print("HTTP control Action uses the same closed check profile and exact XOR row")
 
 reconnect = json.loads((root / "contracts/v1/support-reconnect.schema.json").read_text())["$defs"]

@@ -531,6 +531,19 @@ The emitted engine spelling is `direct_ice_timeout_seconds`. Configure this
 option only on compatible clients. It never changes the managed identity and
 cannot authorize a physical path in VLESS mode.
 
+Both the personal setup form and the existing plan editor expose this
+choice. Clearing the input omits the timeout. The graph and portable plan
+decoders reject an explicit zero, null, a noninteger value, or a timeout
+on a VLESS node before normalizing the JSON. The editor only remembers a
+direct timeout while switching modes in the current local draft. Reloading
+a VLESS draft cannot recover a previously omitted timeout.
+
+The browser suite checks the two forms at phone width. Selecting VLESS
+requires an exit in the plan. The server resolves profile contents and
+validates every candidate at compilation. Editing does not publish the
+change, alter the overlay identity or automatically select a path when
+the physical network changes.
+
 The compiler distinguishes VLESS datagrams inside a TCP stream from the UDP
 carrier of XHTTP with HTTP/3. The first TLS ALPN selects the carrier unless
 REALITY selects HTTP/2. A selector must satisfy the carrier on every branch.

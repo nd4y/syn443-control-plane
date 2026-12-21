@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,25 @@ type policyOptIn struct{ capability, header string }
 
 var xmuxOptIn = policyOptIn{policy.RouteXHTTPXMux, acceptAdaptiveXMux}
 var detectorOptIn = policyOptIn{policy.CellularDetectionCapability, acceptCellularDetection}
+var bodyOptIn = policyOptIn{policy.RouteHTTPSBody, acceptHTTPSBody}
+
+func addHTTPSBodyFixture(root, _ map[string]any) {
+	group := root["route_checks"].([]any)[0].(map[string]any)
+	group["checks"] = append(group["checks"].([]any), map[string]any{
+		"method": "https_body", "target": "https://service.example.invalid/ready", "expected_body_sha256": strings.Repeat("b", 64),
+	})
+}
+
+func TestSQLHTTPSBodyDeliveryRequiresExactOptIn(t *testing.T) {
+	testPolicyDeliveryOptIn(t, []policyOptIn{bodyOptIn}, addHTTPSBodyFixture)
+}
+
+func TestSQLHTTPSBodyAndCellularDetectionRequireIndependentPolicyOptIns(t *testing.T) {
+	testPolicyDeliveryOptIn(t, []policyOptIn{detectorOptIn, bodyOptIn}, func(root, wire map[string]any) {
+		addDetectorFixture(root, wire)
+		addHTTPSBodyFixture(root, wire)
+	})
+}
 
 func TestSQLAdaptiveXMuxDeliveryRequiresExactOptInWithoutChangingPublication(t *testing.T) {
 	testPolicyDeliveryOptIn(t, []policyOptIn{xmuxOptIn}, addXMuxFixture)
@@ -97,7 +117,7 @@ func TestSQLCellularRecoveryHintRequiresCurrentVerifiedPublication(t *testing.T)
 	r := fetch()
 	expect(t, r, http.StatusOK)
 	if values := r.Header().Values(deviceCapabilitySchemaHeader); len(values) != 1 || values[0] != "18/15" ||
-		identity.MaxDeviceCapabilities != 18 || maximumCapabilityRevision != 15 {
+		identity.MaxDeviceCapabilities != 18 || identity.MaxApprovedCapabilities != 19 || maximumCapabilityRevision != 16 {
 		t.Fatal("verified delivery did not match the fixed API schema generation")
 	}
 	revision, sealed, envelope := publishedConfiguration(t, f, device.DeviceID)
@@ -124,6 +144,9 @@ func testPolicyDeliveryOptIn(t *testing.T, markers []policyOptIn, modify func(ma
 		if marker.capability == policy.CellularDetectionCapability {
 			recoveryHint = "18/15"
 		}
+	}
+	if slices.Contains(withMarker.RequiredCapabilities, policy.RouteHTTPSBody) {
+		recoveryHint = "19/16"
 	}
 	device, _, _ := f.registerWithCapabilities(t, markedKey, withMarker.RequiredCapabilities)
 	older, _, _ := f.registerWithCapabilities(t, legacyKey, legacy.RequiredCapabilities)
@@ -195,6 +218,7 @@ func testPolicyDeliveryOptIn(t *testing.T, markers []policyOptIn, modify func(ma
 		{"unsupported", []string{"2"}},
 		{"duplicate", []string{"1", "1"}},
 		{"combined", []string{"1, 1"}},
+		{"padded", []string{" 1"}},
 	}
 	for _, marker := range markers {
 		for _, tc := range invalidValues {
@@ -205,7 +229,11 @@ func testPolicyDeliveryOptIn(t *testing.T, markers []policyOptIn, modify func(ma
 			t.Run(name, func(t *testing.T) {
 				r := fetch(device, markedKey, etag, marker.header, tc.values...)
 				expect(t, r, http.StatusConflict)
-				assertHint(r, recoveryHint)
+				hint := recoveryHint
+				if marker.header == acceptHTTPSBody {
+					hint = "18/15"
+				}
+				assertHint(r, hint)
 				if r.Body.String() != "{\"code\":\"client_capability_required\"}\n" ||
 					r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Content-Type") != "application/json" ||
 					r.Header().Get("Date") != f.now.Format(http.TimeFormat) ||

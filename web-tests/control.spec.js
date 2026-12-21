@@ -113,6 +113,27 @@ test('phone displays configured entry and exit in network order and leaves balan
  await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
  await expect(page.locator('#issued-path')).toBeHidden();await expect(choice.locator('option')).toHaveCount(0);
 });
+test('phone preserves all four hops for long routes with the same prefix',async({page,request})=>{
+ const prefix='a'.repeat(63),first=prefix+'x',second=prefix+'y';
+ const boundary='syn443_hop_'+'b'.repeat(51)+'_1';
+ await openIssuedPaths(page,request,{routeFinal:first,outbounds:[
+  {tag:first,type:'vless',detour:'syn443_mid_2'},{tag:'syn443_mid_1',type:'ssh',detour:'start'},
+  {tag:'start',type:'http'},{tag:'syn443_mid_2',type:'socks',detour:'syn443_mid_1'},
+  {tag:second,type:'ssh',detour:'syn443_mid_4'},{tag:'syn443_mid_4',type:'http',detour:'syn443_mid_3'},
+  {tag:'syn443_mid_3',type:'socks',detour:'start'},{tag:boundary,type:'ssh',detour:'start'},
+  {tag:'choice',type:'selector',outbounds:[first,second],default:first}]});
+ const choice=page.getByLabel('Выход для просмотра'),steps=page.locator('#issued-path-steps li');
+ await expect(choice).toHaveValue(first);
+ await expect(steps).toHaveText(['start · HTTP','syn443_mid_1 · SSH','syn443_mid_2 · SOCKS',first+' · VLESS']);
+ await choice.selectOption(second);
+ await expect(steps).toHaveText(['start · HTTP','syn443_mid_3 · SOCKS','syn443_mid_4 · HTTP',second+' · SSH']);
+ await choice.selectOption(boundary);
+ await expect(steps).toHaveText(['start · HTTP',boundary+' · SSH']);
+ await choice.selectOption('choice');
+ await expect(page.locator('#issued-path-note')).toContainText('выбирает устройство');
+ await expect(steps).toHaveText(['choice · Селектор · варианты: '+first+', '+second]);
+ await expect.poll(()=>page.locator('#issued-path').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+});
 test('missing or circular detours never display a guessed route and switching to direct recovers',async({page,request})=>{
  await openIssuedPaths(page,request,{routeFinal:'cycle',outbounds:[
   {tag:'cycle',type:'vless',detour:'cycle'},{tag:'incomplete',type:'ssh',detour:'absent'},{tag:'direct',type:'direct'}]});
@@ -747,6 +768,46 @@ test('route checks editor changes only its private draft and restores saved chec
  state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
  expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
 });
+test('phone edits a NetBird path without changing identity or publishing',async({page,request})=>{
+ await reset(request);await page.setViewportSize({width:393,height:852});
+ await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);
+ const editor=page.locator('#mesh-path'),raw=page.locator('#plan'),mode=page.locator('#mesh-mode');
+ const timer=page.locator('#mesh-ice'),exit=page.locator('#mesh-detour'),apply=page.locator('#mesh-apply');
+ const current=async()=>JSON.parse(await raw.inputValue());
+ const value=structuredClone(plan);
+ const binding={tag:'mesh',overlayId:'team',resourceId:'provider-a',networkId:'team-a',identityEpoch:5,
+  managementUrl:'https://control.example.invalid',hostname:'desk'};
+ value.graph.netbird={...binding,mode:'direct',directIceTimeoutSeconds:12};
+ await expect(editor).toBeHidden();await raw.fill(JSON.stringify(value));
+ await expect(editor).toBeVisible();await expect(timer).toHaveValue('12');
+ await expect(exit).toBeDisabled();
+ for(const invalid of ['1','31','0','2.5','20e0',' 2','02']){
+  await timer.fill(invalid);await apply.click();await expect(timer).toBeFocused();
+  expect(await current()).toEqual(value);
+ }
+ await timer.fill('30');await apply.click();value.graph.netbird.directIceTimeoutSeconds=30;
+ expect(await current()).toEqual(value);
+ await mode.selectOption('vless');await expect(timer).toBeDisabled();
+ await expect(exit.locator('option')).toHaveText(['Выберите выход','proxy']);
+ await apply.click();await expect(exit).toBeFocused();expect(await current()).toEqual(value);
+ await exit.selectOption('proxy');await apply.click();
+ value.graph.netbird={...binding,mode:'vless',detour:'proxy'};
+ expect(await current()).toEqual(value);
+ await mode.selectOption('direct');await expect(timer).toHaveValue('30');
+ await timer.fill('');await apply.click();
+ value.graph.netbird={...binding,mode:'direct'};expect(await current()).toEqual(value);
+ await timer.fill('2');await apply.click();await mode.selectOption('vless');
+ await exit.selectOption('proxy');await apply.click();
+ value.graph.netbird={...binding,mode:'vless',detour:'proxy'};
+ expect(await current()).toEqual(value);
+ await page.locator('#save-draft').click();await expect(page.locator('#draft-version')).toContainText('Версия черновика: 1');
+ await raw.fill('{}');await expect(editor).toBeHidden();await page.locator('#open-draft').click();
+ await expect(mode).toHaveValue('vless');await expect(exit).toHaveValue('proxy');
+ await mode.selectOption('direct');await expect(timer).toHaveValue('');
+ expect((await current()).graph.netbird).toEqual(value.graph.netbird);
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
+});
 test('saved route checks match the Android delivery fixture',async({page,request})=>{
  const rows=JSON.parse(readFileSync(new URL('../tools/testdata/route-check-delivery.json',import.meta.url),'utf8'));
  await reset(request);await page.setViewportSize({width:393,height:852});
@@ -808,6 +869,39 @@ test('changing draft ownership or replacing the document drops unsubmitted route
  await page.locator('#target-id').fill('device-a');await expect(target).toHaveValue('');await method.selectOption('https_exit_ip');await expect(page.locator('#route-check-ip')).toHaveValue('');
  await target.fill('https://unsaved.example.invalid/address');const raw=page.locator('#plan');await raw.fill(JSON.stringify(plan));
  await expect(target).toHaveValue('');await expect(method).toHaveValue('tcp');expect(JSON.parse(await raw.inputValue()).network.routeChecks).toBeUndefined();
+});
+
+test('Exact HTTPS body checks bind the digest to one route and preserve status-only checks',async({page,request})=>{
+ await reset(request);await page.setViewportSize({width:390,height:844});await page.goto(origin+'/#draft-title');await draft(page);
+ const method=page.locator('#route-check-method'),target=page.locator('#route-check-target');
+ const digest=page.getByLabel('SHA-256 ожидаемого ответа',{exact:true});
+ const add=page.locator('#route-check-add'),list=page.locator('#route-check-list li');
+ const url='https://service.example.invalid/readiness',first='ab'.repeat(32),second='cd'.repeat(32);
+ await expect(digest).toBeHidden();await method.selectOption('https_body');
+ await expect(digest).toBeVisible();await expect(page.locator('#route-check-verb')).toBeHidden();
+ await target.fill(url);
+ for(const bad of ['',first.slice(1),first+'a','z'.repeat(64)]){
+  await digest.fill(bad);await add.click();await expect(list).toHaveCount(0);
+ }
+ await target.fill('http://service.example.invalid/readiness');await digest.fill(first);await add.click();
+ await expect(list).toHaveCount(0);
+ await target.fill(url);await digest.fill(first.toUpperCase());await add.click();await expect(list).toHaveCount(1);
+ await expect(digest).toHaveValue('');await target.fill(url);await digest.fill(first);await add.click();
+ await expect(list).toHaveCount(1);await digest.fill(second);await add.click();await expect(list).toHaveCount(2);
+ await digest.fill(first);await method.selectOption('https_status');await expect(digest).toBeHidden();
+ await target.fill(url);await add.click();await expect(list).toHaveCount(3);
+ await method.selectOption('https_body');await expect(digest).toHaveValue('');
+ await expect(list.first()).toContainText('GET · 200 · SHA-256');
+ await expect(list.first()).not.toContainText(first);
+ await page.locator('#save-draft').click();await expect(page.locator('#draft-version')).toContainText('Версия черновика: 1');
+ await page.locator('#plan').fill('{}');await page.locator('#open-draft').click();
+ await expect(list).toHaveCount(3);
+ const saved=JSON.parse(await page.locator('#plan').inputValue()).network.routeChecks;
+ expect(saved).toEqual([{outbound:'proxy',required:false,checks:[{method:'https_body',target:url,expected_body_sha256:first},
+  {method:'https_body',target:url,expected_body_sha256:second},
+  {method:'https_status',target:url,http_method:'HEAD',expected_status:200}]}]);
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
 });
 
 test('HTTPS status checks retain the chosen verb and status for each route draft',async({page,request})=>{

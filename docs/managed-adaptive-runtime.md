@@ -118,8 +118,10 @@ must already have the approved capability. Policy reads additionally require
 reads stay available to older clients with a compatible assignment.
 
 Only after authenticating the device and verifying its current key-bound
-policy, a detector-marked policy read also returns the single literal
-`X-SYN443-Device-Capability-Schema: 18/15`. It accompanies marked successful
+policy, a detector or exact-body policy read returns one
+`X-SYN443-Device-Capability-Schema` value. A single
+`X-SYN443-Accept-HTTPS-Body: 1` selects `19/16`. All other readers receive
+`18/15`. The hint accompanies marked successful
 reads and the existing `client_capability_required` denial for a missing or
 invalid read marker. The two numbers describe this API generation's maximum
 capability count and approved-history revision. They do not describe the

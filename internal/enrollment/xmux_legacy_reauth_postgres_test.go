@@ -60,6 +60,31 @@ func TestCellularCapabilityReauthenticationRequiresRealApprovedAncestors(t *test
 	})
 }
 
+func TestHTTPSBodyReauthenticationRequiresRealApprovedAncestors(t *testing.T) {
+	legacy := makeLegacyCapabilityFixture()
+	xmux := append(slices.Clone(legacy), policy.RouteXHTTPXMux)
+	detector := append(slices.Clone(xmux), policy.CellularDetectionCapability)
+	body := append(slices.Clone(xmux), policy.RouteHTTPSBody)
+	both := append(slices.Clone(detector), policy.RouteHTTPSBody)
+	staged := [][]string{{policy.RouteXHTTPXMux}, {policy.CellularDetectionCapability}, {policy.RouteHTTPSBody}}
+	direct := [][]string{{policy.RouteXHTTPXMux, policy.CellularDetectionCapability, policy.RouteHTTPSBody}}
+	testLegacyCapabilityEnrollment(t, 19, []legacyCapabilityCase{
+		{"exact-nineteen", legacy, staged, both, http.StatusOK},
+		{"detector-first", legacy, staged, detector, http.StatusOK},
+		{"body-first", body, [][]string{{policy.CellularDetectionCapability}}, body, http.StatusOK},
+		{"approved-seventeen", legacy, staged, xmux, http.StatusOK},
+		{"approved-sixteen", legacy, staged, legacy, http.StatusOK},
+		{"direct-sixteen", legacy, direct, legacy, http.StatusOK},
+		{"skipped-seventeen", legacy, direct, xmux, http.StatusConflict},
+		{"never-approved-body-first", legacy, staged, body, http.StatusConflict},
+		{"invalid-projection", legacy, staged, append(slices.Clone(legacy), policy.RouteHTTPSBody), http.StatusConflict},
+	})
+	testLegacyCapabilityEnrollment(t, 18, []legacyCapabilityCase{
+		{"body-after-xmux", xmux, [][]string{{policy.RouteHTTPSBody}}, xmux, http.StatusOK},
+		{"fresh-body-no-predecessor", body, nil, xmux, http.StatusConflict},
+	})
+}
+
 func testLegacyCapabilityEnrollment(t *testing.T, latestCount int, cases []legacyCapabilityCase) {
 	t.Helper()
 	for _, tc := range cases {
@@ -77,12 +102,12 @@ func testLegacyCapabilityEnrollment(t *testing.T, latestCount int, cases []legac
 			expect(t, current, http.StatusOK)
 
 			for index, added := range tc.steps {
-				c.call(t, "POST", capabilityBody(t, fmt.Sprintf("%s-step-%d", tc.name, index), c.snapshot(t), added...), http.StatusOK)
+				c.call(t, "POST", capabilityBody(t, fmt.Sprintf("%s-step-%d", tc.name, index), c.fullSnapshot(t), added...), http.StatusOK)
 				if err := c.publisher.ApproveCapabilitiesOnce(ctx, f.now); err != nil {
 					t.Fatal("approve exact availability", err)
 				}
 			}
-			before := c.snapshot(t)
+			before := c.fullSnapshot(t)
 			if len(before.Capabilities) != latestCount {
 				t.Fatal("expanded capability head missing")
 			}
@@ -120,7 +145,7 @@ func testLegacyCapabilityEnrollment(t *testing.T, latestCount int, cases []legac
 			if !bytes.Equal(served.Body.Bytes(), current.Body.Bytes()) {
 				t.Fatal("reauthentication altered the classic signed publication")
 			}
-			observed := c.snapshot(t)
+			observed := c.fullSnapshot(t)
 			var stored []byte
 			err = fixtureOwner.QueryRow("SELECT request_body FROM identity_devices WHERE id=$1", session.DeviceID).Scan(&stored)
 			if err != nil || !bytes.Equal(stored, original) || observed.Version != before.Version || observed.Hash != before.Hash {

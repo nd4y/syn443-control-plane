@@ -77,7 +77,8 @@ func (g Grant) Validate(now time.Time) error {
 		g.Template.DecisionBundle != "" || hasCapability(g.Template.RequiredCapabilities, policy.DecisionBundleCapability) ||
 		hasCapability(g.Template.RequiredCapabilities, policy.RouteExitCountry) || hasCapability(g.Template.RequiredCapabilities, policy.RouteDecision) ||
 		hasCapability(g.Template.RequiredCapabilities, policy.RouteAdaptiveTCP) || hasCapability(g.Template.RequiredCapabilities, policy.RouteXHTTPXMux) || hasCapability(g.Template.RequiredCapabilities, policy.RouteCheckPlanV2) ||
-		hasCapability(g.Template.RequiredCapabilities, policy.RouteHTTPSStatus) || hasCapability(g.Template.RequiredCapabilities, policy.HomeWiFiProof) ||
+		hasCapability(g.Template.RequiredCapabilities, policy.RouteHTTPSStatus) || hasCapability(g.Template.RequiredCapabilities, policy.RouteHTTPSBody) ||
+		hasCapability(g.Template.RequiredCapabilities, policy.HomeWiFiProof) ||
 		hasCapability(g.Template.RequiredCapabilities, policy.NetworkModeSelection) || hasCapability(g.Template.RequiredCapabilities, policy.CellularDetectionCapability) {
 		return identity.ErrInvalid
 	}
@@ -210,7 +211,7 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 		return ErrDenied
 	}
 	var request Request
-	if identity.Decode(s.Raw, &request, true) != nil {
+	if identity.Decode(s.Raw, &request, true) != nil || len(request.Capabilities) > identity.MaxDeviceCapabilities {
 		return identity.ErrInvalid
 	}
 	thumb, e := request.Key.Thumbprint()

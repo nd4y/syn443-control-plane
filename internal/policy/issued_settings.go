@@ -135,18 +135,18 @@ func (p Payload) ConsoleSettings() *IssuedSettings {
 		default:
 			continue
 		}
-		if outbound.Tag = issuedTag(outbound.Tag); outbound.Tag == "" {
-			continue
+		// Omitting a known hop shifts indices. Redacting an upstream, a
+		// choice or its default can silently change the displayed route.
+		if issuedTag(outbound.Tag) == "" ||
+			(outbound.Detour != "" && issuedTag(outbound.Detour) == "") ||
+			(outbound.Default != "" && issuedTag(outbound.Default) == "") {
+			return nil
 		}
-		outbound.Detour = issuedTag(outbound.Detour)
-		outbound.Default = issuedTag(outbound.Default)
-		members := make([]string, 0, len(outbound.Members))
 		for _, member := range outbound.Members {
-			if tag := issuedTag(member); tag != "" {
-				members = append(members, tag)
+			if issuedTag(member) == "" {
+				return nil
 			}
 		}
-		outbound.Members = members
 		view.Outbounds = append(view.Outbounds, outbound)
 	}
 	if len(view.Outbounds) == 0 {

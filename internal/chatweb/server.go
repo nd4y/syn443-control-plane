@@ -378,10 +378,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	planned := false
 	if control && !bounds && !profileCheck && !replay && !explain && !cohorts && !groupImpact && !archiveDownload &&
 		!validConsoleAction(raw, sourceImport, consoleActionCapabilities{status: s.config.ControlSupportStatus, reconnect: s.config.ControlSupportReconnect, archive: s.config.ControlSupportArchive, routeDiagnostic: s.config.ControlSupportRouteDiagnostic}) {
-		fail(w, 400)
-		return
+		planned = r.URL.Path == "/control/action" && plannedConsoleAction(raw)
+		if !planned {
+			fail(w, 400)
+			return
+		}
 	}
 	select {
 	case v.gate <- struct{}{}:
@@ -399,7 +403,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.clock().Add(30 * time.Second).Before(v.accessUntil) {
-		if v.refresh == "" || s.token(ctx, v, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {v.refresh}, "client_id": {s.config.ClientID}}) != nil {
+		if planned || v.refresh == "" || s.token(ctx, v, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {v.refresh}, "client_id": {s.config.ClientID}}) != nil {
 			fail(w, 401)
 			return
 		}
@@ -413,6 +417,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if control {
 		if !v.principal.HasScope("syn443.control") {
 			fail(w, 403)
+			return
+		}
+		if planned {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "not_implemented"})
 			return
 		}
 		if archiveDownload {

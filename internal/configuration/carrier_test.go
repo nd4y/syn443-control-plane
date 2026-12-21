@@ -10,6 +10,80 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
+func TestNetBirdTimeoutPresenceAtPortableBoundaries(t *testing.T) {
+	marshal := func(v any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	for _, mode := range []string{"direct", "vless"} {
+		p := netbirdPlan()
+		p.Graph.NetBird.Mode = mode
+		if mode == "vless" {
+			p.Graph.NetBird.Detour = "tunnel"
+		}
+		original := marshal(p.Graph.NetBird)
+		if bytes.Contains(original, []byte("directIceTimeoutSeconds")) {
+			t.Fatal("omitted direct timeout changed the default wire")
+		}
+		check := func(member string, seconds int, valid bool) {
+			t.Helper()
+			node := original
+			if member != "" {
+				node = bytes.Replace(original, []byte(`"mode":`), []byte(member+`,"mode":`), 1)
+			}
+			graph := bytes.Replace(marshal(p.Graph), original, node, 1)
+			plan := bytes.Replace(marshal(p), original, node, 1)
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(plan, &fields); err != nil {
+				t.Fatal("invalid fixture", err)
+			}
+			layer := Layer{ID: "base", Kind: "template", Revision: 1}
+			for _, key := range []string{"schemaVersion", "graph", "network", "activation"} {
+				layer.Changes = append(layer.Changes, Change{Path: "/" + key, Operation: "set", Value: fields[key]})
+			}
+			before := NetBirdNode{Tag: "unchanged", DirectICETimeoutSeconds: 15}
+			decoded := before
+			nodeErr := json.Unmarshal(node, &decoded)
+			g, graphErr := DecodeGraph(graph)
+			owned, planErr := DecodeNetworkPlan(plan)
+			_, merged, mergeErr := MergeNetworkPlan(t.Context(), []Layer{layer})
+			for path, err := range map[string]error{"node": nodeErr, "graph": graphErr, "plan": planErr, "merged": mergeErr} {
+				if valid && err != nil || !valid && !errors.Is(err, ErrInvalid) {
+					t.Fatalf("%s %s %q: unexpected admission %v", mode, path, member, err)
+				}
+			}
+			if !valid {
+				if decoded != before {
+					t.Fatal("failed decode mutated the destination")
+				}
+				return
+			}
+			if decoded.DirectICETimeoutSeconds != seconds || !bytes.Equal(marshal(decoded), node) ||
+				!bytes.Equal(marshal(g), graph) || !bytes.Equal(marshal(owned), plan) || !bytes.Equal(marshal(merged), plan) {
+				t.Fatal("valid timeout changed canonical bytes", mode, member)
+			}
+		}
+		check("", 0, true)
+		for _, raw := range []string{"0", "-0", "null", `"8"`, "false", "[]", "{}", "-1", "1", "31", "8.0", "8.5", "8e0"} {
+			check(`"directIceTimeoutSeconds":`+raw, 0, false)
+		}
+		for _, member := range []string{
+			`"directICETimeoutSeconds":8`, `"direct_ice_timeout_seconds":8`, `"unrelatedField":8`,
+			`"directIceTimeoutSeconds":0,"directIceTimeoutSeconds":8`,
+			`"directIceTimeoutSeconds":8,"directIceTimeout\u0053econds":8`,
+		} {
+			check(member, 0, false)
+		}
+		check(`"directIceTimeoutSeconds":2`, 2, mode == "direct")
+		check(`"directIceTimeoutSeconds":8`, 8, mode == "direct")
+		check(`"directIceTimeoutSeconds":30`, 30, mode == "direct")
+	}
+}
+
 func TestDirectNetBirdTimeoutRoundTripAndStrictEmergency(t *testing.T) {
 	p := netbirdPlan()
 	for _, seconds := range []int{0, 2, 8, 30, -1, 1, 31} {

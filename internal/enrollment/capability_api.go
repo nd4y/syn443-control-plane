@@ -28,6 +28,7 @@ type CapabilityRequestView struct {
 	Error     string `json:"error,omitempty"`
 }
 type CapabilityReceipt struct {
+	legacyRead bool   // GET negotiation only. Never serialized into approval evidence.
 	Token      string `json:"token"`
 	Proof      string `json:"proof"`
 	URI        string `json:"uri"`
@@ -69,6 +70,12 @@ func (s *Store) queueCapability(ctx context.Context, tx *sql.Tx, a account, devi
 		return nil, e
 	}
 	if len(raw) == 0 {
+		if receipt.legacyRead {
+			state, e = legacyReadSnapshot(ctx, tx, device, state, request.Capabilities)
+			if e != nil {
+				return nil, e
+			}
+		}
 		return CapabilitySnapshot{CapabilityState: state, AuthorityHash: identity.Hash([]byte(device + "/" + a.Owner + "/" + jkt + "/" + a.Grant))}, nil
 	}
 	input, e := capabilityInput(raw)

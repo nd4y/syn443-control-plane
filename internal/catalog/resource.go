@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"time"
 
@@ -25,16 +26,27 @@ type Resource struct {
 
 func (Resource) String() string   { return "CatalogResource([redacted])" }
 func (Resource) GoString() string { return "CatalogResource([redacted])" }
+
+var errPlannedResource = errors.New("not_implemented")
+
+func (r Resource) planned() bool {
+	switch r.ProviderType {
+	case "panel.x-ui", "panel.3x-ui", "overlay.tailscale", "overlay.zerotier":
+		return true
+	}
+	return false
+}
+
 func (r Resource) Validate() error {
 	if !sourceIdentifier.MatchString(r.ID) || len(r.Name) < 1 || len(r.Name) > 256 || r.Revision < 0 || r.Revision > 9007199254740991 {
 		return ErrInvalid
 	}
-	switch r.ProviderType {
-	case resources.Remnawave:
+	switch {
+	case r.ProviderType == resources.Remnawave:
 		if r.APIVersion != "3.4" {
 			return ErrInvalid
 		}
-	case "panel.x-ui", "panel.3x-ui", "overlay.tailscale", "overlay.zerotier":
+	case r.planned():
 		if r.Enabled || len(r.APIVersion) > 64 {
 			return ErrDenied
 		}
@@ -162,7 +174,13 @@ func (s *Store) GetResource(ctx context.Context, actor Actor, id string, now tim
 	return r, impact, tx.Commit()
 }
 func (s *Store) PutResource(ctx context.Context, actor Actor, r Resource, secret SecretPatch, impactHash, request string, now time.Time) (Resource, error) {
-	if r.Validate() != nil || r.State != "" || r.LastSync != 0 || !identifier.MatchString(request) {
+	// Validate reserved metadata as inactive. Reject activation after the
+	// usual authority, revision and patch checks, before any adapter or write.
+	metadata := r
+	if r.planned() {
+		metadata.Enabled = false
+	}
+	if metadata.Validate() != nil || r.State != "" || r.LastSync != 0 || !identifier.MatchString(request) {
 		return Resource{}, ErrInvalid
 	}
 	body, _ := json.Marshal(struct {
@@ -222,7 +240,14 @@ func (s *Store) PutResource(ctx context.Context, actor Actor, r Resource, secret
 	if e != nil {
 		return Resource{}, e
 	}
-	if r.ProviderType == resources.Remnawave {
+	if r.planned() {
+		if r.Enabled {
+			return Resource{}, errors.Join(ErrInvalid, errPlannedResource)
+		}
+		if len(raw) > 0 {
+			return Resource{}, errors.Join(ErrDenied, errPlannedResource)
+		}
+	} else if r.ProviderType == resources.Remnawave {
 		if len(raw) > 0 {
 			credential, e := readResourceCredential(raw)
 			if e != nil {

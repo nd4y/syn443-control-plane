@@ -20,8 +20,20 @@ import (
 
 const acceptAdaptiveXMux = "X-SYN443-Accept-Adaptive-XMux"
 const acceptCellularDetection = "X-SYN443-Accept-Cellular-Detection"
+const acceptHTTPSBody = "X-SYN443-Accept-HTTPS-Body"
 const deviceCapabilitySchemaHeader = "X-SYN443-Device-Capability-Schema"
-const deviceCapabilitySchema = "18/15"
+
+func acceptedFeature(r *http.Request, header string) bool {
+	values := r.Header.Values(header)
+	return len(values) == 1 && values[0] == "1"
+}
+
+func deviceCapabilitySchema(r *http.Request) string {
+	if acceptedFeature(r, acceptHTTPSBody) {
+		return "19/16"
+	}
+	return "18/15"
+}
 
 var errClientCapabilityRequired = errors.New("client capability required")
 
@@ -423,7 +435,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failure(w, identity.ErrInvalid)
 			return
 		}
-		value, e := a.Store.CapabilityOIDC(ctx, principal, proof, raw, CapabilityReceipt{Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
+		value, e := a.Store.CapabilityOIDC(ctx, principal, proof, raw, CapabilityReceipt{legacyRead: r.Method == http.MethodGet && !acceptedFeature(r, acceptHTTPSBody), Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
 		if e != nil {
 			failure(w, e)
 			return
@@ -555,13 +567,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/v1/device/capabilities" {
-		value, e := a.Store.CapabilityDevice(ctx, binding, token, proof, raw, CapabilityReceipt{Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
+		value, e := a.Store.CapabilityDevice(ctx, binding, token, proof, raw, CapabilityReceipt{legacyRead: r.Method == http.MethodGet && !acceptedFeature(r, acceptHTTPSBody), Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
 		if e != nil {
 			failure(w, e)
 			return
 		}
 		if r.Method == http.MethodGet {
-			w.Header().Set(deviceCapabilitySchemaHeader, deviceCapabilitySchema)
+			w.Header().Set(deviceCapabilitySchemaHeader, deviceCapabilitySchema(r))
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(value)
@@ -631,19 +643,17 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Recovery metadata describes this API generation, not the device's row or
 	// an approval. Only the already authenticated and verified marked policy
 	// may expose it, including its existing read-opt-in denial below.
-	if hasCapability(assigned.RequiredCapabilities, policy.CellularDetectionCapability) {
-		w.Header().Set(deviceCapabilitySchemaHeader, deviceCapabilitySchema)
+	if hasCapability(assigned.RequiredCapabilities, policy.CellularDetectionCapability) || hasCapability(assigned.RequiredCapabilities, policy.RouteHTTPSBody) {
+		w.Header().Set(deviceCapabilitySchemaHeader, deviceCapabilitySchema(r))
 	}
 	for _, marker := range [...]struct{ capability, header string }{
 		{policy.RouteXHTTPXMux, acceptAdaptiveXMux},
 		{policy.CellularDetectionCapability, acceptCellularDetection},
+		{policy.RouteHTTPSBody, acceptHTTPSBody},
 	} {
-		if hasCapability(assigned.RequiredCapabilities, marker.capability) {
-			accepted := r.Header.Values(marker.header)
-			if len(accepted) != 1 || accepted[0] != "1" {
-				failure(w, errClientCapabilityRequired)
-				return
-			}
+		if hasCapability(assigned.RequiredCapabilities, marker.capability) && !acceptedFeature(r, marker.header) {
+			failure(w, errClientCapabilityRequired)
+			return
 		}
 	}
 	if witness != "" {

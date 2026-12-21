@@ -5,6 +5,14 @@ import xml.etree.ElementTree as ET
 root = ET.parse(Path(__file__).resolve().parent.parent / 'web-tests/results.xml').getroot()
 cases = list(root.iter('testcase'))
 expected = {
+    'phone edits a NetBird path without changing identity or publishing',
+    'phone validates direct NetBird ICE timeout before preparing a personal plan',
+    'phone prepares a personal NetBird plan through the selected VLESS profile',
+    'phone resets NetBird transport and ICE when the recipient or template changes',
+    'saved route checks match the Android delivery fixture',
+    'phone preserves all four hops for long routes with the same prefix',
+    'Exact HTTPS body checks bind the digest to one route and preserve status-only checks',
+    'incompatible proxy chain keeps the private draft and cannot be published',
     'retiring a subscription clears abandoned secrets and sends only the removal',
     'dependency preview keeps a source draft and distinguishes unknown from unused profiles',
     'look up an exact incident without opening or acknowledging a thread on standalone',

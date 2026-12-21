@@ -79,7 +79,7 @@ func applyPreparedConfiguration(payload *policy.Payload, prepared *PreparedConfi
 	if json.Unmarshal(raw, &root) != nil {
 		return identity.ErrInvalid
 	}
-	hasProfile := false
+	var hasProfile, hasHTTPSBody bool
 	if checks, present := root["route_checks"]; present {
 		plans, e := routecheck.DecodePlans(checks)
 		if e != nil {
@@ -87,9 +87,11 @@ func applyPreparedConfiguration(payload *policy.Payload, prepared *PreparedConfi
 		}
 		for _, plan := range plans {
 			hasProfile = hasProfile || plan.Profile != nil
+			hasHTTPSBody = hasHTTPSBody || slices.ContainsFunc(plan.AllChecks(), func(c routecheck.Check) bool { return c.Method == "https_body" })
 		}
 	}
-	if hasProfile != slices.Contains(prepared.RequiredCapabilities, policy.RouteCheckPlanV2) {
+	if hasProfile != slices.Contains(prepared.RequiredCapabilities, policy.RouteCheckPlanV2) ||
+		hasHTTPSBody != slices.Contains(prepared.RequiredCapabilities, policy.RouteHTTPSBody) {
 		return ErrDenied
 	}
 	_, modeSelection := root["network_mode"]

@@ -12,14 +12,16 @@ version/hash/set and an opaque authority binding. Version0 is derived from the
 original approved request. Neither endpoint accepts a target device/owner URL.
 
 The authenticated device snapshot returns one `X-SYN443-Device-Capability-Schema`
-header. `18/15` gives the maximum accepted capability count and history revision
-for this API. Device proposals still require independent publisher approval.
+header. Existing readers receive `18/15`. A single
+`X-SYN443-Accept-HTTPS-Body: 1` on the device GET selects `19/16` for
+the maximum inventory and history revision supported by this API.
+Device proposals still require independent publisher approval.
 A client with a legacy snapshot and no schema hint can continue reading its
 compatible signed policy using the approved capabilities it already has.
 
 POST to the same endpoint submits closed `requestId`, `previousHash` and
 `capabilities`. The set must retain all currently approved features, contain the
-three base capabilities, and have at most 18 distinct bounded names. Reordering
+three base capabilities, and have at most 19 distinct bounded names. Reordering
 and an already aligned set do not create another version. A changed request
 under the same ID conflicts; a lost acknowledgement returns the original result
 after authentication/live scope is checked again. Only API request columns are
@@ -46,7 +48,7 @@ and roles before starting the updated binaries; runtime never self-migrates.
 Pending requests are limited to4 and retained request receipts to64 per device.
 Expired queued requests are rejected and credentials erased; terminal metadata
 is cleaned after24hours in bounded batches. Strict capability additions imply at
-most 15 approved versions. Historical availability is non-secret and immutable.
+most 16 approved versions. Historical availability is non-secret and immutable.
 Current head/version/hash/canonical-body corruption fails closed. Original
 enrollment evidence, local device keys, sessions and native VPN intent are not
 rewritten by an upgrade. Ordinary renewal and actual configuration previews use
@@ -77,3 +79,29 @@ bounded cleanup, original-evidence preservation and least-privilege boundaries.
 Three separate80% source gates are added. This server source is pending Actions
 acceptance. Android protocol, durable update admission/retry and exact integrated
 device acceptance remain required; this component does not complete M2/M3.
+
+## Rolling out exact response checks
+
+Migrate the database and replace all readers, writers and signers before
+approving a body-capable device. Rehearse the migration and retain a verified
+backup. Fresh enrollment and invitations still accept at most 18 names.
+A registered key can repeat its exact approved inventory. Approval of
+`route.https-body.v1` is independent of cellular detection and XMUX.
+GET /v1/device/policy with a body-dependent policy requires the same exact
+opt-in, otherwise the API returns 409. Other required opt-ins still apply.
+
+Both capability GETs support the same exact opt-in. Use it on the OIDC
+preflight as well as after a session is created. The legacy reader cannot
+use either the 18-name set with body checks or the 19-name set that also
+includes detection. For a body-capable head it receives the most recent
+compatible 17- or 16-name declaration only when its hash, revision and
+contents match the approved chain or immutable enrollment. Otherwise the
+read returns 409. No permissions are added. Historical hashes cannot
+authorize updates. The policy endpoint still checks every opt-in.
+
+Keep compatible API, signers and database readers in place. A newer
+policy without body checks does not remove approved capabilities. To
+withdraw the feature, suspend new approvals, publish a compatible policy
+and verify receipt. A device first enrolled with body checks may have no
+legacy declaration. Keep its current client or roll forward. Verify APK
+rollback on real devices separately from same-key API tests.
