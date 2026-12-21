@@ -20,16 +20,18 @@ const consoleImportLimit = 14*1024*1024 + 65536
 
 type consoleActionCapabilities struct{ status, reconnect, archive, routeDiagnostic bool }
 
+type consoleActionEnvelope struct {
+	Version   int             `json:"version"`
+	Action    string          `json:"action"`
+	RequestID string          `json:"requestId"`
+	Payload   json.RawMessage `json:"payload"`
+}
+
 // This BFF exposes only explicitly allowed control actions. It cannot
 // turn a browser draft into publication authority, accept arbitrary upstream
 // paths, or use a support-chat session to access the control audience.
 func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActionCapabilities) bool {
-	var request struct {
-		Version   int             `json:"version"`
-		Action    string          `json:"action"`
-		RequestID string          `json:"requestId"`
-		Payload   json.RawMessage `json:"payload"`
-	}
+	var request consoleActionEnvelope
 	limit := consoleActionLimit
 	if sourceImport {
 		limit = consoleImportLimit
@@ -76,7 +78,7 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 	case "source.review":
 		return len(raw) <= 2048 && validSourceReview(request.Payload)
 	case "resource.put":
-		return len(raw) <= 4096 && validResourceEdit(request.Payload)
+		return len(raw) <= 4096 && resourceEditProvider(request.Payload) == "panel.remnawave"
 	case "invite.issue", "invite.get", "invite.approve", "invite.revoke":
 		return len(raw) <= 8192
 	case "telemetry.summary.get":
@@ -155,17 +157,37 @@ func validSourceReview(raw json.RawMessage) bool {
 		body.SourceRevision > 0 && body.SourceRevision <= 9007199254740991
 }
 
+var plannedRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+
+// Classify a local rejection only. No reserved action becomes dispatchable.
+func plannedConsoleAction(raw []byte) bool {
+	var request consoleActionEnvelope
+	if len(raw) > 4096 || identity.Decode(raw, &request, true) != nil || request.Version != 1 || !plannedRequestID.MatchString(request.RequestID) {
+		return false
+	}
+	switch request.Action {
+	case "x-ui.user.put", "3x-ui.user.put", "tailscale.peer.delete", "zerotier.network.put":
+		return identity.Decode(request.Payload, &struct{}{}, true) == nil
+	case "resource.put":
+		switch resourceEditProvider(request.Payload) {
+		case "panel.x-ui", "panel.3x-ui", "overlay.tailscale", "overlay.zerotier":
+			return true
+		}
+	}
+	return false
+}
+
 // The browser can change an existing resource's metadata. Credentials and
 // provider construction remain behind the catalog's separate operator path.
-func validResourceEdit(raw json.RawMessage) bool {
+func resourceEditProvider(raw json.RawMessage) string {
 	var body struct {
 		Resource struct {
-			ID           string `json:"id"`
-			Name         string `json:"name"`
-			ProviderType string `json:"providerType"`
-			APIVersion   string `json:"apiVersion"`
-			Enabled      *bool  `json:"enabled"`
-			Revision     int64  `json:"revision"`
+			ID           string  `json:"id"`
+			Name         string  `json:"name"`
+			ProviderType string  `json:"providerType"`
+			APIVersion   *string `json:"apiVersion"`
+			Enabled      *bool   `json:"enabled"`
+			Revision     int64   `json:"revision"`
 		} `json:"resource"`
 		Secret struct {
 			Operation string `json:"operation"`
@@ -173,12 +195,18 @@ func validResourceEdit(raw json.RawMessage) bool {
 		ImpactHash string `json:"impactHash"`
 	}
 	if identity.Decode(raw, &body, true) != nil {
-		return false
+		return ""
 	}
 	r := body.Resource
 	hash, err := base64.RawURLEncoding.Strict().DecodeString(body.ImpactHash)
-	return err == nil && len(hash) == 32 && base64.RawURLEncoding.EncodeToString(hash) == body.ImpactHash &&
-		body.Secret.Operation == "keep" && resourceEditID.MatchString(r.ID) &&
-		r.ProviderType == "panel.remnawave" && r.APIVersion == "3.4" && r.Enabled != nil &&
-		r.Revision > 0 && r.Revision < 9007199254740991 && strings.TrimSpace(r.Name) != "" && len(r.Name) <= 256
+	if err != nil || len(hash) != 32 || base64.RawURLEncoding.EncodeToString(hash) != body.ImpactHash ||
+		body.Secret.Operation != "keep" || !resourceEditID.MatchString(r.ID) ||
+		r.APIVersion == nil || len(*r.APIVersion) > 64 || r.Enabled == nil ||
+		r.Revision <= 0 || r.Revision >= 9007199254740991 || strings.TrimSpace(r.Name) == "" || len(r.Name) > 256 {
+		return ""
+	}
+	if r.ProviderType == "panel.remnawave" && *r.APIVersion != "3.4" {
+		return ""
+	}
+	return r.ProviderType
 }

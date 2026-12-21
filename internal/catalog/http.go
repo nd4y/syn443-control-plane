@@ -46,8 +46,11 @@ type ExternalAction func(context.Context, string, string, []byte, time.Time) (an
 type configurationReviewContextKey struct{}
 
 func ConfigurationReviewRequested(ctx context.Context) bool {
-	requested, _ := ctx.Value(configurationReviewContextKey{}).(bool)
-	return requested
+	return ctx.Value(configurationReviewContextKey{}) == "1"
+}
+
+func ConfigurationRejectionRequested(ctx context.Context) bool {
+	return ConfigurationReviewRequested(ctx) || ctx.Value(configurationReviewContextKey{}) == "reasons"
 }
 
 type API struct {
@@ -147,6 +150,11 @@ func (s *Store) ConsumeAdminProof(ctx context.Context, actor Actor, proof identi
 func apiFailure(w http.ResponseWriter, e error) {
 	status, code := 503, "catalog_unavailable"
 	switch {
+	case errors.Is(e, errPlannedResource):
+		status, code = http.StatusBadRequest, "not_implemented"
+		if errors.Is(e, ErrDenied) {
+			status = http.StatusForbidden
+		}
 	case errors.Is(e, ErrReauthentication):
 		status, code = 403, "catalog_reauthentication_required"
 	case errors.Is(e, ErrDenied), errors.Is(e, identity.ErrInvalid):
@@ -280,8 +288,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			apiFailure(w, ErrDenied)
 			return
 		}
-		if headers := r.Header.Values(contracts.ConfigurationReviewHeader); action.Action == "configuration.request.get" && len(headers) == 1 && headers[0] == "1" {
-			ctx = context.WithValue(ctx, configurationReviewContextKey{}, true)
+		if headers := r.Header.Values(contracts.ConfigurationReviewHeader); action.Action == "configuration.request.get" && len(headers) == 1 && (headers[0] == "1" || headers[0] == "reasons") {
+			ctx = context.WithValue(ctx, configurationReviewContextKey{}, headers[0])
 		}
 		configurationNow := now
 		if action.Action == supportarchive.RequestGrant || action.Action == contract.RequestGrant || action.Action == localtrial.Action {

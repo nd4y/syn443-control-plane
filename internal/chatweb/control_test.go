@@ -434,6 +434,76 @@ func TestConsoleProviderMutationsStopBeforeAnyUpstreamRequest(t *testing.T) {
 	}
 }
 
+func TestConsolePlannedProvidersReturnFixedReasonOnlyForExactRequests(t *testing.T) {
+	s, _, principal := webFixture(t)
+	s.config.ControlConsole = true
+	principal.Scope = "syn443.control"
+	cookie := loginWeb(t, s)
+	s.client.Transport = consoleTransportFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("reserved provider reached an upstream service")
+		return nil, invalid
+	})
+	const path = "/control/action"
+	const probe = `{"version":1,"action":"x-ui.user.put","requestId":"synthetic-provider-request","payload":{}}`
+	hash := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	edit := `{"version":1,"action":"resource.put","requestId":"synthetic-provider-request","payload":{"resource":{"id":"panel-a","name":"Reserved","providerType":"panel.x-ui","apiVersion":"design-v1","enabled":true,"revision":2},"secret":{"operation":"keep"},"impactHash":"` + hash + `"}}`
+	check := func(body string) {
+		t.Helper()
+		if validConsoleAction([]byte(body), false, consoleActionCapabilities{}) {
+			t.Fatal("planned action became dispatchable")
+		}
+		w := webCall(s, path, body, cookie)
+		if w.Code != 400 || w.Header().Get("Content-Type") != "application/json" || w.Body.String() != "{\"code\":\"not_implemented\"}\n" {
+			t.Fatal("missing fixed provider refusal")
+		}
+	}
+	for _, action := range []string{"x-ui.user.put", "3x-ui.user.put", "tailscale.peer.delete", "zerotier.network.put"} {
+		check(strings.Replace(probe, "x-ui.user.put", action, 1))
+	}
+	for _, kind := range []string{"panel.x-ui", "panel.3x-ui", "overlay.tailscale", "overlay.zerotier"} {
+		check(strings.Replace(edit, "panel.x-ui", kind, 1))
+	}
+	for _, bad := range []string{
+		strings.Replace(probe, "x-ui.user.put", "netbird.group.delete", 1),
+		strings.Replace(probe, "x-ui.user.put", "x-ui.user.put.extra", 1),
+		strings.Replace(probe, "{}", `{"target":"untrusted"}`, 1),
+		strings.Replace(probe, "{}", "null", 1),
+		strings.Replace(probe, "synthetic-provider-request", "bad", 1),
+		strings.Replace(probe, `"version":1`, `"version":1,"version":1`, 1),
+		strings.Replace(edit, `"apiVersion":"design-v1",`, "", 1),
+		strings.Replace(edit, "panel.x-ui", "panel.other", 1),
+		strings.Replace(edit, "keep", "delete", 1),
+		strings.Replace(edit, hash, "incorrect", 1),
+		edit + strings.Repeat(" ", 4096),
+	} {
+		if w := webCall(s, path, bad, cookie); w.Code != 400 || w.Body.String() != "chat_web_unavailable\n" {
+			t.Fatal("invalid input acquired a provider classification")
+		}
+	}
+	if w := webCall(s, path, probe, nil); w.Code != 401 {
+		t.Fatal("provider reply without a session")
+	}
+	r := httptest.NewRequest("POST", path, strings.NewReader(probe))
+	r.Header.Set("Origin", s.config.Origin)
+	r.Header.Set("Content-Type", "application/json")
+	r.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatal("provider reply without CSRF")
+	}
+	v := s.sessions[cookie.Value]
+	v.principal.Scope = "openid"
+	if w := webCall(s, path, probe, cookie); w.Code != 403 {
+		t.Fatal("provider reply without control scope")
+	}
+	v.principal.Scope = "syn443.control"
+	v.accessUntil = s.clock()
+	if w := webCall(s, path, probe, cookie); w.Code != 401 {
+		t.Fatal("expired provider request should not refresh its session")
+	}
+}
+
 func TestConsoleMissingScopeCannotCreateSessionAndSupportCannotProxyControl(t *testing.T) {
 	s, _, _ := webFixture(t)
 	s.config.ControlConsole = true

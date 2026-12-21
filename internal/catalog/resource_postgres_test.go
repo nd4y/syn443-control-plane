@@ -65,6 +65,56 @@ func TestSQLResourceInspectionKeepsFutureProvidersInactiveAndScoped(t *testing.T
 	}
 }
 
+func TestSQLAdminHTTPPlannedResourcesRequireAuthorityWithoutSchedulingWork(t *testing.T) {
+	f := adminHTTPFixture(t)
+	keep := SecretPatch{Operation: "keep"}
+	secret := resourceSecret("https://unused.example.invalid")
+	check := func(r Resource, patch SecretPatch, status int, code string) {
+		t.Helper()
+		body := f.call(t, "resource.put", map[string]any{"resource": r, "secret": patch, "impactHash": ""}, status)
+		if string(body) != `{"code":"`+code+`"}`+"\n" {
+			t.Fatalf("unexpected failure for %s, expected only %s", r.ProviderType, code)
+		}
+	}
+	var planned Resource
+	for _, kind := range []string{"panel.x-ui", "panel.3x-ui", "overlay.tailscale", "overlay.zerotier"} {
+		r := Resource{ID: strings.ReplaceAll(kind, ".", "-"), Name: "Reserved", ProviderType: kind, APIVersion: "design-v1"}
+		body := f.call(t, "resource.put", map[string]any{"resource": r, "secret": keep, "impactHash": ""}, 200)
+		var saved Resource
+		if json.Unmarshal(body, &saved) != nil || saved.Enabled || saved.Revision != 1 || saved.State != "not_implemented" {
+			t.Fatal("inactive provider metadata changed")
+		}
+		r = resourceDraft(saved)
+		check(r, secret, 403, "not_implemented")
+		r.Enabled = true
+		check(r, keep, 400, "not_implemented")
+		check(r, SecretPatch{Operation: "replace", Value: json.RawMessage(`"***"`)}, 400, "catalog_invalid")
+		after, _, err := f.API.Store.GetResource(t.Context(), f.Actor, r.ID, f.Now)
+		if err != nil || after != saved {
+			t.Fatal("a rejected provider request changed stored metadata", err)
+		}
+		planned = r
+	}
+	if n, err := f.Worker.Schedule(t.Context(), f.Now); err != nil || n != 0 {
+		t.Fatal("planned resource scheduled provider work", err)
+	}
+	bad := planned
+	bad.ProviderType = "overlay.unknown"
+	check(bad, keep, 400, "catalog_invalid")
+	bad = planned
+	bad.Revision++
+	check(bad, keep, 409, "catalog_revision_conflict")
+	f.Verifier.Principal.Methods = []string{"pwd"}
+	check(planned, keep, 403, "catalog_reauthentication_required")
+	check(planned, secret, 403, "catalog_reauthentication_required")
+	f.Verifier.Principal.Methods = []string{"otp"}
+	if _, err := fixtureOwner.Exec(`DELETE FROM catalog_acl WHERE actor=$1`, f.Actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(planned, keep, 403, "catalog_denied")
+	check(planned, secret, 403, "catalog_denied")
+}
+
 func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 	api, _, admin, now := databaseFixture(t)
 	ctx := context.Background()
