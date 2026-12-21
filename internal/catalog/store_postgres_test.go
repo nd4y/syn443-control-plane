@@ -297,18 +297,29 @@ func TestSQLLeaseReclaimAndLostQueueResponse(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	repeat, e := api.Queue(ctx, actor, source.ID, source.Revision, "queue", raw, now)
-	if e != nil || repeat.ID != first.ID {
-		t.Fatal("duplicate queued work")
+	checkReplay := func(at time.Time, phase string, attempts int) {
+		t.Helper()
+		repeat, err := api.Queue(ctx, actor, source.ID, source.Revision, "queue", raw, at)
+		if err != nil || repeat.ID != first.ID || repeat.Deadline != first.Deadline || repeat.Deadline != now.Unix()+900 ||
+			repeat.Phase != phase || repeat.Attempts != attempts {
+			t.Fatal("lost queue response changed job identity, deadline or progress", phase, err)
+		}
+		view, err := api.GetJob(ctx, actor, first.ID, at)
+		if err != nil || view.Job != repeat || view.ObservedAt != at.Unix() {
+			t.Fatal("replayed receipt disagrees with job read", phase, err)
+		}
 	}
+	checkReplay(now, "queued", 0)
 	old, e := worker.Claim(ctx, now)
 	if e != nil {
 		t.Fatal(e)
 	}
+	checkReplay(now.Add(time.Second), "running", 1)
 	next, e := worker.Claim(ctx, now.Add(61*time.Second))
 	if e != nil || next.ID != old.ID || next.Lease == old.Lease || next.Attempts != 2 {
 		t.Fatal("crash lease not reclaimed")
 	}
+	checkReplay(now.Add(61*time.Second), "running", 2)
 	if e = worker.releaseInterrupted(ctx, old, now.Add(62*time.Second)); e != nil {
 		t.Fatal(e)
 	}
@@ -331,6 +342,105 @@ func TestSQLLeaseReclaimAndLostQueueResponse(t *testing.T) {
 	}
 	if _, e = worker.Complete(ctx, next, profiles, subscriptions.Quota{}, subscriptions.Cache{}, now.Add(62*time.Second)); e != nil {
 		t.Fatal(e)
+	}
+	checkReplay(now.Add(63*time.Second), "succeeded", 2)
+}
+
+func TestSQLQueueReplayRechecksReadGrantAndRejectsConflict(t *testing.T) {
+	api, worker, admin, now := databaseFixture(t)
+	ctx := context.Background()
+	source := mustSource(t, api, admin, sourceExample(now), "create", now)
+	operator := Actor{ID: "queue-operator", SessionUntil: admin.SessionUntil}
+	at := func(seconds int) time.Time { return now.Add(time.Duration(seconds) * time.Second) }
+	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES
+		($1,'sources.sync','user',$2,$3), ($1,'sources.read','user','other-owner',$3)`,
+		operator.ID, source.Owner, operator.SessionUntil); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("http://proxy.example.invalid:443")
+	queue := func(when time.Time) (Job, error) {
+		return api.Queue(ctx, operator, source.ID, source.Revision, "queue", raw, when)
+	}
+	first, err := queue(now)
+	if err != nil || first.ID == "" || first.Deadline != now.Unix()+900 {
+		t.Fatal("initial sync receipt", err)
+	}
+	check := func(seconds int, phase string, attempts int, reason string, readable bool) {
+		t.Helper()
+		when := at(seconds)
+		full, err := api.GetJob(ctx, admin, first.ID, when)
+		if err != nil || full.Job.Phase != phase || full.Job.Attempts != attempts || full.Job.Reason != reason ||
+			full.Job.Deadline != first.Deadline {
+			t.Fatal("unexpected job state", phase, err)
+		}
+		want := full.Job
+		view, err := api.GetJob(ctx, operator, first.ID, when)
+		if readable {
+			if err != nil || view != full {
+				t.Fatal("scoped reader lost job visibility", err)
+			}
+		} else {
+			if !errors.Is(err, ErrDenied) || view != (JobView{}) {
+				t.Fatal("sync-only job read exposed metadata", err)
+			}
+			want.Attempts, want.Reason = 0, ""
+		}
+		got, err := queue(when)
+		if err != nil || got != want {
+			t.Fatal("replay did not honor current read scope", phase, readable, err)
+		}
+	}
+	check(1, "queued", 0, "", false)
+	job, err := worker.Claim(ctx, at(2))
+	if err != nil || job.ID != first.ID {
+		t.Fatal("claim", err)
+	}
+	check(3, "running", 1, "", false)
+	if err = worker.Fail(ctx, job, "subscription_fetch_unavailable", false, at(4)); err != nil {
+		t.Fatal(err)
+	}
+	check(5, "queued", 1, "subscription_fetch_unavailable", false)
+	if _, err = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires)
+		VALUES($1,'sources.read','user',$2,$3)`, operator.ID, source.Owner, at(15).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	check(6, "queued", 1, "subscription_fetch_unavailable", true)
+	job, err = worker.Claim(ctx, at(11))
+	if err != nil || job.ID != first.ID || job.Attempts != 2 {
+		t.Fatal("retry", err)
+	}
+	if err = worker.Fail(ctx, job, "subscription_invalid", true, at(12)); err != nil {
+		t.Fatal(err)
+	}
+	check(13, "failed", 2, "subscription_invalid", true)
+	for _, conflict := range []struct {
+		revision int64
+		body     []byte
+	}{{source.Revision, []byte("different")}, {source.Revision + 1, raw}} {
+		got, err := api.Queue(ctx, operator, source.ID, conflict.revision, "queue", conflict.body, at(14))
+		if !errors.Is(err, ErrConflict) || got != (Job{}) {
+			t.Fatal("conflicting replay exposed a receipt", err)
+		}
+	}
+	check(15, "failed", 2, "subscription_invalid", false)
+	if _, err = fixtureOwner.Exec(`DELETE FROM catalog_acl WHERE actor=$1 AND action='sources.sync'`, operator.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fixtureOwner.Exec(`UPDATE catalog_acl SET expires=$3 WHERE actor=$1 AND action='sources.read' AND target_id=$2`,
+		operator.ID, source.Owner, operator.SessionUntil); err != nil {
+		t.Fatal(err)
+	}
+	if view, err := api.GetJob(ctx, operator, first.ID, at(16)); err != nil || view.Job.Attempts != 2 || view.Job.Reason != "subscription_invalid" {
+		t.Fatal("read-only operator lost permitted progress", err)
+	}
+	if got, err := queue(at(16)); !errors.Is(err, ErrDenied) || got != (Job{}) {
+		t.Fatal("replay bypassed revoked sync permission", err)
+	}
+	var jobs, audits int
+	if err = fixtureOwner.QueryRow(`SELECT (SELECT count(*) FROM catalog_jobs WHERE source_id=$1),
+		(SELECT count(*) FROM catalog_audit WHERE actor=$2 AND action='source.sync' AND request_id='queue')`,
+		source.ID, operator.ID).Scan(&jobs, &audits); err != nil || jobs != 1 || audits != 1 {
+		t.Fatal("replay duplicated job or audit", err)
 	}
 }
 func TestSQLWithdrawFetchCredentialWithoutRenewingSource(t *testing.T) {
@@ -702,7 +812,13 @@ func TestSQLMonotonicClockAndUnavailableDatabaseNeverAcknowledge(t *testing.T) {
 		},
 		func() error { _, e := dead.ListSources(ctx, actor, source.Owner, "", now); return e },
 		func() error { _, e := dead.GetSnapshot(ctx, actor, source.ID, "", now); return e },
-		func() error { _, e := dead.GetJob(ctx, actor, "job-a", now); return e },
+		func() error {
+			view, e := dead.GetJob(ctx, actor, "job-a", now)
+			if view != (JobView{}) {
+				t.Fatal("failed job read exposed metadata")
+			}
+			return e
+		},
 		func() error {
 			e := dead.ConsumeAdminProof(ctx, actor, identity.Proof{Thumbprint: identity.Hash([]byte("synthetic-thumb")), Claims: identity.ProofClaims{Jti: "synthetic-proof-identifier"}}, now)
 			return e
