@@ -37,6 +37,26 @@ func document(m ...map[string]any) []byte {
 	b, _ := json.Marshal(map[string]any{"outbounds": m})
 	return b
 }
+func TestVLESSExplicitNetworkMustSelectAPayloadTransport(t *testing.T) {
+	for _, value := range []string{"", " ", "both", "TCP"} {
+		row := proxy("vless")
+		row["network"] = value
+		profiles, err := Import("source-a", salt(), "singbox", document(proxy("http"), row))
+		if !errors.Is(err, ErrUnsupported) || len(profiles) != 0 {
+			t.Fatal("an explicit unsupported payload network allowed a partial import", err)
+		}
+	}
+	for _, value := range []string{"tcp", "udp"} {
+		row := proxy("vless")
+		row["network"] = value
+		p := imported(t, "singbox", document(row))[0]
+		var fields map[string]any
+		if json.Unmarshal(p.Outbound, &fields) != nil || fields["network"] != value {
+			t.Fatal("import changed a supported payload network")
+		}
+	}
+}
+
 func imported(t *testing.T, format string, raw []byte) []Profile {
 	t.Helper()
 	p, e := Import("source-a", salt(), format, raw)

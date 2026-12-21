@@ -508,8 +508,84 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 	}
 	sort.Strings(result.RequiredEngineFeatures)
 	raw, e := json.Marshal(result.Outbounds)
-	if e != nil || len(raw) > 262144 {
+	if e != nil || ValidateOutboundDepth(raw) != nil {
 		return CompiledGraph{}, ErrInvalid
 	}
 	return result, nil
+}
+
+// ValidateOutboundDepth checks the serialized outbounds array, including nodes
+// created by chain expansion. Android counts each selector or detour edge, even
+// when several detours came from one logical chain. Physical hops are separate.
+func ValidateOutboundDepth(raw []byte) error {
+	var nodes []map[string]any
+	if len(raw) > 262144 || identity.DecodeConfiguration(raw, &nodes) != nil || len(nodes) < 1 || len(nodes) > 64 {
+		return ErrInvalid
+	}
+	edges := make(map[string][]string, len(nodes))
+	for _, node := range nodes {
+		tag, _ := node["tag"].(string)
+		kind, _ := node["type"].(string)
+		detour, valid := adaptiveIssuedString(node, "detour", false)
+		if _, exists := edges[tag]; exists || tag == "" || kind == "" || !valid {
+			return ErrInvalid
+		}
+		var children []string
+		if kind == "selector" || kind == "urltest" {
+			members, ok := adaptiveIssuedStrings(node["outbounds"], 1, len(nodes))
+			if !ok || detour != "" {
+				return ErrInvalid
+			}
+			children = members
+		} else {
+			if detour != "" {
+				children = append(children, detour)
+			}
+			// An explicit XHTTP download detour replaces the upload prefix.
+			// The two branches contribute their maximum, never their sum.
+			transport, _ := node["transport"].(map[string]any)
+			if kind == "vless" && transport["type"] == "xhttp" && transport["download"] != nil {
+				download, ok := transport["download"].(map[string]any)
+				alternate, valid := adaptiveIssuedString(download, "detour", false)
+				if !ok || !valid {
+					return ErrInvalid
+				}
+				if alternate != "" {
+					children = append(children, alternate)
+				}
+			}
+		}
+		edges[tag] = children
+	}
+
+	// Memoize the longest remaining path, not whether a node was visited.
+	// A later parent still adds one edge to an already checked subtree.
+	levels := make(map[string]int, len(nodes))
+	var visit func(string) int
+	visit = func(tag string) int {
+		if depth, seen := levels[tag]; seen {
+			return depth
+		}
+		children, exists := edges[tag]
+		if !exists {
+			return -1
+		}
+		levels[tag] = -1 // A back edge to this node is a cycle.
+		depth := 0
+		for _, child := range children {
+			height := visit(child)
+			if height < 0 || height >= 16 {
+				return -1
+			}
+			depth = max(depth, height+1)
+		}
+		levels[tag] = depth
+		return depth
+	}
+	for _, node := range nodes {
+		if visit(node["tag"].(string)) < 0 {
+			return ErrInvalid
+		}
+	}
+	return nil
 }

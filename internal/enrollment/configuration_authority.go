@@ -174,7 +174,7 @@ func validatePreparedNetwork(raw []byte) error {
 		return identity.ErrInvalid
 	}
 	outbounds, overlayErr := binding.OutboundsV1(root)
-	if overlayErr != nil || len(outbounds) < 1 || len(outbounds) > 64 {
+	if overlayErr != nil || len(outbounds) < 1 || len(outbounds) > 64 || configuration.ValidateOutboundDepth(root["outbounds"]) != nil {
 		return identity.ErrInvalid
 	}
 	tags := map[string]bool{}
@@ -184,7 +184,14 @@ func validatePreparedNetwork(raw []byte) error {
 			return identity.ErrInvalid
 		}
 		switch kind {
-		case "direct", "http", "socks", "vless", "ssh", "selector", "urltest":
+		case "vless":
+			if field, present := node["network"]; present {
+				var network string
+				if json.Unmarshal(field, &network) != nil || network != "tcp" && network != "udp" {
+					return identity.ErrInvalid
+				}
+			}
+		case "direct", "http", "socks", "ssh", "selector", "urltest":
 		case "syn443-adaptive":
 			var group string
 			if !adaptive || len(node) != 3 || json.Unmarshal(node["group"], &group) != nil || group == "" {

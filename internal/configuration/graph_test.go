@@ -36,6 +36,30 @@ func graphResolver(nodes map[string]map[string]any) func(ProfileReference) (subs
 		return subscriptions.Profile{}, ErrInvalid
 	}
 }
+func TestGraphRechecksStoredVLESSNetworkBeforeGrantingPayloadSupport(t *testing.T) {
+	g := Graph{Profiles: map[string]ProfileReference{"edge": graphRef("vless")}, Final: "edge"}
+	for _, tc := range []struct {
+		network  any
+		tcp, udp bool
+	}{{nil, true, true}, {"tcp", true, false}, {"udp", false, true}, {"", false, false}} {
+		node := graphNode("vless")
+		if tc.network != nil {
+			node["network"] = tc.network
+		}
+		out, err := CompileGraph(g, graphResolver(map[string]map[string]any{"vless": node}))
+		if tc.network == "" {
+			if !errors.Is(err, ErrInvalid) || len(out.Outbounds) != 0 {
+				t.Fatal("empty network granted implicit support", err)
+			}
+			continue
+		}
+		got := out.Capabilities["edge"]
+		if err != nil || got.TCP != tc.tcp || got.UDP != tc.udp {
+			t.Fatal("payload capability differs from the declared network", err)
+		}
+	}
+}
+
 func graphBase() Graph {
 	return Graph{Profiles: map[string]ProfileReference{"entry": graphRef("http"), "exit": graphRef("vless"), "socks": graphRef("socks")}, Chains: map[string]Chain{"tunnel": {[]string{"entry", "exit"}}}, Balancers: map[string]Balancer{}, Final: "tunnel"}
 }

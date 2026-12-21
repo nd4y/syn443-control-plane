@@ -346,7 +346,7 @@ func ValidateOutbound(m map[string]any) error {
 		if f, _ := m["flow"].(string); f != "" && f != "xtls-rprx-vision" {
 			return ErrUnsupported
 		}
-		if n, _ := m["network"].(string); n != "" && n != "tcp" && n != "udp" {
+		if n, present := m["network"]; present && n != "tcp" && n != "udp" {
 			return ErrUnsupported
 		}
 		if p, _ := m["packet_encoding"].(string); p != "" && p != "xudp" && p != "packetaddr" {

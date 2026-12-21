@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -159,5 +160,62 @@ func TestGraphCachedDependencyDepthCannotHideNestedSelectorHeight(t *testing.T) 
 	g.Final = "zz_alias"
 	if _, e := CompileGraph(g, defaultGraphResolver()); !errors.Is(e, ErrInvalid) {
 		t.Fatal("cached subtree hid seventeenth dependency level", e)
+	}
+}
+
+func TestGraphExpandedDetoursCountAgainstCachedSelectorDepth(t *testing.T) {
+	g := graphBase()
+	previous := "entry"
+	for i := 0; i < 14; i++ {
+		tag := fmt.Sprintf("group_%02d", i)
+		g.Balancers[tag] = Balancer{Type: "selector", Members: []string{previous}}
+		previous = tag
+	}
+	g.Chains["tunnel"] = Chain{[]string{previous, "socks", "exit"}}
+	out, err := CompileGraph(g, defaultGraphResolver())
+	if err != nil || out.Capabilities["tunnel"].Hops != 3 {
+		t.Fatal("14 selectors and two detours should fit with three physical hops", err)
+	}
+	nodes := graphOutbounds(t, out)
+	middle, _ := nodes["tunnel"]["detour"].(string)
+	if nodes[middle]["type"] != "socks" || nodes[middle]["detour"] != previous {
+		t.Fatal("expected two real detours above the selected entry")
+	}
+	// The logical chain still fits at depth 16. Its expanded second detour
+	// makes the wire path too deep, even when this is not the final route.
+	g.Balancers["group_14"] = Balancer{Type: "selector", Members: []string{previous}}
+	g.Chains["tunnel"] = Chain{[]string{"group_14", "socks", "exit"}}
+	g.Final = "entry"
+	if _, err := CompileGraph(g, defaultGraphResolver()); !errors.Is(err, ErrInvalid) {
+		t.Fatal("15 cached selectors and two detours admitted", err)
+	}
+}
+
+func TestOutboundDepthChecksIndependentDownloadAndEveryGroupBranch(t *testing.T) {
+	nodes := []string{`{"type":"direct","tag":"level0"}`}
+	for i := 1; i <= 16; i++ {
+		nodes = append(nodes, fmt.Sprintf(`{"type":"selector","tag":"level%d","outbounds":["level%d"]}`, i, i-1))
+	}
+	for _, tc := range []struct {
+		name  string
+		extra string
+		valid bool
+	}{
+		{"parallel detours", `{"type":"vless","tag":"exit","detour":"level14","transport":{"type":"xhttp","download":{"detour":"level15","server":"example.invalid","server_port":443}}}`, true},
+		{"long download", `{"type":"vless","tag":"exit","detour":"level0","transport":{"type":"xhttp","download":{"detour":"level16","server":"example.invalid","server_port":443}}}`, false},
+		{"long alternative", `{"type":"urltest","tag":"exit","outbounds":["level0","level16"]}`, false},
+		{"cycle", `{"type":"direct","tag":"exit","detour":"exit"}`, false},
+		{"missing child", `{"type":"direct","tag":"exit","detour":"absent"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wire := append(slices.Clone(nodes), tc.extra)
+			for _, order := range []string{"children first", "parents first"} {
+				err := ValidateOutboundDepth([]byte("[" + strings.Join(wire, ",") + "]"))
+				if (err == nil) != tc.valid {
+					t.Fatalf("%s: valid=%v, error=%v", order, tc.valid, err)
+				}
+				slices.Reverse(wire)
+			}
+		})
 	}
 }
