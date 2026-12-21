@@ -144,7 +144,7 @@ func legacyCapabilityRevision(ctx context.Context, query CapabilityQuery, device
 	if approved.Version < 1 || len(declared) < 16 || len(declared) >= len(approved.Capabilities) {
 		return 0, false, nil
 	}
-	// The two optional upgrades after XMux can arrive in either order.
+	// All three optional approvals can arrive in any order or together.
 	// Their projections alone are not proof that an older build was approved.
 	generations := make(map[string]int)
 	var collect func([]string)
@@ -158,12 +158,13 @@ func legacyCapabilityRevision(ctx context.Context, query CapabilityQuery, device
 			return
 		}
 		generations[hash] = len(caps)
-		switch len(caps) {
-		case 19, 18:
-			collect(withoutLegacyOptionalCapability(caps, policy.RouteHTTPSBody))
-			collect(withoutLegacyOptionalCapability(caps, policy.CellularDetectionCapability))
-		case 17:
-			collect(withoutLegacyOptionalCapability(caps, policy.RouteXHTTPXMux))
+		if len(caps) == len(declared) {
+			return
+		}
+		for _, marker := range []string{policy.RouteHTTPSBody, policy.CellularDetectionCapability, policy.RouteXHTTPXMux} {
+			if prior := withoutLegacyOptionalCapability(caps, marker); prior != nil {
+				collect(prior)
+			}
 		}
 	}
 	collect(approved.Capabilities)

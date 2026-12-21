@@ -206,6 +206,11 @@ func TestBodySnapshotRollbackRequiresRealPredecessorOnBothReadPaths(t *testing.T
 		predecessor int
 	}{
 		{"xmux-then-body", xmux, [][]string{{policy.RouteHTTPSBody}}, 0},
+		{"body-without-xmux", legacy, [][]string{{policy.RouteHTTPSBody}}, 0},
+		{"body-then-xmux", legacy, [][]string{{policy.RouteHTTPSBody}, {policy.RouteXHTTPXMux}}, 0},
+		{"body-detector-xmux", legacy, [][]string{{policy.RouteHTTPSBody}, {policy.CellularDetectionCapability}, {policy.RouteXHTTPXMux}}, 0},
+		{"detector-xmux-body", legacy, [][]string{{policy.CellularDetectionCapability}, {policy.RouteXHTTPXMux}, {policy.RouteHTTPSBody}}, 0},
+		{"detector-body-xmux", legacy, [][]string{{policy.CellularDetectionCapability}, {policy.RouteHTTPSBody}, {policy.RouteXHTTPXMux}}, 0},
 		{"detector-first", legacy, [][]string{{policy.RouteXHTTPXMux}, {policy.CellularDetectionCapability}, {policy.RouteHTTPSBody}}, 1},
 		{"body-first", legacy, [][]string{{policy.RouteXHTTPXMux}, {policy.RouteHTTPSBody}, {policy.CellularDetectionCapability}}, 1},
 		{"skipped-xmux", legacy, [][]string{{policy.RouteXHTTPXMux, policy.CellularDetectionCapability, policy.RouteHTTPSBody}}, 0},
