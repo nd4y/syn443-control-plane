@@ -89,6 +89,53 @@ attachment chunks remain available for download. A command that reaches its
 deadline reports an error and can be retried. The next invocation also
 reconsiders previously locked rows.
 
+### Upload capacity
+
+Run the owner migration and role grants with the previous writers stopped
+before enabling these limits. All writers must use the same admission logic.
+The database owner can inspect the current revision and limits with
+`enrollment-admin chat-limits`. To change them, point `SYN443_CHAT_LIMITS`
+at a private owner-readable file and run `enrollment-admin set-chat-limits`.
+The following example shows the initial values.
+
+```json
+{
+  "expectedRevision": 1,
+  "limits": {
+    "pendingCount": 8,
+    "pendingBytes": 104857600,
+    "totalBytes": 1073741824,
+    "sharedCount": 512,
+    "sharedBytes": 1073741824,
+    "lifetimeHours": 24
+  }
+}
+```
+
+Choose a positive pending count up to 64 per sender and a shared count up
+to 65,536. Choose each byte limit between one byte and 1 TiB, with the
+sender total at least as large as that sender's pending allowance. Lifetime
+is between 1 and 168 whole hours. The 25 MiB per-file cap stays fixed.
+The shared allowance covers every incomplete or unlinked file across all
+senders. Sender totals also include published files. The reservation is
+for the declared payload size. Allow additional space for indexes, metadata,
+transaction logs and backups.
+
+Every new reservation serializes on one database row until commit under
+PostgreSQL READ COMMITTED. A repeated begin for an existing upload consumes
+no new capacity. Cancellation, publication or removal by cleanup frees
+shared capacity. An expired orphan of a different sender still occupies
+space until cleanup removes it. Schedule the cleanup command above regularly.
+
+The revision must match. An unchanged value is a no-op. A change records
+the database role, time and previous and new numerical limits atomically.
+It applies to new reservations only. Lower limits can block new uploads
+until capacity is freed. For rollback, submit the saved previous limits
+with the current revision. No change removes published history, rewrites
+an expiry or grants a runtime role permission to modify the policy.
+Management of the target 365-day published history is still pending.
+
+
 The console BFF may explicitly set `chatApiOrigin` when the control and chat APIs
 have different HTTPS origins. Chat DPoP proofs bind the exact chat origin, while
 control proofs keep their original target. Nonces are cached separately, so

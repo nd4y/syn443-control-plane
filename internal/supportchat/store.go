@@ -219,17 +219,12 @@ func Dispatch(ctx context.Context, tx *sql.Tx, owner, action string, raw []byte,
 		if _, e = tx.ExecContext(ctx, `DELETE FROM chat_uploads WHERE sender=$1 AND message_id IS NULL AND expires_at<=$2`, owner, now.Unix()); e != nil {
 			return nil, e
 		}
-		var count int
-		var pending, total int64
-		e = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE message_id IS NULL),COALESCE(sum(size) FILTER(WHERE message_id IS NULL),0),COALESCE(sum(size),0) FROM chat_uploads WHERE sender=$1`, owner).Scan(&count, &pending, &total)
-		if e != nil {
-			return nil, e
-		}
-		if count >= 8 || pending+r.Size > 4*MaxFileBytes || total+r.Size > 1024*1024*1024 {
-			return nil, ErrQuota
+		ttl, err := reserveCapacity(ctx, tx, owner, r.Size)
+		if err != nil {
+			return nil, err
 		}
 		id = newID()
-		_, e = tx.ExecContext(ctx, `INSERT INTO chat_uploads(id,conversation,sender,client_id,name,mime,kind,size,sha256,created_at,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, r.Conversation, owner, r.ClientID, r.Name, r.MIME, r.Kind, r.Size, r.SHA256, now.Unix(), now.Add(24*time.Hour).Unix())
+		_, e = tx.ExecContext(ctx, `INSERT INTO chat_uploads(id,conversation,sender,client_id,name,mime,kind,size,sha256,created_at,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, r.Conversation, owner, r.ClientID, r.Name, r.MIME, r.Kind, r.Size, r.SHA256, now.Unix(), now.Add(ttl).Unix())
 		if e != nil {
 			return nil, e
 		}

@@ -117,6 +117,14 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	if command == "telemetry-prune" {
 		return runTelemetryPrune()
 	}
+	var change chatLimitsChange
+	if command == "set-chat-limits" {
+		var err error
+		change, err = readChatLimitsChange(os.Getenv("SYN443_CHAT_LIMITS"))
+		if err != nil {
+			return err
+		}
+	}
 	c, e := enrollment.ReadConfig(os.Getenv("SYN443_ENROLLMENT_CONFIG"))
 	if e != nil {
 		return e
@@ -264,6 +272,18 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		}
 		_, e = store.DB.ExecContext(ctx, `INSERT INTO chat_admins(owner,enabled) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET enabled=excluded.enabled`, enrollment.Owner(g.Issuer, g.Subject), g.Enabled)
 		return e
+	case "chat-limits":
+		limits, revision, err := supportchat.CurrentUploadLimits(ctx, store.DB)
+		if err != nil {
+			return err
+		}
+		return writeChatLimits(os.Stdout, revision, limits)
+	case "set-chat-limits":
+		revision, err := supportchat.ConfigureUploadLimits(ctx, store.DB, change.ExpectedRevision, change.Limits)
+		if err != nil {
+			return err
+		}
+		return writeChatLimits(os.Stdout, revision, change.Limits)
 	case "chat-cleanup":
 		_, e = supportchat.DrainExpiredUploads(ctx, store.DB, time.Now())
 		return e
