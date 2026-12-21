@@ -473,16 +473,18 @@
     {
       "id": "EXT-02",
       "text": "Идентификаторы профилей, пользователей, нод, сетей и назначений внешнего API всегда включают resourceId и externalObjectId; credentialRef и state также изолируются по ресурсу. Для добавления второго экземпляра позднее не должны требоваться переименование существующих объектов или изменение публичного device provisioning API.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
-        "docs/remnawave-resource.md",
+        "docs/remnawave-resource.md#replacing-a-provider-resource",
         "internal/resources/resource.go",
-        "internal/remnawave/client.go",
+        "internal/resources/resource_test.go",
         "internal/remnawave/client_test.go",
-        "cmd/resource-inspect/main_test.go"
+        "internal/overlay/identity_test.go",
+        "internal/catalog/resource_postgres_test.go",
+        "internal/catalog/selection_postgres_test.go",
+        "internal/deviceprovisioning/external_policy_postgres_test.go"
       ],
-      "implementationScope": "Single owner-configured readonly Remnawave3.4 adapter, scoped IDs and protected bounded HTTPS/CLI with synthetic acceptance tests.",
-      "remainingScope": "Persistent resource/account/grant management, discovery/sync/normalization/publication/admin UI and live operator acceptance; multiple enabled panels and other adapters are not implemented."
+      "implementationScope": "The v1 namespace contract was verified in Actions 50702933738. A shared external ID cannot mix credentials, state, assignments or profile references across two resources. Switching the approved source preserves the device key and public delivery contract. EXT-10 limits this check to synthetic fixtures and one active panel."
     },
     {
       "id": "EXT-03",
@@ -568,16 +570,18 @@
     {
       "id": "EXT-09",
       "text": "Согласование master data явное: SYN443 владеет device policy и публикациями; Remnawave владеет собственными proxy credentials, upstream лимитами и доступом к её нодам. Изменение эффективной политики SYN443 не переопределяет ограничения или БД провайдера. Для будущей двусторонней записи нужен отдельный field ownership и reconcile контракт.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
-        "docs/remnawave-resource.md",
-        "internal/resources/resource.go",
+        "docs/remnawave-resource.md#who-controls-each-field",
         "internal/remnawave/client.go",
         "internal/remnawave/client_test.go",
-        "cmd/resource-inspect/main_test.go"
+        "internal/catalog/access_review_postgres_test.go",
+        "internal/catalog/resource_postgres_test.go",
+        "internal/catalog/selection_postgres_test.go",
+        "internal/catalog/review_refresh_postgres_test.go",
+        "internal/deviceprovisioning/external_policy_postgres_test.go"
       ],
-      "implementationScope": "Single owner-configured readonly Remnawave3.4 adapter, scoped IDs and protected bounded HTTPS/CLI with synthetic acceptance tests.",
-      "remainingScope": "Persistent resource/account/grant management, discovery/sync/normalization/publication/admin UI and live operator acceptance; multiple enabled panels and other adapters are not implemented."
+      "implementationScope": "Actions 50704001208 verified the v1 read-only boundary with synthetic provider responses. SYN443 controls assignment and signed publication. Provider denial, quota and expiry constrain selection. Future writes require a separate ownership and reconciliation contract."
     },
     {
       "id": "EXT-10",

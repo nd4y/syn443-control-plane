@@ -1,8 +1,9 @@
 # Read-only Remnawave resource pilot
 
-This first M3 slice is a server-side adapter and an owner CLI. It does not add a
-device protocol or automatically assign a provider catalogue to SYN443 users.
-No live panel credential or provider URL is required by CI.
+SYN443 reads assignments with a server-side adapter. The catalog stores
+the resource binding and its credential separately from the device policy.
+An operator selects which imported profiles a device may receive. A test
+run needs no live panel credential or provider URL.
 
 ## Inspect a source's resource in the console
 
@@ -50,8 +51,8 @@ Every binding carries resourceId plus externalUserId; namespaced object keys do
 not collide across resources. The registry enables exactly one implemented
 panel.remnawave instance. Disabled extension descriptors may be retained, but
 x-ui/3x-ui, multiple enabled panels and unknown API versions are not working
-adapters. A later device endpoint must intersect authenticated SYN443 assignment
-authority with the external binding; the owner CLI is not such an endpoint.
+adapters. Device delivery requires an authorized SYN443 assignment and
+a matching provider binding. Running the inspection CLI grants neither.
 The catalog can retain two instance records with the same upstream user ID.
 Each source keeps its owner and resource ID when the active instance changes.
 The worker reads the credentials attached to that instance. Activation of a
@@ -111,13 +112,62 @@ precise integer metadata, namespace isolation and protected owner output. The CL
 is built into the existing runtime artifact with SHA256 inventory. JSON fuzzing
 and package coverage thresholds remain mandatory; no local compilation is needed.
 
-Still open: persistent SQL ResourceInstance/credential management, API capability
-discovery/catalogue reconciliation, owner-to-SYN443 account linking, worker sync,
-source diff/quarantine/retention, profile normalization/compilation, signed policy
-publication, mobile edit/publish and administration UI. A live operator panel and
-device provisioning from this adapter have not been accepted by synthetic tests.
-Multiple Remnawave and x-ui/3x-ui remain extension contracts only. No LTE testing
-or production/provider mutation is part of this slice.
+The live acceptance still needs an authorized provider, a worker refresh
+and confirmation that the intended handset received the published profile.
+The following checks use a local provider fixture and a signed test policy.
+They do not activate a second instance or modify an external account.
+
+## Who controls each field
+
+SYN443 owns the device assignment, route selection, policy revisions and
+publication history. Remnawave owns its proxy credentials, node access,
+expiry and upstream quota. A publication can narrow the available set.
+It cannot restore provider access, extend expiry or raise an upstream limit.
+Editing a source locally cannot clear a provider denial. A subsequent
+authorized provider refresh must confirm access.
+
+Version 1 reads the provider over GET. Publication changes the SYN443
+database and the signed device policy only. A future write adapter needs
+a separate contract defining the writer for each field, how updates
+are reconciled after a conflict and how partial failures are recovered.
+
+The [adapter test](https://github.com/nd4y/syn443-control-plane/actions/runs/50704001208/job/156459888445)
+enforces the read-only requests. The
+[catalog tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50704001208/job/156459888511)
+check provider denial, stale reviews, quota, expiry and changes between
+compilation and commit. The
+[device test](https://github.com/nd4y/syn443-control-plane/actions/runs/50704001208/job/156459888526)
+checks delivery when the selected source changes. These tests use synthetic
+provider responses and isolated databases.
+
+## Replacing a provider resource
+
+An external object is addressed by the resource ID and the upstream
+object ID. A source binds this pair to its owner. The compiler looks up
+an imported profile by both source and profile ID. A matching server
+address or upstream number does not transfer a grant between resources.
+For managed networks the resource and network IDs also participate in
+the local identity binding.
+
+To replace a resource in version 1, disable synchronization on the old
+instance, enable the new instance, import the new source and explicitly
+select its profiles. Existing references keep their original meaning.
+Publish a reviewed policy before expecting a different profile on the device.
+
+The [EXT-02 run](https://github.com/nd4y/syn443-control-plane/actions/runs/50702933738)
+checked three boundaries.
+
+- The [core tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50702933738/job/156456096178)
+  cover namespace collisions and assignment identity.
+- The [catalog tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50702933738/job/156456096141)
+  use two resources with the same external identifier.
+  A mismatched source and profile pair is rejected. Each instance keeps
+  its own credentials. Refreshing the first instance after switching
+  back restores its original profile reference.
+- The [provisioning tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50702933738/job/156456096143)
+  check two signed policies on the same device key. The enrollment and
+  delivery contract stays unchanged, and private catalog identifiers
+  do not appear in either policy.
 
 Resource HTTP now uses the same `internal/egress` boundary as subscription fetches.
 Every DNS answer and new connection is checked, including metadata addresses and
