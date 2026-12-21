@@ -244,6 +244,77 @@ func TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody(t *testing.T) {
 	}
 }
 
+func TestFetchRejectsAmbiguousMediaAndChecksCompressedHTML(t *testing.T) {
+	expires := fetchNow.Add(time.Second)
+	header := fmt.Sprintf("upload=0;download=1;total=5;expire=%d", expires.Unix())
+	uri := []byte("http://provider.example.invalid:443")
+	compress := func(data []byte) []byte {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		if _, err := gz.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	zipped := compress(uri)
+	corrupt := bytes.Clone(zipped)
+	corrupt[len(corrupt)-8] ^= 1
+	html := []string{"TEXT/HTML; charset=utf-8"}
+	for _, tc := range []struct {
+		name        string
+		types       []string
+		encodings   []string
+		wire        []byte
+		keepExpiry  bool
+		keepProfile bool
+	}{
+		{"two-types", []string{"text/plain", "text/html"}, nil, uri, false, false},
+		{"reverse-types", []string{"text/html", "text/plain"}, nil, uri, false, false},
+		{"combined", []string{"text/plain,text/html"}, nil, uri, false, false},
+		{"bad-param", []string{"text/plain; charset="}, nil, uri, false, false},
+		{"missing-subtype", []string{"text"}, nil, uri, false, false},
+		{"wildcard", []string{"text/*"}, nil, uri, false, false},
+		{"two-encodings", []string{"text/plain"}, []string{"identity", "gzip"}, uri, false, false},
+		{"quoted-comma", []string{"text/plain; note=\"a,b\""}, nil, uri, true, true},
+		{"gzip-html", html, []string{"gzip"}, zipped, true, false},
+		{"bad-crc", html, []string{"gzip"}, corrupt, false, false},
+		{"truncated", html, []string{"gzip"}, zipped[:len(zipped)-1], false, false},
+		{"expanded", html, []string{"gzip"}, compress(bytes.Repeat([]byte("a"), MaxBytes+1)), false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				for _, value := range tc.types {
+					w.Header().Add("Content-Type", value)
+				}
+				for _, value := range tc.encodings {
+					w.Header().Add("Content-Encoding", value)
+				}
+				w.Header().Set("Subscription-Userinfo", header)
+				w.Header().Set("ETag", "candidate")
+				_, _ = w.Write(tc.wire)
+			})
+			got, err := Fetch(t.Context(), config, Cache{}, fetchNow)
+			if tc.keepProfile {
+				if err != nil || !bytes.Equal(got.Raw, uri) || got.Cache.ETag != "candidate" {
+					t.Fatal("unambiguous representation rejected", err)
+				}
+			} else if !errors.Is(err, ErrInvalid) || len(got.Raw) != 0 || got.NotModified || got.Cache != (Cache{}) {
+				t.Fatal("unusable representation changed the candidate or validators", err)
+			}
+			if tc.keepExpiry {
+				if !got.Quota.Known || got.Quota.ExpiresAt != expires.Unix() {
+					t.Fatal("confirmed deadline missing")
+				}
+			} else if got.Quota != (Quota{}) {
+				t.Fatal("invalid representation retained new quota")
+			}
+		})
+	}
+}
+
 func TestFetchAcceptsExactBodyLimit(t *testing.T) {
 	for _, encoding := range []string{"identity", "gzip"} {
 		t.Run(encoding, func(t *testing.T) {

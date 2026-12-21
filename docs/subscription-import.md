@@ -99,6 +99,10 @@ The server worker checks the provider deadline again at completion. A single
 valid expiry on a complete empty response, HTTP 204 or rejected HTML can
 therefore retire access even if it was still in the future at job start.
 No response body or cache validator from these failures can be promoted.
+A duplicate or malformed media type and conflicting encodings invalidate
+the candidate. A compressed HTML response can supply a future expiry only
+after bounded decoding and successful checksum verification. Updating only
+the transfer counters never extends a previous positive expiry.
 A future deadline, malformed or ambiguous quota or interrupted body cannot
 establish that expiry during the fetch. A denial already established from
 the provider at the start of the job still takes precedence.
