@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
@@ -40,6 +41,120 @@ func lockSelection(t *testing.T, p *PreparedSelection, now time.Time) error {
 	}
 	return tx.Commit()
 }
+
+// Each smaller feed drops only the last profile. Read back the worker's
+// committed decision instead of inferring promotion from job success.
+func syncThresholdFeed(t *testing.T, api, store *Store, actor Actor, source Source, count int, now time.Time) (Source, SnapshotView) {
+	t.Helper()
+	ctx := t.Context()
+	var lines []string
+	for i := 1; i <= count; i++ {
+		lines = append(lines, fmt.Sprintf("http://node%d.example.invalid:443#node-%d", i, i))
+	}
+	job, err := api.Queue(ctx, actor, source.ID, source.Revision, fmt.Sprintf("feed-%d", count), []byte(strings.Join(lines, "\n")), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := Worker{Store: store, Clock: func() time.Time { return now }}
+	if done, err := worker.ProcessOne(ctx); err != nil || done.ID != job.ID || done.Phase != "succeeded" {
+		t.Fatal("manual feed did not finish", err)
+	}
+	current, err := api.GetSource(ctx, actor, source.ID, now)
+	if err != nil || current.ActiveSnapshot == "" || current.CandidateSnapshot == "" || current.AccessState != "allowed" {
+		t.Fatal("missing active or candidate snapshot", err)
+	}
+	view, err := api.GetSnapshot(ctx, actor, source.ID, current.CandidateSnapshot, now)
+	if err != nil || view.Snapshot.ID != current.CandidateSnapshot || len(view.Profiles) != count {
+		t.Fatal("unexpected stored candidate", err)
+	}
+	return current, view
+}
+
+func TestSQLUnreferencedRemovalPromotesExactlyTwentyPercent(t *testing.T) {
+	api, worker, actor, now := databaseFixture(t)
+	source := mustSource(t, api, actor, sourceExample(now), "create", now)
+	first, _ := syncThresholdFeed(t, api, worker, actor, source, 5, now)
+	at, accepted := syncThresholdFeed(t, api, worker, actor, source, 4, now.Add(time.Second))
+	if first.State != "active" || at.State != "active" || at.ActiveSnapshot == first.ActiveSnapshot ||
+		at.ActiveSnapshot != accepted.Snapshot.ID || accepted.Snapshot.State != "active" || accepted.Snapshot.Reason != "accepted" {
+		t.Fatal("one unreferenced removal out of five must promote without review")
+	}
+	// The denominator must now be four, not the original five.
+	over, pending := syncThresholdFeed(t, api, worker, actor, source, 3, now.Add(2*time.Second))
+	if over.State != "quarantined" || over.ActiveSnapshot != at.ActiveSnapshot || pending.Snapshot.ID == at.ActiveSnapshot ||
+		pending.Snapshot.State != "quarantined" || pending.Snapshot.Reason != "excessive_removal" {
+		t.Fatal("one removal out of four must retain the last promoted snapshot")
+	}
+}
+
+func TestSQLSingleHopRouteRemovalQuarantinedBelowTwentyPercent(t *testing.T) {
+	api, worker, actor, now := databaseFixture(t)
+	ctx := t.Context()
+	source := mustSource(t, api, actor, sourceExample(now), "create", now)
+	first, initial := syncThresholdFeed(t, api, worker, actor, source, 6, now)
+	var ref ProfileReference
+	for _, p := range initial.Profiles {
+		if p.Name == "node-6" {
+			ref = ProfileReference{source.ID, p.ID}
+		}
+	}
+	if first.State != "active" || first.ActiveSnapshot != initial.Snapshot.ID || ref.ProfileID == "" {
+		t.Fatal("expected an active single-hop target")
+	}
+	graph := configuration.Graph{
+		Profiles: map[string]configuration.ProfileReference{"exit": configuration.ProfileReference(ref)},
+		Final:    "exit",
+	}
+	reader := *api
+	reader.DB = fixturePublisher
+	checkRoute := func(at time.Time) {
+		t.Helper()
+		selection, err := reader.PrepareSelection(ctx, SelectionTarget{source.Owner, "device-a"}, []ProfileReference{ref}, "wifi", now.Unix()+3600, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deps := selection.Dependencies(); len(deps) != 1 || deps[0].SnapshotID != first.ActiveSnapshot {
+			t.Fatal("single-hop route switched source snapshot")
+		}
+		compiled, err := configuration.CompileGraph(graph, func(request configuration.ProfileReference) (subscriptions.Profile, error) {
+			profile, ok := selection.Profile(ProfileReference(request))
+			if !ok {
+				return subscriptions.Profile{}, ErrDenied
+			}
+			return profile, nil
+		})
+		if err != nil || compiled.Final != "exit" || compiled.Capabilities["exit"].Hops != 1 {
+			t.Fatal("original single-hop route no longer compiles", err)
+		}
+		if err := lockSelection(t, selection, at); err != nil {
+			t.Fatal("final selection fence rejected the working route", err)
+		}
+	}
+	checkRoute(now)
+	// Model the sole dependency of the committed route in the catalog fixture.
+	if _, err := fixtureOwner.ExecContext(ctx, `INSERT INTO catalog_dependencies(owner,layer_id,layer_revision,source_id,profile_id)
+		VALUES($1,'single-hop',1,$2,$3)`, source.Owner, ref.SourceID, ref.ProfileID); err != nil {
+		t.Fatal(err)
+	}
+	at := now.Add(time.Second)
+	current, pending := syncThresholdFeed(t, api, worker, actor, source, 5, at)
+	if current.State != "quarantined" || current.ActiveSnapshot != first.ActiveSnapshot ||
+		pending.Snapshot.State != "quarantined" || pending.Snapshot.Reason != "referenced_profile_removed" {
+		t.Fatal("one referenced removal out of six must preserve the active snapshot")
+	}
+	for _, p := range pending.Profiles {
+		if p.ID == ref.ProfileID {
+			t.Fatal("candidate still contains the referenced profile")
+		}
+	}
+	review := Review{SourceID: source.ID, SourceRevision: source.Revision, Active: first.ActiveSnapshot,
+		Candidate: pending.Snapshot.ID, Hash: pending.Snapshot.Hash, Approve: true}
+	if _, err := api.ReviewSnapshot(ctx, actor, review, "broken-route", at); !errors.Is(err, ErrConflict) {
+		t.Fatal("manual review accepted a dangling route", err)
+	}
+	checkRoute(at)
+}
+
 func TestSQLSignerSourceSelectionScopesCopiesAndReadOnlyRole(t *testing.T) {
 	api, _, reader, actor, source, snapshot, ref, now := selectionFixture(t)
 	ctx := context.Background()
