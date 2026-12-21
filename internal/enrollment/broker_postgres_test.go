@@ -775,6 +775,122 @@ func (f *brokerFixture) checkCredentialStatus(t *testing.T, consume bool, want i
 	}
 }
 
+func TestSQLBrokerProviderLossClosesIssuedKeyWithoutRenewal(t *testing.T) {
+	for _, tc := range []struct {
+		code, reason string
+	}{
+		{"ownership_mismatch", "provider_ownership"},
+		{"account_mismatch", "provider_ownership"},
+		{"not_found", "provider_absent"},
+		{"resource_mismatch", "resource_mismatch"},
+		{"resource_denied", "resource_mismatch"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			f, m := issuedBrokerForCleanup(t)
+			f.checkCredentialStatus(t, false, 200)
+			f.checkBrokerCopies(t, true, true, false)
+			account := f.provider.scope.Account
+			wantInspects := 0
+			switch tc.code {
+			case "resource_denied":
+				resolver := brokerResolverFunc(func(context.Context, BrokerScope) (BrokerProvider, func(), error) {
+					return nil, nil, ErrDenied
+				})
+				if err := f.worker.RunOverlayBrokerOnce(t.Context(), resolver, f.clock); err != nil {
+					t.Fatal(err)
+				}
+				f.clock = f.clock.Add(6 * time.Second)
+			case "resource_mismatch":
+				f.provider.scope.Account = "foreign"
+				f.run(t)
+			default:
+				wantInspects = 1
+				f.provider.errorAll = &netbirdapi.Error{Code: tc.code}
+				f.run(t)
+			}
+			var reason string
+			err := fixtureOwner.QueryRow(`SELECT error_code FROM identity_overlay_broker
+ WHERE device=$1 AND reference=$2 AND version=$3`, f.session.DeviceID, f.request.Reference, f.request.Version).Scan(&reason)
+			if err != nil || reason != tc.reason || f.state(t) != "disabled" || f.provider.inspect != wantInspects {
+				t.Fatal("provider loss did not close the issued key at the expected step", err)
+			}
+			// The original operation cannot fetch even before the publisher erases its copy.
+			f.checkBrokerCopies(t, false, true, false)
+			f.checkCredentialStatus(t, false, 409)
+			if err := m.Schedule(t.Context(), f.clock); err != nil {
+				t.Fatal(err)
+			}
+			f.checkBrokerCopies(t, false, false, false)
+			f.checkCredentialStatus(t, false, 409)
+			original := f.request.OperationID
+			f.request.OperationID = random()
+			f.checkCredentialStatus(t, true, 409)
+			f.request.OperationID = original
+			f.checkCredentialStatus(t, true, 200)
+			f.checkCredentialStatus(t, true, 200)
+
+			// A returning provider may expose a different operation under the same ID.
+			f.provider.scope.Account = account
+			f.provider.errorAll = nil
+			f.provider.key.Name = "syn443-" + random()
+			f.run(t)
+			// Even a policy refresh past the setup deadline cannot assume non-use.
+			f.clock = f.now.Add(6 * time.Minute)
+			p := f.publisher()
+			p.Brokers = m
+			if err := p.publish(t.Context(), f.session.DeviceID, f.clock); err != nil {
+				t.Fatal(err)
+			}
+			f.run(t)
+			head := currentBrokerHead(t, m, f.request.Namespace)
+			if f.state(t) != "disabled" || head.reference != f.request.Reference || head.version != f.request.Version ||
+				f.provider.create != 1 || f.provider.find != 0 || f.provider.disable != 0 || f.provider.remove != 0 || f.provider.removePeer != 0 {
+				t.Fatal("provider loss renewed the credential or mutated unowned provider state")
+			}
+			f.checkBrokerCopies(t, false, false, false)
+		})
+	}
+}
+
+func TestSQLBrokerTransientInspectionKeepsSameIssuedCredential(t *testing.T) {
+	for _, code := range []string{"provider_unavailable", "rate_limited"} {
+		t.Run(code, func(t *testing.T) {
+			f, m := issuedBrokerForCleanup(t)
+			fetch := func() string {
+				t.Helper()
+				r := f.call(t, false)
+				var reply OverlayReply
+				if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &reply) != nil || reply.Envelope == "" || reply.Consumed {
+					t.Fatal("expected the issued credential")
+				}
+				return reply.Envelope
+			}
+			original := fetch()
+			f.provider.errorAll = &netbirdapi.Error{Code: code}
+			f.run(t)
+			if err := m.Schedule(t.Context(), f.clock); err != nil {
+				t.Fatal(err)
+			}
+			f.checkBrokerCopies(t, true, true, false)
+			if f.state(t) != "issued" || fetch() != original {
+				t.Fatal("transient inspection failure changed the credential")
+			}
+			f.provider.errorAll = nil
+			f.run(t)
+			if f.state(t) != "issued" || fetch() != original || f.provider.inspect != 2 ||
+				f.provider.create != 1 || f.provider.find != 0 || f.provider.disable != 0 || f.provider.remove != 0 || f.provider.removePeer != 0 {
+				t.Fatal("inspection recovery changed the existing grant or provider state")
+			}
+			f.checkCredentialStatus(t, true, 200)
+			if err := m.Schedule(t.Context(), f.clock); err != nil {
+				t.Fatal(err)
+			}
+			f.checkBrokerCopies(t, false, false, false)
+			f.checkCredentialStatus(t, false, 409)
+		})
+	}
+}
+
 func TestSQLBrokerObservedUseSurvivesLostDisableAndRegressingCounter(t *testing.T) {
 	f, m := issuedBrokerForCleanup(t)
 	f.checkCredentialStatus(t, false, 200)

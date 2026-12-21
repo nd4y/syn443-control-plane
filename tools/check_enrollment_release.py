@@ -30,6 +30,12 @@ REQUIRED = (
     MANAGED+'/readiness_preserves_pending_provider_work/container_role_checks',
     MANAGED+'/registered_key_cleanup_and_device_retirement',
     'TestSQLBrokerObservedUseSurvivesLostDisableAndRegressingCounter',
+    'TestSQLBrokerProviderLossClosesIssuedKeyWithoutRenewal',
+    *('TestSQLBrokerProviderLossClosesIssuedKeyWithoutRenewal/'+reason
+      for reason in ('ownership_mismatch', 'account_mismatch', 'not_found', 'resource_mismatch', 'resource_denied')),
+    'TestSQLBrokerTransientInspectionKeepsSameIssuedCredential',
+    *('TestSQLBrokerTransientInspectionKeepsSameIssuedCredential/'+reason
+      for reason in ('provider_unavailable', 'rate_limited')),
     'TestSQLBrokerPolicyRenewsOnlyConfirmedUnusedClearedKeyAndRetainsNamespace',
     'TestSQLBrokerClearedRetirementHonorsLeaseAndPeerEvidence',
     *('TestSQLBrokerClearedRetirementHonorsLeaseAndPeerEvidence/'+scenario

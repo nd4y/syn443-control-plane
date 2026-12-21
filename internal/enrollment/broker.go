@@ -356,13 +356,23 @@ func providerCode(e error) string {
 		switch p.Code {
 		case "not_found":
 			return "provider_absent"
-		case "ownership_ambiguous", "ownership_mismatch", "peer_identity_mismatch":
+		case "ownership_ambiguous", "ownership_mismatch", "peer_identity_mismatch", "account_mismatch":
 			return "provider_ownership"
 		case "cancelled":
 			return "cancelled"
 		}
 	}
 	return "provider_unavailable"
+}
+
+// Losing authority closes delivery immediately. It does not prove a key was
+// unused or removed. Only account-bound reconciliation can authorize renewal.
+func (s *Store) brokerLostAuthority(ctx context.Context, j *brokerJob, code string, now time.Time) error {
+	state := brokerRetryState(j)
+	if state == "issued" {
+		state = "disabled"
+	}
+	return s.finishBroker(ctx, j, state, netbirdapi.SetupKey{}, nil, code, now)
 }
 
 // RunOverlayBrokerOnce handles one bounded job and requires a restricted worker
@@ -386,6 +396,9 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 		if close != nil {
 			close()
 		}
+		if errors.Is(e, ErrDenied) {
+			return s.brokerLostAuthority(ctx, j, "resource_mismatch", current())
+		}
 		return s.finishBroker(ctx, j, brokerRetryState(j), netbirdapi.SetupKey{}, nil, "resource_unavailable", current())
 	}
 	if close != nil {
@@ -393,7 +406,7 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 	}
 	resource, account := provider.Authority()
 	if resource != j.scope.Binding.Address.ResourceID || account != j.scope.Account {
-		return s.finishBroker(ctx, j, brokerRetryState(j), netbirdapi.SetupKey{}, nil, "resource_mismatch", current())
+		return s.brokerLostAuthority(ctx, j, "resource_mismatch", current())
 	}
 	if (j.state == "registered" || j.state == "established") && j.retire {
 		raw, err := s.Open(j.peer, brokerAAD(j.device, j.ref, j.version, "peer"))
@@ -466,7 +479,11 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 	if j.state == "issued" && j.deadline > current().UnixMilli() && !j.retire && !j.withdraw {
 		key, err := provider.InspectOwned(ctx, j.operation, j.providerID)
 		if err != nil {
-			return s.finishBroker(ctx, j, "issued", netbirdapi.SetupKey{}, nil, providerCode(err), current())
+			code := providerCode(err)
+			if code == "provider_absent" || code == "provider_ownership" {
+				return s.brokerLostAuthority(ctx, j, code, current())
+			}
+			return s.finishBroker(ctx, j, "issued", netbirdapi.SetupKey{}, nil, code, current())
 		}
 		if !validBrokerKey(j, key) {
 			return s.finishBroker(ctx, j, "disabled", netbirdapi.SetupKey{}, nil, "provider_ownership", current())
