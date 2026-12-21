@@ -418,6 +418,24 @@ func declaresExit(exit, intent string) bool {
 	return exit == intent || exit == "PUBLIC" && (intent == "RU" || intent == "NON_RU")
 }
 
+// An empty mode here means any declared entry mode. Allows itself requires
+// an explicit mode. Only the final slot must match the requested exit class.
+func (g *Graph) allowsNext(row group, mode string, prefix []string, name string, final bool) bool {
+	current, exists := g.hops[name]
+	if !exists || !contains(current.features, row.features) || final && !declaresExit(current.exit, row.intent) {
+		return false
+	}
+	if len(prefix) == 0 {
+		return current.modes[mode] || mode == "" && len(current.modes) > 0
+	}
+	for _, prior := range prefix {
+		if prior == name {
+			return false
+		}
+	}
+	return contains(g.edges[edgeKey{prefix[len(prefix)-1], name}], row.features)
+}
+
 // Allows is a static declaration predicate. It cannot grant a selection proof.
 func (g *Graph) Allows(groupID, mode string, path []string) bool {
 	row, ok := g.groups[groupID]
@@ -425,19 +443,7 @@ func (g *Graph) Allows(groupID, mode string, path []string) bool {
 		return false
 	}
 	for i, name := range path {
-		current, exists := g.hops[name]
-		if !exists || !contains(current.features, row.features) {
-			return false
-		}
-		for j := 0; j < i; j++ {
-			if path[j] == name {
-				return false
-			}
-		}
-		if i == 0 && !current.modes[mode] || i == len(path)-1 && !declaresExit(current.exit, row.intent) {
-			return false
-		}
-		if i > 0 && !contains(g.edges[edgeKey{path[i-1], name}], row.features) {
+		if !g.allowsNext(row, mode, path[:i], name, i == len(path)-1) {
 			return false
 		}
 	}
@@ -459,6 +465,42 @@ func (g *Graph) Allows(groupID, mode string, path []string) bool {
 		}
 	}
 	return false
+}
+
+// AllReachablePaths checks complete paths in any declared entry mode. Decode
+// caps the sum of slot products at 4096 per group, each with at most four
+// slots. No catalogue cross-product or list of candidate paths is built.
+// The path is borrowed for the duration of check and may occur in several
+// templates. A group without a usable path grants no transport authority.
+func (g *Graph) AllReachablePaths(check func(path []string) bool) bool {
+	if check == nil {
+		return false
+	}
+	var path [4]string
+	var walk func(group, [][]string, int) bool
+	walk = func(row group, slots [][]string, i int) bool {
+		if i == len(slots) {
+			return check(path[:i:i])
+		}
+		for _, name := range slots[i] {
+			if !g.allowsNext(row, "", path[:i], name, i == len(slots)-1) {
+				continue
+			}
+			path[i] = name
+			if !walk(row, slots, i+1) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, row := range g.groups {
+		for _, name := range row.templates {
+			if !walk(row, g.templates[name].slots, 0) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // HasReachableExit checks whether any path admitted by Allows, in any

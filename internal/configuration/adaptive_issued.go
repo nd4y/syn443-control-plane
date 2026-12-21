@@ -192,6 +192,7 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 		return bad()
 	}
 	ids := make([]string, 0, len(catalogue))
+	carriers := make(map[string]adaptiveCarrier, len(catalogue))
 	aliases := map[[32]byte]bool{}
 	ipv4Only := map[string]bool{}
 	size := 0
@@ -218,6 +219,7 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 		if capability.IPv4Only {
 			ipv4Only[hop] = true
 		}
+		carriers[hop] = adaptiveCarrier{node, capability}
 		delete(node, "tag")
 		fingerprintRaw, e := json.Marshal(node)
 		if e != nil {
@@ -234,7 +236,7 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 		return bad()
 	}
 	graph, e := routegraph.Decode(metadata, ids)
-	if e != nil {
+	if e != nil || !adaptiveCarriersSupported(graph, carriers) {
 		return bad()
 	}
 	values, obj := root["groups"].(map[string]any)
@@ -459,11 +461,14 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 			result = graphProfile(n, map[string]bool{})
 			if detour, exists := n["detour"]; exists {
 				child, e := visit(detour.(string), depth+1)
-				if e != nil || !supportsCarrier(child, n) {
+				if e != nil {
 					return result, ErrInvalid
 				}
-				result.Hops += child.Hops
-				result.UDP = result.UDP && (kind == "vless" || child.UDP)
+				var supported bool
+				result, supported = extendProfile(child, result, n)
+				if !supported {
+					return result, ErrInvalid
+				}
 				level = levels[detour.(string)] + 1
 			}
 		}

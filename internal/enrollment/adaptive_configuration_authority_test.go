@@ -131,6 +131,46 @@ func mustDecodeAdaptiveEngine(t *testing.T, raw string) []byte {
 	return decoded
 }
 
+func TestPreparedAdaptiveConfigurationChecksReachableCarrierBeforeSigning(t *testing.T) {
+	for _, version := range []string{"5", "4a"} {
+		t.Run(version, func(t *testing.T) {
+			prepared, payload, now := compiledAdaptivePreparation(t)
+			mutateAdaptivePreparedEngine(t, prepared, func(_, wire map[string]any) {
+				var graph map[string]any
+				if err := json.Unmarshal(mustDecodeAdaptiveEngine(t, wire["graphB64"].(string)), &graph); err != nil {
+					t.Fatal(err)
+				}
+				graph["hops"] = append(graph["hops"].([]any), map[string]any{
+					"id": "entry", "entryModes": []string{"CELLULAR"}, "exitClass": nil, "features": []string{"TCP"},
+				})
+				graph["edges"] = []any{map[string]any{"from": "entry", "to": "hop", "features": []string{"TCP"}}}
+				graph["templates"].([]any)[0].(map[string]any)["slots"] = [][]string{{"entry"}, {"hop"}}
+				catalogue := map[string]any{
+					"entry": map[string]any{"type": "socks", "version": version, "tag": "entry", "server": "192.0.2.1", "server_port": 1080},
+					"hop":   map[string]any{"type": "http", "tag": "hop", "server": "2001:db8::1", "server_port": 443},
+				}
+				for name, value := range map[string]any{"graphB64": graph, "catalogueB64": catalogue} {
+					encoded, err := json.Marshal(value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					wire[name] = base64.RawURLEncoding.EncodeToString(encoded)
+				}
+			})
+			before, _ := json.Marshal(payload)
+			err := applyPreparedConfiguration(&payload, prepared, prepared.RequiredCapabilities, now)
+			after, _ := json.Marshal(payload)
+			if version == "5" {
+				if err != nil || !bytes.Equal(mustDecodeAdaptiveEngine(t, payload.EngineConfigB64), prepared.EngineConfig) {
+					t.Fatal("valid IPv6 server over SOCKS5 rejected or changed", err)
+				}
+			} else if err == nil || !bytes.Equal(before, after) {
+				t.Fatal("IPv6 server over SOCKS4a reached the candidate")
+			}
+		})
+	}
+}
+
 func TestPreparedAdaptiveConfigurationCannotBypassIndependentWireAndSourceFences(t *testing.T) {
 	for _, mutate := range []func(*PreparedConfiguration){
 		func(p *PreparedConfiguration) { p.Fence = nil },

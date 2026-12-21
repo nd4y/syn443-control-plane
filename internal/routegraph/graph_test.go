@@ -129,6 +129,7 @@ func checkReachableExits(t *testing.T) {
 				t.Fatal(err)
 			}
 			possible := make(map[string]bool)
+			paths := make(map[string]bool)
 			path := make([]string, length)
 			var visit func(int)
 			visit = func(i int) {
@@ -136,6 +137,7 @@ func checkReachableExits(t *testing.T) {
 					for mode := range modes {
 						if graph.Allows("foreign", mode, path) {
 							possible[path[length-1]] = true
+							paths[strings.Join(path, "/")] = true
 						}
 					}
 					return
@@ -146,6 +148,20 @@ func checkReachableExits(t *testing.T) {
 				}
 			}
 			visit(0)
+			got := make(map[string]bool)
+			if !graph.AllReachablePaths(func(path []string) bool {
+				got[strings.Join(path, "/")] = true
+				return true
+			}) || !reflect.DeepEqual(got, paths) {
+				t.Fatalf("reachable paths differ from Allows: shape=%s slots=%d", shape, length)
+			}
+			visits := 0
+			if graph.AllReachablePaths(nil) || graph.AllReachablePaths(func([]string) bool {
+				visits++
+				return false
+			}) != (len(paths) == 0) || visits > 1 {
+				t.Fatalf("path rejection did not stop traversal: shape=%s slots=%d", shape, length)
+			}
 			for mask := 0; mask < 1<<len(ids); mask++ {
 				exits := map[string]bool{}
 				want := false

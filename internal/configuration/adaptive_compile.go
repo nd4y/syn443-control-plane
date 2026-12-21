@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"sort"
 
+	"github.com/nd4y/syn443-control-plane/internal/routegraph"
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
@@ -76,6 +77,28 @@ func adaptiveCompiledNode(hop string, raw json.RawMessage) (map[string]any, erro
 		return nil, ErrInvalid
 	}
 	return node, nil
+}
+
+type adaptiveCarrier struct {
+	node map[string]any
+	cap  GraphCapability
+}
+
+// Use the same transport rules for every possible selection as for a static
+// detour. TCP-only route intent does not imply TCP on each hop's wire.
+func adaptiveCarriersSupported(graph *routegraph.Graph, carriers map[string]adaptiveCarrier) bool {
+	return graph.AllReachablePaths(func(path []string) bool {
+		prefix := carriers[path[0]].cap
+		for _, hop := range path[1:] {
+			next := carriers[hop]
+			var ok bool
+			prefix, ok = extendProfile(prefix, next.cap, next.node)
+			if !ok {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // Mirrors the native wire's combined token/depth/member/array budget over the
@@ -210,6 +233,7 @@ func compileAdaptiveNetworkPlan(ctx context.Context, plan NetworkPlan, resolve f
 		return CompiledNetworkPlan{}, err
 	}
 	catalogue := make(map[string]any, len(decoded.bindings))
+	carriers := make(map[string]adaptiveCarrier, len(decoded.bindings))
 	catalogueFeatures := map[string]bool{}
 	ipv4Only := map[string]bool{}
 	ids := make([]string, 0, len(decoded.bindings))
@@ -237,6 +261,10 @@ func compileAdaptiveNetworkPlan(ctx context.Context, plan NetworkPlan, resolve f
 			ipv4Only[hop] = true
 		}
 		catalogue[hop] = node
+		carriers[hop] = adaptiveCarrier{node, capability}
+	}
+	if !adaptiveCarriersSupported(decoded.graph, carriers) {
+		return CompiledNetworkPlan{}, ErrUnsupportedChain
 	}
 	// Only a reachable SOCKS4/4a exit constrains the destination family.
 	// Propagate that derived capability through the ordinary route compiler.
