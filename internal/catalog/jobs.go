@@ -238,6 +238,11 @@ func (s *Store) releaseInterrupted(ctx context.Context, job Job, now time.Time) 
 	return nil
 }
 
+type claimPosition struct {
+	ready, created int64
+	id             string
+}
+
 func (s *Store) Claim(ctx context.Context, now time.Time) (Job, error) {
 	var job Job
 	lease, e := random()
@@ -273,12 +278,59 @@ func (s *Store) Claim(ctx context.Context, now time.Time) (Job, error) {
 	if running >= 8 {
 		return job, tx.Commit()
 	}
-	e = tx.QueryRowContext(ctx, `SELECT id,source_id,source_revision,kind,phase,attempts,deadline,COALESCE(base_snapshot,''),resource_revision FROM catalog_jobs WHERE (phase='queued' OR phase='running' AND lease_until<=$1) AND (kind<>'device' OR payload IS NOT NULL) AND not_before<=$1 AND deadline>$1 AND attempts<8 ORDER BY not_before,created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`, now.Unix()).Scan(&job.ID, &job.SourceID, &job.SourceRevision, &job.Kind, &job.Phase, &job.Attempts, &job.Deadline, &job.BaseSnapshot, &job.ResourceRevision)
-	if e == sql.ErrNoRows {
-		return Job{}, tx.Commit()
+	// A worker with the wrong key must not spend the attempts of healthy jobs.
+	// Keep the normal single-row claim fast and inspect at most eight unreadable
+	// records under the budget lock. A later claim resumes past a full bad page.
+	// JobInput still rechecks current authority and the lease before provider I/O.
+	var start *claimPosition
+	if s.claimAfter != nil {
+		start = s.claimAfter.Load()
 	}
-	if e != nil {
-		return Job{}, ErrUnavailable
+	var after claimPosition
+	if start != nil {
+		after = *start
+	}
+	const maxCandidates = 8
+	for i := 0; i < maxCandidates; i++ {
+		var next claimPosition
+		e = tx.QueryRowContext(ctx, `SELECT id,source_id,source_revision,kind,phase,attempts,deadline,COALESCE(base_snapshot,''),resource_revision,not_before,created_at
+ FROM catalog_jobs
+ WHERE (NOT $2::boolean OR (not_before,created_at,id)>($3::bigint,$4::bigint,$5::text))
+ AND (phase='queued' OR phase='running' AND lease_until<=$1) AND (kind<>'device' OR payload IS NOT NULL) AND not_before<=$1 AND deadline>$1 AND attempts<8
+ ORDER BY not_before,created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`, now.Unix(), start != nil || i > 0, after.ready, after.created, after.id).
+			Scan(&job.ID, &job.SourceID, &job.SourceRevision, &job.Kind, &job.Phase, &job.Attempts, &job.Deadline, &job.BaseSnapshot, &job.ResourceRevision, &next.ready, &next.created)
+		if e == sql.ErrNoRows {
+			if tx.Commit() != nil {
+				return Job{}, ErrUnavailable
+			}
+			if s.claimAfter != nil {
+				s.claimAfter.CompareAndSwap(start, nil)
+			}
+			if i > 0 {
+				return Job{}, ErrUnavailable
+			}
+			return Job{}, nil
+		}
+		if e != nil {
+			return Job{}, ErrUnavailable
+		}
+		// Never acquire a source lock after a job lock. This is only a readability
+		// check on the committed record, not an authorization or a lease.
+		_, e = s.readSourceRecord(ctx, tx, job.SourceID, false)
+		if e == nil {
+			break
+		}
+		if e != errStoredSource {
+			return Job{}, ErrUnavailable
+		}
+		next.id = job.ID
+		if i == maxCandidates-1 {
+			if tx.Commit() == nil && s.claimAfter != nil {
+				s.claimAfter.CompareAndSwap(start, &next)
+			}
+			return Job{}, ErrUnavailable
+		}
+		after = next
 	}
 	job.Phase = "running"
 	job.Attempts++
@@ -288,7 +340,13 @@ func (s *Store) Claim(ctx context.Context, now time.Time) (Job, error) {
 	if e != nil {
 		return Job{}, ErrUnavailable
 	}
-	return job, tx.Commit()
+	if tx.Commit() != nil {
+		return Job{}, ErrUnavailable
+	}
+	if s.claimAfter != nil && start != nil {
+		s.claimAfter.CompareAndSwap(start, nil)
+	}
+	return job, nil
 }
 func jobCurrent(ctx context.Context, tx *sql.Tx, job Job, now int64) error {
 	var phase, lease, sourceID, kind, base string
