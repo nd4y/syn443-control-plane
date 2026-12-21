@@ -172,6 +172,7 @@ jobs:
             map(select(.Action != "output")) as $events
             | all([
                 ["resources", "TestAssignmentReadContract"],
+                ["resources", "TestAssignmentFailureIsUnambiguous"],
                 ["remnawave", "TestReadAssignmentUsesScopedProtectedAPI"],
                 ["catalog", "TestWorkerResourceAssignmentBoundary"],
                 ["catalog", "TestWorkerResourceAssignmentRejectsMixedResults"]

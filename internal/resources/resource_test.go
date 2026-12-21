@@ -2,13 +2,51 @@ package resources
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 )
 
+func TestAssignmentFailureIsUnambiguous(t *testing.T) {
+	b := Binding{ResourceID: "panel-a", ExternalUserID: "42"}
+	permanent := Failure("assignment_revoked", true)
+	retry := Failure("rate_limited", false)
+	var typedNil *Error
+	for _, tc := range []struct {
+		name  string
+		value Snapshot
+		err   error
+		want  string
+		retry bool
+	}{
+		{"direct_denial", Snapshot{}, permanent, "assignment_revoked", false},
+		{"direct_backoff", Snapshot{}, retry, "rate_limited", true},
+		{"unknown_code", Snapshot{}, Failure("provider_detail", false), "provider_unavailable", true},
+		{"typed_nil", Snapshot{}, typedNil, "provider_unavailable", true},
+		{"wrapped_denial", Snapshot{}, fmt.Errorf("provider detail: %w", permanent), "provider_unavailable", true},
+		{"joined_errors", Snapshot{}, errors.Join(permanent, retry), "provider_unavailable", true},
+		{"partial_expiry", Snapshot{ExpiresAt: time.Unix(1800000000, 0)}, permanent, "invalid_response", false},
+		{"partial_usage", Snapshot{TrafficUsedBytes: 1}, permanent, "invalid_response", false},
+		{"partial_limit", Snapshot{TrafficLimitBytes: 1}, permanent, "invalid_response", false},
+		{"partial_links", Snapshot{Links: []string{}}, permanent, "invalid_response", false},
+		{"partial_checkpoint", Snapshot{SyncCheckpoint: SyncCheckpoint{Mode: FullSync}}, permanent, "invalid_response", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := tc.value.ValidateRead(b, tc.err).(*Error)
+			if !ok || got == nil || got.Code != tc.want || got.Retryable != tc.retry || got.Error() != tc.want {
+				t.Fatal("ambiguous failure escaped the adapter boundary")
+			}
+		})
+	}
+}
+
 func TestAssignmentReadContract(t *testing.T) {
+	contract := Capabilities{Catalog: AssignedProfiles, Sync: FullSync, Connection: CheckOnRead}
+	if !contract.SupportsAssignmentRead() || (Capabilities{}).SupportsAssignmentRead() {
+		t.Fatal("only the declared read contract may be used")
+	}
 	b := Binding{ResourceID: "panel-a", ExternalUserID: "42"}
 	now := time.Unix(1800000000, 0)
 	s := Snapshot{
