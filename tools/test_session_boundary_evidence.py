@@ -4,7 +4,8 @@ import tempfile
 import unittest
 
 from check_session_boundary_evidence import (
-    CLEANUP_REQUIRED, CLEANUP_SOURCE, PACKAGE, REFRESH_REQUIRED, REQUIRED, SOURCE, SUPPORT_CHAT, verify, verify_source_names,
+    CLEANUP_REQUIRED, CLEANUP_SOURCE, PACKAGE, POLICY_REQUIRED, POLICY_SOURCE, REFRESH_REQUIRED,
+    REQUIRED, SOURCE, SUPPORT_CHAT, verify, verify_source_names,
 )
 
 
@@ -22,8 +23,8 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
     def run_rows(self, rows):
         return verify([json.dumps(row) for row in rows])
 
-    def test_all_nine_exact_roots_need_run_pass_and_one_complete_enrollment_package(self):
-        self.assertEqual(9, self.run_rows(self.rows()))
+    def test_all_twelve_exact_roots_need_run_pass_and_one_complete_enrollment_package(self):
+        self.assertEqual(12, self.run_rows(self.rows()))
         for name in REQUIRED:
             for action in ('run', 'pass'):
                 event = self.event(action, name)
@@ -34,12 +35,17 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.run_rows(rows)
 
-    def test_neither_key_loss_nor_prior_id_rejection_can_be_omitted_or_replaced_by_a_subtest(self):
+    def test_policy_and_key_recovery_roots_cannot_be_omitted_or_replaced_by_a_subtest(self):
         self.assertEqual(CLEANUP_REQUIRED, {
             'TestFreshIdentityCanRevokeLostOutcomeWithoutOldPrivateKey',
             'TestFreshEnrollmentRejectsRevokedAndForeignDeviceIDs',
         })
-        for missing in CLEANUP_REQUIRED:
+        self.assertEqual(POLICY_REQUIRED, {
+            'TestDevicePolicyRejectsBearerWithOtherwiseValidProof',
+            'TestDeviceAccessExpiresExactlyAtTenMinutes',
+            'TestDeviceSessionRefreshPreservesSignedOfflineDeadline',
+        })
+        for missing in CLEANUP_REQUIRED | POLICY_REQUIRED:
             rows = [row for row in self.rows() if row.get('Test') != missing]
             with self.subTest(missing=missing), self.assertRaises(AssertionError):
                 self.run_rows(rows)
@@ -57,7 +63,7 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
                 rows += [self.event('run', name, package),
                          dict(self.event('pass', name, package), Elapsed=elapsed)]
             rows.append(dict(Action='pass', Package=package, Elapsed=149.52))
-        self.assertEqual(9, self.run_rows(rows))
+        self.assertEqual(12, self.run_rows(rows))
 
     def test_missing_invalid_or_slow_duration_fails_every_enrollment_and_supportchat_root(self):
         for package, name in ((PACKAGE, sorted(REQUIRED)[0]), (PACKAGE, 'TestOtherEnrollment'),
@@ -65,7 +71,7 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
             rows = self.rows()
             if name not in REQUIRED:
                 rows[-1:-1] = [self.event('run', name, package), self.event('pass', name, package)]
-            self.assertEqual(9, self.run_rows(rows))
+            self.assertEqual(12, self.run_rows(rows))
             passed = next(row for row in rows if row.get('Test') == name and row['Action'] == 'pass')
             del passed['Elapsed']
             with self.assertRaises(AssertionError):
@@ -85,7 +91,7 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
                 dict(Action='pass', Package=SUPPORT_CHAT, Test='TestOtherChat/subcase'),
                 dict(Action='pass', Package=PACKAGE + '/other', Test='TestOtherPackage', Elapsed=130),
                 dict(Action='pass', Package=SUPPORT_CHAT)]
-        self.assertEqual(9, self.run_rows(rows + self.rows()))
+        self.assertEqual(12, self.run_rows(rows + self.rows()))
 
     def test_foreign_package_subtest_failure_skip_and_error_cannot_establish_acceptance(self):
         for name in REQUIRED:
@@ -123,7 +129,7 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
         harmless = [dict(Action='output', Package=PACKAGE, Output='synthetic public output'),
                     dict(Action='run', Package=PACKAGE, Test=name+'/remaining_1_seconds'),
                     dict(Action='pass', Package=PACKAGE, Test=name+'/remaining_1_seconds')]
-        self.assertEqual(9, self.run_rows(harmless+self.rows()))
+        self.assertEqual(12, self.run_rows(harmless+self.rows()))
 
     def test_malformed_duplicate_unbound_and_non_json_metadata_is_rejected(self):
         for raw in ('[]', 'null', '{}', 'not JSON',
@@ -142,7 +148,7 @@ class SessionBoundaryEvidenceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root/SOURCE).parent.mkdir(parents=True)
-            sources = {SOURCE: REFRESH_REQUIRED, CLEANUP_SOURCE: CLEANUP_REQUIRED}
+            sources = {SOURCE: REFRESH_REQUIRED, CLEANUP_SOURCE: CLEANUP_REQUIRED, POLICY_SOURCE: POLICY_REQUIRED}
             for path, names in sources.items():
                 (root/path).write_text('//go:build postgres\n\npackage enrollment\n\n' + '\n'.join(
                     f'func {name}(t *testing.T) {{}}' for name in sorted(names)), encoding='utf-8')

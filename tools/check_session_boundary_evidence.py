@@ -1,4 +1,4 @@
-"""Require refresh and device recovery evidence and bound each PostgreSQL root test."""
+"""Require device policy, refresh and recovery evidence and bound each PostgreSQL root test."""
 import json
 from pathlib import Path
 import re
@@ -21,7 +21,13 @@ CLEANUP_REQUIRED = frozenset({
     'TestFreshIdentityCanRevokeLostOutcomeWithoutOldPrivateKey',
     'TestFreshEnrollmentRejectsRevokedAndForeignDeviceIDs',
 })
-REQUIRED = REFRESH_REQUIRED | CLEANUP_REQUIRED
+POLICY_SOURCE = 'internal/enrollment/store_postgres_test.go'
+POLICY_REQUIRED = frozenset({
+    'TestDevicePolicyRejectsBearerWithOtherwiseValidProof',
+    'TestDeviceAccessExpiresExactlyAtTenMinutes',
+    'TestDeviceSessionRefreshPreservesSignedOfflineDeadline',
+})
+REQUIRED = REFRESH_REQUIRED | CLEANUP_REQUIRED | POLICY_REQUIRED
 
 
 def source_names(path):
@@ -38,8 +44,10 @@ def verify_source_names(root):
     assert len(refresh) == 7 and refresh == REFRESH_REQUIRED, 'Refresh-boundary source/evidence name mismatch'
     # Cleanup also contains unrelated admission tests. Require the two exact
     # recovery roots here without changing the closed refresh-boundary set.
-    cleanup = source_names(Path(root)/CLEANUP_SOURCE)
-    assert len(CLEANUP_REQUIRED) == 2 and cleanup & REQUIRED == CLEANUP_REQUIRED, 'Device recovery source/evidence name mismatch'
+    assert len(CLEANUP_REQUIRED) == 2 and len(POLICY_REQUIRED) == 3 and len(REQUIRED) == 12
+    for path, expected in ((CLEANUP_SOURCE, CLEANUP_REQUIRED), (POLICY_SOURCE, POLICY_REQUIRED)):
+        names = source_names(Path(root)/path)
+        assert names & REQUIRED == expected, 'Device policy or recovery source/evidence name mismatch'
 
 
 def closed_pairs(pairs):
@@ -95,4 +103,4 @@ if __name__ == '__main__':
     path = Path(sys.argv[1])
     assert path.is_file() and 0 < path.stat().st_size <= 64*1024*1024, 'Invalid refresh-boundary evidence file'
     verify_source_names(Path(__file__).resolve().parent.parent)
-    print(f'{verify(path.read_text(encoding="utf-8").splitlines())} actual PostgreSQL refresh and device recovery roots passed')
+    print(f'{verify(path.read_text(encoding="utf-8").splitlines())} actual PostgreSQL policy, refresh and device recovery roots passed')
