@@ -1,4 +1,4 @@
-"""Require the six actual PostgreSQL refresh-boundary outcomes and completion."""
+"""Require the seven actual PostgreSQL refresh-boundary outcomes and completion."""
 import json
 from pathlib import Path
 import re
@@ -7,6 +7,7 @@ import sys
 PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/enrollment'
 SOURCE = 'internal/enrollment/session_boundary_postgres_test.go'
 REQUIRED = frozenset({
+    'TestRefreshBoundaryReceiptRequiresOriginalRotation',
     'TestRefreshBoundaryLastTenMinutesCapsAccessAtAbsoluteFamilyDeadline',
     'TestRefreshBoundaryUsesCurrentLockedDeadlineAfterLookupSnapshotBecomesStale',
     'TestRefreshBoundaryShorterCurrentAccountStillCapsAccessWithoutRenewingFamily',
@@ -22,7 +23,7 @@ def verify_source_names(root):
     assert re.search(r'^package enrollment$', source, re.M), 'Substituted refresh-boundary source package'
     names = re.findall(r'^func (Test[A-Za-z0-9_]+)\(t \*testing\.T\) \{', source, re.M)
     assert len(names) == len(set(names)), 'Repeated refresh-boundary source root'
-    assert len(names) == 6 and set(names) == REQUIRED, 'Refresh-boundary source/evidence name mismatch'
+    assert len(names) == 7 and set(names) == REQUIRED, 'Refresh-boundary source/evidence name mismatch'
 
 
 def closed_pairs(pairs):
