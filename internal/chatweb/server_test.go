@@ -117,6 +117,60 @@ func loginWeb(t *testing.T, s *Server) *http.Cookie {
 	t.Fatal("missing session")
 	return nil
 }
+func TestChatDownloadsUseFixedAttachmentHeadersOnlyForAuthorizedJSON(t *testing.T) {
+	for _, surface := range []string{"standalone", "console"} {
+		t.Run(surface, func(t *testing.T) {
+			s, _, principal := webFixture(t)
+			if surface == "console" {
+				s.config.ControlConsole = true
+				s.config.ChatAPIOrigin = "https://chat.example.invalid"
+				principal.Scope = "syn443.control"
+			}
+			cookie := loginWeb(t, s)
+			const request = `{"attachment":"0123456789abcdef0123456789abcdef","part":0}`
+			for _, tc := range []struct {
+				action string
+				status int
+				media  string
+				want   int
+			}{
+				{"download", 200, "application/json; charset=utf-8", 200},
+				{"download", 403, "application/json", 403},
+				{"download", 200, "application/jsonp", 502},
+				{"download", 200, "text/html", 502},
+				{"messages", 200, "application/json", 200},
+			} {
+				calls := 0
+				const chunk = `{"data":"AA=="}`
+				s.client.Transport = consoleTransportFunc(func(r *http.Request) (*http.Response, error) {
+					calls++
+					if r.URL.Path != "/v1/admin/chat/"+tc.action {
+						t.Fatal("unexpected download origin or action")
+					}
+					h := make(http.Header)
+					h.Set("Content-Type", tc.media)
+					h.Set("Content-Disposition", `inline; filename="unsafe.html"`)
+					return &http.Response{StatusCode: tc.status, Header: h, Body: io.NopCloser(strings.NewReader(chunk))}, nil
+				})
+				w := webCall(s, "/chat/"+tc.action, request, cookie)
+				h := w.Header()
+				if calls != 1 || w.Code != tc.want || h.Get("Cache-Control") != "no-store" ||
+					h.Get("X-Content-Type-Options") != "nosniff" {
+					t.Fatal("unexpected response to", tc.action, tc.status, w.Code)
+				}
+				if tc.action == "download" && tc.want == 200 {
+					if h.Get("Content-Type") != "application/json" || len(h.Values("Content-Disposition")) != 1 ||
+						h.Get("Content-Disposition") != `attachment; filename="chunk.json"` || w.Body.String() != chunk {
+						t.Fatal("download did not preserve attachment framing")
+					}
+				} else if len(h.Values("Content-Disposition")) != 0 || tc.want != 200 && strings.Contains(w.Body.String(), chunk) {
+					t.Fatal("error or ordinary message exposed a download")
+				}
+			}
+		})
+	}
+}
+
 func TestOAuthPKCEBoundKeyNonceProxyRefreshAndLogout(t *testing.T) {
 	s, _, principal := webFixture(t)
 	cookie := loginWeb(t, s)

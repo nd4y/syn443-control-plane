@@ -245,6 +245,11 @@ function canPreview(file){
  if(file.mime==='video/mp4')return typeof VideoDecoder==='function'&&typeof EncodedVideoChunk==='function';
  return typeof createImageBitmap==='function'&&(file.mime==='image/png'||file.mime==='image/jpeg');
 }
+function attachmentName(name){
+ if(typeof name!=='string'||!name.trim()||name==='.'||name==='..'||/[\\/\p{Cc}\p{Cf}]/u.test(name)||
+    Array.from(name).length>160||new TextEncoder().encode(name).length>255)return 'attachment.bin';
+ return name;
+}
 function renderMessages(peerRead){
  const list=$('messages'),nearEnd=list.scrollHeight-list.scrollTop-list.clientHeight<80;
  list.replaceChildren();
@@ -254,7 +259,8 @@ function renderMessages(peerRead){
   const role=document.createElement('div');role.className='meta';role.textContent=msg.senderRole==='admin'?'Администратор':'Пользователь';
   const text=document.createElement('div');text.textContent=msg.text;
   li.append(role,text);
-  for(const file of msg.attachments){
+  for(const received of msg.attachments){
+   const file={...received,name:attachmentName(received.name)};
    const downloadButton=attachmentButton('Скачать: '+file.name+' ('+Math.ceil(file.size/1024)+' КБ)');
    downloadButton.onclick=()=>work(()=>download(file));
    li.append(downloadButton);
