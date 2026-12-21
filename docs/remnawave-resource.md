@@ -178,6 +178,23 @@ hostname. Fixture flags are not device/admin resource-credential fields.
 
 The source editor associates a selected SYN443 owner with the exact resource ID and external user ID from the catalog. These fields remain fixed when editing an existing source. The catalog checks scoped read and write grants independently. A successful save response must confirm the same binding and next revision before the console clears its pending request.
 
+## Mixed panel contracts
+
+The resource ID selects the endpoint, credential and sync state. A provider type
+and its API version identify the contract for that ID. Editing either field on
+an existing ID returns a conflict. A new resource can use a different contract.
+
+The EXT-05 PostgreSQL test stores two Remnawave instances alongside separate
+x-ui and 3x-ui descriptors. It attempts to substitute each descriptor's type
+and version independently. After switching the active Remnawave instance it
+checks the worker's view of all four records. The two reserved descriptors
+must still have no credential or successful sync. Their synthetic version
+labels do not identify supported API releases.
+
+The registry test also rejects two active instances and attempts to activate
+either planned adapter. EXT-06 and EXT-10 limit this check to local fixtures.
+Only one panel can sync at a time in version 1.0.
+
 ## Planned providers
 
 The catalog reserves `panel.x-ui`, `panel.3x-ui`, `overlay.tailscale` and
