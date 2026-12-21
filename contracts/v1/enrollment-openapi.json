@@ -851,7 +851,7 @@
             "in": "header",
             "required": false,
             "schema": { "type": "string", "const": "1" },
-            "description": "A single 1 opts in to the 19/16 schema hint. A policy requiring route.https-body.v1 also needs this opt-in. Existing device approvals remain mandatory."
+            "description": "A single 1 requests the full current approval, up to 19 names and revision 16. Without it, a body-capable head requires an exact historical declaration for legacy login or returns 409."
           },
           {
             "name": "DPoP",
@@ -887,7 +887,7 @@
             }
           },
           "409": {
-            "description": "Stale expected capability hash, changed request body/ID or a forbidden downgrade."
+            "description": "No compatible approved predecessor. The client must support the current inventory."
           },
           "503": {
             "description": "Temporary identity/database/capacity/delivery failure; no fallback config.",
@@ -903,7 +903,7 @@
             "description": "Admission budget exceeded. Fixed text response, Retry-After seconds."
           },
           "200": {
-            "description": "Current approved device availability.",
+            "description": "Current approval or the last compatible historical declaration.",
             "headers": {
               "X-SYN443-Device-Capability-Schema": {
                 "description": "Maximum capability count and approved history revision. Clients that opt in to HTTPS body checks receive 19/16. Legacy clients receive 18/15. Proposals still require independent approval.",
@@ -922,7 +922,7 @@
             }
           }
         },
-        "description": "Own approved device availability only. Original enrollment evidence stays immutable. GET returns current approved set; POST queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted."
+        "description": "Own approved device availability only. Original enrollment evidence stays immutable. A legacy read never changes the head. Writes require the current hash and independent publisher approval. No session, grant, configuration, VPN activation or permission is granted."
       },
       "post": {
         "operationId": "capabilityRequestDevice",
@@ -992,7 +992,7 @@
             }
           }
         },
-        "description": "Own approved device availability only. Original enrollment evidence stays immutable. GET returns current approved set; POST queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted.",
+        "description": "Own approved device availability only. Original enrollment evidence stays immutable. POST requires the actual current hash and queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1014,6 +1014,13 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-SYN443-Accept-HTTPS-Body",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "A single 1 requests the full current approval, up to 19 names and revision 16. Without it, a body-capable head requires an exact historical declaration for legacy login or returns 409."
+          },
           {
             "name": "DPoP",
             "in": "header",
@@ -1048,7 +1055,7 @@
             }
           },
           "409": {
-            "description": "Stale expected capability hash, changed request body/ID or a forbidden downgrade."
+            "description": "No compatible approved predecessor. The client must support the current inventory."
           },
           "503": {
             "description": "Temporary identity/database/capacity/delivery failure; no fallback config.",
@@ -1064,7 +1071,7 @@
             "description": "Admission budget exceeded. Fixed text response, Retry-After seconds."
           },
           "200": {
-            "description": "Current availability or bounded request receipt; queued is not approved and approved availability is not VPN activation.",
+            "description": "Current approval or the last compatible historical declaration.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1074,7 +1081,7 @@
             }
           }
         },
-        "description": "Own approved device availability only. Original enrollment evidence stays immutable. GET returns current approved set; POST queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted."
+        "description": "Own approved device availability only. Original enrollment evidence stays immutable. A legacy read never changes the head. Writes require the current hash and independent publisher approval. No session, grant, configuration, VPN activation or permission is granted."
       },
       "post": {
         "operationId": "capabilityRequestIdentity",
@@ -1144,7 +1151,7 @@
             }
           }
         },
-        "description": "Own approved device availability only. Original enrollment evidence stays immutable. GET returns current approved set; POST queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted.",
+        "description": "Own approved device availability only. Original enrollment evidence stays immutable. POST requires the actual current hash and queues original proof for independent publisher approval. No session, grant, configuration, VPN activation or permission is granted.",
         "requestBody": {
           "required": true,
           "content": {

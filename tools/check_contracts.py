@@ -34,7 +34,7 @@ for path, methods in enrollment_api["paths"].items():
         if not isinstance(action, dict):
             continue
         proof_marker = [p for p in action.get("parameters", []) if p.get("name") == "X-SYN443-Accept-HTTPS-Body"]
-        negotiated = method == "get" and path in {"/v1/device/policy", "/v1/device/capabilities"}
+        negotiated = method == "get" and path in {"/v1/device/policy", "/v1/device/capabilities", "/v1/devices/capabilities"}
         assert len(proof_marker) == int(negotiated)
         if negotiated:
             marker, = proof_marker

@@ -91,8 +91,58 @@ func EffectiveCapabilities(ctx context.Context, query CapabilityQuery, device st
 // A rolled-back APK may create a new session with its last approved capability
 // declaration. This keeps the approved head and independent policy-read guard.
 func matchesLegacyCapabilityEnrollment(ctx context.Context, query CapabilityQuery, device string, approved CapabilityState, declared []string, canonical []byte) (bool, error) {
+	_, matched, err := legacyCapabilityRevision(ctx, query, device, approved, declared, canonical)
+	return matched, err
+}
+
+// A legacy client reads availability before attempting same-key enrollment.
+// It can repeat its 17-name XMux declaration or the previous 16-name one,
+// never an invented subset or the hash of an unrelated revision. The head
+// remains authoritative for writes, policy gates, signing and new clients.
+func legacyReadSnapshot(ctx context.Context, query CapabilityQuery, device string, approved CapabilityState, original []string) (CapabilityState, error) {
+	if !slices.Contains(approved.Capabilities, policy.RouteHTTPSBody) {
+		return approved, nil
+	}
+	candidate := withoutLegacyOptionalCapability(approved.Capabilities, policy.RouteHTTPSBody)
+	if slices.Contains(candidate, policy.CellularDetectionCapability) {
+		candidate = withoutLegacyOptionalCapability(candidate, policy.CellularDetectionCapability)
+	}
+	for len(candidate) == 17 || len(candidate) == 16 {
+		caps, raw, err := canonicalCapabilities(candidate)
+		if err != nil {
+			return CapabilityState{}, ErrUnavailable
+		}
+		version, matched, err := legacyCapabilityRevision(ctx, query, device, approved, caps, raw)
+		if err != nil {
+			return CapabilityState{}, err
+		}
+		if matched {
+			if version == 0 {
+				initial, _, err := canonicalCapabilities(original)
+				if err != nil || !slices.Equal(initial, caps) {
+					return CapabilityState{}, ErrUnavailable
+				}
+			} else {
+				var stored []byte
+				err = query.QueryRowContext(ctx, `SELECT capabilities FROM identity_capability_versions
+     WHERE device=$1 AND revision=$2 AND body_hash=$3`, device, version, identity.Hash(raw)).Scan(&stored)
+				if err != nil || !slices.Equal(stored, raw) {
+					return CapabilityState{}, ErrUnavailable
+				}
+			}
+			return CapabilityState{Capabilities: caps, Version: version, Hash: identity.Hash(raw)}, nil
+		}
+		if len(candidate) != 17 {
+			break
+		}
+		candidate = withoutLegacyOptionalCapability(candidate, policy.RouteXHTTPXMux)
+	}
+	return CapabilityState{}, errClientCapabilityRequired
+}
+
+func legacyCapabilityRevision(ctx context.Context, query CapabilityQuery, device string, approved CapabilityState, declared []string, canonical []byte) (int64, bool, error) {
 	if approved.Version < 1 || len(declared) < 16 || len(declared) >= len(approved.Capabilities) {
-		return false, nil
+		return 0, false, nil
 	}
 	// The two optional upgrades after XMux can arrive in either order.
 	// Their projections alone are not proof that an older build was approved.
@@ -119,24 +169,25 @@ func matchesLegacyCapabilityEnrollment(ctx context.Context, query CapabilityQuer
 	collect(approved.Capabilities)
 	want := identity.Hash(canonical)
 	if generations[want] != len(declared) {
-		return false, nil
+		return 0, false, nil
 	}
 	// Follow only the actual immutable predecessor chain, bounded to the
 	// three optional additions. A single approval may have added several.
 	hash := approved.Hash
-	for revision := approved.Version; revision > 0 && generations[hash] > len(declared); revision-- {
+	revision := approved.Version
+	for ; revision > 0 && generations[hash] > len(declared); revision-- {
 		var previous string
 		err := query.QueryRowContext(ctx, `SELECT previous_hash FROM identity_capability_versions
 			WHERE device=$1 AND revision=$2 AND body_hash=$3`, device, revision, hash).Scan(&previous)
 		if err != nil {
-			return false, ErrUnavailable
+			return 0, false, ErrUnavailable
 		}
 		if generations[previous] == 0 || generations[previous] >= generations[hash] {
-			return false, nil
+			return 0, false, nil
 		}
 		hash = previous
 	}
-	return hash == want, nil
+	return revision, hash == want, nil
 }
 
 func withoutLegacyOptionalCapability(caps []string, marker string) []string {

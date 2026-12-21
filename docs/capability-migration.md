@@ -90,9 +90,18 @@ A registered key can repeat its exact approved inventory. Approval of
 GET /v1/device/policy with a body-dependent policy requires the same exact
 opt-in, otherwise the API returns 409. Other required opt-ins still apply.
 
-A compatibility hint does not rewrite a stored snapshot. After a 19-name
-head or revision 16 exists, keep compatible API and database readers in
-place. To withdraw the feature, issue a newer compatible policy, verify device
-receipt and suspend new approvals. Roll forward with compatible code. Earlier
-database constraints and readers are unsafe for that head. Test older APK
-readback separately before considering any APK rollback.
+Both capability GETs support the same exact opt-in. Use it on the OIDC
+preflight as well as after a session is created. The legacy reader cannot
+use either the 18-name set with body checks or the 19-name set that also
+includes detection. For a body-capable head it receives the most recent
+compatible 17- or 16-name declaration only when its hash, revision and
+contents match the approved chain or immutable enrollment. Otherwise the
+read returns 409. No permissions are added. Historical hashes cannot
+authorize updates. The policy endpoint still checks every opt-in.
+
+Keep compatible API, signers and database readers in place. A newer
+policy without body checks does not remove approved capabilities. To
+withdraw the feature, suspend new approvals, publish a compatible policy
+and verify receipt. A device first enrolled with body checks may have no
+legacy declaration. Keep its current client or roll forward. Verify APK
+rollback on real devices separately from same-key API tests.

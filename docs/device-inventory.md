@@ -61,8 +61,8 @@ Every generated hop must fit the same 64-character identifier limit as a
 device card. A chain name up to 51 characters keeps the original intermediate
 labels. Longer names use a separate deterministic counter for internal hops.
 Two chains with a common prefix stay distinct. Existing selector labels keep
-their order. The publisher omits the settings projection if a detour cannot
-be represented safely. A previously stored incomplete projection can only be
+their order. The publisher omits the settings projection if a known tag,
+detour, selector member or default cannot be represented safely. A previously stored incomplete projection can only be
 corrected by publishing a new revision after reviewing the source plan.
 
 Open the issued settings in the device card and choose an outbound. For a

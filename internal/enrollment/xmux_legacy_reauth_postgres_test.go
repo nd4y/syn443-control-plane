@@ -102,12 +102,12 @@ func testLegacyCapabilityEnrollment(t *testing.T, latestCount int, cases []legac
 			expect(t, current, http.StatusOK)
 
 			for index, added := range tc.steps {
-				c.call(t, "POST", capabilityBody(t, fmt.Sprintf("%s-step-%d", tc.name, index), c.snapshot(t), added...), http.StatusOK)
+				c.call(t, "POST", capabilityBody(t, fmt.Sprintf("%s-step-%d", tc.name, index), c.fullSnapshot(t), added...), http.StatusOK)
 				if err := c.publisher.ApproveCapabilitiesOnce(ctx, f.now); err != nil {
 					t.Fatal("approve exact availability", err)
 				}
 			}
-			before := c.snapshot(t)
+			before := c.fullSnapshot(t)
 			if len(before.Capabilities) != latestCount {
 				t.Fatal("expanded capability head missing")
 			}
@@ -145,7 +145,7 @@ func testLegacyCapabilityEnrollment(t *testing.T, latestCount int, cases []legac
 			if !bytes.Equal(served.Body.Bytes(), current.Body.Bytes()) {
 				t.Fatal("reauthentication altered the classic signed publication")
 			}
-			observed := c.snapshot(t)
+			observed := c.fullSnapshot(t)
 			var stored []byte
 			err = fixtureOwner.QueryRow("SELECT request_body FROM identity_devices WHERE id=$1", session.DeviceID).Scan(&stored)
 			if err != nil || !bytes.Equal(stored, original) || observed.Version != before.Version || observed.Hash != before.Hash {

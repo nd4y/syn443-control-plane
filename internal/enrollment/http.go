@@ -435,7 +435,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failure(w, identity.ErrInvalid)
 			return
 		}
-		value, e := a.Store.CapabilityOIDC(ctx, principal, proof, raw, CapabilityReceipt{Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
+		value, e := a.Store.CapabilityOIDC(ctx, principal, proof, raw, CapabilityReceipt{legacyRead: r.Method == http.MethodGet && !acceptedFeature(r, acceptHTTPSBody), Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
 		if e != nil {
 			failure(w, e)
 			return
@@ -567,7 +567,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/v1/device/capabilities" {
-		value, e := a.Store.CapabilityDevice(ctx, binding, token, proof, raw, CapabilityReceipt{Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
+		value, e := a.Store.CapabilityDevice(ctx, binding, token, proof, raw, CapabilityReceipt{legacyRead: r.Method == http.MethodGet && !acceptedFeature(r, acceptHTTPSBody), Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
 		if e != nil {
 			failure(w, e)
 			return
