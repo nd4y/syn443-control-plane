@@ -32,7 +32,8 @@ REQUIRED = (
     'TestSQLBrokerObservedUseSurvivesLostDisableAndRegressingCounter',
     'TestSQLBrokerProviderLossClosesIssuedKeyWithoutRenewal',
     *('TestSQLBrokerProviderLossClosesIssuedKeyWithoutRenewal/'+reason
-      for reason in ('ownership_mismatch', 'account_mismatch', 'not_found', 'resource_mismatch', 'resource_denied')),
+      for reason in ('ownership_mismatch', 'account_mismatch', 'access_denied', 'not_found',
+                     'resource_mismatch', 'resource_denied')),
     'TestSQLBrokerTransientInspectionKeepsSameIssuedCredential',
     *('TestSQLBrokerTransientInspectionKeepsSameIssuedCredential/'+reason
       for reason in ('provider_unavailable', 'rate_limited')),

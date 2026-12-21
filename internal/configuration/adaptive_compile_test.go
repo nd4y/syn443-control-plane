@@ -190,11 +190,7 @@ func TestAdaptiveCompilerKeepsAllNormalizedProtocolTLSAndTransportRequirements(t
 			node["transport"] = map[string]any{"type": "xhttp", "mode": "stream-one", "path": "/transport"}
 		}
 		if kind == "ssh" {
-			public := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey)
-			wire := append([]byte{0, 0, 0, 11}, []byte("ssh-ed25519")...)
-			wire = append(wire, 0, 0, 0, 32)
-			wire = append(wire, public...)
-			node["host_key"] = []string{"ssh-ed25519 " + base64.StdEncoding.EncodeToString(wire)}
+			node["host_key"] = adaptiveSSHHostPins()
 		}
 		raw, _ := json.Marshal(node)
 		profiles[ref] = subscriptions.Profile{ID: ref.ProfileID, Kind: kind, Outbound: raw}
@@ -218,6 +214,107 @@ func TestAdaptiveCompilerKeepsAllNormalizedProtocolTLSAndTransportRequirements(t
 		t.Fatal("transport options or mandatory host-key pins changed")
 	}
 	checkAdaptiveIPv6Targets(t)
+}
+
+func adaptiveSSHHostPins() []string {
+	public := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey)
+	wire := append([]byte{0, 0, 0, 11}, []byte("ssh-ed25519")...)
+	wire = append(wire, 0, 0, 0, 32)
+	wire = append(wire, public...)
+	return []string{"ssh-ed25519 " + base64.StdEncoding.EncodeToString(wire)}
+}
+
+func TestAdaptiveCarriersCheckCompleteReachablePrefixesAtCompilationAndIssuance(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		hops    []string
+		blocked bool
+	}{
+		{"http_h3", []string{"http", "h3"}, true},
+		{"http_h2", []string{"http", "h2"}, false},
+		{"ssh_h3", []string{"ssh", "h3"}, true},
+		{"socks5_h3", []string{"socks", "h3"}, false},
+		{"socks4a_ipv6", []string{"socks4a", "ipv6"}, true},
+		{"socks4a_ipv4", []string{"socks4a", "vless"}, false},
+		{"socks4a_vless_ipv6", []string{"socks4a", "vless", "ipv6"}, false},
+		{"http_socks5_h3", []string{"http", "socks", "h3"}, true},
+		{"http_tcp_only_vless_h3", []string{"http", "tcp", "h3"}, true},
+		{"http_vless_socks5_h3", []string{"http", "vless", "socks", "h3"}, false},
+		{"alternate", []string{"socks", "http", "h3"}, true},
+		{"disconnected", []string{"socks", "http", "h3"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, profiles := adaptiveCompilerFixture(t, len(tc.hops), "INTERNAL")
+			// Construct the wire separately so a compiler rejection cannot
+			// mask a verifier that still accepts the same unsupported chain.
+			root := adaptiveIssuedDecode(t, adaptiveIssuedFixture(t, len(tc.hops), "INTERNAL"))
+			wire, catalogue, graph := adaptiveIssuedParts(t, root)
+			var slots [][]string
+			var edges []any
+			edge := func(from, to string) {
+				edges = append(edges, map[string]any{"from": from, "to": to, "features": []string{"TCP"}})
+			}
+			for i, value := range tc.hops {
+				hop := fmt.Sprintf("hop-%03d", i)
+				kind := value
+				switch value {
+				case "socks4a":
+					kind = "socks"
+				case "ipv6", "h3", "h2", "tcp":
+					kind = "vless"
+				}
+				node := graphNode(kind)
+				node["server"] = fmt.Sprintf("192.0.2.%d", i+1)
+				switch value {
+				case "ssh":
+					node["host_key"] = adaptiveSSHHostPins()
+				case "socks4a":
+					node["version"] = "4a"
+				case "ipv6":
+					node["server"] = "2001:db8::1"
+				case "tcp":
+					node["network"] = "tcp"
+				case "h2", "h3":
+					alpn := []string{"h3", "h2"}
+					if value == "h2" {
+						alpn = []string{"h2", "h3"}
+					}
+					node["tls"] = map[string]any{"enabled": true, "server_name": "proxy.example.invalid", "alpn": alpn}
+					node["transport"] = map[string]any{"type": "xhttp", "path": "/", "mode": "auto"}
+				}
+				ref := ProfileReference{"source-a", fmt.Sprintf("source-a_profile-%03d", i)}
+				node["tag"] = ref.ProfileID
+				profiles[ref] = subscriptions.Profile{ID: ref.ProfileID, Kind: kind, Outbound: adaptiveIssuedMarshal(t, node)}
+				node["tag"] = hop
+				catalogue[hop] = node
+				if i > 0 {
+					edge(slots[i-1][0], hop)
+				}
+				slots = append(slots, []string{hop})
+			}
+			if tc.name == "alternate" || tc.name == "disconnected" {
+				slots = [][]string{{"hop-000", "hop-001"}, {"hop-002"}}
+				edges = nil
+				edge("hop-000", "hop-002")
+				if tc.name == "alternate" {
+					edge("hop-001", "hop-002")
+				}
+			}
+			graph["templates"].([]any)[0].(map[string]any)["slots"] = slots
+			graph["edges"] = edges
+			plan.Adaptive.MetadataB64 = base64.RawURLEncoding.EncodeToString(adaptiveIssuedMarshal(t, graph))
+			raw := adaptiveIssuedRewrap(t, root, wire, catalogue, graph)
+			issued, checks := ValidateAdaptiveIssuedEngine(raw), ValidateIssuedCheckPlans(raw)
+			compiled, err := CompileNetworkPlan(t.Context(), plan, adaptiveCompilerResolver(profiles))
+			if tc.blocked {
+				if !errors.Is(err, ErrUnsupportedChain) || len(compiled.EngineConfig) != 0 || issued != ErrInvalid || checks != ErrInvalid {
+					t.Fatal("unsupported adaptive carrier reached the compiler or issuer", err, issued, checks)
+				}
+			} else if err != nil || issued != nil || checks != nil || ValidateAdaptiveIssuedEngine(compiled.EngineConfig) != nil {
+				t.Fatal("supported adaptive carrier rejected", err, issued, checks)
+			}
+		})
+	}
 }
 
 func checkAdaptiveIPv6Targets(t *testing.T) {

@@ -100,6 +100,17 @@ func supportsCarrier(prefix GraphCapability, node map[string]any) bool {
 	return prefix.TCP
 }
 
+// A VLESS hop can carry user datagrams inside its own stream. A SOCKS5 hop
+// still needs datagram support through the entire prefix for its UDP relay.
+func extendProfile(prefix, child GraphCapability, node map[string]any) (GraphCapability, bool) {
+	if !supportsCarrier(prefix, node) {
+		return GraphCapability{}, false
+	}
+	child.Hops += prefix.Hops
+	child.UDP = child.UDP && (node["type"] == "vless" || prefix.UDP)
+	return child, true
+}
+
 // A missing SOCKS version selects the native SOCKS5 default.
 func socksV5(version any) bool {
 	return version == nil || version == "" || version == "5"
@@ -286,11 +297,10 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 			return prefix, nil
 		}
 		if leaf, ok := leaves[member]; ok {
-			if !supportsCarrier(prefix, leaf) {
+			capability, supported := extendProfile(prefix, result.Capabilities[member], leaf)
+			if !supported {
 				return GraphCapability{}, ErrUnsupportedChain
 			}
-			child := result.Capabilities[member]
-			capability := GraphCapability{IPv4Only: child.IPv4Only, TCP: child.TCP, UDP: child.UDP && (leaf["type"] == "vless" || prefix.UDP), Hops: prefix.Hops + 1}
 			if capability.Hops > 4 {
 				return GraphCapability{}, ErrInvalid
 			}

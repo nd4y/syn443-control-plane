@@ -789,7 +789,9 @@
         "docs/implementation-status.md#default-proxy-transport",
         "internal/configuration/carrier_test.go",
         "internal/configuration/network.go",
-        "internal/configuration/check_plan_issued.go"
+        "internal/configuration/check_plan_issued.go",
+        "internal/configuration/adaptive_compile_test.go",
+        "internal/enrollment/adaptive_configuration_authority_test.go"
       ]
     },
     {
@@ -806,7 +808,9 @@
         "internal/configuration/carrier_test.go",
         "internal/configuration/network.go",
         "internal/configuration/graph_issued_path_test.go",
-        "internal/policy/issued_settings_test.go"
+        "internal/policy/issued_settings_test.go",
+        "internal/configuration/adaptive_compile_test.go",
+        "internal/enrollment/adaptive_configuration_authority_test.go"
       ],
       "implementationScope": "The declaration predicate checks mode, features, directed edges, distinct hops and a maximum of four slots. The device card displays configured detours in connection order and identifies dynamic selection. Long names use bounded internal hop labels. An invalid detour prevents a misleading shortened projection. Previously persisted views may require a new publication.",
       "remainingScope": "Associate actual runtime selection and exit observations with the issued path, and verify protected-socket and DNS bootstrap behavior for each supported physical chain."
@@ -3519,7 +3523,9 @@
         "internal/deviceprovisioning/network_postgres_test.go",
         "docs/implementation-status.md#default-proxy-transport",
         "internal/configuration/carrier_test.go",
-        "internal/configuration/network.go"
+        "internal/configuration/network.go",
+        "internal/configuration/adaptive_compile_test.go",
+        "internal/enrollment/adaptive_configuration_authority_test.go"
       ]
     },
     {

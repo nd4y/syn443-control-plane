@@ -781,6 +781,7 @@ func TestSQLBrokerProviderLossClosesIssuedKeyWithoutRenewal(t *testing.T) {
 	}{
 		{"ownership_mismatch", "provider_ownership"},
 		{"account_mismatch", "provider_ownership"},
+		{"access_denied", "provider_access_denied"},
 		{"not_found", "provider_absent"},
 		{"resource_mismatch", "resource_mismatch"},
 		{"resource_denied", "resource_mismatch"},
