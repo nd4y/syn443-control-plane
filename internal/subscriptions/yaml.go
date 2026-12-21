@@ -133,6 +133,10 @@ func fromMihomo(raw []byte) ([]byte, error) {
 		if kind != "http" && kind != "socks" && kind != "vless" && kind != "ssh" {
 			return nil, ErrUnsupported
 		}
+		// Check the source type before JSON marshaling rounds integral floats.
+		if !port(m["port"]) {
+			return nil, ErrInvalid
+		}
 		n := map[string]any{"type": kind, "server": m["server"], "server_port": m["port"]}
 		for from, to := range map[string]string{"name": "tag", "username": "username", "password": "password", "uuid": "uuid", "flow": "flow", "private-key": "private_key", "private-key-passphrase": "private_key_passphrase", "host-key": "host_key", "host-key-algorithms": "host_key_algorithms", "client-version": "client_version"} {
 			if v, ok := m[from]; ok {

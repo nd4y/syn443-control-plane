@@ -588,6 +588,9 @@ func parseURI(raw string) (map[string]any, error) {
 		return nil, ErrInvalid
 	}
 	m := map[string]any{"type": kind, "server": u.Hostname(), "server_port": json.Number(p)}
+	if !utf8.ValidString(u.Fragment) {
+		return nil, ErrInvalid
+	}
 	if u.Fragment != "" {
 		m["tag"] = u.Fragment
 	}
@@ -595,8 +598,8 @@ func parseURI(raw string) (map[string]any, error) {
 	if e != nil {
 		return nil, ErrInvalid
 	}
-	for _, v := range q {
-		if len(v) != 1 {
+	for k, v := range q {
+		if len(v) != 1 || !utf8.ValidString(k) || !utf8.ValidString(v[0]) {
 			return nil, ErrInvalid
 		}
 	}
@@ -621,6 +624,11 @@ func parseURI(raw string) (map[string]any, error) {
 	if u.User != nil {
 		user := u.User.Username()
 		password, has := u.User.Password()
+		// Percent decoding can introduce invalid bytes into an ASCII URI.
+		// Reject them before JSON serialization can collapse distinct accounts.
+		if !utf8.ValidString(user) || !utf8.ValidString(password) {
+			return nil, ErrInvalid
+		}
 		if kind == "vless" {
 			if has {
 				return nil, ErrInvalid

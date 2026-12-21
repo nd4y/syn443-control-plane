@@ -297,7 +297,7 @@ test('mobile quarantine receipts preserve the older parsed candidate during appr
  const history=page.locator('#source-history-list'),items=history.locator('li');
  await expect(items).toHaveCount(reasons.length);
  await expect(items.first()).toContainText(longId);
- const labels=['пустой ответ','прочитать подписку','не поддерживается','В подписке есть одинаковые профили или противоречивые параметры подключения','превысил допустимый размер','Не удалось получить доступ к источнику'];
+ const labels=['пустой ответ','прочитать подписку','Не поддерживается формат подписки, протокол или поле профиля','В подписке есть одинаковые профили или противоречивые параметры подключения','превысил допустимый размер','Не удалось получить доступ к источнику'];
  for(const [index,label] of labels.entries()){
   await expect(items.nth(index)).toContainText(label);
   await expect(items.nth(index)).toContainText('Утвердить этот ответ нельзя');

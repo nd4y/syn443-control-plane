@@ -54,7 +54,7 @@ func fromXray(m map[string]any) (map[string]any, error) {
 			return nil, e
 		}
 		if protocol == "vless" {
-			if e = only(user, "id encryption flow email level"); e != nil {
+			if e = only(user, "id encryption flow"); e != nil {
 				return nil, e
 			}
 			out["uuid"] = user["id"]
@@ -65,7 +65,7 @@ func fromXray(m map[string]any) (map[string]any, error) {
 				out["encryption"] = s
 			}
 		} else {
-			if e = only(user, "user pass level"); e != nil {
+			if e = only(user, "user pass"); e != nil {
 				return nil, e
 			}
 			out["username"] = user["user"]

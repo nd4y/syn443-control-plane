@@ -54,6 +54,12 @@ own deadline. The old snapshot remains ineligible for selection. A later respons
 without quota metadata cannot use the expired quota to discard this candidate.
 An explicit denial or an expired source still prevents approval.
 
+Once a provider has supplied a positive expiry, a new set of transfer
+counters cannot remove it. Both a missing expiry and `expire=0` retain
+that deadline on a full or conditional response. A missing date cannot
+replace a pending review that depends on a confirmed deadline. A source
+that has never supplied an expiry can continue to operate without one.
+
 After expiry a fresh response must carry a future expiry. After quota
 exhaustion it must report available capacity. A new eligible response that
 still needs review sets internal access to `unknown`. Its new snapshot ID must

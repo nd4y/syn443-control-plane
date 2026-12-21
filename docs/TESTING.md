@@ -25,6 +25,27 @@ and synthetic assignments.
 EXT-06 and EXT-10 defer running a second panel and implementing any new
 adapter. These results do not certify a live provider or a deployed release.
 
+### Source profile identity
+
+For SUB-07, the [pull request](https://github.com/nd4y/syn443-control-plane/actions/runs/50849790837)
+and [main](https://github.com/nd4y/syn443-control-plane/actions/runs/50853831679)
+ran the same tree. The source tests cover three distinct effects.
+
+- Distinct sources, private salts and changed credentials yield distinct IDs.
+  Equal upstream IDs on separate resources retain separate assignments.
+- `TestSQLPublishedReferencesSurviveProfileRenameAndReorder` renews a
+  device policy from one approved graph. The feed reverses and renames both
+  hops. The two references survive, the signed engine bytes are identical
+  and the entry still precedes the exit.
+- `TestSQLDuplicateProfileReasonReachesJobAndHistory` imports one working
+  profile through the HTTP handler, then two names for the same endpoint.
+  Both job endpoints report ambiguity and the working snapshot survives.
+  Two mobile browser cases check the nested receipt and the history label.
+  A stale or substituted response cannot be displayed for the current job.
+
+These tests use isolated databases and browser fixtures. They do not change
+an operator's live subscriptions.
+
 [Trust boundaries](trust-boundaries.md) lists the required security outcomes for
 both race-test streams and the remaining release checks.
 
