@@ -1,13 +1,149 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/resources"
+	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
+
+type assignmentFixture struct {
+	caps     resources.Capabilities
+	snapshot resources.Snapshot
+	err      error
+	request  resources.Binding
+	reads    int
+	closes   int
+}
+
+func (a *assignmentFixture) Capabilities() resources.Capabilities { return a.caps }
+func (a *assignmentFixture) Close()                               { a.closes++ }
+func (a *assignmentFixture) ReadAssignment(_ context.Context, b resources.Binding) (resources.Snapshot, error) {
+	a.request = b
+	a.reads++
+	return a.snapshot, a.err
+}
+
+func resourceReadFixture() (Job, Source, resources.Binding, assignmentFixture) {
+	job := Job{SourceID: "source-a", SourceRevision: 3, ResourceRevision: 7}
+	source := Source{ID: job.SourceID, Revision: job.SourceRevision, Mode: "resource", Enabled: true, ResourceID: "panel-a", ExternalUserID: "42"}
+	b := resources.Binding{ResourceID: source.ResourceID, ExternalUserID: source.ExternalUserID}
+	at := time.Unix(1800000000, 0)
+	a := assignmentFixture{
+		caps: resources.Capabilities{Catalog: resources.AssignedProfiles, Sync: resources.FullSync, Connection: resources.CheckOnRead},
+		snapshot: resources.Snapshot{
+			SyncCheckpoint: resources.SyncCheckpoint{
+				Mode: resources.FullSync, Ref: resources.ObjectRef{ResourceID: b.ResourceID, ExternalObjectID: b.ExternalUserID}, ObservedAt: at,
+			},
+			ExpiresAt: at.Add(time.Hour), TrafficUsedBytes: 10, TrafficLimitBytes: 100,
+			Links: []string{"http://proxy.example.invalid:443"},
+		},
+	}
+	return job, source, b, a
+}
+
+func TestWorkerResourceAssignmentBoundary(t *testing.T) {
+	job, source, b, a := resourceReadFixture()
+	salt := make([]byte, 32)
+	t.Run("missing_adapter", func(t *testing.T) {
+		p, q, err := readResourceAssignment(t.Context(), job, source, salt, b, nil)
+		if !errors.Is(err, subscriptions.ErrUnsupported) || p != nil || q != (subscriptions.Quota{}) {
+			t.Fatal("missing adapter produced an assignment", err)
+		}
+	})
+	profiles, quota, err := readResourceAssignment(t.Context(), job, source, salt, b, &a)
+	if err != nil || a.reads != 1 || a.closes != 1 || a.request != b || len(profiles) != 1 ||
+		profiles[0].Kind != "http" || !strings.HasPrefix(profiles[0].ID, source.ID+"_") ||
+		!quota.Known || quota.Used != 10 || quota.Limit != 100 ||
+		quota.ObservedAt != a.snapshot.ObservedAt.Unix() || quota.ExpiresAt != a.snapshot.ExpiresAt.Unix() {
+		t.Fatal("bound assignment did not preserve profiles and quota", err)
+	}
+	for _, name := range []string{"source", "source_revision", "resource_revision", "head", "disabled", "mode",
+		"binding_resource", "binding_user", "empty_contract", "catalog", "sync", "connection"} {
+		t.Run(name, func(t *testing.T) {
+			job, source, b, a := resourceReadFixture()
+			want := ErrStale
+			switch name {
+			case "source":
+				job.SourceID = "source-b"
+			case "source_revision":
+				job.SourceRevision++
+			case "resource_revision":
+				job.ResourceRevision = 0
+			case "head":
+				source.ActiveSnapshot = "new-head"
+			case "disabled":
+				source.Enabled = false
+			case "mode":
+				source.Mode = "manual"
+			case "binding_resource":
+				b.ResourceID = "panel-b"
+			case "binding_user":
+				b.ExternalUserID = "43"
+			case "empty_contract":
+				a.caps, want = resources.Capabilities{}, subscriptions.ErrUnsupported
+			case "catalog":
+				a.caps.Catalog, want = 2, subscriptions.ErrUnsupported
+			case "sync":
+				a.caps.Sync, want = 2, subscriptions.ErrUnsupported
+			case "connection":
+				a.caps.Connection, want = 2, subscriptions.ErrUnsupported
+			}
+			profiles, quota, err := readResourceAssignment(t.Context(), job, source, salt, b, &a)
+			if !errors.Is(err, want) || profiles != nil || quota != (subscriptions.Quota{}) || a.reads != 0 || a.closes != 1 {
+				t.Fatal("invalid input or capabilities reached the provider", err)
+			}
+		})
+	}
+}
+
+func TestWorkerResourceAssignmentRejectsMixedResults(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*assignmentFixture)
+		want   string
+	}{
+		{"resource_id", func(a *assignmentFixture) { a.snapshot.Ref.ResourceID = "panel-b" }, "identity_mismatch"},
+		{"external_user_id", func(a *assignmentFixture) { a.snapshot.Ref.ExternalObjectID = "43" }, "identity_mismatch"},
+		{"missing_checkpoint", func(a *assignmentFixture) { a.snapshot.Mode = 0 }, "invalid_response"},
+		{"partial_revocation", func(a *assignmentFixture) { a.err = resources.Failure("assignment_revoked", false) }, "invalid_response"},
+		{"raw_error", func(a *assignmentFixture) {
+			a.snapshot = resources.Snapshot{}
+			a.err = errors.Join(subscriptions.ErrRevoked, errors.New("untrusted provider text"))
+		}, "provider_unavailable"},
+		{"unknown_code", func(a *assignmentFixture) {
+			a.snapshot = resources.Snapshot{}
+			a.err = resources.Failure("untrusted provider text", false)
+		}, "provider_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job, source, b, a := resourceReadFixture()
+			// A mismatched reply must not exhaust the correct user's quota.
+			a.snapshot.TrafficUsedBytes = a.snapshot.TrafficLimitBytes
+			tc.change(&a)
+			p, q, err := readResourceAssignment(t.Context(), job, source, make([]byte, 32), b, &a)
+			var normalized *resources.Error
+			if !errors.As(err, &normalized) || normalized.Code != tc.want || err.Error() != tc.want ||
+				normalized.Retryable != (tc.want == "provider_unavailable") ||
+				p != nil || q != (subscriptions.Quota{}) || a.request != b || a.reads != 1 || a.closes != 1 {
+				t.Fatal("untrusted response exposed profiles, quota or provider errors")
+			}
+		})
+	}
+	job, source, b, a := resourceReadFixture()
+	a.snapshot.TrafficUsedBytes = a.snapshot.TrafficLimitBytes
+	a.snapshot.Links = []string{"unsupported://proxy.example.invalid:443"}
+	p, q, err := readResourceAssignment(t.Context(), job, source, make([]byte, 32), b, &a)
+	if err == nil || p != nil || !errors.Is(q.Restriction(a.snapshot.ObservedAt), subscriptions.ErrExhausted) {
+		t.Fatal("a parser error hid a verified quota restriction")
+	}
+}
 
 func TestResourceModelAndClosedCredentials(t *testing.T) {
 	base := Resource{ID: "panel-a", Name: "Synthetic", ProviderType: resources.Remnawave, APIVersion: "3.4", Enabled: true}

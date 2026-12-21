@@ -5,7 +5,60 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestAssignmentReadContract(t *testing.T) {
+	b := Binding{ResourceID: "panel-a", ExternalUserID: "42"}
+	now := time.Unix(1800000000, 0)
+	s := Snapshot{
+		SyncCheckpoint: SyncCheckpoint{
+			Mode: FullSync, Ref: ObjectRef{ResourceID: "panel-a", ExternalObjectID: "42"}, ObservedAt: now,
+		},
+		ExpiresAt: now.Add(time.Hour),
+		Links:     []string{"http://proxy.example.invalid:443"},
+	}
+	if err := s.ValidateRead(b, nil); err != nil {
+		t.Fatal("complete assignment rejected", err)
+	}
+	if strings.Contains(fmt.Sprintf("%v %#v", s.SyncCheckpoint, s.SyncCheckpoint), b.ResourceID) {
+		t.Fatal("checkpoint formatting exposed a resource")
+	}
+	limit := s
+	limit.Links = make([]string, 4096)
+	for i := range limit.Links {
+		limit.Links[i] = s.Links[0]
+	}
+	limit.Links[0] += strings.Repeat("x", 8192-len(limit.Links[0]))
+	if err := limit.ValidateRead(b, nil); err != nil {
+		t.Fatal("inclusive assignment bounds", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*Snapshot)
+		want   string
+	}{
+		{"no_checkpoint", func(s *Snapshot) { s.SyncCheckpoint = SyncCheckpoint{} }, "identity_mismatch"},
+		{"missing_mode", func(s *Snapshot) { s.Mode = 0 }, "invalid_response"},
+		{"unknown_mode", func(s *Snapshot) { s.Mode = 2 }, "invalid_response"},
+		{"missing_observation", func(s *Snapshot) { s.ObservedAt = time.Time{} }, "invalid_response"},
+		{"missing_expiry", func(s *Snapshot) { s.ExpiresAt = time.Time{} }, "invalid_response"},
+		{"zero_expiry", func(s *Snapshot) { s.ExpiresAt = time.Unix(0, 0) }, "invalid_response"},
+		{"empty_catalog", func(s *Snapshot) { s.Links = nil }, "empty_snapshot"},
+		{"oversized_catalog", func(s *Snapshot) { s.Links = append(limit.Links, s.Links[0]) }, "invalid_response"},
+		{"empty_link", func(s *Snapshot) { s.Links = []string{""} }, "invalid_response"},
+		{"oversized_link", func(s *Snapshot) { s.Links = []string{strings.Repeat("x", 8193)} }, "invalid_response"},
+		{"injected_link", func(s *Snapshot) { s.Links = []string{s.Links[0] + "\n" + s.Links[0]} }, "invalid_response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := s
+			tc.change(&bad)
+			if err := bad.ValidateRead(b, nil); err == nil || err.Error() != tc.want {
+				t.Fatal("invalid checkpoint or catalog", err)
+			}
+		})
+	}
+}
 
 func TestRegistryAndNamespaces(t *testing.T) {
 	t.Run("mixed_contracts_one_active_panel", func(t *testing.T) {

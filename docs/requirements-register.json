@@ -489,16 +489,21 @@
     {
       "id": "EXT-03",
       "text": "Контракт ResourceAdapter описывает discovery/capabilities, проверку соединения, чтение каталога и назначений, получение разрешённых конфигов/метаданных, нормализацию ошибок и sync checkpoints. Изменяющие операции вынесены в необязательные capabilities. API конкретного провайдера, включая login/token/session, не раскрывается Android-клиенту.",
-      "status": "partial",
+      "status": "implemented",
       "evidence": [
-        "docs/remnawave-resource.md",
+        "docs/remnawave-resource.md#assignment-reader-contract",
         "internal/resources/resource.go",
         "internal/remnawave/client.go",
         "internal/remnawave/client_test.go",
-        "cmd/resource-inspect/main_test.go"
+        "cmd/resource-inspect/main_test.go",
+        "internal/resources/resource_test.go",
+        "internal/catalog/worker.go",
+        "internal/catalog/resource.go",
+        "internal/catalog/resource_test.go",
+        "internal/catalog/resource_postgres_test.go"
       ],
-      "implementationScope": "Single owner-configured readonly Remnawave3.4 adapter, scoped IDs and protected bounded HTTPS/CLI with synthetic acceptance tests.",
-      "remainingScope": "Persistent resource/account/grant management, discovery/sync/normalization/publication/admin UI and live operator acceptance; multiple enabled panels and other adapters are not implemented."
+      "implementationScope": "Version 1 supports a local capability query, connectivity checked on the authorized assignment read, the bound catalog, quota and link metadata and full-read checkpoints. Only a matching result can affect a source. Writes, provider credentials and raw errors are outside the device contract.",
+      "remainingScope": "Verify the adapter, worker and PostgreSQL scenarios in Actions."
     },
     {
       "id": "EXT-04",

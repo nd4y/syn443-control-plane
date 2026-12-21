@@ -57,6 +57,16 @@ type Client struct {
 func (*Client) String() string     { return "RemnawaveClient([redacted])" }
 func (c *Client) GoString() string { return c.String() }
 
+var _ resources.Adapter = (*Client)(nil)
+
+func (*Client) Capabilities() resources.Capabilities {
+	return resources.Capabilities{
+		Catalog:    resources.AssignedProfiles,
+		Sync:       resources.FullSync,
+		Connection: resources.CheckOnRead,
+	}
+}
+
 func New(c Config) (*Client, error) {
 	if err := c.Instance.Validate(); err != nil {
 		return nil, err
@@ -314,7 +324,17 @@ func (c *Client) ReadAssignment(ctx context.Context, b resources.Binding) (resou
 	if c.closed.Load() || ctx.Err() != nil {
 		return empty, resources.Failure("cancelled", false)
 	}
-	return resources.Snapshot{Ref: resources.ObjectRef{ResourceID: b.ResourceID, ExternalObjectID: b.ExternalUserID}, ObservedAt: c.now().UTC(), ExpiresAt: exp.UTC(), TrafficUsedBytes: used, TrafficLimitBytes: limit, Links: append([]string(nil), s.Links...)}, nil
+	return resources.Snapshot{
+		SyncCheckpoint: resources.SyncCheckpoint{
+			Mode:       resources.FullSync,
+			Ref:        resources.ObjectRef{ResourceID: c.instance.ResourceID, ExternalObjectID: string(user.Response.ID)},
+			ObservedAt: c.now().UTC(),
+		},
+		ExpiresAt:         exp.UTC(),
+		TrafficUsedBytes:  used,
+		TrafficLimitBytes: limit,
+		Links:             append([]string(nil), s.Links...),
+	}, nil
 }
 func knownStatus(s string) bool {
 	return s == "ACTIVE" || s == "DISABLED" || s == "LIMITED" || s == "EXPIRED"

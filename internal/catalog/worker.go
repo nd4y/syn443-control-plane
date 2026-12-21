@@ -139,16 +139,10 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 				}
 			}
 		case "resource":
-			client, id, err := w.Store.ResourceClient(work, job, w.FixtureLoopback, now)
+			client, binding, err := w.Store.ResourceClient(work, job, w.FixtureLoopback, now)
 			e = err
 			if e == nil {
-				snapshot, err := client.ReadAssignment(work, client.Binding(id))
-				client.Close()
-				e = err
-				if e == nil {
-					quota = subscriptions.Quota{Known: true, Used: snapshot.TrafficUsedBytes, Limit: snapshot.TrafficLimitBytes, ExpiresAt: snapshot.ExpiresAt.Unix(), ObservedAt: snapshot.ObservedAt.Unix()}
-					profiles, e = subscriptions.Import(source.ID, salt, "uri", []byte(strings.Join(snapshot.Links, "\n")))
-				}
+				profiles, quota, e = readResourceAssignment(work, job, source, salt, binding, client)
 			}
 		default:
 			e = ErrInvalid
@@ -189,6 +183,39 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 	job.Phase, job.Reason = "cancelled", "stale_inputs"
 	return job, w.Store.Abandon(ctx, job, finished)
 }
+
+func readResourceAssignment(ctx context.Context, job Job, source Source, salt []byte, binding resources.Binding, client resources.Adapter) ([]subscriptions.Profile, subscriptions.Quota, error) {
+	var none subscriptions.Quota
+	if client == nil {
+		return nil, none, subscriptions.ErrUnsupported
+	}
+	defer client.Close()
+	// JobInput supplied the source and its salt. ResourceClient separately
+	// rechecked the job and read the binding when opening its credentials.
+	expected := resources.Binding{ResourceID: source.ResourceID, ExternalUserID: source.ExternalUserID}
+	if source.Mode != "resource" || !source.Enabled || !sourceIdentifier.MatchString(source.ID) ||
+		source.ID != job.SourceID || source.Revision <= 0 || source.Revision != job.SourceRevision ||
+		job.ResourceRevision <= 0 || source.ActiveSnapshot != job.BaseSnapshot ||
+		!sourceIdentifier.MatchString(source.ResourceID) || source.ExternalUserID == "" || binding != expected {
+		return nil, none, ErrStale
+	}
+	if !client.Capabilities().SupportsAssignmentRead() {
+		return nil, none, subscriptions.ErrUnsupported
+	}
+	snapshot, err := client.ReadAssignment(ctx, expected)
+	if err = snapshot.ValidateRead(expected, err); err != nil {
+		return nil, none, err
+	}
+	// Only a verified assignment can restrict the source. Its quota remains
+	// authoritative even if the profile parser rejects the payload.
+	quota := subscriptions.Quota{
+		Known: true, Used: snapshot.TrafficUsedBytes, Limit: snapshot.TrafficLimitBytes,
+		ExpiresAt: snapshot.ExpiresAt.Unix(), ObservedAt: snapshot.ObservedAt.Unix(),
+	}
+	profiles, err := subscriptions.Import(source.ID, salt, "uri", []byte(strings.Join(snapshot.Links, "\n")))
+	return profiles, quota, err
+}
+
 func sourceFailure(e error) (string, bool) {
 	for _, known := range []error{subscriptions.ErrInvalid, subscriptions.ErrUnsupported, subscriptions.ErrAmbiguous, subscriptions.ErrTLS, subscriptions.ErrAccess, subscriptions.ErrRevoked, subscriptions.ErrExpired, subscriptions.ErrExhausted, subscriptions.ErrEmpty, subscriptions.ErrSize} {
 		if errors.Is(e, known) {

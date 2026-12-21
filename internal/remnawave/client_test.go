@@ -102,9 +102,13 @@ func code(t *testing.T, err error, want string) {
 
 func TestReadAssignmentUsesScopedProtectedAPI(t *testing.T) {
 	c, _, calls := fixture(t, nil)
-	s, e := c.ReadAssignment(context.Background(), binding())
-	if e != nil {
-		t.Fatal(e)
+	var adapter resources.Adapter = c
+	if !adapter.Capabilities().SupportsAssignmentRead() || calls.Load() != 0 {
+		t.Fatal("capability discovery changed the contract or made a request")
+	}
+	s, e := adapter.ReadAssignment(t.Context(), binding())
+	if err := s.ValidateRead(binding(), e); err != nil || !s.ObservedAt.Equal(fixedTime) {
+		t.Fatal("unverified assignment read", err)
 	}
 	if calls.Load() != 2 || s.Ref.ResourceID != "panel-a" || s.Ref.ExternalObjectID != "42" || s.TrafficUsedBytes != 9007199254740993 || len(s.Links) != 1 || !s.ExpiresAt.After(s.ObservedAt) {
 		t.Fatal("assignment metadata mismatch")
@@ -115,6 +119,10 @@ func TestReadAssignmentUsesScopedProtectedAPI(t *testing.T) {
 	b, e := json.Marshal(s)
 	if e != nil || !strings.Contains(string(b), "9007199254740993") {
 		t.Fatal("integer precision lost")
+	}
+	var exported map[string]json.RawMessage
+	if json.Unmarshal(b, &exported) != nil || len(exported) != 6 || exported["ref"] == nil || exported["observedAt"] == nil {
+		t.Fatal("internal checkpoint changed the private snapshot format")
 	}
 	for _, b := range []resources.Binding{{ResourceID: "panel-b", ExternalUserID: "42"}, {ResourceID: "panel-a", ExternalUserID: "042"}, {ResourceID: "panel-a", ExternalUserID: "../42"}, {ResourceID: "panel-a", ExternalUserID: "42?x=1"}, {ResourceID: "panel-a", ExternalUserID: "9007199254740993"}} {
 		_, e := c.ReadAssignment(context.Background(), b)
