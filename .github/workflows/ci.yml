@@ -182,6 +182,9 @@ jobs:
                   and .Test == $case[1]) | .Action] == ["run","pass"])
           ' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/resources" and .Test == "TestRegistryAndNamespaces/mixed_contracts_one_active_panel" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          for scenario in TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody/{empty,whitespace,no-content,html-type,html-body,duplicate,malformed,no-expiry,unauthorized,interrupted,interrupted-html}; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/subscriptions" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
           for scenario in TestUntrustedFullConfigImportsProfilesOnly/{singbox,xray,mihomo} TestProfileControlsRejectTheWholeSubscription TestInlineTrustMaterialRejectsReferencesAndPreservesBytes/{private_key,certificate}; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/subscriptions" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
@@ -1046,6 +1049,7 @@ jobs:
                 "TestSQLWorkingSnapshotAndQuarantinePreserveLastGood",
                 ("TestSQLReviewUsesFreshCandidateAfterNaturalExpiry" + ("", "/fresh", "/candidate_expired", "/source_expired")),
                 ("TestSQLDeviceReviewWaitsForProviderOutcome" + ("/empty-expired", "/empty-exhausted")),
+                ("TestSQLProviderDenialRetiresPendingReview" + ("/expired-during-empty", "/expired-during-no-content", "/expired-during-html")),
                 (("TestSQLProviderDenialRetiresPendingReview", "TestSQLDeviceReviewWaitsForProviderOutcome")
                   + ("", "/revoked", "/expired", "/quota_exhausted"))
               ][];

@@ -122,9 +122,9 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 					if e == nil {
 						var result subscriptions.Fetched
 						result, e = subscriptions.Fetch(work, config, cache, now)
+						quota = result.Quota
 						if e == nil {
 							cache = result.Cache
-							quota = result.Quota
 							if result.NotModified {
 								if previous.ID == "" {
 									e = subscriptions.ErrInvalid

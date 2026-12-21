@@ -258,11 +258,18 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 			res.Body.Close()
 			return Fetched{}, e
 		}
+		// A verified expiry can fall between the worker's two clock reads.
+		// An empty or HTML response may carry this evidence, never validators
+		// or candidate bytes. A failed read still has no usable result.
+		var rejected Fetched
+		if result.Quota.ExpiresAt > 0 {
+			rejected.Quota = result.Quota
+		}
 		// A provider can still confirm expiry or exhaustion on a body-free
 		// response. Its validators never describe the last usable snapshot.
 		if res.StatusCode == http.StatusNoContent {
 			res.Body.Close()
-			return Fetched{}, ErrEmpty
+			return rejected, ErrEmpty
 		}
 		result.Cache = Cache{ETag: res.Header.Get("ETag"), LastModified: res.Header.Get("Last-Modified")}
 		if !safeHeader(result.Cache.ETag, 1024) || !safeHeader(result.Cache.LastModified, 128) {
@@ -290,8 +297,13 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 		}
 		kind, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
 		if kind == "text/html" {
+			if rejected.Quota.Known {
+				if n, err := io.Copy(io.Discard, io.LimitReader(res.Body, MaxBytes+1)); err != nil || n > MaxBytes {
+					rejected = Fetched{}
+				}
+			}
 			res.Body.Close()
-			return Fetched{}, ErrInvalid
+			return rejected, ErrInvalid
 		}
 		reader := io.Reader(io.LimitReader(res.Body, MaxBytes+1))
 		var zipped *gzip.Reader
@@ -319,10 +331,10 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 			return Fetched{}, ErrSize
 		}
 		if len(strings.TrimSpace(string(raw))) == 0 {
-			return Fetched{}, ErrEmpty
+			return rejected, ErrEmpty
 		}
 		if strings.HasPrefix(strings.TrimSpace(string(raw)), "<") {
-			return Fetched{}, ErrInvalid
+			return rejected, ErrInvalid
 		}
 		result.Raw = raw
 		return result, nil

@@ -23,6 +23,9 @@ func TestSQLProviderDenialRetiresPendingReview(t *testing.T) {
 	}{
 		{"revoked", "subscription_access_revoked", 410},
 		{"expired", "subscription_expired", 200},
+		{"expired-during-empty", "subscription_expired", 200},
+		{"expired-during-no-content", "subscription_expired", 204},
+		{"expired-during-html", "subscription_expired", 200},
 		{"quota_exhausted", "quota_exhausted", 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,7 +63,14 @@ func TestSQLProviderDenialRetiresPendingReview(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			worker := Worker{Store: store, FixtureLoopback: true, Clock: func() time.Time { return now }}
+			// Advance once between the worker's claim and completion clocks.
+			var elapsed time.Duration
+			worker := Worker{Store: store, FixtureLoopback: true, Clock: func() time.Time {
+				at := now
+				now = now.Add(elapsed)
+				elapsed = 0
+				return at
+			}}
 			read := func() Source {
 				t.Helper()
 				got, err := api.GetSource(ctx, actor, source.ID, now)
@@ -156,25 +166,50 @@ func TestSQLProviderDenialRetiresPendingReview(t *testing.T) {
 				}
 				selection(failed, true)
 			}
+			if tc.name == "expired-during-html" {
+				for _, probe := range []struct{ key, header string }{
+					{"future", quota},
+					{"ambiguous", fmt.Sprintf("upload=0;download=9;total=10;expire=%d;expire=1", now.Add(time.Second).Unix())},
+				} {
+					elapsed = 2 * time.Second
+					failed := refresh(probe.key, response{200, "<html>invalid</html>", probe.header, false}, "subscription_invalid")
+					if failed.State != "quarantined" || failed.AccessState != "allowed" ||
+						failed.ActiveSnapshot != head.ActiveSnapshot || failed.CandidateSnapshot != candidate.ID {
+						t.Fatal("unconfirmed expiry changed the approved head or pending review")
+					}
+					selection(failed, true)
+				}
+			}
 			held := selection(pending, true)
 			denial := response{code: tc.status}
+			wantState := tc.name
 			switch tc.name {
 			case "expired":
 				denial.quota = fmt.Sprintf("upload=0;download=9;total=10;expire=%d", now.Unix())
 				denial.body = "<html>expired</html>"
+			case "expired-during-empty", "expired-during-no-content", "expired-during-html":
+				wantState = "expired"
+				denial.quota = fmt.Sprintf("upload=0;download=9;total=10;expire=%d", now.Add(time.Second).Unix())
+				elapsed = 2 * time.Second
+				if tc.name == "expired-during-html" {
+					denial.body = "<html>invalid</html>"
+				}
 			case "quota_exhausted":
 				denial.quota = "upload=1;download=9;total=10"
 				denial.body = "<html>quota</html>"
 			}
 			checkDenied := func(got Source) {
 				t.Helper()
-				if got.ActiveSnapshot != head.ActiveSnapshot || got.AccessState != tc.name || got.State != tc.name {
+				if got.ActiveSnapshot != head.ActiveSnapshot || got.AccessState != wantState || got.State != wantState {
 					t.Fatal("provider denial superseded", got.State, got.AccessState)
 				}
 				selection(got, false)
 			}
 			blocked := refresh("deny", denial, tc.reason)
 			checkDenied(blocked)
+			if blocked.LastSync != now.Unix() {
+				t.Fatal("denial did not use the completion clock")
+			}
 			if blocked.CandidateSnapshot != "" || lockSelection(t, held, now) == nil {
 				t.Fatal("the provider denial left a review or signer permission alive")
 			}

@@ -122,6 +122,62 @@ func TestEmptySourceChecksRestrictionsBeforeQuarantineWithoutReplacingValidators
 	}
 }
 
+func TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody(t *testing.T) {
+	expires := fetchNow.Add(time.Second)
+	header := fmt.Sprintf("upload=1;download=2;total=4;expire=%d", expires.Unix())
+	for _, tc := range []struct {
+		name              string
+		status            int
+		contentType, body string
+		headers           []string
+		truncated         bool
+		want              error
+		retain            bool
+	}{
+		{"empty", 200, "text/plain", "", []string{header}, false, ErrEmpty, true},
+		{"whitespace", 200, "text/plain", " \n", []string{header}, false, ErrEmpty, true},
+		{"no-content", 204, "", "", []string{header}, false, ErrEmpty, true},
+		{"html-type", 200, "text/html", "rejected", []string{header}, false, ErrInvalid, true},
+		{"html-body", 200, "text/plain", "<html>", []string{header}, false, ErrInvalid, true},
+		{"duplicate", 204, "", "", []string{header, header}, false, ErrInvalid, false},
+		{"malformed", 200, "text/html", "rejected", []string{header + ";expire=1"}, false, ErrInvalid, false},
+		{"no-expiry", 200, "text/plain", "", []string{"upload=1;download=2;total=4"}, false, ErrEmpty, false},
+		{"unauthorized", 401, "text/plain", "", []string{header}, false, ErrAccess, false},
+		{"interrupted", 200, "text/plain", "<html>", []string{header}, true, ErrFetch, false},
+		{"interrupted-html", 200, "text/html", "<html>", []string{header}, true, ErrInvalid, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.Header().Set("ETag", `"never-adopt"`)
+				w.Header().Set("Last-Modified", fetchNow.Format(http.TimeFormat))
+				for _, value := range tc.headers {
+					w.Header().Add("Subscription-Userinfo", value)
+				}
+				if tc.truncated {
+					w.Header().Set("Content-Length", "100")
+				}
+				w.WriteHeader(tc.status)
+				if tc.body != "" {
+					_, _ = io.WriteString(w, tc.body)
+				}
+			})
+			got, err := Fetch(t.Context(), config, Cache{ETag: `"previous"`}, fetchNow)
+			if !errors.Is(err, tc.want) || got.Raw != nil || got.NotModified || got.Cache != (Cache{}) {
+				t.Fatal("rejected response supplied a candidate, validators or the wrong error", err)
+			}
+			if tc.retain {
+				want := Quota{Known: true, Used: 3, Limit: 4, ExpiresAt: expires.Unix(), ObservedAt: fetchNow.Unix()}
+				if got.Quota != want || got.Quota.Restriction(fetchNow) != nil || got.Quota.Restriction(expires) != ErrExpired {
+					t.Fatal("lost or premature provider expiry")
+				}
+			} else if got.Quota != (Quota{}) {
+				t.Fatal("unconfirmed reply supplied an expiry")
+			}
+		})
+	}
+}
+
 func TestSourceSizeAndCompressedBombAreBounded(t *testing.T) {
 	for _, compressed := range []bool{false, true} {
 		config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
