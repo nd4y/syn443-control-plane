@@ -308,7 +308,54 @@ for (const surface of ['standalone', 'console']) {
   expect(fixture.messages).toBe(1);
   expect(fixture.uploads).toBe(2);
  });
+ test(`only displayed chat tails acknowledge and only outgoing rows show receipts on ${surface}`,async({page})=>{
+  await page.setViewportSize({width:1600,height:1800});
+  await page.clock.install();
+  const el=name=>page.locator('#'+(surface==='console'?'support-':'')+name);
+  let total=20,peerRead=0;
+  const reads=[];
+  await page.route('**/chat/messages',async route=>{
+   const {after,conversation}=route.request().postDataJSON();
+   const messages=Array.from({length:total},(_,i)=>({
+    id:String(i+1),sequence:i+1,conversation,sender:(i===18?'A':'B').repeat(43),
+    senderRole:'admin',text:'Message '+(i+1),attachments:[],createdAt:1700000000+i
+   })).filter(row=>row.sequence>after).slice(-20);
+   await route.fulfill({json:{messages,peerRead}});
+  });
+  await page.route('**/chat/read',async route=>{
+   reads.push(route.request().postDataJSON().sequence);
+   await route.fulfill({json:{}});
+  });
+  await page.goto(surface==='console'?origin+'/#support-title':chatOrigin+'/');
+  await el('inbox').getByRole('button',{name:/Пользователь/}).click();
+  const list=el('messages'),items=list.locator('li');
+  await expect(items).toHaveCount(20);
+  await expect(items.nth(18)).toContainText('отправлено');
+  await expect(items.last()).not.toContainText('отправлено');
+  await expect.poll(()=>reads).toEqual([20]);
+  const tick=async()=>{
+   const poll=page.waitForResponse(r=>r.url().endsWith('/chat/messages'));
+   await page.clock.fastForward(22000);await poll;
+   await expect(el('older')).toBeEnabled();
+  };
+  await list.evaluate(node=>{node.scrollTop=0;});
+  peerRead=20;total=21;
+  await tick();
+  await expect(items).toHaveCount(21);
+  await expect(items.nth(18)).toContainText('прочитано');
+  await expect(items.nth(19)).not.toContainText('прочитано');
+  await expect(items.last()).not.toBeInViewport();
+  expect(reads).toEqual([20]);
+  await items.last().scrollIntoViewIfNeeded();
+  await tick();
+  await expect.poll(()=>reads).toEqual([20,21]);
+  await tick();
+  expect(reads).toEqual([20,21]);
+ });
+
  test(`long inbox and message history remain navigable after new messages on ${surface}`, async ({page}) => {
+  // Keep the transcript visible as well as its independently scrolling inbox.
+  await page.setViewportSize({width:1600,height:1800});
   const prefix=surface==='console'?'support-':'';
   const el=name=>page.locator('#'+prefix+name);
   const conversations=Array.from({length:212},(_,i)=>({

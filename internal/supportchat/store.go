@@ -110,7 +110,12 @@ func Dispatch(ctx context.Context, tx *sql.Tx, owner, action string, raw []byte,
 			}
 		}
 		var peerRead int64
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(max(r.last_seq),0) FROM chat_read_cursors r JOIN chat_conversations c ON c.id=r.conversation WHERE c.id=$1 AND (($2::boolean AND r.reader=c.owner) OR (NOT $2 AND r.reader<>c.owner))`, r.Conversation, admin).Scan(&peerRead)
+		// An administrator is still the customer in their own conversation.
+		// Access is checked above. Later role changes cannot undo past reads.
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(max(r.last_seq),0)
+            FROM chat_read_cursors r JOIN chat_conversations c ON c.id=r.conversation
+            WHERE c.id=$1 AND CASE WHEN c.owner=$2 THEN r.reader<>c.owner ELSE r.reader=c.owner END`,
+			r.Conversation, owner).Scan(&peerRead)
 		return struct {
 			Messages []Message `json:"messages"`
 			PeerRead int64     `json:"peerRead"`

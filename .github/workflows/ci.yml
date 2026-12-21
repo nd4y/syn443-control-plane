@@ -1531,6 +1531,10 @@ jobs:
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
           for scenario in \
             TestChatTwoDevicesConcurrentReplayConflictAndSQLRestore \
+            TestChatLinkedAttachmentRechecksDownloadAuthorityForEveryPart \
+            TestChatPeerReadSeparatesOwnerDevicesOperatorsAndForeignUsers \
+            TestChatPeerReadInOwnConversationSurvivesAdminRoleChanges \
+            TestChatTwoAttachmentSendRejectsIncompleteOrForeignUploadBeforeAtomicReplay \
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation \
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation/lost-reply \
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation/after-commit-before-http \

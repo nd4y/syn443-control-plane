@@ -113,6 +113,100 @@ func TestChatMessageIdempotencyPersistenceAndRead(t *testing.T) {
 	chatCall(t, f, c, "self", map[string]string{"owner": "other"}, 400)
 	chatCall(t, f, c, "send", map[string]string{"conversation": id, "clientId": chatID("b"), "text": ""}, 400)
 }
+func requireChatPeerRead(t *testing.T, f *fixture, viewer chatClient, conversation string, want int64) {
+	t.Helper()
+	r := chatCall(t, f, viewer, "messages", map[string]string{"conversation": conversation}, http.StatusOK)
+	var page struct {
+		Messages []supportchat.Message `json:"messages"`
+		PeerRead *int64                `json:"peerRead"`
+	}
+	if identity.Decode(r.Body.Bytes(), &page, true) != nil || page.PeerRead == nil {
+		t.Fatal("missing or invalid chat read receipt")
+	}
+	if *page.PeerRead != want {
+		t.Fatalf("peer read through %d, want %d", *page.PeerRead, want)
+	}
+}
+
+func TestChatPeerReadSeparatesOwnerDevicesOperatorsAndForeignUsers(t *testing.T) {
+	f, user := chatSetup(t)
+	conversation := chatSelf(t, f, user)
+	secondKey := key(t)
+	secondSession, _, _ := f.register(t, secondKey)
+	second := chatClient{secondKey, secondSession, user.owner}
+	operator := chatOther(t, f, "synthetic-operator")
+	colleague := chatOther(t, f, "synthetic-colleague")
+	foreign := chatOther(t, f, "synthetic-foreign")
+	chatAdmin(t, operator, true)
+	chatAdmin(t, colleague, true)
+	send := func(sender chatClient, clientID string) {
+		t.Helper()
+		chatCall(t, f, sender, "send", supportchat.SendRequest{
+			Conversation: conversation, ClientID: chatID(clientID), Text: "synthetic",
+		}, http.StatusOK)
+	}
+	read := func(reader chatClient, sequence int) {
+		t.Helper()
+		chatCall(t, f, reader, "read", map[string]any{"conversation": conversation, "sequence": sequence}, http.StatusOK)
+	}
+
+	send(user, "a")
+	requireChatPeerRead(t, f, operator, conversation, 0)
+	requireChatPeerRead(t, f, user, conversation, 0)
+	chatCall(t, f, foreign, "messages", map[string]string{"conversation": conversation}, http.StatusForbidden)
+	chatCall(t, f, foreign, "read", map[string]any{"conversation": conversation, "sequence": 1}, http.StatusForbidden)
+	read(second, 1)
+	requireChatPeerRead(t, f, user, conversation, 0)
+	requireChatPeerRead(t, f, operator, conversation, 1)
+
+	read(operator, 1)
+	requireChatPeerRead(t, f, second, conversation, 1)
+	send(operator, "b")
+	requireChatPeerRead(t, f, user, conversation, 1)
+	read(colleague, 2)
+	requireChatPeerRead(t, f, user, conversation, 2)
+	// A colleague reading the reply cannot acknowledge it on the user's behalf.
+	requireChatPeerRead(t, f, operator, conversation, 1)
+	requireChatPeerRead(t, f, colleague, conversation, 1)
+	read(user, 2)
+	requireChatPeerRead(t, f, operator, conversation, 2)
+	send(second, "c")
+	requireChatPeerRead(t, f, second, conversation, 2)
+	read(operator, 3)
+	read(colleague, 1)
+	requireChatPeerRead(t, f, user, conversation, 3)
+	requireChatPeerRead(t, f, colleague, conversation, 2)
+}
+
+func TestChatPeerReadInOwnConversationSurvivesAdminRoleChanges(t *testing.T) {
+	f, user := chatSetup(t)
+	operator := chatOther(t, f, "synthetic-operator")
+	chatAdmin(t, operator, true)
+	chatAdmin(t, user, true)
+	id := chatSelf(t, f, user)
+	chatCall(t, f, user, "send", supportchat.SendRequest{Conversation: id, ClientID: chatID("a"), Text: "first"}, 200)
+	chatCall(t, f, user, "read", map[string]any{"conversation": id, "sequence": 1}, 200)
+	requireChatPeerRead(t, f, user, id, 0)
+	requireChatPeerRead(t, f, operator, id, 1)
+
+	chatAdmin(t, user, false)
+	requireChatPeerRead(t, f, user, id, 0)
+	chatCall(t, f, operator, "read", map[string]any{"conversation": id, "sequence": 1}, 200)
+	chatCall(t, f, user, "send", supportchat.SendRequest{Conversation: id, ClientID: chatID("b"), Text: "second"}, 200)
+	chatCall(t, f, user, "read", map[string]any{"conversation": id, "sequence": 2}, 200)
+	requireChatPeerRead(t, f, user, id, 1)
+
+	chatAdmin(t, user, true)
+	chatAdmin(t, operator, false)
+	chatCall(t, f, operator, "messages", map[string]string{"conversation": id}, http.StatusForbidden)
+	chatCall(t, f, operator, "read", map[string]any{"conversation": id, "sequence": 2}, http.StatusForbidden)
+	requireChatPeerRead(t, f, user, id, 1)
+	chatAdmin(t, operator, true)
+	requireChatPeerRead(t, f, operator, id, 2)
+	chatCall(t, f, operator, "read", map[string]any{"conversation": id, "sequence": 2}, 200)
+	requireChatPeerRead(t, f, user, id, 2)
+}
+
 func TestChatOwnershipAndLiveAdminRevocation(t *testing.T) {
 	f, user := chatSetup(t)
 	id := chatSelf(t, f, user)

@@ -131,6 +131,7 @@ function releasePreview(){
  if(canvas){canvas.width=0;canvas.height=0;}
  previewRegion.replaceChildren();previewRegion.hidden=true;
 }
+let viewer='',confirmedRead=0;
 let authenticated=false,thread='',messages=[],inbox=[],pending=null,busy=false,epoch=0,nextPoll=0;
 let composing=false,uploadOwner=null;
 let historyPage=null,olderEnd=false,newerEnd=false,inboxPage=null,moreInbox=false,inboxEnd=null;
@@ -149,7 +150,7 @@ function reportOffline(){
   thread?'Нет сети. Черновик можно редактировать.':'Нет сети. Чат проверит связь после подключения.';
  if($('status').textContent!==message)status(message);
 }
-function resetHistory(){messages=[];historyPage=null;olderEnd=false;newerEnd=false;}
+function resetHistory(){confirmedRead=0;messages=[];historyPage=null;olderEnd=false;newerEnd=false;}
 const refPattern=/^SYN-[0-9a-f]{12}$/;
 let lookupChange=0;
 function clearLookup(clearField=false){
@@ -158,7 +159,7 @@ function clearLookup(clearField=false){
  $('incident-result').textContent='';
  $('incident-result').hidden=true;
 }
-function forget(){clearLookup(true);if(embedded)$('empty').hidden=true;releasePrepared();releasePreview();epoch++;authenticated=false;thread='';resetHistory();inbox=[];inboxPage=null;inboxEnd=null;moreInbox=false;pending=null;composing=false;$('text').value='';$('file').value='';$('attachment').textContent='';$('messages').replaceChildren();$('inbox').replaceChildren();$('thread-title').textContent='Выберите диалог';}
+function forget(){clearLookup(true);if(embedded)$('empty').hidden=true;releasePrepared();releasePreview();epoch++;viewer='';authenticated=false;thread='';resetHistory();inbox=[];inboxPage=null;inboxEnd=null;moreInbox=false;pending=null;composing=false;$('text').value='';$('file').value='';$('attachment').textContent='';$('messages').replaceChildren();$('inbox').replaceChildren();$('thread-title').textContent='Выберите диалог';}
 function canRemoveFiles(){
  return !!(authenticated&&thread&&$('file').files.length&&!pending?.dispatched&&
   (!busy||pending&&uploadOwner===pending&&workEpoch===epoch));
@@ -250,8 +251,9 @@ function attachmentName(name){
     Array.from(name).length>160||new TextEncoder().encode(name).length>255)return 'attachment.bin';
  return name;
 }
-function renderMessages(peerRead){
- const list=$('messages'),nearEnd=list.scrollHeight-list.scrollTop-list.clientHeight<80;
+function renderMessages(peerRead,latest){
+ const list=$('messages'),previousTop=list.scrollTop;
+ const atEnd=latest||list.scrollHeight-previousTop-list.clientHeight<=1;
  list.replaceChildren();
  for(const msg of messages){
   const li=document.createElement('li');
@@ -272,10 +274,23 @@ function renderMessages(peerRead){
    }
   }
   const date=document.createElement('div');date.className='meta';
-  date.textContent=new Date(msg.createdAt*1000).toLocaleString()+(msg.sequence<=peerRead?' - прочитано':'');
+  const delivered=viewer&&msg.sender===viewer;
+  const read=Number.isSafeInteger(peerRead)&&peerRead>=msg.sequence;
+  date.textContent=new Date(msg.createdAt*1000).toLocaleString()+(delivered?(read?' - прочитано':' - отправлено'):'');
   li.append(date);list.append(li);
  }
- if(nearEnd)list.scrollTop=list.scrollHeight;
+ list.scrollTop=atEnd?list.scrollHeight:previousTop;
+}
+// A response, an open tab or a scroll position alone does not prove that
+// the tail was visible. Hit-test the last row's footer through all scroll
+// containers, including the outer PatternFly shell and modal overlays.
+function tailDisplayed(){
+ if(!visible()||document.hidden||!authenticated||destroyed||workEpoch!==epoch)return false;
+ const footer=$('messages').lastElementChild?.lastElementChild;
+ if(!footer)return false;
+ const rect=footer.getBoundingClientRect();
+ if(rect.width<=0||rect.height<=0)return false;
+ return footer.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2));
 }
 async function refresh(action='poll'){
  if(!thread)return;
@@ -297,8 +312,12 @@ async function refresh(action='poll'){
  messages=[...items.values()].sort((a,b)=>a.sequence-b.sequence).slice(-200);
  if(page?.before&&response.messages.length<20)olderEnd=true;
  if(page?.after)newerEnd=response.messages.length<20;
- renderMessages(response.peerRead);
- if(!page&&!document.hidden&&messages.length)await api('read',{conversation:thread,sequence:messages.at(-1).sequence});
+ renderMessages(response.peerRead,action==='latest');
+ const end=messages.at(-1)?.sequence;
+ if(!page&&Number.isSafeInteger(end)&&end>confirmedRead&&tailDisplayed()){
+  await api('read',{conversation:thread,sequence:end});
+  confirmedRead=end;
+ }
 }
 async function loadInbox(action='poll'){
  const page=action==='more'?inbox.at(-1):action==='first'?null:inboxPage;
@@ -311,7 +330,8 @@ async function loadInbox(action='poll'){
  inbox=rows;
  renderInbox();
 }
-async function boot(){await request('/session');authenticated=true;const own=await api('self');if(!own.admin){forget();throw Error('denied');}await loadInbox();status('Выберите диалог.');}
+async function boot(){await request('/session');authenticated=true;const own=await api('self');if(!own.admin){forget();throw Error('denied');}viewer=typeof own.conversation?.owner==='string'?own.conversation.owner:'';
+ await loadInbox();status('Выберите диалог.');}
 $('login').onclick=()=>work(async()=>{const result=await request('/login');const url=new URL(result.url);if(url.protocol!=='https:'&&url.hostname!=='127.0.0.1')throw Error('invalid');location.assign(url.href);});
 $('logout').onclick=()=>work(async()=>{await request('/logout');forget();status('Сессия завершена.');});
 for(const action of ['older','newer','latest'])$(action).onclick=()=>work(()=>refresh(action));
