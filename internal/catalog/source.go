@@ -5,10 +5,23 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
+// Only the scheduler can distinguish a single unreadable source from a
+// database failure. Other readers still receive the same opaque error.
+var errStoredSource = errors.New("catalog_source_unreadable")
+
 func (s *Store) readSource(ctx context.Context, tx *sql.Tx, id string, lock bool) (Source, error) {
+	source, err := s.readSourceRecord(ctx, tx, id, lock)
+	if err == errStoredSource {
+		return Source{}, ErrUnavailable
+	}
+	return source, err
+}
+
+func (s *Store) readSourceRecord(ctx context.Context, tx *sql.Tx, id string, lock bool) (Source, error) {
 	var source Source
 	var raw []byte
 	var revision int64
@@ -29,7 +42,7 @@ func (s *Store) readSource(ctx context.Context, tx *sql.Tx, id string, lock bool
 	}
 	raw, e = s.open(raw, aad("source", id, revision))
 	if e != nil || json.Unmarshal(raw, &source) != nil || source.ID != id || source.Revision != revision || source.Owner != owner || source.Mode != mode || source.ResourceID != resource.String || source.Enabled != enabled || source.ValidUntil != valid || source.RefreshSeconds != refresh || source.MaxStaleSeconds != stale || source.FetchDeviceID != fetchDevice {
-		return Source{}, ErrUnavailable
+		return Source{}, errStoredSource
 	}
 	source.ActiveSnapshot = active.String
 	source.CandidateSnapshot = candidate.String
