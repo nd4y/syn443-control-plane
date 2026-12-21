@@ -8,6 +8,34 @@ import (
 )
 
 func TestRegistryAndNamespaces(t *testing.T) {
+	t.Run("mixed_contracts_one_active_panel", func(t *testing.T) {
+		list := []Instance{
+			{ResourceID: "panel-a", ProviderType: Remnawave, APIVersion: "3.4", Enabled: true, CredentialRef: "ref-a"},
+			{ResourceID: "panel-b", ProviderType: Remnawave, APIVersion: "3.4", CredentialRef: "ref-b"},
+			{ResourceID: "x", ProviderType: "panel.x-ui", APIVersion: "x-draft-1"},
+			{ResourceID: "three", ProviderType: "panel.3x-ui", APIVersion: "three-draft-2"},
+		}
+		if err := ValidateRegistry(list); err != nil {
+			t.Fatal("mixed registry", err)
+		}
+		list[1].Enabled = true
+		if err := ValidateRegistry(list); err == nil || err.Error() != "single_resource_required" {
+			t.Fatal("two active panels", err)
+		}
+		list[0].Enabled = false
+		if err := ValidateRegistry(list); err != nil {
+			t.Fatal("switch to the second resource", err)
+		}
+		list[1].Enabled = false
+		for i := 2; i < len(list); i++ {
+			list[i].Enabled, list[i].CredentialRef = true, "reserved"
+			if err := ValidateRegistry(list); err == nil || err.Error() != "adapter_not_implemented" {
+				t.Fatal("planned adapter accepted", err)
+			}
+			list[i].Enabled, list[i].CredentialRef = false, ""
+		}
+	})
+
 	i := Instance{ResourceID: "panel-a", ProviderType: Remnawave, APIVersion: "3.4", CredentialRef: "owner-token", Endpoint: "private-value", Enabled: true}
 	if ValidateRegistry([]Instance{i}) != nil {
 		t.Fatal("single supported instance rejected")

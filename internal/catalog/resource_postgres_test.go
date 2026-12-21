@@ -193,6 +193,31 @@ func TestSQLSameExternalIDKeepsResourceBindingsCredentialsAndStateSeparate(t *te
 		return put(resource, SecretPatch{Operation: "replace", Value: raw}, "", "register-"+resource.ID)
 	}
 	first, second = register(first), register(second)
+	// Keep both reserved contracts alongside the live and standby instances.
+	// The versions here are fixture labels, not supported API releases.
+	xui := put(Resource{ID: "panel-x-ui", Name: "Reserved X", ProviderType: "panel.x-ui", APIVersion: "x-draft-1"},
+		SecretPatch{Operation: "keep"}, "", "reserve-x-ui")
+	three := put(Resource{ID: "panel-3x-ui", Name: "Reserved 3X", ProviderType: "panel.3x-ui", APIVersion: "three-draft-2"},
+		SecretPatch{Operation: "keep"}, "", "reserve-3x-ui")
+	if xui.ProviderType != "panel.x-ui" || xui.APIVersion != "x-draft-1" ||
+		three.ProviderType != "panel.3x-ui" || three.APIVersion != "three-draft-2" {
+		t.Fatal("planned contracts were normalized to the same provider or version")
+	}
+	for _, pair := range [][2]Resource{{xui, three}, {three, xui}} {
+		original, other := pair[0], pair[1]
+		for _, field := range []string{"type", "version"} {
+			swap := resourceDraft(original)
+			if field == "type" {
+				swap.ProviderType = other.ProviderType
+			} else {
+				swap.APIVersion = other.APIVersion
+			}
+			if _, err := api.PutResource(ctx, actor, swap, SecretPatch{Operation: "keep"}, "",
+				"swap-"+field+"-"+original.ID, now); !errors.Is(err, ErrConflict) {
+				t.Fatal("reserved contract changed in place", field, err)
+			}
+		}
+	}
 	enableSecond := resourceDraft(second)
 	enableSecond.Enabled = true
 	if _, err := api.PutResource(ctx, actor, enableSecond, SecretPatch{Operation: "keep"}, "", "simultaneous", now); !errors.Is(err, ErrConflict) {
@@ -234,6 +259,12 @@ func TestSQLSameExternalIDKeepsResourceBindingsCredentialsAndStateSeparate(t *te
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
+	for _, reserved := range []Resource{xui, three} {
+		got, raw, err := worker.readResource(ctx, tx, reserved.ID, false)
+		if err != nil || got != reserved || got.Enabled || got.State != "not_implemented" || got.LastSync != 0 || len(raw) != 0 {
+			t.Fatal("reserved contract acquired state or credentials after a switch", err)
+		}
+	}
 	for _, resource := range []Resource{first, second} {
 		got, raw, err := worker.readResource(ctx, tx, resource.ID, false)
 		if err != nil || got != resource {

@@ -343,7 +343,7 @@
     {
       "id": "SUB-06",
       "text": "Чужой полный конфиг разбирается как недоверенный источник профилей. Его маршруты, DNS, локальные listeners, external controllers, ссылки на файлы, скрипты и удалённые rule sets не получают автоматического приоритета над нашей политикой. Импорт маршрутов возможен только отдельным проверенным действием администратора.",
-      "status": "partial",
+      "status": "implemented",
       "evidence": [
         "docs/subscription-import.md",
         "internal/subscriptions/import.go",
@@ -351,8 +351,8 @@
         "internal/subscriptions/quarantine.go",
         "internal/subscriptions/quarantine_test.go"
       ],
-      "implementationScope": "Bounded all-or-nothing URI/base64/sing-box/Xray/Mihomo profile normalization with explicit field matrix, private source-scoped HMAC IDs and pure candidate-removal quarantine assessment; Actions acceptance pending.",
-      "remainingScope": "Persistent source/grant/snapshot management, fetch modes, sync/reconciliation, exact candidate review, compiler/publication and administrative/device flows remain required for full M3."
+      "implementationScope": "Subscription import returns only normalized profiles. Full sing-box, Xray and Mihomo configurations cannot install routes or DNS, start listeners, copy controllers or scripts, or load external files and rule sets. Outbound control fields fail the import. Administrators configure routing separately.",
+      "remainingScope": "Verify the profile-only fixtures and inline-material boundary checks in Actions."
     },
     {
       "id": "SUB-07",
@@ -517,14 +517,16 @@
     {
       "id": "EXT-05",
       "text": "Архитектура предусматривает несколько ResourceInstance одного типа и смешанные panel.remnawave, panel.x-ui, panel.3x-ui. Для x-ui и 3x-ui фиксируются отдельные типы/версии контрактов: совместимость конкретных API не предполагается. Диспетчер и хранение не завязываются на глобальный единственный URL/token Remnawave.",
-      "status": "partial",
+      "status": "implemented",
       "evidence": [
-        "docs/remnawave-resource.md#inspect-a-sources-resource-in-the-console",
+        "docs/remnawave-resource.md#mixed-panel-contracts",
         "internal/catalog/resource_postgres_test.go",
-        "internal/resources/resource_test.go"
+        "internal/resources/resource_test.go",
+        "internal/resources/resource.go",
+        "internal/catalog/resource.go"
       ],
-      "implementationScope": "Distinct provider and API version fields and scoped resource IDs support mixed disabled definitions. One Remnawave instance may be active; its endpoint and credential are stored with that resource.",
-      "remainingScope": "Maintain distinct API contracts as future adapters are specified. Activating several panels is deferred."
+      "implementationScope": "Each instance has its own ID, contract type and version. The mixed catalog test switches between two Remnawave instances, checks the assignment and credentials of each, and rejects substitutions of either planned contract. EXT-06 and EXT-10 restrict v1 to one active panel and synthetic checks.",
+      "remainingScope": "Verify the combined registry and PostgreSQL scenario in Actions."
     },
     {
       "id": "EXT-06",

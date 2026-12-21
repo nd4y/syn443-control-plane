@@ -70,6 +70,30 @@ func stringsValue(v any, max int) bool {
 	return true
 }
 
+// A leading slash alone can be part of a base64 line. Reject explicit
+// references without resolving a path or rewriting any inline material.
+var materialReference = regexp.MustCompile(`(?i)^(?:file:|[a-z][a-z0-9+.-]*://|[a-z]:[/\\]|\\\\|(?:~|\.\.?)[/\\])`)
+
+func validateInlineMaterial(value any) error {
+	if !stringsValue(value, 65536) {
+		return ErrInvalid
+	}
+	parts, ok := value.([]any)
+	if !ok {
+		parts = []any{value}
+	}
+	for _, part := range parts {
+		for _, line := range strings.FieldsFunc(part.(string), func(r rune) bool { return r == '\r' || r == '\n' }) {
+			s := strings.TrimSpace(line)
+			if materialReference.MatchString(s) ||
+				(strings.ContainsAny(s, "/\\") && strings.ContainsAny(s, "._-")) {
+				return ErrUnsupported
+			}
+		}
+	}
+	return nil
+}
+
 // Match the SSH engine's one-line host pin check without normalizing the
 // original bytes or restricting multiline private keys and certificates.
 func validSSHHostPins(value any) bool {
@@ -365,13 +389,15 @@ func ValidateOutbound(m map[string]any) error {
 		if !validSSHHostPins(m["host_key"]) {
 			return ErrInvalid
 		}
-		if p, _ := m["password"].(string); p == "" && !stringsValue(m["private_key"], 65536) {
+		if key, ok := m["private_key"]; ok {
+			if err := validateInlineMaterial(key); err != nil {
+				return err
+			}
+		} else if p, _ := m["password"].(string); p == "" {
 			return ErrInvalid
 		}
-		for _, k := range []string{"private_key", "host_key_algorithms"} {
-			if v, ok := m[k]; ok && !stringsValue(v, 65536) {
-				return ErrInvalid
-			}
+		if v, ok := m["host_key_algorithms"]; ok && !stringsValue(v, 65536) {
+			return ErrInvalid
 		}
 	}
 	if v, ok := m["tls"]; ok {
@@ -415,9 +441,12 @@ func validateTLS(t map[string]any) error {
 			return ErrUnsupported
 		}
 	}
-	for _, key := range []string{"alpn", "certificate"} {
-		if v, ok := t[key]; ok && !stringsValue(v, 65536) {
-			return ErrInvalid
+	if v, ok := t["alpn"]; ok && !stringsValue(v, 65536) {
+		return ErrInvalid
+	}
+	if v, ok := t["certificate"]; ok {
+		if err := validateInlineMaterial(v); err != nil {
+			return err
 		}
 	}
 	if v, ok := t["utls"]; ok {

@@ -4,10 +4,17 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -135,16 +142,128 @@ func TestStableIDsAndNoCrossSourceCredentialOracle(t *testing.T) {
 }
 
 func TestUntrustedFullConfigImportsProfilesOnly(t *testing.T) {
-	root := map[string]any{"outbounds": []any{proxy("http"), map[string]any{"type": "direct", "tag": "outside"}, map[string]any{"type": "selector", "tag": "group", "outbounds": []string{"outside"}}}, "inbounds": []any{map[string]any{"type": "mixed", "listen": "0.0.0.0"}}, "route": map[string]any{"final": "outside"}, "experimental": map[string]any{"external_controller": "example.invalid:9090"}}
-	b, _ := json.Marshal(root)
-	p := imported(t, "singbox", b)
-	if len(p) != 1 || bytes.Contains(p[0].Outbound, []byte("outside")) || bytes.Contains(p[0].Outbound, []byte("controller")) {
-		t.Fatal("untrusted control metadata imported")
+	var calls atomic.Int32
+	trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer trap.Close()
+	want := imported(t, "singbox", document(proxy("http")))[0]
+	for _, tc := range []struct{ format, template string }{
+		{"singbox", `{
+			"log":{"output":%[1]q},
+			"inbounds":[{"type":"mixed","listen":"127.0.0.1","listen_port":8888}],
+			"dns":{"servers":[{"type":"https","server":"dns.example.invalid"}]},
+			"experimental":{"clash_api":{"external_controller":"127.0.0.1:9090","external_ui":%[1]q}},
+			"route":{"final":"outside","rule_set":[{"type":"remote","tag":"remote","url":%[2]q}]},
+			"outbounds":[{"type":"direct","tag":"outside"},{"type":"selector","tag":"group","outbounds":["outside"]},
+				{"type":"http","tag":"Example","server":"proxy.example.invalid","server_port":443},
+				{"type":"urltest","url":%[2]q,"outbounds":["Example"]}]
+		}`},
+		{"xray", `{
+			"log":{"access":%[1]q},
+			"inbounds":[{"protocol":"socks","listen":"127.0.0.1","port":8888}],
+			"api":{"tag":"local","services":["HandlerService"]},
+			"dns":{"servers":["dns.example.invalid"]},
+			"routing":{"rules":[{"type":"field","domain":["ext:fixture.dat:all"],"outboundTag":"outside"}]},
+			"observatory":{"probeURL":%[2]q,"subjectSelector":["Example"]},
+			"outbounds":[{"protocol":"freedom","tag":"outside"},
+				{"protocol":"http","tag":"Example","settings":{"servers":[{"address":"proxy.example.invalid","port":443}]}},
+				{"protocol":"blackhole"},{"protocol":"dns"}]
+		}`},
+		{"mihomo", `
+mixed-port: 8888
+external-controller: "127.0.0.1:9090"
+external-ui: %[1]q
+dns: {enable: true, nameserver: [dns.example.invalid]}
+script: {code: "fixture-only"}
+rule-providers: {remote: {type: http, url: %[2]q, path: %[1]q}}
+proxy-providers: {other: {type: http, url: %[2]q, path: %[1]q}}
+proxy-groups: [{name: outside, type: select, proxies: [DIRECT]}]
+rules: ["RULE-SET,remote,outside", "MATCH,outside"]
+proxies: [{name: Example, type: http, server: proxy.example.invalid, port: 443}]
+`},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "ignored")
+			raw := []byte(fmt.Sprintf(tc.template, path, trap.URL))
+			before := bytes.Clone(raw)
+			got := imported(t, tc.format, raw)
+			if len(got) != 1 || got[0].ID != want.ID || got[0].Kind != "http" || got[0].Name != "Example" ||
+				!bytes.Equal(got[0].Outbound, want.Outbound) {
+				t.Fatal("provider controls changed the profile-only result")
+			}
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) || calls.Load() != 0 || !bytes.Equal(raw, before) {
+				t.Fatal("import wrote a file, requested a provider URL or mutated the source")
+			}
+		})
+	}
+}
+
+func TestProfileControlsRejectTheWholeSubscription(t *testing.T) {
+	const server = `"address":"proxy.example.invalid","port":443`
+	const xray = `{"protocol":"http","settings":{"servers":[{` + server + `}]}}`
+	const mihomo = `proxies: [{type: http, server: proxy.example.invalid, port: 443}, `
+	for _, tc := range []struct{ name, format, raw string }{
+		{"detour", "singbox", `{"outbounds":[{"type":"http","server":"proxy.example.invalid","server_port":443},
+			{"type":"socks","server":"other.example.invalid","server_port":1080,"detour":"outside"}]}`},
+		{"tls-path", "xray", `{"outbounds":[` + xray + `,{"protocol":"http","settings":{"servers":[{` + server + `}]},
+			"streamSettings":{"security":"tls","tlsSettings":{"certificates":[{"certificateFile":"fixture.pem"}]}}}]}`},
+		{"socket-options", "xray", `{"outbounds":[` + xray + `,{"protocol":"http","settings":{"servers":[{` + server + `}]},
+			"streamSettings":{"sockopt":{"dialerProxy":"outside"}}}]}`},
+		{"script", "mihomo", mihomo + `{type: http, server: other.example.invalid, port: 443, script: fixture}]`},
+		{"dialer", "mihomo", mihomo + `{type: http, server: other.example.invalid, port: 443, dialer-proxy: outside}]`},
+		{"key-reference", "mihomo", mihomo + `{type: ssh, server: other.example.invalid, port: 22, username: fixture, host-key: fixture, private-key: "file:///fixture"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Import("source-a", salt(), tc.format, []byte(tc.raw))
+			if !errors.Is(err, ErrUnsupported) || got != nil {
+				t.Fatal("profile control must reject the source before returning any profiles", err)
+			}
+		})
+	}
+}
+
+func TestInlineTrustMaterialRejectsReferencesAndPreservesBytes(t *testing.T) {
+	block := string(pem.EncodeToMemory(&pem.Block{Type: "FIXTURE", Bytes: []byte{255, 255, 255}}))
+	for _, field := range []string{"private_key", "certificate"} {
+		t.Run(field, func(t *testing.T) {
+			node := proxy("ssh")
+			target := node
+			if field == "certificate" {
+				node = proxy("http")
+				target = map[string]any{"enabled": true}
+				node["tls"] = target
+			}
+			for _, ref := range []string{" File:///fixture ", "content://fixture/item", "https://example.invalid/item",
+				"/synthetic/key.pem", "../fixture", "fixture\r\nfile:///fixture", "fixture\n../fixture", "~/fixture", `C:\fixture`, `\\fixture\item`} {
+				for _, value := range []any{ref, []string{"fixture", ref}} {
+					target[field] = value
+					got, err := Import("source-a", salt(), "singbox", document(proxy("socks"), node))
+					if !errors.Is(err, ErrUnsupported) || got != nil {
+						t.Fatal("reference accepted in inline material", err)
+					}
+				}
+			}
+			for _, value := range []any{"/+AB", "//AB", block, strings.Split(strings.TrimSpace(block), "\n")} {
+				target[field] = value
+				got := imported(t, "singbox", document(node))[0]
+				want := maps.Clone(node)
+				want["tag"] = got.ID
+				encoded, err := json.Marshal(want)
+				if err != nil || !bytes.Equal(encoded, got.Outbound) {
+					t.Fatal("inline material changed")
+				}
+			}
+		})
 	}
 }
 
 func TestJSONAndURIFailClosed(t *testing.T) {
 	bad := []struct{ format, raw string }{
+		{"singbox", `{"outbounds":[{"type":"direct"},{"type":"dns"},{"type":"selector"}]}`},
+		{"xray", `{"outbounds":[{"protocol":"freedom"},{"protocol":"blackhole"},{"protocol":"dns"}]}`},
+		{"mihomo", `proxy-groups: [{name: outside, type: select, proxies: [DIRECT]}]`},
 		{"singbox", `{"outbounds":[],"outbounds":[]}`}, {"singbox", `{"outbounds":[]}`}, {"singbox", `{"outbounds":[null]}`},
 		{"singbox", `{"outbounds":[{"type":"vmess"}]}`}, {"singbox", `{"outbounds":[{"type":"http","server":"proxy.example.invalid","server_port":1,"password_path":"/untrusted"}]}`},
 		{"singbox", `{"outbounds":[{"type":"http","server":"proxy.example.invalid","server_port":1.5}]}`},

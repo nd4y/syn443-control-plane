@@ -40,10 +40,31 @@ settings fail explicitly. No partially imported source is returned. Insecure TLS
 is rejected. SSH requires an explicit host key and password or inline private key.
 The complete protocol/transport matrix still needs separate native acceptance.
 
-Imported full configurations are profile sources only. Their listeners, DNS,
-routing, scripts, external controllers and selector groups never override policy.
-Recognized direct/block/DNS/control-group pseudo-profiles are excluded; an import
-with no supported real profiles fails. Provider labels do not grant permissions.
+## SUB-06 - profile-only import
+
+After bounded document validation, the importer reads only `outbounds` in
+sing-box and Xray or `proxies` in Mihomo. It ignores root listeners, DNS,
+routes, scripts, file references, controllers, remote rule sets and groups.
+It does not run scripts, fetch linked resources, open files or start listeners.
+Recognized direct/block/DNS/control-group pseudo-profiles are excluded. An
+import with no supported real profiles fails. Provider labels do not grant
+permissions. Subscription import has no route-import mode. Any route change
+requires a separate authorized and validated administrative action.
+
+Inside a supported profile the field allowlist applies. A forbidden control
+or reference rejects the entire source, including any earlier valid profiles.
+SSH `private_key` and TLS `certificate` accept inline material only. Explicit
+references such as `file:` URLs, drive paths and `../` paths are rejected even
+inside a list. Ambiguous base64 lines beginning with `/` remain opaque data.
+The importer never resolves these strings against the filesystem.
+
+`TestUntrustedFullConfigImportsProfilesOnly` compares the complete normalized
+profile and its source-scoped ID with a clean import in all three formats.
+It also checks for HTTP requests, creation of a referenced file and input
+mutation. `TestProfileControlsRejectTheWholeSubscription` and
+`TestInlineTrustMaterialRejectsReferencesAndPreservesBytes` cover rejection
+and byte preservation at the profile boundary.
+
 The management preview must explain that control metadata was excluded.
 
 ## Identity and limits
