@@ -297,11 +297,9 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 	if algorithmRevision != "" {
 		required = append(required, policy.RouteDecision)
 	}
-	if plan.Graph.NetBird != nil {
-		if !slices.Contains(target.Capabilities, "overlay.credentials.v1") {
-			return nil, enrollment.ErrDenied
-		}
-		required = append(required, "overlay.credentials.v1")
+	required, e = completeNetworkRequirements(required, plan.Graph.NetBird, target)
+	if e != nil {
+		return nil, e
 	}
 	var measurements string
 	if decisionProgram != nil && plan.Graph.NetBird == nil {
@@ -311,6 +309,27 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 		MeasurementContext:   measurements,
 		RequiredCapabilities: required, AlgorithmRevision: algorithmRevision, DecisionProgram: decisionProgram, UntilMs: until, Source: approved.Source,
 		Fence: &networkFence{layers: approved.Fence, sources: selection, untilMs: until}}, nil
+}
+
+// The restricted option commits the device to both transports. Never trim an
+// unsupported branch or truncate the signed capability list to fit its budget.
+func completeNetworkRequirements(required []string, peer *configuration.NetBirdNode, target enrollment.ConfigurationTarget) ([]string, error) {
+	var overlay []string
+	if peer != nil {
+		overlay = []string{"overlay.credentials.v1"}
+		if peer.RestrictedDetour != "" {
+			overlay = append(overlay, "netbird.direct", "netbird.vless", policy.NetBirdRestricted)
+		}
+	}
+	if len(required)+len(overlay) > 16 {
+		return nil, configuration.ErrInvalid
+	}
+	for _, capability := range overlay {
+		if !slices.Contains(target.Capabilities, capability) {
+			return nil, enrollment.ErrDenied
+		}
+	}
+	return append(required, overlay...), nil
 }
 
 func sameNetworkTarget(a, b enrollment.ConfigurationTarget) bool {

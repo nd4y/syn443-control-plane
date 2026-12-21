@@ -23,13 +23,14 @@ type NetBirdNode struct {
 	DirectICETimeoutSeconds int    `json:"directIceTimeoutSeconds,omitempty"`
 	Mode                    string `json:"mode"`
 	Detour                  string `json:"detour,omitempty"`
+	RestrictedDetour        string `json:"restrictedDetour,omitempty"`
 }
 
 func (NetBirdNode) String() string   { return "ConfigurationNetBird([redacted])" }
 func (NetBirdNode) GoString() string { return "ConfigurationNetBird([redacted])" }
 
-// Zero is the Go representation of an omitted timeout. An explicit zero or
-// null must fail before a draft or graph is re-encoded with omitempty.
+// An explicitly empty or null option must fail before a draft or graph is
+// re-encoded with omitempty. A restricted underlay never replaces a detour.
 func (n *NetBirdNode) UnmarshalJSON(raw []byte) error {
 	type wire NetBirdNode
 	var decoded wire
@@ -44,12 +45,30 @@ func (n *NetBirdNode) UnmarshalJSON(raw []byte) error {
 	if _, present := members["directIceTimeoutSeconds"]; present && !next.validDirectICETimeout() {
 		return ErrInvalid
 	}
+	if _, present := members["restrictedDetour"]; present {
+		if _, fixed := members["detour"]; fixed || !next.validRestrictedDetour() {
+			return ErrInvalid
+		}
+	}
 	*n = next
 	return nil
 }
 
 func (n NetBirdNode) validDirectICETimeout() bool {
 	return n.Mode == "direct" && n.DirectICETimeoutSeconds >= 2 && n.DirectICETimeoutSeconds <= 30
+}
+
+func (n NetBirdNode) validRestrictedDetour() bool {
+	return n.Mode == "direct" && n.Detour == "" && graphTag(n.RestrictedDetour) && n.RestrictedDetour != n.Tag
+}
+
+// A direct peer with a restricted alternative must fit the bounds of the
+// longer path even when its current physical underlay is direct.
+func (n NetBirdNode) underlayDetour() string {
+	if n.Mode == "vless" {
+		return n.Detour
+	}
+	return n.RestrictedDetour
 }
 
 func (n NetBirdNode) validate() error {
@@ -61,6 +80,9 @@ func (n NetBirdNode) validate() error {
 		return ErrInvalid
 	}
 	if n.DirectICETimeoutSeconds != 0 && !n.validDirectICETimeout() {
+		return ErrInvalid
+	}
+	if n.RestrictedDetour != "" && !n.validRestrictedDetour() {
 		return ErrInvalid
 	}
 	if n.Mode != "direct" && n.Mode != "vless" || n.Mode == "direct" && n.Detour != "" || n.Mode == "vless" && (!graphTag(n.Detour) || n.Detour == n.Tag) {
@@ -80,6 +102,9 @@ func (n NetBirdNode) outbound() map[string]any {
 	}
 	if n.Mode == "vless" {
 		result["detour"] = n.Detour
+	}
+	if n.RestrictedDetour != "" {
+		result["restricted_detour"] = n.RestrictedDetour
 	}
 	return result
 }

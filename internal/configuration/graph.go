@@ -188,8 +188,12 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 			return CompiledGraph{}, ErrInvalid
 		}
 	}
-	if g.NetBird != nil && (g.NetBird.validate() != nil || !add(g.NetBird.Tag)) {
-		return CompiledGraph{}, ErrInvalid
+	var underlay string
+	if g.NetBird != nil {
+		if g.NetBird.validate() != nil || !add(g.NetBird.Tag) {
+			return CompiledGraph{}, ErrInvalid
+		}
+		underlay = g.NetBird.underlayDetour()
 	}
 	managed := make(map[string]string, len(adaptive))
 	for group, declaration := range adaptive {
@@ -380,8 +384,8 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 		level := 0
 		if g.NetBird != nil && tag == g.NetBird.Tag {
 			capability = GraphCapability{IPv4Only: true, TCP: true, UDP: true, Hops: 1}
-			if g.NetBird.Mode == "vless" {
-				child, e := visit(g.NetBird.Detour, depth+1)
+			if underlay != "" {
+				child, e := visit(underlay, depth+1)
 				if e != nil {
 					return GraphCapability{}, e
 				}
@@ -392,9 +396,13 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 					return GraphCapability{}, ErrInvalid
 				}
 				capability.Hops += child.Hops
-				level = levels[g.NetBird.Detour] + 1
+				level = levels[underlay] + 1
 			}
 			features["netbird."+g.NetBird.Mode] = true
+			if g.NetBird.RestrictedDetour != "" {
+				features["netbird.vless"] = true
+				features["netbird.restricted.v1"] = true
+			}
 			if e := emit(g.NetBird.outbound()); e != nil {
 				return GraphCapability{}, e
 			}
@@ -503,15 +511,14 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 			return CompiledGraph{}, e
 		}
 	}
-	if g.NetBird != nil && g.NetBird.Mode == "vless" {
-		if e := netbirdVLESSDetour(result.Outbounds, g.NetBird.Detour); e != nil {
+	if underlay != "" {
+		if e := netbirdVLESSDetour(result.Outbounds, underlay); e != nil {
 			return CompiledGraph{}, e
 		}
-	}
-	if len(adaptive) > 0 && g.NetBird != nil && g.NetBird.Mode == "vless" && adaptiveGraphDependency(result.Outbounds, g.NetBird.Detour) {
-		// SDK emergency transport does not yet share the managed route owner.
 		// A terminal VLESS must not conceal a managed group in its detour.
-		return CompiledGraph{}, ErrUnsupportedChain
+		if len(adaptive) > 0 && adaptiveGraphDependency(result.Outbounds, underlay) {
+			return CompiledGraph{}, ErrUnsupportedChain
+		}
 	}
 	for feature := range features {
 		result.RequiredEngineFeatures = append(result.RequiredEngineFeatures, feature)
@@ -539,6 +546,13 @@ func ValidateOutboundDepth(raw []byte) error {
 		detour, valid := adaptiveIssuedString(node, "detour", false)
 		if _, exists := edges[tag]; exists || tag == "" || kind == "" || !valid {
 			return ErrInvalid
+		}
+		if _, restricted := node["restricted_detour"]; restricted {
+			_, fixed := node["detour"]
+			detour, valid = adaptiveIssuedString(node, "restricted_detour", true)
+			if kind != "netbird" || node["connection_mode"] != "direct" || fixed || !valid {
+				return ErrInvalid
+			}
 		}
 		var children []string
 		if kind == "selector" || kind == "urltest" {

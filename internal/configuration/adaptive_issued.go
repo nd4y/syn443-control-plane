@@ -47,7 +47,7 @@ func ValidateAdaptiveIssuedEngine(raw []byte) error {
 	if err != nil {
 		return ErrInvalid
 	}
-	nodes, caps, err := adaptiveIssuedOutbounds(root.Outbounds, graph, groups, ipv4Only)
+	nodes, caps, err := adaptiveIssuedOutbounds(root.Outbounds, graph, groups, ipv4Only, root.CellularDetection != nil)
 	if err != nil {
 		return ErrInvalid
 	}
@@ -321,7 +321,7 @@ func adaptiveIssuedObject(raw []byte) (map[string]any, bool) {
 	return m, e == nil && ok
 }
 
-func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, groups map[string]string, ipv4Only map[string]bool) (map[string]map[string]any, map[string]GraphCapability, error) {
+func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, groups map[string]string, ipv4Only map[string]bool, hasCellularDetection bool) (map[string]map[string]any, map[string]GraphCapability, error) {
 	bad := func() (map[string]map[string]any, map[string]GraphCapability, error) { return nil, nil, ErrInvalid }
 	nodes := map[string]map[string]any{}
 	managed := map[string]string{}
@@ -391,7 +391,8 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 			}
 		case "netbird":
 			netbirds++
-			if netbirds > 1 || adaptiveIssuedNetBird(node) != nil {
+			_, restricted := node["restricted_detour"]
+			if netbirds > 1 || restricted && !hasCellularDetection || adaptiveIssuedNetBird(node) != nil {
 				return bad()
 			}
 		default:
@@ -448,8 +449,11 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 			}
 		case "netbird":
 			result = GraphCapability{IPv4Only: true, TCP: true, UDP: true, Hops: 1}
+			detour, _ := n["restricted_detour"].(string)
 			if n["connection_mode"] == "vless" {
-				detour := n["detour"].(string)
+				detour = n["detour"].(string)
+			}
+			if detour != "" {
 				child, e := visit(detour, depth+1)
 				if e != nil || !child.TCP || child.Hops >= 4 || netbirdVLESSDetour(raws, detour) != nil || adaptiveGraphDependency(raws, detour) {
 					return result, ErrInvalid
@@ -488,7 +492,7 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 }
 
 func adaptiveIssuedNetBird(node map[string]any) error {
-	if !adaptiveIssuedFields(node, "type tag connection_mode management_url managed hostname detour direct_ice_timeout_seconds") {
+	if !adaptiveIssuedFields(node, "type tag connection_mode management_url managed hostname detour restricted_detour direct_ice_timeout_seconds") {
 		return ErrInvalid
 	}
 	managed, ok := node["managed"].(map[string]any)
@@ -504,6 +508,11 @@ func adaptiveIssuedNetBird(node map[string]any) error {
 		n.DirectICETimeoutSeconds = int(seconds)
 	}
 	var valid bool
+	if _, present := node["restricted_detour"]; present {
+		if n.RestrictedDetour, valid = adaptiveIssuedString(node, "restricted_detour", true); !valid {
+			return ErrInvalid
+		}
+	}
 	for key, dst := range map[string]*string{"tag": &n.Tag, "connection_mode": &n.Mode, "management_url": &n.ManagementURL, "hostname": &n.Hostname, "detour": &n.Detour} {
 		*dst, valid = adaptiveIssuedString(node, key, key != "hostname" && key != "detour")
 		if !valid {

@@ -77,6 +77,11 @@ func ValidCatalogueHop(node map[string]json.RawMessage) bool {
 // Keep exact wire checks on the original text. Never normalize signed data.
 var foldI = strings.NewReplacer("\u0130", "i", "\u0131", "i")
 
+// IsRestrictedDetour reserves the field across both signed wire decoders.
+func IsRestrictedDetour(key string) bool {
+	return strings.EqualFold(foldI.Replace(key), "restricted_detour")
+}
+
 func classify(node map[string]json.RawMessage) (bool, error) {
 	var kind string
 	if json.Unmarshal(node["type"], &kind) != nil || strings.TrimSpace(kind) == "" {
@@ -84,6 +89,9 @@ func classify(node map[string]json.RawMessage) (bool, error) {
 	}
 	managed, hasManaged := node["managed"]
 	for field := range node {
+		if IsRestrictedDetour(field) && (field != "restricted_detour" || kind != NetBirdWire || !hasManaged) {
+			return false, ErrUnsupported
+		}
 		folded := foldI.Replace(field)
 		for _, canonical := range []string{"type", "managed", "management_url"} {
 			if field != canonical && strings.EqualFold(folded, canonical) {
