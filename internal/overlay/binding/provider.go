@@ -99,8 +99,12 @@ func classify(node map[string]json.RawMessage) (bool, error) {
 	}
 	if kind != NetBirdWire {
 		alias := foldI.Replace(strings.TrimSpace(kind))
+		// Panel names describe management APIs. Imported profiles keep their
+		// own transport types regardless of the panel that issued them.
+		lower := strings.ToLower(alias)
 		if hasManaged || strings.EqualFold(alias, NetBirdWire) || strings.EqualFold(alias, "tailscale") ||
-			strings.EqualFold(alias, "zerotier") || strings.HasPrefix(strings.ToLower(alias), "overlay.") {
+			strings.EqualFold(alias, "zerotier") || strings.HasPrefix(lower, "overlay.") ||
+			strings.HasPrefix(lower, "panel.") || lower == "x-ui" || lower == "3x-ui" {
 			return false, ErrUnsupported
 		}
 		return false, nil

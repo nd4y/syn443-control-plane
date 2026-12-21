@@ -66,6 +66,38 @@ func TestV1WireSeparatesProviderModelAndSingleActiveNetwork(t *testing.T) {
 	}
 }
 
+func TestPanelNamesCannotActAsTransportTypes(t *testing.T) {
+	check := func(kind string, allowed bool) {
+		t.Helper()
+		raw, err := json.Marshal(kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hop := map[string]json.RawMessage{"type": raw, "tag": json.RawMessage(`"panel.x-ui"`)}
+		list, err := json.Marshal([]any{hop})
+		if err != nil {
+			t.Fatal(err)
+		}
+		nodes, err := OutboundsV1(map[string]json.RawMessage{"outbounds": list})
+		if allowed {
+			if err != nil || len(nodes) != 1 || !ValidCatalogueHop(hop) {
+				t.Fatalf("transport %q from a panel rejected", kind)
+			}
+		} else if err != ErrUnsupported || nodes != nil || ValidCatalogueHop(hop) {
+			t.Fatalf("panel %q admitted as transport", kind)
+		}
+	}
+	for _, kind := range []string{
+		"panel.x-ui", "panel.3x-ui", "panel.remnawave", " Panel.Future ", "PANEL.", "x-ui", "3x-ui",
+		"\tx-UI\n", " 3X-U\u0130 ", "X-U\u0131", "PaNeL.3x-u\u0131",
+	} {
+		check(kind, false)
+	}
+	for _, kind := range []string{"http", "socks", "vless", "ssh", "direct"} {
+		check(kind, true)
+	}
+}
+
 func TestMaterializedReferenceAndCanonicalOrigin(t *testing.T) {
 	const template = `{"management_url":"https://api.example.invalid","managed":{"overlayId":"mesh","resourceId":"resource-a","networkId":"network-a","identityEpoch":1,"setupReference":"REFERENCE","setupVersion":9007199254740991}}`
 	valid := strings.Replace(template, "REFERENCE", strings.Repeat("A", 43), 1)

@@ -319,6 +319,48 @@ func TestCanonicalStrictJSON(t *testing.T) {
 	}
 }
 
+func TestSignerRejectsPanelNamesInRoutesAndAdaptiveCatalogues(t *testing.T) {
+	_, baseline, now := sample(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, adaptive := range []bool{false, true} {
+		p := baseline
+		p.SchemaVersion = 2
+		p.KeyThumbprint = identity.Hash([]byte("fixture-recipient"))
+		p.RequiredCapabilities = append(p.RequiredCapabilities, "policy.keybound.v2")
+		if adaptive {
+			p.AlgorithmRevision = AdaptiveTCPAlgorithm
+			p.RequiredCapabilities = append(p.RequiredCapabilities, "route.health.v1", RouteDecision, RouteAdaptiveTCP)
+		}
+		for _, kind := range []string{"http", "panel.x-ui", "PANEL.3X-UI", " x-ui ", "3x-u\u0131"} {
+			// Keep the panel name in a label. Only the type controls admission.
+			hop := `{"type":"` + kind + `","tag":"panel.x-ui","server":"proxy.example.invalid","server_port":443}`
+			engine := []byte(`{"outbounds":[` + hop + `],"route":{"final":"panel.x-ui"}}`)
+			if adaptive {
+				catalogue := base64.RawURLEncoding.EncodeToString([]byte(`{"proxy":` + hop + `}`))
+				engine = []byte(`{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"},"adaptive_routes":{"catalogueB64":"` + catalogue + `"}}`)
+			}
+			sum := sha256.Sum256(engine)
+			p.EngineConfigB64 = base64.RawURLEncoding.EncodeToString(engine)
+			p.ContentHash = hex.EncodeToString(sum[:])
+			raw, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := Sign(raw, "fixture-root", key, p.TargetDevice, p.Revision, now)
+			if kind == "http" {
+				if err != nil || wire == "" {
+					t.Fatalf("imported HTTP transport rejected (adaptive=%t): %v", adaptive, err)
+				}
+			} else if err == nil || wire != "" || p.Validate(now) == nil {
+				t.Fatalf("panel %q admitted as transport (adaptive=%t)", kind, adaptive)
+			}
+		}
+	}
+}
+
 func TestSignerRequiresOneNegotiatedManagedOverlay(t *testing.T) {
 	_, p, now := sample(t)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
