@@ -5,6 +5,32 @@ the resource binding and its credential separately from the device policy.
 An operator selects which imported profiles a device may receive. A test
 run needs no live panel credential or provider URL.
 
+## Assignment reader contract
+
+The worker discovers capabilities locally. The current adapter supports the
+catalog of one assigned user, a full read and a connection check during that
+read. An empty or incompatible capability set stops the job before network
+access. The read interface grants no write operations. A future write feature
+requires a separately authorized interface.
+
+The worker compares its source, revision and base snapshot with the job and
+checks the binding returned with the resource against that source. The
+adapter then checks the user and subscription using the existing two GET
+requests on a successful read. No separate connection probe or account-wide
+catalog request is needed.
+
+A successful response carries a full-read checkpoint, including the resource
+ID, external object ID and observation time. The worker must verify both IDs
+before applying a quota or accepting any links. A partial result accompanied
+by an error cannot revoke another assignment. Only normalized adapter
+failures cross this boundary.
+
+The checkpoint describes an observation. The catalog records a successful
+sync only at the guarded snapshot commit, after checking the source and
+resource revisions again. The time of the last attempt may advance on
+failure. Android receives the approved policy without panel credentials,
+session details or the external binding.
+
 ## Inspect a source's resource in the console
 
 In **Источники**, choose **Remnawave API** as the source mode, enter the resource

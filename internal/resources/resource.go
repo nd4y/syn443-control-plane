@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -45,9 +46,41 @@ type ObjectRef struct {
 	ExternalObjectID string `json:"externalObjectId"`
 }
 
+type CatalogScope uint8
+type SyncMode uint8
+type ConnectionCheck uint8
+
+const (
+	AssignedProfiles CatalogScope    = 1
+	FullSync         SyncMode        = 1
+	CheckOnRead      ConnectionCheck = 1
+)
+
+// Capabilities describes the local adapter contract. It grants no access.
+// ReadAssignment returns only the bound user's links and quota metadata.
+type Capabilities struct {
+	Catalog    CatalogScope
+	Sync       SyncMode
+	Connection ConnectionCheck
+}
+
+func (c Capabilities) SupportsAssignmentRead() bool {
+	return c == (Capabilities{Catalog: AssignedProfiles, Sync: FullSync, Connection: CheckOnRead})
+}
+
+// A checkpoint identifies one full observation, not a cursor or a durable
+// acknowledgement. The catalog commits its own source and resource revisions.
+type SyncCheckpoint struct {
+	Mode       SyncMode  `json:"-"`
+	Ref        ObjectRef `json:"ref"`
+	ObservedAt time.Time `json:"observedAt"`
+}
+
+func (SyncCheckpoint) String() string     { return "ResourceCheckpoint([redacted])" }
+func (c SyncCheckpoint) GoString() string { return c.String() }
+
 type Snapshot struct {
-	Ref               ObjectRef `json:"ref"`
-	ObservedAt        time.Time `json:"observedAt"`
+	SyncCheckpoint
 	ExpiresAt         time.Time `json:"expiresAt"`
 	TrafficUsedBytes  uint64    `json:"trafficUsedBytes"`
 	TrafficLimitBytes uint64    `json:"trafficLimitBytes"`
@@ -58,8 +91,51 @@ func (Snapshot) String() string     { return "ResourceSnapshot([redacted])" }
 func (s Snapshot) GoString() string { return s.String() }
 
 type Adapter interface {
+	// Discovery is local. The authorized read itself checks connectivity.
+	Capabilities() Capabilities
 	ReadAssignment(context.Context, Binding) (Snapshot, error)
 	Close()
+}
+
+// ValidateRead binds the result to the caller's assignment before either
+// quota or profiles can affect the source. A failure carries no partial data.
+func (s Snapshot) ValidateRead(b Binding, err error) error {
+	if err != nil {
+		if s.SyncCheckpoint != (SyncCheckpoint{}) || !s.ExpiresAt.IsZero() || s.TrafficUsedBytes != 0 ||
+			s.TrafficLimitBytes != 0 || s.Links != nil {
+			return Failure("invalid_response", false)
+		}
+		// Do not propagate raw errors, wrappers, provider strings or joined
+		// errors that could be mistaken for an authoritative revocation.
+		if e, ok := err.(*Error); ok && e != nil {
+			switch e.Code {
+			case "access_denied", "adapter_closed", "address_not_allowed", "assignment_expired",
+				"assignment_not_found", "assignment_revoked", "cancelled", "identity_mismatch",
+				"invalid_binding", "invalid_request", "invalid_response", "tls_validation_failed",
+				"unexpected_response", "unsupported_api_version":
+				return Failure(e.Code, false)
+			case "adapter_busy", "empty_snapshot", "inconsistent_snapshot", "provider_unavailable", "rate_limited":
+				return Failure(e.Code, true)
+			}
+		}
+		return Failure("provider_unavailable", true)
+	}
+	if !resourceID.MatchString(b.ResourceID) || b.ExternalUserID == "" ||
+		s.Ref.ResourceID != b.ResourceID || s.Ref.ExternalObjectID != b.ExternalUserID {
+		return Failure("identity_mismatch", false)
+	}
+	if s.Mode != FullSync || s.ObservedAt.Unix() <= 0 || s.ExpiresAt.Unix() <= 0 || len(s.Links) > 4096 {
+		return Failure("invalid_response", false)
+	}
+	if len(s.Links) == 0 {
+		return Failure("empty_snapshot", true)
+	}
+	for _, link := range s.Links {
+		if len(link) == 0 || len(link) > 8192 || strings.ContainsAny(link, "\x00\r\n") {
+			return Failure("invalid_response", false)
+		}
+	}
+	return nil
 }
 
 // Validation intentionally does not enable multiple panels or planned provider types.

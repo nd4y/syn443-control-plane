@@ -370,8 +370,8 @@ func TestSQLResourcesAuthorityImpactAndRevisionFence(t *testing.T) {
 	if e != nil || job.ResourceRevision != 2 {
 		t.Fatal("new revision not used", e)
 	}
-	client, id, e := worker.ResourceClient(ctx, job, false, now)
-	if e != nil || id != "42" {
+	client, binding, e := worker.ResourceClient(ctx, job, false, now)
+	if e != nil || binding.ResourceID != created.ID || binding.ExternalUserID != "42" || !client.Capabilities().SupportsAssignmentRead() {
 		t.Fatal("resource binding", e)
 	}
 	client.Close()
@@ -502,9 +502,10 @@ func TestSQLWorkerActualHTTPSRevalidationAndCredentialFailure(t *testing.T) {
 func TestSQLWorkerRemnawaveCredentialFailureIsNotUserRevocation(t *testing.T) {
 	api, store, actor, now := databaseFixture(t)
 	ctx := context.Background()
-	var state atomic.Int32
+	var state, calls atomic.Int32
 	expiry := now.Add(time.Hour).Format(time.RFC3339)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
 		if r.Method != "GET" {
 			t.Error("provider write attempted")
 			w.WriteHeader(405)
@@ -552,7 +553,17 @@ func TestSQLWorkerRemnawaveCredentialFailureIsNotUserRevocation(t *testing.T) {
 	if e != nil || job.Phase != "succeeded" {
 		t.Fatal("resource sync", e)
 	}
-	first, _ := api.GetSource(ctx, actor, source.ID, now)
+	first, err := api.GetSource(ctx, actor, source.ID, now)
+	if err != nil || calls.Load() != 2 || first.ActiveSnapshot == "" {
+		t.Fatal("expected one assignment read and a committed snapshot", err)
+	}
+	var committed bool
+	err = fixtureOwner.QueryRow(`SELECT EXISTS(SELECT 1 FROM catalog_snapshots
+		WHERE source_id=$1 AND id=$2 AND source_revision=$3 AND resource_revision=$4)`,
+		source.ID, first.ActiveSnapshot, source.Revision, job.ResourceRevision).Scan(&committed)
+	if err != nil || !committed || job.ResourceRevision <= 0 {
+		t.Fatal("successful checkpoint lost a revision", err)
+	}
 	for _, failure := range []struct {
 		value int32
 		name  string

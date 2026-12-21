@@ -168,6 +168,19 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
+          jq -es '
+            map(select(.Action != "output")) as $events
+            | all([
+                ["resources", "TestAssignmentReadContract"],
+                ["resources", "TestAssignmentFailureIsUnambiguous"],
+                ["remnawave", "TestReadAssignmentUsesScopedProtectedAPI"],
+                ["catalog", "TestWorkerResourceAssignmentBoundary"],
+                ["catalog", "TestWorkerResourceAssignmentRejectsMixedResults"]
+              ][];
+              . as $case
+              | [$events[] | select(.Package == ("github.com/nd4y/syn443-control-plane/internal/" + $case[0])
+                  and .Test == $case[1]) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/resources" and .Test == "TestRegistryAndNamespaces/mixed_contracts_one_active_panel" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           for scenario in TestUntrustedFullConfigImportsProfilesOnly/{singbox,xray,mihomo} TestProfileControlsRejectTheWholeSubscription TestInlineTrustMaterialRejectsReferencesAndPreservesBytes/{private_key,certificate}; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/subscriptions" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl

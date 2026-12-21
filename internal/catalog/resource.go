@@ -325,40 +325,41 @@ func resourceCurrent(ctx context.Context, tx *sql.Tx, job Job, source Source) er
 	}
 	return nil
 }
-func (s *Store) ResourceClient(ctx context.Context, job Job, fixture bool, now time.Time) (*remnawave.Client, string, error) {
+func (s *Store) ResourceClient(ctx context.Context, job Job, fixture bool, now time.Time) (resources.Adapter, resources.Binding, error) {
+	var empty resources.Binding
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		return nil, "", ErrUnavailable
+		return nil, empty, ErrUnavailable
 	}
 	defer tx.Rollback()
 	source, e := s.readSource(ctx, tx, job.SourceID, true)
 	if e != nil {
-		return nil, "", e
+		return nil, empty, e
 	}
-	if source.Mode != "resource" || source.Revision != job.SourceRevision {
-		return nil, "", ErrStale
+	if source.Mode != "resource" || source.ID != job.SourceID || source.Revision != job.SourceRevision || !source.Enabled || source.ValidUntil <= now.Unix() {
+		return nil, empty, ErrStale
 	}
 	if e = jobCurrent(ctx, tx, job, now.Unix()); e != nil {
-		return nil, "", e
+		return nil, empty, e
 	}
 	if e = resourceCurrent(ctx, tx, job, source); e != nil {
-		return nil, "", e
+		return nil, empty, e
 	}
 	r, raw, e := s.readResource(ctx, tx, source.ResourceID, false)
 	if e != nil {
-		return nil, "", e
+		return nil, empty, e
 	}
 	credential, e := readResourceCredential(raw)
 	if e != nil {
-		return nil, "", e
+		return nil, empty, e
 	}
 	client, e := credential.Client(r, fixture)
 	if e != nil {
-		return nil, "", e
+		return nil, empty, e
 	}
 	if e = tx.Commit(); e != nil {
 		client.Close()
-		return nil, "", ErrUnavailable
+		return nil, empty, ErrUnavailable
 	}
-	return client, source.ExternalUserID, nil
+	return client, resources.Binding{ResourceID: r.ID, ExternalUserID: source.ExternalUserID}, nil
 }
