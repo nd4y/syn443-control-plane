@@ -89,6 +89,21 @@ candidate hash and source revision and cannot approve dangling dependencies.
 Explicit provider revocation/expiry is a separate authority and cannot be turned
 into an infinite last-known-good cache.
 
+The server worker checks the provider deadline again at completion. A single
+valid expiry on a complete empty response, HTTP 204 or rejected HTML can
+therefore retire access even if it was still in the future at job start.
+No response body or cache validator from these failures can be promoted.
+A future deadline, malformed or ambiguous quota or interrupted body cannot
+establish that expiry during the fetch. A denial already established from
+the provider at the start of the job still takes precedence.
+
+The PostgreSQL scenarios in TestSQLProviderDenialRetiresPendingReview
+advance the worker clock across the deadline while an approved snapshot
+and a candidate both exist. They check the terminal job, the pending review,
+access to the previous snapshot and the outstanding signing permission.
+This covers server fetches. Device imports and live delivery need separate
+evidence.
+
 Errors and formatting use fixed redacted codes. Outbounds stay outside ordinary
 JSON inventory. Tests include all formats, rename/reorder/source separation,
 transport retention, unsafe metadata, malformed shapes, quota boundaries,
