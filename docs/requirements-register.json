@@ -172,10 +172,11 @@
       "text": "Поставка включает инструкции воспроизводимого обновления каждого движка, тесты чистой сборки и 16KiB alignment для native-библиотек. Stage0 проверяет реальные ограничения Go runtime, linker/JNI и изоляции до выбора бинарных границ. [Android modularization](https://developer.android.com/topic/modularization/patterns), [динамическая загрузка кода](https://developer.android.com/privacy-and-security/risks/dynamic-code-loading).",
       "status": "partial",
       "evidence": [
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/implementation-status.md#invitation-and-routing-evidence"
       ],
       "implementationScope": "Embedded isolated adapters, source locks, alignment and reproducible native/Android tests.",
-      "remainingScope": "Complete capabilities/version/SBOM/release/update and physical acceptance."
+      "remainingScope": "Complete independent engine upgrade rehearsals, clean release rebuild and physical runtime isolation checks."
     },
     {
       "id": "AUTH-01",
@@ -1833,10 +1834,11 @@
         "internal/configuration/https_body_test.go",
         "internal/configuration/status_selection_test.go",
         "internal/routecheck/status_selection_test.go",
-        "docs/route-check-profiles-v2.md"
+        "docs/route-check-profiles-v2.md",
+        "docs/implementation-status.md#invitation-and-routing-evidence"
       ],
       "implementationScope": "Per-outbound TCP/SSH/TLS/HTTPS all-of profiles and bounded scoped status/check/cancel. The editor and signed policy bind an exact HTTPS 200 body digest to each check. Unapproved readers cannot receive the marked policy. Endpoint classification and device acceptance require client evidence.",
-      "remainingScope": "Full traffic-rule plans, any/quorum/stages, exit attribution and profile editor."
+      "remainingScope": "Check reviewed external target profiles and their final parser behavior. An unapproved redirect cannot qualify, even if its destination returns the expected status."
     },
     {
       "id": "CHK-09",
@@ -3870,12 +3872,14 @@
     {
       "id": "AC35",
       "specRow": " Разрыв соединения и повтор claim тем же ключом | Одна device registration/сессия, идемпотентный результат, нет повторной регистрации NetBird |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/deviceprovisioning/invitations_postgres_test.go",
-        "docs/invitations.md"
+        "docs/invitations.md",
+        "docs/implementation-status.md#invitation-and-routing-evidence",
+        "internal/deviceprovisioning/invitation_broker_postgres_test.go"
       ],
-      "remainingScope": "Real TLS response loss, same-key recovery and one PostgreSQL device/session are covered. Physical Android QR recovery and real NetBird peer counts remain open."
+      "implementationScope": "After lost replies the original claim key and request converge on a single device, session and broker reservation. The provider fixture counts peer registrations. Live account management is covered separately."
     },
     {
       "id": "AC36",
@@ -3894,9 +3898,12 @@
       "evidence": [
         "internal/invitation/store_postgres_test.go",
         "internal/invitation/boundaries_postgres_test.go",
-        "internal/deviceprovisioning/invitations_postgres_test.go"
+        "internal/deviceprovisioning/invitations_postgres_test.go",
+        "docs/implementation-status.md#invitation-and-routing-evidence",
+        "internal/invitation/replacement_postgres_test.go"
       ],
-      "remainingScope": "PostgreSQL tests bind the claim to the first approved key, reject key substitution and revoked invitations, and exercise the independent publisher and ordinary session exchange. Physical QR interception, the complete rebind path and end-to-end diagnostic redaction remain open."
+      "remainingScope": "Complete camera interception and device rebind checks. Verify logs and telemetry throughout the workflow.",
+      "implementationScope": "After revocation, a replacement for the same owner needs a different invitation, proof and approved key. SQL tests cover signed publication, binding and selected persisted records."
     },
     {
       "id": "AC38",
@@ -4273,7 +4280,10 @@
         "internal/supportarchive/remote_projection_test.go",
         "internal/enrollment/support_archive_device_test.go",
         "internal/deviceprovisioning/support_archive_download_postgres_test.go",
-        "internal/chatweb/support_archive_download_test.go"
+        "internal/chatweb/support_archive_download_test.go",
+        "docs/implementation-status.md#invitation-and-routing-evidence",
+        "internal/deviceprovisioning/support_archive_get_postgres_test.go",
+        "web-tests/control-support-archive.spec.js"
       ],
       "implementationScope": "Restricted fixtures reject expired or foreign approval, preview changes, invalid projection and ciphertext. PostgreSQL exercises revocation and audit failure before archive release.",
       "remainingScope": "Physical end-to-end collection and upload with withdrawal during transfer, and all configured sensitivity levels."
@@ -4487,9 +4497,11 @@
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
         "docs/implementation-status.md",
-        "docs/support-chat.md#physical-media-processing"
+        "docs/support-chat.md#physical-media-processing",
+        "docs/implementation-status.md#invitation-and-routing-evidence"
       ],
-      "specRow": " Видео с rotation/audio, encoder failure, отмена и нехватка места | MP4/H.264/AAC в лимите, прогресс/отмена и cleanup; нет отправки большого оригинала или зависшего UI |"
+      "specRow": " Видео с rotation/audio, encoder failure, отмена и нехватка места | MP4/H.264/AAC в лимите, прогресс/отмена и cleanup; нет отправки большого оригинала или зависшего UI |",
+      "remainingScope": "Recheck real encoder cancellation and cleanup on all emulator APIs after the native codec crash on API 35. Hardware codec coverage is separate."
     },
     {
       "id": "AC96",
@@ -4554,7 +4566,7 @@
     "date": "2026-12-22",
     "inventory": "docs/implementation-status.md",
     "androidSource": "3eee916552e9b65b18e492323309d7b5834b5ee2",
-    "controlPlaneSource": "1716007163895f7a97e82c10c4b6cf6bb528442e",
-    "scope": "Protected Control Plane run 51095328216 passed all eight jobs. Protected Android run 51053644939 verified the pinned build on three emulator API levels. This register tracks component evidence separately from deployment and physical acceptance."
+    "controlPlaneSource": "6a62696e215397ef87bd13ec14d66f869069f4d3",
+    "scope": "Protected Android run 51053644939 and Control Plane run 51160781548 passed all eight jobs each. Separate PR and regression results are linked by scenario. A device run and a production rollout need separate evidence."
   }
 }

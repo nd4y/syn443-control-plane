@@ -1,5 +1,44 @@
 # Implementation and acceptance snapshot
 
+## Invitation and routing evidence
+
+[Android 249](https://github.com/nd4y/syn443-android/actions/runs/51053644939)
+and [Control Plane](https://github.com/nd4y/syn443-control-plane/actions/runs/51147451873)
+verified AC35 with synthetic credentials. A lost claim reply and a lost
+completion reply reuse the original key and request. The SQL test checks
+one device and one session. The broker test checks a single reservation
+and peer in a simulated provider. Live provider enrollment has its own
+acceptance cases.
+
+[Control Plane #485](https://github.com/nd4y/syn443-control-plane/actions/runs/51160927246)
+checks AC37 with PostgreSQL. It revokes a first invitation, issues a
+replacement for the same owner and verifies the key that receives the
+signed policy. The test checks persisted records. It cannot attest to
+camera input, process logs or a complete deployment.
+
+The [archive status checks](https://github.com/nd4y/syn443-control-plane/actions/runs/51160781548)
+cover a separate read grant, proof of the original request and a matching
+receipt. A late response cannot replace the selected device or command.
+Physical delivery, consent withdrawal during transfer and operational
+enablement remain separate checks for AC74.
+
+| Android check | JVM | Per emulator | Observations |
+| --- | ---: | ---: | --- |
+| AC47 | 2 | 10 | Shared entry, DNS and check service failures leave independent paths eligible. |
+| CHK-08 | 9 | 4 | Check the entire 204 response, refuse redirects and require evidence beyond a status code for selection. |
+| MOD-10 | 0 | 9 | Match the packaged engine, reject unknown versions and retire a frozen or crashed host before recovery. |
+
+Each row counts selected tests in the Android 249 run above on API 29,
+35 and 37.0. The [later run](https://github.com/nd4y/syn443-android/actions/runs/51128298106)
+repeated these cases. The AC47 tests supplied controlled failure reports.
+A live failure reaching the installed controller through the native bridge
+still needs its own evidence.
+
+[Android #545 on API 35](https://github.com/nd4y/syn443-android/actions/runs/51142482674/job/157976478967)
+exposed a native codec crash during cancellation. Earlier video successes
+remain historical evidence. AC95 is open pending repeatable cancellation
+with a real encoder on all supported APIs.
+
 ## Verified requirements and acceptance boundaries
 
 The following evidence is tied to the tested revisions. These links do not
@@ -201,9 +240,8 @@ two-device campaign. AC13 still requires the endurance and idle runs.
 ## Recovery and partial trial coverage
 
 The [combined register](product-requirements.md) links source evidence
-for all 292 requirements. Taking the highest recorded component status once
-per scenario gives 6 verified, 91 partial and 1 planned. No end-to-end
-acceptance follows solely from a component result.
+for all 292 requirements. Its component totals use the pinned revisions.
+A component result alone does not prove end-to-end acceptance.
 
 | Scenario | Component status | Remaining evidence |
 | --- | --- | --- |
