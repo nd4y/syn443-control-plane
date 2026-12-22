@@ -2,6 +2,8 @@
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+from check_chat_evidence import require_chat_cases
+
 root = ET.parse(Path(__file__).resolve().parent.parent / 'web-tests/results.xml').getroot()
 cases = list(root.iter('testcase'))
 expected = {
@@ -271,6 +273,7 @@ expected.update({
     'mobile source job reads the nested receipt and rejects a substituted result',
     'mobile quarantine history rejects mismatched and nonterminal receipts without retaining stale data',
 })
+require_chat_cases(cases)
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)
