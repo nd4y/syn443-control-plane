@@ -436,3 +436,67 @@ AS $$
  FOR SHARE OF w,r
 $$;
 REVOKE ALL ON FUNCTION diagnostic_window_support_result(bigint,text,text,text) FROM PUBLIC;
+
+-- A status read can address only the actor and device of its own uncommitted
+-- audit record. No device selector, broker identifier or clock comes from the
+-- function caller. The operator proof is checked by the control API.
+CREATE OR REPLACE FUNCTION public.managed_device_revocation_peer(p_audit bigint)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+ registration record;
+ result text;
+ now_second bigint;
+BEGIN
+ IF session_user<>'syn443_control_api' OR current_setting('transaction_isolation')<>'read committed' THEN
+  RETURN NULL;
+ END IF;
+ SELECT d.id,d.owner,d.jkt,d.active,a.valid_until,g.expires,r.observed_at INTO registration
+ FROM public.catalog_audit r
+ JOIN public.identity_devices d ON d.id=r.target
+ JOIN public.identity_accounts a ON a.owner=d.owner
+ JOIN public.catalog_acl g ON g.actor=r.actor AND g.action IN ('configuration.drafts.read','*')
+  AND g.target_kind IN ('device','*') AND g.target_id IN (d.id,'*')
+ WHERE r.id=p_audit AND r.xmin::text::bigint=txid_current()%4294967296
+  AND r.action='configuration.revocation.get' AND r.outcome='read' AND r.service_actor=session_user
+  AND d.approved AND a.enabled
+ ORDER BY g.expires DESC LIMIT 1 FOR SHARE OF g,d,a;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT greatest(floor(extract(epoch FROM clock_timestamp()))::bigint,second)
+ INTO now_second FROM public.catalog_clock WHERE id;
+ IF now_second IS NULL OR registration.expires<=now_second OR registration.valid_until<=now_second
+  OR registration.observed_at<now_second-180 THEN RETURN NULL; END IF;
+
+ -- A current peer or any unresolved attempt wins over a past retirement.
+ -- Claim attempts are monotonic. A recovered provider key can be expired,
+ -- but its immutable expiry must have been recorded before peer retirement.
+ WITH operations AS (
+  SELECT b.owner,b.jkt,b.state,b.attempts,b.retire,b.error_code,b.provider_used,
+   (b.dispatched_ms=0 AND b.provider_id='' AND b.provider_expires_ms=0) AS undispatched,
+   (b.attempts>0 AND b.dispatched_ms>0 AND b.dispatched_ms<b.deadline_ms
+     AND b.provider_id ~ '^[A-Za-z0-9_-]{1,128}$' AND b.provider_expires_ms>0) AS issued_key,
+   b.peer_evidence IS NULL AS no_evidence,
+   (b.provider_used=1 AND b.peer_evidence IS NOT NULL AND octet_length(b.peer_evidence)>=29) AS witnessed
+  FROM public.identity_overlay_broker b WHERE b.device=registration.id
+ ), verdicts AS (
+  SELECT CASE
+   WHEN owner<>registration.owner OR jkt<>registration.jkt OR state='blocked' THEN 'blocked'
+   WHEN state='retired' AND retire AND issued_key AND witnessed AND error_code='' THEN 'confirmed'
+   WHEN (state='cleared' OR (state='retired' AND retire)) AND provider_used=0 AND no_evidence
+    AND (undispatched OR (issued_key AND error_code='')) THEN 'never_issued'
+   WHEN state IN ('cleared','retired') OR attempts>=10000 THEN 'blocked'
+   WHEN state IN ('registered','established') AND NOT (issued_key AND witnessed) THEN 'blocked'
+   WHEN state IN ('registered','established') AND registration.active AND NOT retire THEN 'managed'
+   ELSE 'pending'
+  END AS verdict FROM operations
+ )
+ SELECT CASE
+  WHEN bool_or(verdict='blocked') THEN 'blocked'
+  WHEN bool_or(verdict='pending') THEN 'pending'
+  WHEN bool_or(verdict='managed') THEN 'managed'
+  WHEN bool_or(verdict='confirmed') THEN 'confirmed'
+  WHEN count(*)>0 THEN 'never_issued'
+  ELSE 'untracked'
+ END INTO result FROM verdicts;
+ RETURN result;
+END $$;
+REVOKE ALL ON FUNCTION public.managed_device_revocation_peer(bigint) FROM PUBLIC;

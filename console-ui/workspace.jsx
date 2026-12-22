@@ -101,6 +101,7 @@ function Devices() {
       </Title>
       <p id="inventory-help">
         Откройте доступное устройство или введите его ID из приложения.
+        Проверить отзыв доступа по ID можно и без карточки.
       </p>
       <details id="devices-disclosure" open>
       <summary>Доступные устройства</summary>
@@ -202,8 +203,42 @@ function Devices() {
         <Button id="load-inventory" variant="primary" type="submit" isDisabled>
           Открыть карточку
         </Button>
+        <Button id="device-revocation-read" variant="secondary" type="button" isDisabled
+          aria-describedby="inventory-help" aria-controls="device-revocation-view">
+          Проверить отзыв
+        </Button>
       </form>
       <p id="inventory-status" role="status" aria-atomic="true"></p>
+      <div id="device-revocation-notice" role="status" aria-atomic="true"></div>
+      <section id="device-revocation-view" aria-labelledby="device-revocation-title" hidden>
+        <Card isCompact>
+          <CardTitle component="h3" id="device-revocation-title">Проверка отзыва доступа</CardTitle>
+          <CardBody>
+            <p>Устройство <strong id="device-revocation-id"></strong></p>
+            <p>Время проверки <time id="device-revocation-time"></time></p>
+            <DescriptionList>
+              <DescriptionListGroup>
+                <DescriptionListTerm>Регистрация в SYN443</DescriptionListTerm>
+                <DescriptionListDescription><span id="device-revocation-access"></span></DescriptionListDescription>
+              </DescriptionListGroup>
+              <DescriptionListGroup>
+                <DescriptionListTerm>Пир NetBird</DescriptionListTerm>
+                <DescriptionListDescription><span id="device-revocation-peer"></span></DescriptionListDescription>
+              </DescriptionListGroup>
+              <DescriptionListGroup>
+                <DescriptionListTerm>Внешние прокси</DescriptionListTerm>
+                <DescriptionListDescription>
+                  SYN443 не поддерживает отзыв выданных внешних профилей. Отзовите их у провайдера.
+                </DescriptionListDescription>
+              </DescriptionListGroup>
+            </DescriptionList>
+            <p>Отзыв регистрации не подтверждает завершение всех сессий или отключение VPN на устройстве.</p>
+          </CardBody>
+        </Card>
+      </section>
+      <Button id="device-revocation-clear" variant="link" type="button" hidden>
+        Очистить проверку
+      </Button>
       <div id="inventory-view" role="region" aria-label="Конфигурация выбранного устройства" tabIndex={-1} hidden>
         <div
           className="inventory-summary"
@@ -502,6 +537,10 @@ function Sources() {
       <Title headingLevel="h1" size="2xl" id="sources-title" tabIndex={-1}>
         Источники
       </Title>
+      <p id="source-revocation-note">
+        Отключение источника, отзыв подписки и удаление настроек в панели не гарантируют отзыв уже выданных
+        внешних профилей. Чтобы прекратить доступ, отзовите профили у провайдера.
+      </p>
       <label htmlFor="owner">ID пользователя</label>
       <TextInput id="owner" autoComplete="off" maxLength={128} />
       <Button id="load-sources" variant="secondary" isDisabled>

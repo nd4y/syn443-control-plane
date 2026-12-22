@@ -794,6 +794,107 @@ func TestSQLBrokerOwnClockCannotRollBackOrModifyIdentityClock(t *testing.T) {
 	}
 }
 
+func TestSQLBrokerPublisherReservationPrivilegesSurviveUpgrade(t *testing.T) {
+	f := newBrokerFixture(t)
+	ctx := t.Context()
+	publisher := func() error { return f.overlayFixture.worker.RuntimeRole(ctx, true) }
+	if err := publisher(); err != nil {
+		t.Fatal("publisher startup with current grants", err)
+	}
+	// Recreate the previous table-wide permission. A column GRANT alone
+	// would leave it in effect on an upgraded installation.
+	if _, err := fixtureOwner.Exec(`GRANT INSERT ON identity_overlay_broker TO syn443_identity_publisher`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := fixtureOwner.Exec(brokerRoles); err != nil {
+			t.Error(err)
+		}
+	}()
+	if !errors.Is(publisher(), ErrDenied) {
+		t.Fatal("publisher started before the old INSERT was revoked")
+	}
+	for range 2 {
+		if _, err := fixtureOwner.Exec(brokerRoles); err != nil {
+			t.Fatal(err)
+		}
+		if err := publisher(); err != nil {
+			t.Fatal("publisher startup after broker grant migration", err)
+		}
+	}
+	f.reserve(t)
+	f.reserve(t)
+	var clean bool
+	if err := fixtureOwner.QueryRow(`SELECT state='queued' AND attempts=0 AND dispatched_ms=0
+	 AND provider_id='' AND provider_used=0 AND provider_expires_ms=0 AND secret IS NULL
+	 AND peer_evidence IS NULL AND NOT retire AND NOT withdraw_key
+	 FROM identity_overlay_broker WHERE device=$1`, f.session.DeviceID).Scan(&clean); err != nil || !clean {
+		t.Fatal("reservation did not use clean worker defaults", err)
+	}
+	for _, query := range []string{
+		`INSERT INTO identity_overlay_broker(device,reference,version,owner,jkt,namespace,resource,resource_revision,
+		 scope_hash,scope,operation,deadline_ms,created_ms,next_ms,security_epoch,grant_hash,state,retire,
+		 attempts,dispatched_ms,provider_id,provider_used,provider_expires_ms,peer_evidence)
+		 SELECT device,reference,version+1,owner,jkt,namespace,resource,resource_revision,scope_hash,scope,
+		 operation||'-other',deadline_ms,created_ms,next_ms,security_epoch,grant_hash,'retired',true,4,created_ms,
+		 'synthetic-provider',1,deadline_ms,decode(repeat('01',64),'hex') FROM identity_overlay_broker WHERE device=$1`,
+		`UPDATE identity_overlay_broker SET state='retired' WHERE device=$1`,
+		`UPDATE identity_overlay_broker SET peer_evidence=decode(repeat('01',64),'hex') WHERE device=$1`,
+	} {
+		_, err := fixturePublisher.Exec(query, f.session.DeviceID)
+		var pg interface{ SQLState() string }
+		if !errors.As(err, &pg) || pg.SQLState() != "42501" {
+			t.Fatal("publisher must lack permission to record broker outcomes")
+		}
+	}
+	// The dedicated worker can still record the proof and retire the peer.
+	f.run(t)
+	f.provider.key.UsedTimes = 1
+	f.run(t)
+	if f.state(t) != "registered" {
+		t.Fatal("worker could not record the peer")
+	}
+	f.retire(t)
+	f.run(t)
+	if f.state(t) != "retired" || f.provider.removePeer != 1 {
+		t.Fatal("worker did not retire the peer")
+	}
+
+	worker := func() error { return f.worker.BrokerRuntimeRole(ctx) }
+	api := func() error { return f.store.RuntimeRole(ctx, false) }
+	for _, change := range []struct {
+		role, privilege string
+		required        bool
+		check           func() error
+	}{
+		{"syn443_identity_publisher", "INSERT(peer_evidence)", false, publisher},
+		{"syn443_identity_publisher", "INSERT(scope)", true, publisher},
+		{"syn443_identity_publisher", "UPDATE(state)", false, publisher},
+		{"syn443_identity_publisher", "UPDATE(withdraw_key)", true, publisher},
+		{"syn443_overlay_worker", "INSERT(device)", false, worker},
+		{"syn443_overlay_worker", "UPDATE(grant_hash)", false, worker},
+		{"syn443_overlay_worker", "UPDATE(provider_used)", true, worker},
+		{"syn443_identity_api", "INSERT(device)", false, api},
+		{"syn443_identity_api", "UPDATE(state)", false, api},
+	} {
+		apply := "GRANT " + change.privilege + " ON identity_overlay_broker TO " + change.role
+		restore := "REVOKE " + change.privilege + " ON identity_overlay_broker FROM " + change.role
+		if change.required {
+			apply, restore = restore, apply
+		}
+		if _, err := fixtureOwner.Exec(apply); err != nil {
+			t.Fatal(err)
+		}
+		denied := change.check()
+		if _, err := fixtureOwner.Exec(restore); err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(denied, ErrDenied) || change.check() != nil {
+			t.Fatal("incorrect startup decision after", apply)
+		}
+	}
+}
+
 func TestSQLBrokerStartupRejectsAccidentallyBroadenedApiAndWorkerPrivileges(t *testing.T) {
 	f := newBrokerFixture(t)
 	if e := f.store.RuntimeRole(context.Background(), false); e != nil {

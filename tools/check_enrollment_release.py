@@ -51,6 +51,7 @@ REQUIRED = (
     'TestPublisherScopeAndDatabaseRoles',
     'TestSQLBrokerRuntimeRolesAndImmutableScopeCannotBeBorrowed',
     'TestSQLBrokerStartupRejectsAccidentallyBroadenedApiAndWorkerPrivileges',
+    'TestSQLBrokerPublisherReservationPrivilegesSurviveUpgrade',
     'TestTelemetryAggregateWorkerProcessCommitsStopsAndResumes',
     'TestTelemetryManualPruneProcessUsesDatabaseAuthorityAndWorkerLock',
     TLS, TLS+'/trusted_name', TLS+'/wrong_name', TLS+'/unknown_ca',

@@ -255,6 +255,7 @@ jobs:
                 ["configuration", "TestMeshDNSRejectsHiddenSystemBootstrapAndShadowedDNSOnlyZone"],
                 ["configuration", "TestAdaptiveIssuedMeshRouteCannotLoseItsDNSBoundary"],
                 ["configuration", "TestMeshDNSFollowsNestedSelectorsAndAliasButNotTransit"],
+                ["chatweb", "TestConsoleDeviceRevocationAcceptsOnlyAnExactDeviceRead"],
                 ["configuration", "TestOutboundDepthRejectsRepeatedConcreteProfilesOnAnyIssuedPath"],
                 ["configuration", "TestOutboundDepthSeparatesParallelPrefixesAndIncompleteProfiles"],
                 ["enrollment", "TestPreparedStaticMeshRequiresPrivateDNSOnEverySelectedExit"],
@@ -1317,7 +1318,7 @@ jobs:
           for scenario in TestSQLNetworkAuthorityPublishesOnlyNegotiatedHTTPSBody; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
-          for scenario in TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice TestSQLRestrictedNetBirdDeviceLayerChangesReserveWithoutRotatingIdentity; do
+          for scenario in TestRevocationStatusRequiresDeviceReadAndReturnsOnlyFiveFields TestRevocationStatusSummarizesEveryBrokerOperation TestRevocationStatusRejectsExpiredAuthorityAndUnsafeRole TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice TestSQLRestrictedNetBirdDeviceLayerChangesReserveWithoutRotatingIdentity; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
           python3 tools/check_support_archive_enrollment_startup.py exit-country-postgres-tests.jsonl --stage postgres

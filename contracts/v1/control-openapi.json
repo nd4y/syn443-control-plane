@@ -121,7 +121,7 @@
         },
         "responses": {
           "200": {
-            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization. Support status request, get and cancel return closed metadata. Only support.status.result.read can return the accepted coarse snapshot. The fixed support.route-diagnostic.request returns SupportRouteDiagnosticMetadata. configuration.promotion.prepare returns ConfigurationPromotionPreparation."
+            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization. Support status request, get and cancel return closed metadata. Only support.status.result.read can return the accepted coarse snapshot. The fixed support.route-diagnostic.request returns SupportRouteDiagnosticMetadata. configuration.promotion.prepare returns ConfigurationPromotionPreparation. configuration.revocation.get returns ConfigurationRevocationStatus."
           },
           "400": {
             "description": "Closed or bounded request rejected"
@@ -2828,6 +2828,45 @@
                 "const": 1
               },
               "action": {
+                "const": "configuration.revocation.get"
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 24,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]{24,128}$"
+              },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            },
+            "required": [
+              "version",
+              "action",
+              "requestId",
+              "payload"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "action": {
                 "const": "configuration.runtime.get"
               },
               "requestId": {
@@ -4245,6 +4284,54 @@
           "revision",
           "proposal",
           "savedAtMs"
+        ]
+      },
+      "ConfigurationRevocationStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Current device registration and aggregate provider cleanup evidence under the device read ACL. Session validity is separate. Confirmation covers only observed broker operations. No peer IDs, configuration, keys or provider responses are returned.",
+        "properties": {
+          "device": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "controlAccess": {
+            "type": "string",
+            "enum": [
+              "active",
+              "revoked"
+            ],
+            "description": "State of the registration in SYN443."
+          },
+          "netbirdPeer": {
+            "type": "string",
+            "enum": [
+              "untracked",
+              "never_issued",
+              "managed",
+              "pending",
+              "blocked",
+              "confirmed"
+            ],
+            "description": "No tracked operations, no recorded registration, managed peer, unresolved cleanup, blocked cleanup or confirmed removal."
+          },
+          "proxyRevocation": {
+            "type": "string",
+            "const": "unsupported",
+            "description": "Read-only subscription integration cannot revoke previously issued profiles."
+          },
+          "observedAtMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "device",
+          "controlAccess",
+          "netbirdPeer",
+          "proxyRevocation",
+          "observedAtMs"
         ]
       },
       "ConfigurationRuntimeObservation": {
