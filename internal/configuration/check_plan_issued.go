@@ -47,6 +47,7 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 		Tag     string   `json:"tag"`
 		Detour  string   `json:"detour"`
 		Network string   `json:"network"`
+		URL     string   `json:"url"`
 		Version string   `json:"version"`
 		Members []string `json:"outbounds"`
 	}
@@ -64,13 +65,18 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 	// Recompute the exit family for both compiled and independently issued
 	// engines. All alternatives must work. A proxy prefix dials the next hop
 	// and does not constrain the address family of the last hop's destination.
-	ipv6 := map[string]bool{}
-	var supportsIPv6 func(string) bool
-	supportsIPv6 = func(tag string) bool {
-		if supported, done := ipv6[tag]; done {
+	type probe struct {
+		tag  string
+		ipv6 bool
+	}
+	memo := map[probe]bool{}
+	var supports func(string, bool) bool
+	supports = func(tag string, ipv6 bool) bool {
+		key := probe{tag, ipv6}
+		if supported, done := memo[key]; done {
 			return supported
 		}
-		ipv6[tag] = false // A cycle cannot prove support.
+		memo[key] = false // A cycle cannot prove support.
 		n := nodes[tag]
 		switch n.Type {
 		case "selector", "urltest":
@@ -78,33 +84,50 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 				return false
 			}
 			for _, member := range n.Members {
-				if !supportsIPv6(member) {
+				if !supports(member, ipv6) {
 					return false
 				}
 			}
 		case "socks":
-			if !socksV5(n.Version) {
+			if ipv6 && !socksV5(n.Version) {
 				return false
 			}
 		case "direct":
-			if n.Detour != "" && !supportsIPv6(n.Detour) {
+			if n.Detour != "" && !supports(n.Detour, ipv6) {
 				return false
 			}
 		case "syn443-adaptive":
-			if !managedIPv6[tag] {
+			if dual, ok := managedIPv6[tag]; !ok || ipv6 && !dual {
 				return false
 			}
-		case "http", "ssh", "vless":
+		case "netbird":
+			if ipv6 {
+				return false
+			}
+		case "vless":
+			if n.Network != "" && n.Network != "tcp" {
+				return false
+			}
+		case "http", "ssh":
 		default:
 			return false
 		}
-		ipv6[tag] = true
+		memo[key] = true
 		return true
+	}
+	// URL tests run independently of route_checks, including in cloned groups.
+	for _, n := range nodes {
+		if n.Type != "urltest" {
+			continue
+		}
+		if n.URL != "" && !validGroupProbeURL(n.URL) || !supports(n.Tag, checkNeedsIPv6(OutboundCheck{Target: n.URL})) {
+			return ErrInvalid
+		}
 	}
 	for _, p := range plans {
 		// Optional and quorum branches still name checks the client may run.
 		for _, check := range p.AllChecks() {
-			if checkNeedsIPv6(check) && !supportsIPv6(p.Outbound) {
+			if !supports(p.Outbound, checkNeedsIPv6(check)) {
 				return ErrInvalid
 			}
 		}
@@ -158,15 +181,18 @@ func ValidateIssuedCheckPlans(raw []byte) error {
 		return ErrInvalid
 	}
 	checks, present := root["route_checks"]
-	if !present {
+	if _, ok := root["outbounds"]; !present && !ok {
 		return nil
 	}
-	plans, e := routecheck.DecodePlans(checks)
-	if e != nil {
+	var outbounds []json.RawMessage
+	if json.Unmarshal(root["outbounds"], &outbounds) != nil || len(outbounds) > 64 {
 		return ErrInvalid
 	}
-	var outbounds []json.RawMessage
-	if json.Unmarshal(root["outbounds"], &outbounds) != nil || len(outbounds) < 1 || len(outbounds) > 64 {
+	if !present {
+		return validateConcreteCheckPaths(outbounds, nil, nil)
+	}
+	plans, e := routecheck.DecodePlans(checks)
+	if e != nil || len(outbounds) < 1 {
 		return ErrInvalid
 	}
 	seen, tags := map[string]bool{}, map[string]bool{}

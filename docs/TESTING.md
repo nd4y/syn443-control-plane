@@ -599,6 +599,14 @@ carrier of XHTTP with HTTP/3. The first TLS ALPN selects the carrier unless
 REALITY selects HTTP/2. A selector must satisfy the carrier on every branch.
 Explicit IPv6 DNS servers, IPv6 route prefixes and next-hop addresses cannot
 target a known IPv4-only path. See `internal/configuration/carrier_test.go`.
+The suites in `internal/configuration/group_probe_test.go` check autonomous
+URL tests after chain expansion and again in the issued engine. Every selectable
+exit must carry TCP and support the target address family. The latter applies
+to literal hosts, including IPv4-mapped IPv6. A prefix that only dials a
+subsequent IPv4 proxy does not limit the final destination. The issued-engine
+check also covers legacy TCP probes through selectors and direct aliases.
+Explicit group URLs require HTTPS with a host, no credentials or fragment
+and an optional port between 1 and 65535.
 Protocol reachability and external provider approval require separate evidence.
 
 ## Transport validation and configuration review
