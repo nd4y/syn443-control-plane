@@ -1638,6 +1638,7 @@ test('phone keeps a historical NetBird summary unknown and ignores another overl
  }
 });
 
+const syntheticHomeProbe=['10','61','1','4'].join('.');
 async function openAdaptiveNetworkDraft(page,request,viewport={width:393,height:852}){
  await reset(request);await page.setViewportSize(viewport);
  await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);
@@ -1649,7 +1650,7 @@ async function openAdaptiveNetworkDraft(page,request,viewport={width:393,height:
 }
 test('phone changes only the home TLS endpoint in an unpublished adaptive draft',async({page,request})=>{
  const original=await openAdaptiveNetworkDraft(page,request);
- const address=['10','61','1','4'].join('.'),hostname='proof.example.invalid',pin='A'.repeat(43);
+ const address=syntheticHomeProbe,hostname='proof.example.invalid',pin='A'.repeat(43);
  await page.getByLabel('Локальный IP-адрес').fill(address);
  await page.getByLabel('Имя узла в сертификате').fill(hostname);
  await page.getByLabel('Порт TLS').fill('8443');
@@ -1721,6 +1722,96 @@ const cellularDraftEndpoints=[
  {address:'1.1.1.1',hostname:'comparison-1.example.invalid',port:8443,path:'/ready'},
  {address:'9.9.9.9',hostname:'comparison-2.example.invalid',port:443,path:'/v1/ready'},
 ];
+async function openNetBirdReserveDraft(page,request){
+ const value=await openAdaptiveNetworkDraft(page,request);
+ await expect(page.locator('#target-kind')).toHaveValue('device');
+ const [control,...comparisons]=structuredClone(cellularDraftEndpoints);
+ value.network.cellularDetection={control,comparisons};
+ const binding={tag:'mesh',overlayId:'team',resourceId:'provider-a',networkId:'team-a',identityEpoch:5,
+  managementUrl:'https://overlay.example.invalid',hostname:'desk'};
+ value.graph.netbird={...binding,mode:'direct',directIceTimeoutSeconds:12};
+ const raw=page.locator('#plan');
+ await raw.fill(JSON.stringify(value));
+ return {value,binding,raw,mode:page.locator('#mesh-mode'),timer:page.locator('#mesh-ice'),
+  exit:page.locator('#mesh-detour'),address:page.locator('#mesh-return'),apply:page.locator('#mesh-apply'),
+  feedback:page.locator('#mesh-feedback')};
+}
+test('phone saves and reopens a direct NetBird reserve before returning to direct or fixed VLESS',async({page,request})=>{
+ const {value,binding,raw,mode,timer,exit,address,apply}=await openNetBirdReserveDraft(page,request);
+ const current=async()=>JSON.parse(await raw.inputValue());
+ const remove=page.locator('#cellular-remove');
+ await expect(mode).toHaveValue('direct');
+ await mode.selectOption('restricted');await expect(timer).toHaveValue('12');
+ await timer.fill('20');await exit.selectOption('proxy');await address.fill('1.1.1.1');
+ expect(await current()).toEqual(value);
+ await apply.click();
+ const reserve={...binding,mode:'direct',restrictedDetour:'proxy',directReturnIPv4:'1.1.1.1'};
+ value.graph.netbird={...reserve,directIceTimeoutSeconds:20};
+ expect(await current()).toEqual(value);
+ await page.locator('#save-draft').click();await expect(page.locator('#draft-version')).toContainText('Версия черновика: 1');
+ await raw.fill('{}');await expect(page.locator('#mesh-path')).toBeHidden();
+ await page.locator('#open-draft').click();
+ await expect(mode).toHaveValue('restricted');await expect(timer).toHaveValue('20');
+ await expect(exit).toHaveValue('proxy');await expect(address).toHaveValue('1.1.1.1');
+ await address.fill('8.8.4.4');await timer.fill('8');
+ await page.locator('#open-draft').click();
+ await expect(address).toHaveValue('1.1.1.1');await expect(timer).toHaveValue('20');
+ expect(await current()).toEqual(value);
+ await page.getByText('Узлы проверки мобильной сети',{exact:true}).click();
+ const saved=await raw.inputValue();
+ await remove.click();await expect(page.locator('#cellular-feedback')).toContainText('Сначала отключите резерв');
+ await expect(raw).toHaveValue(saved);
+ await mode.selectOption('direct');await apply.click();
+ value.graph.netbird={...binding,mode:'direct',directIceTimeoutSeconds:20};
+ expect(await current()).toEqual(value);await expect(remove).toBeEnabled();
+ await mode.selectOption('restricted');await timer.fill('');
+ await exit.selectOption('proxy');await address.fill('1.1.1.1');await apply.click();
+ value.graph.netbird=reserve;expect(await current()).toEqual(value);
+ await mode.selectOption('vless');await exit.selectOption('proxy');await apply.click();
+ value.graph.netbird={...binding,mode:'vless',detour:'proxy'};
+ expect(await current()).toEqual(value);await expect(remove).toBeEnabled();
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.operations).toBe(1);expect(state.calls).not.toContain('configuration.publish');
+});
+test('phone rejects unsafe NetBird reserves and drops unapplied inputs on draft replacement',async({page,request})=>{
+ const {value,raw,mode,timer,exit,address,apply,feedback}=await openNetBirdReserveDraft(page,request);
+ async function edit(document){
+  await raw.fill(JSON.stringify(document));
+  await mode.selectOption('restricted');await exit.selectOption('proxy');await address.fill('1.1.1.1');
+ }
+ async function reject(){
+  const before=await raw.inputValue();
+  await apply.click();await expect(raw).toHaveValue(before);
+ }
+ const {control,comparisons}=value.network.cellularDetection;
+ for(const detection of [undefined,null,[],true,{control:null,comparisons},{control,comparisons:[comparisons[0]]},
+  {control,comparisons:[...comparisons,control]},{control,comparisons:[comparisons[0],[]]}]){
+  const other=structuredClone(value);
+  if(detection===undefined)delete other.network.cellularDetection;
+  else other.network.cellularDetection=detection;
+  await edit(other);await reject();await expect(feedback).toContainText('проверку мобильной сети');
+ }
+ const ordinary=structuredClone(value);delete ordinary.adaptive;
+ await edit(ordinary);await reject();await expect(feedback).toContainText('проверку мобильной сети');
+ for(const managementUrl of ['https://1.1.1.1','https://peer.localhost','http://overlay.example.invalid',
+  'https://overlay.example.invalid:443','https://overlay.example.invalid/']){
+  const other=structuredClone(value);other.graph.netbird.managementUrl=managementUrl;
+  await edit(other);await reject();await expect(feedback).toContainText('HTTPS-адрес управления NetBird');
+ }
+ await edit(value);
+ for(const invalid of ['',syntheticHomeProbe,'127.0.0.1','0.0.0.0','192.0.2.1','198.51.100.1','203.0.113.1','224.0.0.1','1.1.1.01','2001:4860::8844','bad.invalid']){
+  await address.fill(invalid);await reject();await expect(address).toBeFocused();
+ }
+ await address.fill('1.1.1.1');await exit.selectOption('');await reject();await expect(exit).toBeFocused();
+ await exit.selectOption('proxy');await timer.fill('28');
+ const replacement=structuredClone(value);replacement.graph.netbird.hostname='other-desk';
+ await raw.fill(JSON.stringify(replacement));await expect(mode).toHaveValue('direct');
+ await mode.selectOption('restricted');await expect(timer).toHaveValue('12');
+ await expect(exit).toHaveValue('');await expect(address).toHaveValue('');
+ expect(JSON.parse(await raw.inputValue())).toEqual(replacement);
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.operations).toBe(0);expect(state.calls).not.toContain('configuration.publish');
+});
 async function cellularDraftControls(page){
  const panel=page.getByRole('group',{name:'Определение режима мобильной сети'});
  await expect(panel).toBeVisible();

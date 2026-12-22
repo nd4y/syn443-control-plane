@@ -77,6 +77,20 @@ implicit port 443. The address must be a public IPv4 literal from the
 same address ranges accepted for cellular detection. A change to the
 address requires a new signed configuration.
 
+The NetBird path editor operates on a device draft. Select direct with a
+VLESS reserve only for an existing identity. Add the adaptive mobile
+network checks first. Choose an exit and enter the approved public IPv4
+address for the management origin. The editor writes direct mode,
+`restrictedDetour` and `directReturnIPv4`. It makes no probe, account change
+or publication. The server still verifies the selected TCP path, VLESS
+exit on each branch, device capabilities and exact signed assignment.
+
+Existing signed configurations without an address remain readable. The
+editor does not infer an address from DNS. Saving a new reserve in the form
+requires the operator to supply the address. Switching to direct only or
+fixed VLESS removes both reserve fields. Remove the reserve before
+removing the mobile network checks.
+
 The Android runtime may pause an enrolled peer before it selects a path.
 Only the local process can supply the pause flag and identity evidence.
 The server rejects `hold_for_path` and `hold_identity_evidence` as keys,

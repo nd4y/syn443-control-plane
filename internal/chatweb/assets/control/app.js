@@ -281,12 +281,36 @@ function meshExits(graph){
  }
  return [...exits].sort();
 }
+function publicMeshAddress(value){
+ if(!value||value.includes(':')||numericCellularAddress(value)!==value||privateHomeAddress(value))return false;
+ // Mirror the control plane's public IPv4 ranges. Signing validates the
+ // destination again, independently of this local form.
+ const [a,b,c]=value.split('.').map(Number);
+ return a>0&&a<224&&a!==127&&!(a===100&&b>=64&&b<=127)&&!(a===169&&b===254)&&
+  !(a===192&&b===0&&(c===0||c===2))&&!(a===198&&(b===18||b===19||b===51&&c===100))&&
+  !(a===203&&b===0&&c===113);
+}
+function meshReturnOrigin(value){
+ if(typeof value!=='string'||!value.startsWith('https://'))return false;
+ const host=value.slice(8);
+ return certificateDNSName(host)&&/^[a-z]/.test(host.split('.').at(-1));
+}
+function meshHasDetection(state){
+ const grant=state.network.cellularDetection;
+ const object=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
+ return !!state.value.adaptive&&!state.network.routeFailover&&object(grant)&&object(grant.control)&&
+  Array.isArray(grant.comparisons)&&grant.comparisons.length===2&&grant.comparisons.every(object);
+}
 function toggleMeshMode(){
- const direct=$('mesh-mode').value==='direct';
- $('mesh-direct').hidden=!direct;
- $('mesh-emergency').hidden=direct;
- $('mesh-ice').disabled=!direct;
- $('mesh-detour').disabled=direct;
+ const mode=$('mesh-mode').value, fixed=mode==='vless', reserve=mode==='restricted';
+ $('mesh-direct').hidden=fixed;
+ $('mesh-emergency').hidden=mode==='direct';
+ $('mesh-ice').disabled=fixed;
+ $('mesh-detour').disabled=mode==='direct';
+ $('mesh-reserve').hidden=!reserve;
+ $('mesh-return').disabled=!reserve;
+ if(reserve)$('mesh-mode').setAttribute('aria-describedby','mesh-reserve-note');
+ else $('mesh-mode').removeAttribute('aria-describedby');
  $('mesh-feedback').textContent='';
 }
 function showMeshPath(state,changed){
@@ -298,8 +322,10 @@ function showMeshPath(state,changed){
  const exit=$('mesh-detour');
  exit.replaceChildren(new Option('Выберите выход',''));
  if(enabled)for(const tag of meshExits(graph))exit.add(new Option(tag,tag));
- exit.value=enabled&&node.mode==='vless'?node.detour||'':'';
- $('mesh-mode').value=enabled?node.mode:'direct';
+ const reserve=enabled&&node.mode==='direct'&&Object.hasOwn(node,'restrictedDetour');
+ exit.value=reserve?node.restrictedDetour||'':enabled&&node.mode==='vless'?node.detour||'':'';
+ $('mesh-mode').value=reserve?'restricted':enabled?node.mode:'direct';
+ $('mesh-return').value=reserve&&typeof node.directReturnIPv4==='string'?node.directReturnIPv4:'';
  $('mesh-ice').value=enabled&&node.mode==='direct'&&Number.isInteger(node.directIceTimeoutSeconds)?String(node.directIceTimeoutSeconds):'';
  toggleMeshMode();
 }
@@ -309,24 +335,43 @@ $('mesh-apply').onclick=()=>{
  const state=routeDraft(), node=state.value.graph.netbird;
  const mode=$('mesh-mode').value, seconds=$('mesh-ice').value, exit=$('mesh-detour').value;
  const notice=$('mesh-feedback');
- if(!node||!['direct','vless'].includes(mode))return;
- if(mode==='direct'){
-  if(seconds!==''&&!validIceTimeout(seconds)){
-   notice.textContent='Введите целое число секунд от 2 до 30 или оставьте поле пустым.';
-   $('mesh-ice').focus();return;
-  }
-  delete node.detour;
-  if(seconds==='')delete node.directIceTimeoutSeconds;
-  else node.directIceTimeoutSeconds=Number(seconds);
- }else{
-  if(!meshExits(state.value.graph).includes(exit)){
-   notice.textContent='Укажите выход для VLESS в этом черновике.';
-   $('mesh-detour').focus();return;
-  }
-  delete node.directIceTimeoutSeconds;
-  node.detour=exit;
+ if(!node||!['direct','restricted','vless'].includes(mode))return;
+ if(mode==='restricted'&&!meshHasDetection(state)){
+  notice.textContent='Сначала настройте проверку мобильной сети для адаптивного выбора маршрута.';return;
  }
- node.mode=mode;
+ if(mode!=='vless'&&seconds!==''&&!validIceTimeout(seconds)){
+  notice.textContent='Введите целое число секунд от 2 до 30 или оставьте поле пустым.';
+  $('mesh-ice').focus();return;
+ }
+ if(mode!=='direct'&&!meshExits(state.value.graph).includes(exit)){
+  notice.textContent='Укажите выход для VLESS в этом черновике.';
+  $('mesh-detour').focus();return;
+ }
+ const address=$('mesh-return').value;
+ if(mode==='restricted'){
+  if(!meshReturnOrigin(node.managementUrl)){
+   notice.textContent='Для возврата нужен HTTPS-адрес управления NetBird с DNS-именем без порта и пути.';return;
+  }
+  if(!publicMeshAddress(address)){
+   notice.textContent='Введите публичный IPv4-адрес сервера управления NetBird.';
+   $('mesh-return').focus();return;
+  }
+ }
+ // A reserve is a property of a direct node, never a third wire mode.
+ // Keep exactly one detour type without touching the managed identity.
+ delete node.detour;
+ delete node.restrictedDetour;
+ delete node.directReturnIPv4;
+ delete node.directIceTimeoutSeconds;
+ node.mode=mode==='vless'?'vless':'direct';
+ if(mode==='vless')node.detour=exit;
+ else{
+  if(seconds!=='')node.directIceTimeoutSeconds=Number(seconds);
+  if(mode==='restricted'){
+   node.restrictedDetour=exit;
+   node.directReturnIPv4=address;
+  }
+ }
  const next=JSON.stringify(state.value,null,2);
  if(new TextEncoder().encode(next).length>262144){notice.textContent='План превышает допустимый размер.';return;}
  $('plan').value=next;
@@ -477,6 +522,9 @@ function updateCellularDetection(remove) {
  const form=$('cellular-detection');
  if(form.hidden||form.disabled)return;
  const state=routeDraft(),notice=$('cellular-feedback');
+ if(remove&&state.value.graph.netbird?.restrictedDetour){
+  notice.textContent='Сначала отключите резерв через VLESS в настройках NetBird.';return;
+ }
  if(remove)delete state.network.cellularDetection;
  else{
   const addresses=new Set(),hostnames=new Set(),endpoints=[];
@@ -3264,6 +3312,8 @@ function openLinkedDevice(){
 function showDraft(draft){
  if(!Number.isSafeInteger(draft.revision)||draft.revision<1)throw Error('invalid');
  const text=JSON.stringify(draft.plan,null,2);
+ // Reopening the same version must drop edits not applied to the JSON.
+ networkDocument=undefined;
  referenceRecipient=null;opened={id:draft.id,kind:draft.targetKind,target:draft.targetId,baseRevision:draft.baseRevision,
   baseHash:draft.baseHash,text,cellularDetection:draft.plan?.adaptive?draft.plan.network?.cellularDetection:null};revision=draft.revision;
  selectProbeEntry(null,'',null);
