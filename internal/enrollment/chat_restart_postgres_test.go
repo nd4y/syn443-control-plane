@@ -183,7 +183,15 @@ func TestChatReplayAfterPostgresAndAPIProcessRestart(t *testing.T) {
 			return
 		}
 		reply, err := io.ReadAll(io.LimitReader(res.Body, 524289))
-		if err != nil || len(reply) > 524288 || identity.Decode(reply, out, true) != nil {
+		if err != nil || len(reply) > 524288 {
+			t.Fatal("invalid chat API response size")
+		}
+		if action == "download" {
+			err = identity.DecodeAttachmentChunk(reply, out)
+		} else {
+			err = identity.Decode(reply, out, true)
+		}
+		if err != nil {
 			t.Fatal("invalid chat API response")
 		}
 	}
@@ -209,13 +217,48 @@ func TestChatReplayAfterPostgresAndAPIProcessRestart(t *testing.T) {
 		post(c, "messages", map[string]string{"conversation": thread}, http.StatusOK, &page)
 		return page.Messages
 	}
+	// A full chunk and a distinct short tail must both survive with the
+	// message whose first send receipt the client deliberately discards.
+	parts := [][]byte{bytes.Repeat([]byte{0xa5}, supportchat.ChunkBytes), []byte("synthetic restart tail")}
+	data := bytes.Join(parts, nil)
+	upload := supportchat.UploadRequest{Conversation: thread, ClientID: chatID("d"), Name: "restart.bin",
+		Kind: "file", MIME: "application/octet-stream", Size: int64(len(data)), SHA256: supportchat.Hash(data)}
+	type uploadStatus struct {
+		Attachment supportchat.Attachment `json:"attachment"`
+		Complete   bool                   `json:"complete"`
+		Parts      []int                  `json:"parts"`
+	}
+	var staged, completed uploadStatus
+	post(a, "uploads/begin", upload, http.StatusOK, &staged)
+	file := supportchat.Attachment{ID: staged.Attachment.ID, Name: upload.Name, Kind: upload.Kind,
+		MIME: upload.MIME, Size: upload.Size, SHA256: upload.SHA256}
+	if !supportchat.ID.MatchString(file.ID) || staged.Attachment != file || staged.Complete || len(staged.Parts) != 0 {
+		t.Fatal("unexpected initial upload state")
+	}
+	for i, part := range parts {
+		var ack struct {
+			OK bool `json:"ok"`
+		}
+		post(a, "uploads/part", map[string]any{"upload": file.ID, "part": i, "data": part, "sha256": supportchat.Hash(part)}, http.StatusOK, &ack)
+		if !ack.OK {
+			t.Fatal("missing upload acknowledgement", i)
+		}
+	}
+	post(a, "uploads/complete", map[string]string{"upload": file.ID}, http.StatusOK, &completed)
+	if !completed.Complete || completed.Attachment != file || !reflect.DeepEqual(completed.Parts, []int{0, 1}) || len(history(b)) != 0 {
+		t.Fatal("expected a verified upload and no visible message before send")
+	}
 	first, second := message("a", "first"), message("b", "second")
+	first.Attachments = []string{file.ID}
 	post(a, "send", first, http.StatusOK, nil)
 	var sent supportchat.Message
 	post(b, "send", second, http.StatusOK, &sent)
 	before := history(a)
 	if len(before) != 2 || !reflect.DeepEqual(before[0], sent) || before[0].ID == before[1].ID {
 		t.Fatal("expected two distinct committed messages")
+	}
+	if !reflect.DeepEqual(before[1].Attachments, []supportchat.Attachment{file}) || len(before[0].Attachments) != 0 {
+		t.Fatal("the upload must be linked only to the first message")
 	}
 	for index, request := range []supportchat.SendRequest{second, first} {
 		row := before[index]
@@ -236,6 +279,26 @@ func TestChatReplayAfterPostgresAndAPIProcessRestart(t *testing.T) {
 	if !reflect.DeepEqual(before, history(a)) {
 		t.Fatal("committed messages changed across the service restart")
 	}
+	checkDownload := func(c chatClient) {
+		t.Helper()
+		var restored []byte
+		for i, expected := range parts {
+			var chunk struct {
+				Data   []byte `json:"data"`
+				SHA256 string `json:"sha256"`
+			}
+			post(c, "download", map[string]any{"attachment": file.ID, "part": i}, http.StatusOK, &chunk)
+			if !bytes.Equal(chunk.Data, expected) || chunk.SHA256 != supportchat.Hash(expected) {
+				t.Fatal("attachment content or chunk digest changed after restart", i)
+			}
+			restored = append(restored, chunk.Data...)
+		}
+		if int64(len(restored)) != file.Size || supportchat.Hash(restored) != file.SHA256 {
+			t.Fatal("download does not match the published attachment")
+		}
+	}
+	// Verify persistence before any retry could recreate a missing link.
+	checkDownload(b)
 	// Retry each original body under the other device's session and a new proof.
 	for _, retry := range []struct {
 		device   chatClient
@@ -248,13 +311,18 @@ func TestChatReplayAfterPostgresAndAPIProcessRestart(t *testing.T) {
 			t.Fatal("replayed client ID changed the committed receipt")
 		}
 	}
-	var conflict struct {
-		Code string `json:"code"`
+	changed := first
+	changed.Text = "changed"
+	for _, altered := range []supportchat.SendRequest{changed, message("a", "first")} {
+		var conflict struct {
+			Code string `json:"code"`
+		}
+		post(b, "send", altered, http.StatusConflict, &conflict)
+		if conflict.Code != "idempotency_conflict" || !reflect.DeepEqual(before, history(b)) {
+			t.Fatal("conflicting text or attachment altered the conversation")
+		}
 	}
-	post(b, "send", message("a", "changed"), http.StatusConflict, &conflict)
-	if conflict.Code != "idempotency_conflict" || !reflect.DeepEqual(before, history(b)) {
-		t.Fatal("conflicting payload altered the conversation")
-	}
+	checkDownload(a)
 	third := message("c", "third")
 	var next supportchat.Message
 	post(a, "send", third, http.StatusOK, &next)

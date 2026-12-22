@@ -1578,6 +1578,7 @@ jobs:
             TestChatResumedUploadRejectsWrongWholeFileDigestBeforePublication \
             TestChatTwentyFiveMiBResumeCommitAndPrivateDownload \
             TestChatUploadLimitsExpiryQuotaAndMediaSignature \
+            TestSQLBackupRestorePreservesPolicyAndChatAttachment \
             TestSQLRestoreResumesFullSizeChatAttachment \
             TestChatSharedUploadByteLimitSerializesLastReservation \
             TestChatSharedUploadCountLimitSerializesLastReservation \
