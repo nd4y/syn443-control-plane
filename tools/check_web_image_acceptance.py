@@ -14,6 +14,20 @@ REQUIRED += ["TestTwoOwnersReceiveOnlyTheirAssignedDevicePolicies",
              "TestTwoOwnersReceiveOnlyTheirAssignedDevicePolicies/key_bound_publications",
              "TestTwoOwnersReceiveOnlyTheirAssignedDevicePolicies/other_device_keys_denied"]
 
+MOBILE_OIDC = [
+    "TestIsolatedRealm",
+    "TestIsolatedRealm/syn443-android",
+    "TestIsolatedRealm/mobile-missing-pkce",
+    "TestIsolatedRealm/mobile-plain-pkce",
+    "TestIsolatedRealm/mobile-foreign-redirect",
+    "TestIsolatedRealm/mobile-redirect-suffix",
+    "TestIsolatedRealm/mobile-wrong-verifier",
+    "TestIsolatedRealm/mobile-password-grant-disabled",
+    "TestIsolatedRealm/mobile-proof-required-and-code-key-bound",
+    "TestIsolatedRealm/mobile-refresh-requires-original-key",
+]
+REQUIRED += MOBILE_OIDC
+
 OTP_CLONE_ROOT = "TestControlWebCredentialGatedOTPLoAClonePreservesOrdinarySSO"
 OTP_CLONE_CASES = (
     "clone_changes_only_otp_assurance_configuration",
