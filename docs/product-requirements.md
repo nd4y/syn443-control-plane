@@ -13,7 +13,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Requirements | Android | 85 | 206 | 0 | 1 |
+| Requirements | Android | 85 | 205 | 1 | 1 |
 | Requirements | Control Plane | 61 | 215 | 0 | 16 |
 | Acceptance scenarios | Android | 29 | 60 | 0 | 9 |
 | Acceptance scenarios | Control Plane | 23 | 60 | 0 | 15 |
@@ -62,7 +62,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 Download `product-requirements` from the CI run for this Control Plane revision. The CSV lists every requirement and acceptance scenario with both original status values. Look up the item ID in its component register for evidence and remaining scope.
 
 - [Control Plane register](requirements-register.json)
-- [Android register at 5292786b4f23](https://github.com/nd4y/syn443-android/blob/5292786b4f23b87879ef10cb438c5ba875d35c91/docs/requirements-register.json)
+- [Android register at 2a000c2e0914](https://github.com/nd4y/syn443-android/blob/2a000c2e09147610fc01b0ec4ac20f8a3ab03362/docs/requirements-register.json)
 - [Technical specification](spec/TECHNICAL_SPEC_RU.md)
 - [Live and release acceptance records](implementation-status.md)
 

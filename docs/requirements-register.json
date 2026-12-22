@@ -140,7 +140,9 @@
         "docs/implementation-status.md#embedded-engine-build-identification-mod-07",
         "console-ui/android-engine-build.json",
         "tools/android_engine_build.py",
-        "web-tests/control.spec.js"
+        "web-tests/control.spec.js",
+        "web-tests/control-runtime.spec.js",
+        "tools/test_android_engine_build.py"
       ],
       "implementationScope": "Android diagnostics and the authenticated Control Plane workspace display the sing-box and NetBird revisions for the reviewed APK. The console inventory is checked against the exact Android source pin, original Gradle metadata and native engine lock.",
       "remainingScope": "Device-reported inventory, the complete module compatibility and update matrix, and live console acceptance."
@@ -183,7 +185,9 @@
         "docs/keycloak-test-realm.md",
         "docs/enrollment-pilot.md",
         "docs/identity-lifecycle.md",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "integration/keycloak/keycloak_test.go",
+        "tools/check_web_image_acceptance.py"
       ]
     },
     {
@@ -1807,7 +1811,10 @@
       "evidence": [
         "docs/implementation-status.md#evidence-index-and-register-semantics",
         "internal/routecheck/https_body_test.go",
-        "internal/configuration/https_body_test.go"
+        "internal/configuration/https_body_test.go",
+        "internal/configuration/status_selection_test.go",
+        "internal/routecheck/status_selection_test.go",
+        "docs/route-check-profiles-v2.md"
       ],
       "implementationScope": "Per-outbound TCP/SSH/TLS/HTTPS all-of profiles and bounded scoped status/check/cancel. The editor and signed policy bind an exact HTTPS 200 body digest to each check. Unapproved readers cannot receive the marked policy. Endpoint classification and device acceptance require client evidence.",
       "remainingScope": "Full traffic-rule plans, any/quorum/stages, exit attribution and profile editor."
@@ -2597,7 +2604,9 @@
         "internal/chatweb/assets/support-controller.js",
         "web-tests/control-chat.spec.js",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "internal/chatweb/chat_origin_test.go",
+        "integration/keycloak/chat_web_test.go"
       ],
       "text": "Отправка использует постоянный clientMessageId и идемпотентную фиксацию. Повтор после потери ответа возвращает то же сообщение; тот же ID с другим содержимым отклоняется. Порядок задаёт серверная последовательность внутри диалога, а не часы телефона. Состояния UI: подготовка, очередь, отправляется, отправлено, прочитано, ошибка; получение сервером не обозначается как прочтение."
     },
@@ -2612,7 +2621,10 @@
         "docs/implementation-status.md#evidence-index-and-register-semantics",
         "internal/supportchat/upload_limits.go",
         "internal/enrollment/chat_limits_postgres_test.go",
-        "internal/enrollment/chat_atomic_postgres_test.go"
+        "internal/enrollment/chat_atomic_postgres_test.go",
+        "internal/chatweb/chat_origin_test.go",
+        "web-tests/control-chat.spec.js",
+        "integration/keycloak/chat_web_test.go"
       ],
       "text": "Загрузка возобновляема частями до256KiB, с контрольными суммами, ограничением параллелизма и сроком жизни незавершённого upload. Сообщение с вложениями публикуется атомарно только после проверки всех файлов. Отмена, обрыв Wi-Fi и смерть процесса не оставляют видимого неполного сообщения и не смешивают байты разных отправителей. Общая квота на незавершённые uploads ограничивает расход SQL."
     },
@@ -2681,7 +2693,11 @@
         "web-tests/control-chat.spec.js",
         "web-tests/chat-video.spec.js",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "internal/enrollment/chat_privacy_postgres_test.go",
+        "internal/chatweb/server_test.go",
+        "internal/supportchat/model_test.go",
+        "tools/check_chat_evidence.py"
       ],
       "text": "Вложения считаются недоверенными: безопасные basename, Content-Disposition attachment, nosniff, ограниченный preview изображений/видео; HTML/SVG/скрипты и исполняемые файлы не выполняются внутри панели. Никакой автоматической распаковки, URL-fetch или обработки команд из сообщения. Доступ к байтам всегда авторизуется, публичных постоянных ссылок нет. Контент переписки/файлов и токены исключены из общих логов, телеметрии и CI artifacts.",
       "implementationScope": "Both web surfaces offer an explicit preview of verified static PNG, baseline JPEG and supported H.264 MP4 files within 1 MiB. Images are shown at up to 1024 pixels per side. The video preview uses only the first decodable frame when the browser supports its AVC profile. Hosted browser coverage uses labelled synthetic AVC/AAC proxies. Other images and video playback use the verified download path."
@@ -2700,7 +2716,10 @@
         "internal/supportchat/upload_limits.go",
         "internal/enrollment/chat_limits_audit_postgres_test.go",
         "cmd/enrollment-admin/chat_limits.go",
-        "docs/support-chat.md#upload-capacity"
+        "docs/support-chat.md#upload-capacity",
+        "internal/enrollment/chat_limits_postgres_test.go",
+        "internal/supportchat/retention.go",
+        "cmd/enrollment-admin/chat_limits_test.go"
       ],
       "text": "SQL имеет конфигурируемые retention и квоты; Исходные пределы: незавершённые и непривязанные загрузки удаляются через 24 часа; целевой срок хранения сообщений и привязанных файлов - 365 суток при доступном лимите. Изменение срока и удаление истории - административная операция с аудитом без содержимого сообщений. В базовой реализации достаточно очистки истёкших uploads; полный интерфейс retention явно отмечается отдельно до его реализации."
     },
@@ -4063,7 +4082,10 @@
         "internal/routecheck/https_body_test.go",
         "internal/configuration/https_body_test.go",
         "internal/deviceprovisioning/https_body_postgres_test.go",
-        "web-tests/control.spec.js"
+        "web-tests/control.spec.js",
+        "internal/configuration/status_selection_test.go",
+        "internal/routecheck/status_selection_test.go",
+        "docs/route-check-profiles-v2.md"
       ],
       "implementationScope": "The editor and signed policy bind an exact HTTPS 200 body digest to each check. Unapproved readers cannot receive the marked policy. Endpoint classification and device acceptance require client evidence."
     },
@@ -4447,7 +4469,10 @@
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md"
+        "docs/implementation-status.md",
+        "internal/chatweb/chat_origin_test.go",
+        "web-tests/control-chat.spec.js",
+        "integration/keycloak/chat_web_test.go"
       ],
       "specRow": " Logout/смена аккаунта/отзыв административного права во время загрузки | Поздние callbacks не отправляют старую очередь, права проверяются сервером, чужая учётная запись не получает staged media |"
     },
@@ -4459,7 +4484,12 @@
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md"
+        "docs/implementation-status.md",
+        "internal/enrollment/chat_privacy_postgres_test.go",
+        "internal/chatweb/server_test.go",
+        "internal/supportchat/model_test.go",
+        "web-tests/control-chat.spec.js",
+        "tools/check_chat_evidence.py"
       ],
       "specRow": " HTML/SVG/имена с путями, XSS-текст, обход download по ID | Текст экранирован, файлы не исполняются, attachment/nosniff и ownership сохранены; SQL/логи не раскрывают credentials |"
     },
@@ -4486,10 +4516,10 @@
     "verified": "All clauses and required acceptance proved for the declared scope."
   },
   "evidenceSnapshot": {
-    "date": "2026-12-21",
+    "date": "2026-12-22",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "5292786b4f23b87879ef10cb438c5ba875d35c91",
-    "controlPlaneSource": "1e673eb2560133ee94eba3638d2b2f125202e4cf",
-    "scope": "The Android register includes evidence from run 50752532241 on the e429e6c4 tree. Control Plane main run 50822168547 verifies the provider and subscription contract on a9d6c84a. See docs/TESTING.md and docs/verified-policy-and-routing.md for the scope of the selected reports. Main run 50853831679 covers source identity, signed references and operator feedback on 1e673eb2."
+    "androidSource": "2a000c2e09147610fc01b0ec4ac20f8a3ab03362",
+    "controlPlaneSource": "82ca4daef717abf9f084f89b607c355d93adc46a",
+    "scope": "Android main run 50870408963 verifies v227 on three emulator API levels. Control Plane main run 50946511938 covers chat session isolation, quota migration, OIDC and route selection. The implementation snapshot distinguishes build checks from device acceptance."
   }
 }
