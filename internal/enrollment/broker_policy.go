@@ -175,8 +175,8 @@ func (m *BrokerPolicies) Prepare(ctx context.Context, target ConfigurationTarget
 		if len(fence.changes) != 0 || !hasCapability(target.Capabilities, binding.CredentialCapability) {
 			return nil, ErrDenied
 		}
-		for _, field := range []string{"setup_key", "state_directory", "managed_namespace", "credential_pending", "recover_existing"} {
-			if _, exists := outbound[field]; exists {
+		for field := range outbound {
+			if binding.IsLocalNetBirdField(field) {
 				return nil, identity.ErrInvalid
 			}
 		}

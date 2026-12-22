@@ -294,6 +294,12 @@ func Import(source string, salt []byte, format string, raw []byte) ([]Profile, e
 		if !ok {
 			return nil, ErrInvalid
 		}
+		// Check source metadata separately. Routing-only outbounds are
+		// discarded below and cannot contribute fields to a saved profile.
+		delete(m, "outbounds")
+		if binding.ContainsLocalHoldField(m) {
+			return nil, ErrInvalid
+		}
 		for _, v := range a {
 			m, e := object(v)
 			if e != nil {
@@ -322,6 +328,9 @@ func Import(source string, salt []byte, format string, raw []byte) ([]Profile, e
 				}
 			} else {
 				return nil, ErrUnsupported
+			}
+			if binding.ContainsLocalHoldField(v) {
+				return nil, ErrInvalid
 			}
 			out = append(out, m)
 		}
@@ -558,7 +567,7 @@ func validateTransport(m map[string]any) error {
 			return ErrInvalid
 		}
 		for k, v := range h {
-			if len(k) == 0 || len(k) > 128 || binding.IsRestrictedDetour(k) || binding.IsDirectReturnIPv4(k) ||
+			if len(k) == 0 || len(k) > 128 || binding.IsRestrictedDetour(k) || binding.IsDirectReturnIPv4(k) || binding.IsLocalHoldField(k) ||
 				strings.ContainsAny(k, "\r\n\x00:") {
 				return ErrInvalid
 			}

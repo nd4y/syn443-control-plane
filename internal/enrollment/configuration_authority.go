@@ -198,8 +198,8 @@ func validatePreparedNetwork(raw []byte) error {
 				return identity.ErrInvalid
 			}
 		case binding.NetBirdWire:
-			for _, field := range []string{"setup_key", "state_directory", "managed_namespace", "credential_pending", "recover_existing"} {
-				if _, ok := node[field]; ok {
+			for field := range node {
+				if binding.IsLocalNetBirdField(field) {
 					return identity.ErrInvalid
 				}
 			}

@@ -67,6 +67,60 @@ func TestV1WireSeparatesProviderModelAndSingleActiveNetwork(t *testing.T) {
 	}
 }
 
+func TestLocalHoldFieldsRejectedBeforeOverlayReservation(t *testing.T) {
+	const peer = `{"type":"netbird","tag":"mesh","management_url":"https://overlay.example.invalid",` +
+		`"managed":{"overlayId":"mesh","resourceId":"resource-a","networkId":"network-a","identityEpoch":1,"setupReference":"","setupVersion":0},`
+	accept := func(doc string) bool {
+		t.Helper()
+		var root map[string]json.RawMessage
+		if json.Unmarshal([]byte(doc), &root) != nil {
+			t.Fatal("invalid fixture")
+		}
+		_, err := OutboundsV1(root)
+		return err == nil
+	}
+	wrap := func(node string) string { return `{"outbounds":[` + node + `]}` }
+	modes := []string{
+		`"connection_mode":"direct"`,
+		`"connection_mode":"vless","detour":"exit"`,
+		`"connection_mode":"direct","restricted_detour":"exit","direct_return_ipv4":"8.8.4.4"`,
+	}
+	for _, mode := range modes {
+		if !accept(wrap(peer + mode + "}")) {
+			t.Fatal("valid managed peer rejected", mode)
+		}
+	}
+	const plain = `{"type":"vless","tag":"hold_for_path","transport":{"headers":{"X-Hold-For-Path":"hold_identity_evidence"}}}`
+	var hop map[string]json.RawMessage
+	if !accept(wrap(plain)) || json.Unmarshal([]byte(plain), &hop) != nil || !ValidCatalogueHop(hop) {
+		t.Fatal("ordinary values or longer keys were treated as local fields")
+	}
+	for _, key := range []string{"hold_for_path", "HOLD_FOR_PATH", "holdForPath", "Hold-For-Path",
+		"hold_identity_evidence", "HOLD_IDENTITY_EVIDENCE", "holdIdentityEvidence", "hold-identity-evidence",
+		"hold\u0130dentityEvidence", "hold_\u0131dentity_evidence"} {
+		if !IsLocalNetBirdField(key) {
+			t.Fatal("unreserved local field", key)
+		}
+		for _, value := range []string{"null", "false", "true", `"synthetic"`} {
+			member := `"` + key + `":` + value
+			if accept("{"+member+"}") || accept(`{"route":{"rules":[{`+member+`}]}}`) {
+				t.Fatal("local field accepted outside outbounds", key)
+			}
+			for _, mode := range modes {
+				if accept(wrap(peer + mode + "," + member + "}")) {
+					t.Fatal("local field accepted on managed peer", key, mode)
+				}
+			}
+			for _, node := range []string{`{"type":"direct",` + member + "}", `{"type":"vless","transport":{"headers":{` + member + `}}}`} {
+				var candidate map[string]json.RawMessage
+				if json.Unmarshal([]byte(node), &candidate) != nil || accept(wrap(node)) || ValidCatalogueHop(candidate) {
+					t.Fatal("local field accepted in ordinary or adaptive outbound", key)
+				}
+			}
+		}
+	}
+}
+
 func TestDirectReturnIPv4RequiresMarkedManagedPeerBeforeReservation(t *testing.T) {
 	const grant = `"direct_return_ipv4":"8.8.4.4"`
 	const peer = `{"type":"netbird","tag":"mesh","management_url":"https://overlay.example.invalid",` +
