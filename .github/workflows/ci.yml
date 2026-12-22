@@ -1552,6 +1552,7 @@ jobs:
       - name: Package the scanned services for the SQL fixture
         run: |
           bash -n tools/test_enrollment.sh
+          bash -n tools/test_chat_restart.sh
           bash -n tools/package_runtime_image.sh
           bash -n tools/package_overlay_worker.sh
           bash tools/package_overlay_worker.sh "$RUNNER_TEMP/control-plane-release" "$RUNNER_TEMP/overlay-worker-image"
@@ -1574,6 +1575,10 @@ jobs:
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
           for scenario in \
             TestChatTwoDevicesConcurrentReplayConflictAndSQLRestore \
+            TestChatResumedUploadRejectsWrongWholeFileDigestBeforePublication \
+            TestChatTwentyFiveMiBResumeCommitAndPrivateDownload \
+            TestChatUploadLimitsExpiryQuotaAndMediaSignature \
+            TestSQLRestoreResumesFullSizeChatAttachment \
             TestChatSharedUploadByteLimitSerializesLastReservation \
             TestChatSharedUploadCountLimitSerializesLastReservation \
             TestChatSenderUploadLimitsDistinguishPendingAndPublishedBytes \
@@ -1664,6 +1669,15 @@ jobs:
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Action == "pass")) | map(.Test) | contains(["TestOperatorPolicyTimingBoundsAndLegacyGrantHash","TestSQLGrantTimingFencesPublisherAndSchedulesSignedRenewal"])' session-boundary-postgres-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Action == "pass")) | map(.Test) | contains(["TestTelemetryWorkerRecoversRetainedGapsAndWrapsAfterBusyHour","TestTelemetryAggregateWorkerProcessCommitsStopsAndResumes"])' session-boundary-postgres-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Action == "pass")) | map(.Test) | contains(["TestTelemetryAnalysisProcessRequiresVerifiedPostgresTLS/trusted_name","TestTelemetryAnalysisProcessRequiresVerifiedPostgresTLS/wrong_name","TestTelemetryAnalysisProcessRequiresVerifiedPostgresTLS/unknown_ca"])' session-boundary-postgres-tests.jsonl
+      - name: Verify message order across a database and API restart
+        env:
+          SYN443_TEST_RELEASE_DIR: ${{ runner.temp }}/control-plane-release
+        run: |
+          set -euo pipefail
+          bash tools/test_chat_restart.sh | tee chat-restart-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestChatReplayAfterPostgresAndAPIProcessRestart" and .Action != "output") | .Action] == ["run","pass"]' chat-restart-tests.jsonl
+          python3 tools/check_public_data.py chat-restart-tests.jsonl
+          bash tools/scan_secrets.sh chat-restart-tests.jsonl
       - name: Bind accepted processes to the scanned release
         id: enrollment-release-scan
         env:
@@ -1742,6 +1756,7 @@ jobs:
           name: enrollment-test-evidence
           path: |
             enrollment-coverage.out
+            chat-restart-tests.jsonl
             session-boundary-postgres-tests.jsonl
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
