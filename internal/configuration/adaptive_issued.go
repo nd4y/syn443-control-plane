@@ -236,7 +236,7 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 		return bad()
 	}
 	graph, e := routegraph.Decode(metadata, ids)
-	if e != nil || !adaptiveCarriersSupported(graph, carriers) {
+	if e != nil || !adaptiveCarriersSupported(graph, carriers, ipv4Only) {
 		return bad()
 	}
 	values, obj := root["groups"].(map[string]any)

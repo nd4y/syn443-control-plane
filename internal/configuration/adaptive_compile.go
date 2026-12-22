@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"sort"
 
 	"github.com/nd4y/syn443-control-plane/internal/routegraph"
@@ -86,7 +87,17 @@ type adaptiveCarrier struct {
 
 // Use the same transport rules for every possible selection as for a static
 // detour. TCP-only route intent does not imply TCP on each hop's wire.
-func adaptiveCarriersSupported(graph *routegraph.Graph, carriers map[string]adaptiveCarrier) bool {
+func adaptiveCarriersSupported(graph *routegraph.Graph, carriers map[string]adaptiveCarrier, ipv4Only map[string]bool) bool {
+	// A group's required IPv6 support applies even when all probes use names.
+	// A SOCKS4 prefix can still reach an IPv6-capable exit over IPv4.
+	if len(ipv4Only) != 0 {
+		for _, group := range graph.GroupIDs() {
+			info, _ := graph.GroupInfo(group)
+			if slices.Contains(info.Features, "IPV6") && graph.HasReachableExit(group, ipv4Only) {
+				return false
+			}
+		}
+	}
 	return graph.AllReachablePaths(func(path []string) bool {
 		prefix := carriers[path[0]].cap
 		for _, hop := range path[1:] {
@@ -263,7 +274,7 @@ func compileAdaptiveNetworkPlan(ctx context.Context, plan NetworkPlan, resolve f
 		catalogue[hop] = node
 		carriers[hop] = adaptiveCarrier{node, capability}
 	}
-	if !adaptiveCarriersSupported(decoded.graph, carriers) {
+	if !adaptiveCarriersSupported(decoded.graph, carriers, ipv4Only) {
 		return CompiledNetworkPlan{}, ErrUnsupportedChain
 	}
 	// Only a reachable SOCKS4/4a exit constrains the destination family.
