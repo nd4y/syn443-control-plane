@@ -247,6 +247,8 @@ jobs:
                 ["configuration", "TestDirectNetBirdTimeoutRoundTripAndStrictEmergency"],
                 ["configuration", "TestExitCountryNetworkCompilerRejectsAmbiguousTargetsAndPredicates"],
                 ["configuration", "TestProbeAddressFamilyUsesEveryPossibleExit"],
+                ["configuration", "TestURLTestValidatesEffectiveDialTarget"],
+                ["configuration", "TestIssuedProbesRequireTCPAndCompatibleURLBranches"],
                 ["configuration", "TestIncompatibleChainIsDistinctFromMalformedOrUnavailableInput"],
                 ["subscriptions", "TestSSHHostPinBoundaries"],
                 ["catalog", "TestAdminOriginAdmissionAndFixedErrorContracts"],

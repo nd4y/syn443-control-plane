@@ -30,6 +30,12 @@ type Balancer struct {
 	InterruptExisting bool     `json:"interruptExisting"`
 }
 
+// A URL test dials through the actual member. A direct member cloned after a
+// prefix inherits the prefix's transport and address family.
+func supportsURLTest(capability GraphCapability, target string) bool {
+	return capability.TCP && (!capability.IPv4Only || !checkNeedsIPv6(OutboundCheck{Target: target}))
+}
+
 // Graph is portable control data. Profile credentials come only from an
 // independently authorized immutable source selection, not arbitrary JSON.
 type Graph struct {
@@ -337,6 +343,9 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				capability.IPv4Only = capability.IPv4Only || child.IPv4Only
 				capability.Hops = max(capability.Hops, child.Hops)
 			}
+			if group.Type == "urltest" && !supportsURLTest(capability, group.URL) {
+				return GraphCapability{}, ErrUnsupportedChain
+			}
 			clone := map[string]any{}
 			for k, v := range validated {
 				clone[k] = v
@@ -465,9 +474,6 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				if e != nil {
 					return capability, e
 				}
-				if balancer.Type == "urltest" && !child.TCP {
-					return capability, ErrUnsupportedChain
-				}
 				capability.TCP = capability.TCP && child.TCP
 				capability.UDP = capability.UDP && child.UDP
 				capability.IPv4Only = capability.IPv4Only || child.IPv4Only
@@ -485,6 +491,9 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				u, e := url.Parse(balancer.URL)
 				if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(balancer.URL) > 2048 || balancer.IntervalSeconds < 30 || balancer.IntervalSeconds > 86400 || balancer.ToleranceMs < 0 || balancer.ToleranceMs > 10000 || balancer.Default != "" {
 					return capability, ErrInvalid
+				}
+				if !supportsURLTest(capability, balancer.URL) {
+					return capability, ErrUnsupportedChain
 				}
 				node["url"] = balancer.URL
 				node["interval"] = strconv.Itoa(balancer.IntervalSeconds) + "s"
