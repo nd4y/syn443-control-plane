@@ -45,8 +45,7 @@ func (p ProviderType) CheckV1(engine EngineRef) error {
 // repeated selector members are not additional SDK instances.
 func OutboundsV1(root map[string]json.RawMessage) ([]map[string]json.RawMessage, error) {
 	for key := range root {
-		if key != "outbounds" && (strings.EqualFold(key, "outbounds") || IsRestrictedDetour(key) ||
-			IsDirectReturnIPv4(key) || !noNestedDetour(root[key])) {
+		if key != "outbounds" && (strings.EqualFold(key, "outbounds") || reservedOverlayKey(key) || !noNestedOverlayFields(root[key])) {
 			return nil, ErrUnsupported
 		}
 	}
@@ -94,10 +93,33 @@ func IsDirectReturnIPv4(field string) bool {
 		strings.EqualFold(field, "direct-return-ipv4")
 }
 
-// Android checks every object key before parsing the plan. Only classify
-// may admit these fields, directly on a managed peer. Walk the remaining
-// preflighted containers once, preserving number syntax and string values.
-func noNestedDetour(raw json.RawMessage) bool {
+// IsLocalHoldField reserves the Android launch flag and registration evidence
+// in every wire object, including transport headers. Values are opaque.
+func IsLocalHoldField(key string) bool {
+	key = foldI.Replace(key)
+	return strings.EqualFold(key, "hold_for_path") || strings.EqualFold(key, "holdForPath") ||
+		strings.EqualFold(key, "hold-for-path") || strings.EqualFold(key, "hold_identity_evidence") ||
+		strings.EqualFold(key, "holdIdentityEvidence") || strings.EqualFold(key, "hold-identity-evidence")
+}
+
+// IsLocalNetBirdField is shared by the outbound, compiler and broker checks.
+func IsLocalNetBirdField(key string) bool {
+	folded := foldI.Replace(key)
+	for _, local := range []string{"setup_key", "state_directory", "managed_namespace", "credential_pending", "recover_existing"} {
+		if strings.EqualFold(folded, local) {
+			return true
+		}
+	}
+	return IsLocalHoldField(key)
+}
+
+func reservedOverlayKey(key string) bool {
+	return IsRestrictedDetour(key) || IsDirectReturnIPv4(key) || IsLocalHoldField(key)
+}
+
+// Android checks every object key before parsing the plan. Walk preflighted
+// containers once, preserving number syntax and string values.
+func noNestedOverlayFields(raw json.RawMessage) bool {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || raw[0] != '{' && raw[0] != '[' {
 		return true
@@ -105,25 +127,31 @@ func noNestedDetour(raw json.RawMessage) bool {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	var value any
-	return d.Decode(&value) == nil && noDetourKey(value)
+	return d.Decode(&value) == nil && !containsKey(value, reservedOverlayKey)
 }
 
-func noDetourKey(value any) bool {
+// ContainsLocalHoldField checks a preflighted subscription object or array,
+// including source fields that do not survive normalization.
+func ContainsLocalHoldField(value any) bool {
+	return containsKey(value, IsLocalHoldField)
+}
+
+func containsKey(value any, match func(string) bool) bool {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, child := range v {
-			if IsRestrictedDetour(key) || IsDirectReturnIPv4(key) || !noDetourKey(child) {
-				return false
+			if match(key) || containsKey(child, match) {
+				return true
 			}
 		}
 	case []any:
 		for _, child := range v {
-			if !noDetourKey(child) {
-				return false
+			if containsKey(child, match) {
+				return true
 			}
 		}
 	}
-	return true
+	return false
 }
 
 func classify(node map[string]json.RawMessage) (bool, error) {
@@ -133,7 +161,7 @@ func classify(node map[string]json.RawMessage) (bool, error) {
 	}
 	managed, hasManaged := node["managed"]
 	for field := range node {
-		if !noNestedDetour(node[field]) ||
+		if IsLocalNetBirdField(field) || !noNestedOverlayFields(node[field]) ||
 			IsRestrictedDetour(field) && (field != "restricted_detour" || kind != NetBirdWire || !hasManaged) ||
 			IsDirectReturnIPv4(field) && (field != directReturnField || kind != NetBirdWire || !hasManaged) {
 			return false, ErrUnsupported
@@ -144,8 +172,7 @@ func classify(node map[string]json.RawMessage) (bool, error) {
 				return false, ErrUnsupported
 			}
 		}
-		for _, forbidden := range []string{"providerType", "identityRef", "engineRef", "providerConfig",
-			"setup_key", "state_directory", "managed_namespace", "credential_pending", "recover_existing"} {
+		for _, forbidden := range []string{"providerType", "identityRef", "engineRef", "providerConfig"} {
 			if strings.EqualFold(folded, forbidden) {
 				return false, ErrUnsupported
 			}

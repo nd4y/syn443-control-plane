@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nd4y/syn443-control-plane/internal/overlay/binding"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -41,7 +42,7 @@ func yamlJSON(raw []byte) (any, error) {
 			m := map[string]any{}
 			for i := 0; i < len(n.Content); i += 2 {
 				k := n.Content[i]
-				if k.Kind != yaml.ScalarNode || k.Tag != "!!str" || len(k.Value) > 256 || k.Value == "<<" {
+				if k.Kind != yaml.ScalarNode || k.Tag != "!!str" || len(k.Value) > 256 || k.Value == "<<" || binding.IsLocalHoldField(k.Value) {
 					return nil, ErrInvalid
 				}
 				if _, ok := m[k.Value]; ok {

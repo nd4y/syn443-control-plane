@@ -66,6 +66,58 @@ func TestTransportHeadersReserveRestrictedDetourOnlyAsKey(t *testing.T) {
 	}
 }
 
+func TestSubscriptionHoldFieldsAreReservedOnlyAsKeys(t *testing.T) {
+	const value = "hold_for_path hold_identity_evidence holdForPath holdIdentityEvidence"
+	const yaml = "proxies: [{name: hold_for_path, type: http, server: proxy.example.invalid, port: 443}]\n"
+	profiles := imported(t, "mihomo", []byte(yaml+"metadata: [{X-Hold-For-Path: hold_identity_evidence}]\n"))
+	if len(profiles) != 1 || profiles[0].Name != "hold_for_path" {
+		t.Fatal("ordinary YAML values were changed")
+	}
+	for _, key := range []string{"hold_for_path", "HoldForPath", "HOLD-FOR-PATH", "hold_identity_evidence",
+		"holdIdentityEvidence", "HOLD-IDENTITY-EVIDENCE", "hold_\u0130dentity_evidence", "hold\u0131dentityEvidence"} {
+		for _, kind := range []string{"ws", "xhttp"} {
+			row := proxy("vless")
+			headers := map[string]any{"X-Hold-Identity-Evidence": value}
+			row["transport"] = map[string]any{"type": kind, "headers": headers, "path": "/hold_for_path"}
+			got := imported(t, "singbox", document(row))
+			if ValidateOutbound(row) != nil || len(got) != 1 || !bytes.Contains(got[0].Outbound, []byte(value)) {
+				t.Fatal("ordinary header or path rejected", kind)
+			}
+			headers[key] = value
+			bad, err := Import("source-a", salt(), "singbox", document(proxy("http"), row))
+			if ValidateOutbound(row) == nil || err == nil || bad != nil {
+				t.Fatal("local header accepted or partially imported", kind, key)
+			}
+		}
+		for format, raw := range map[string]string{
+			"singbox": `{"metadata":[{"` + key + `":null}],` + string(document(proxy("http"))[1:]),
+			"xray":    `{"` + key + `":false,"outbounds":[{"protocol":"http","settings":{"servers":[{"address":"proxy.example.invalid","port":443}]}}]}`,
+			"mihomo":  yaml + "metadata: [{" + key + ": false}]\n",
+		} {
+			if got, err := Import("source-a", salt(), format, []byte(raw)); !errors.Is(err, ErrInvalid) || got != nil {
+				t.Fatal("local source field accepted", format, key)
+			}
+		}
+	}
+}
+
+func TestSubscriptionHoldFieldsLeaveDiscardedOutboundsInert(t *testing.T) {
+	for _, kind := range []string{"direct", "block", "dns", "selector", "urltest", "freedom", "blackhole"} {
+		format := "singbox"
+		source := document(proxy("http"), map[string]any{"type": kind, "hold_for_path": true})
+		if kind == "freedom" || kind == "blackhole" {
+			format = "xray"
+			source = []byte(`{"outbounds":[{"protocol":"http","settings":{"servers":[{"address":"proxy.example.invalid","port":443}]}},` +
+				`{"protocol":"` + kind + `","holdIdentityEvidence":"discarded"}]}`)
+		}
+		got := imported(t, format, source)
+		if len(got) != 1 || got[0].Kind != "http" || bytes.Contains(got[0].Outbound, []byte(`"hold_for_path"`)) ||
+			bytes.Contains(got[0].Outbound, []byte(`"holdIdentityEvidence"`)) {
+			t.Fatal("discarded outbound affected saved profiles", kind)
+		}
+	}
+}
+
 func TestVLESSExplicitNetworkMustSelectAPayloadTransport(t *testing.T) {
 	for _, value := range []string{"", " ", "both", "TCP"} {
 		row := proxy("vless")

@@ -77,6 +77,13 @@ implicit port 443. The address must be a public IPv4 literal from the
 same address ranges accepted for cellular detection. A change to the
 address requires a new signed configuration.
 
+The Android runtime may pause an enrolled peer before it selects a path.
+Only the local process can supply the pause flag and identity evidence.
+The server rejects `hold_for_path` and `hold_identity_evidence` as keys,
+including aliases, inside active profiles and transport headers. A literal
+value containing the same text is harmless. Neither field belongs in a
+signed document or a subscription exported to another device.
+
 The compiler emits `direct_return_ipv4` on that managed outbound. It
 grants no permission for DNS, relay, signal, peer traffic or other
 management endpoints. A future check must authenticate the original

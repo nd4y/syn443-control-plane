@@ -101,6 +101,7 @@ type fixture struct {
 	root           bootstrap.Anchor
 	grantEpoch     int64
 	grantFloor     int64
+	overlayGroups  map[string][]string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -256,6 +257,7 @@ func (f *fixture) grantConfig(t *testing.T) enrollment.Grant {
 	sum := sha256.Sum256(engine)
 	g := enrollment.Grant{Issuer: f.v.p.Issuer, Subject: "synthetic-user", DeviceLimit: 2, Until: f.now.Unix() + 7200, Template: policy.Payload{SchemaVersion: 1, Operation: "configure", Revision: 1, Audience: "syn443-device", RequiredCapabilities: []string{"engine-config.v1", "tun.lease.v1", "policy.keybound.v2"}, AlgorithmRevision: "m1-local-v1", EngineConfigB64: base64.RawURLEncoding.EncodeToString(engine), ContentHash: hex.EncodeToString(sum[:]), Activation: policy.Gate{TimeoutSeconds: 30, Checks: []policy.Check{{ID: "internet", Type: "https_204", Target: "https://health.example.org/generate_204", Required: true}}}}}
 	g.Template.SecurityEpoch, g.Template.RevocationFloor = f.grantEpoch, f.grantFloor
+	g.OverlayGroups = f.overlayGroups
 	if e := enrollment.Authorize(context.Background(), fixtureOwner, g, f.now); e != nil {
 		t.Fatal(e)
 	}
