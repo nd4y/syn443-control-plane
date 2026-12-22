@@ -87,13 +87,20 @@ func meshDNSCovered(target meshName, rules []meshDNSRule, privateDefault bool) b
 
 func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 	tag := ""
+	parents := map[string][]string{}
 	for _, raw := range graph.Outbounds {
 		var node struct {
-			Type string `json:"type"`
-			Tag  string `json:"tag"`
+			Type    string   `json:"type"`
+			Tag     string   `json:"tag"`
+			Members []string `json:"outbounds"`
 		}
 		if json.Unmarshal(raw, &node) != nil {
 			return ErrInvalid
+		}
+		if node.Type == "selector" || node.Type == "urltest" {
+			for _, member := range node.Members {
+				parents[member] = append(parents[member], node.Tag)
+			}
 		}
 		if node.Type == "netbird" {
 			if tag != "" || node.Tag == "" {
@@ -105,13 +112,25 @@ func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 	if tag == "" {
 		return nil
 	}
+	// A selector may change members after compilation, including a generated
+	// single-member alias. Only follow alternatives, not upstream detours.
+	exits := map[string]bool{tag: true}
+	pending := []string{tag}
+	for i := 0; i < len(pending); i++ {
+		for _, parent := range parents[pending[i]] {
+			if !exits[parent] {
+				exits[parent] = true
+				pending = append(pending, parent)
+			}
+		}
+	}
 	private := func(id string) bool {
 		server, ok := settings.DNSServers[id]
 		return ok && server.Outbound == tag && (server.Transport == "netbird" || net.ParseIP(server.Address) != nil)
 	}
 	protected := map[meshName]bool{}
 	for _, r := range settings.Rules {
-		if r.Action == "route" && r.Outbound == tag {
+		if r.Action == "route" && exits[r.Outbound] {
 			for _, n := range meshNames(r.HostMatch) {
 				protected[n] = true
 			}
@@ -120,7 +139,7 @@ func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 	rules := make([]meshDNSRule, 0, len(settings.DNSRules))
 	for _, r := range settings.DNSRules {
 		names := meshNames(r.HostMatch)
-		if settings.DNSServers[r.Server].Transport == "netbird" {
+		if private(r.Server) {
 			for _, n := range names {
 				protected[n] = true
 			}

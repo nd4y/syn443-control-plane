@@ -189,6 +189,14 @@ func graphProfileFingerprint(node map[string]any) ([sha256.Size]byte, error) {
 	profile := maps.Clone(node)
 	delete(profile, "tag")
 	delete(profile, "detour")
+	if transport, ok := node["transport"].(map[string]any); ok && node["type"] == "vless" && transport["type"] == "xhttp" {
+		if download, ok := transport["download"].(map[string]any); ok {
+			transport, download = maps.Clone(transport), maps.Clone(download)
+			delete(download, "detour")
+			transport["download"] = download
+			profile["transport"] = transport
+		}
+	}
 	canonical, err := json.Marshal(profile)
 	if err != nil {
 		return [sha256.Size]byte{}, ErrInvalid
@@ -617,21 +625,57 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 	return result, nil
 }
 
-// ValidateOutboundDepth checks the serialized outbounds array, including nodes
-// created by chain expansion. Android counts each selector or detour edge, even
-// when several detours came from one logical chain. Physical hops are separate.
+// A structural node alone is not evidence that two proxies are identical.
+// Check the required fields against the profile schema. Optional wire settings
+// (including separate XHTTP downloads) still participate in the fingerprint.
+func concreteOutboundProfile(node map[string]any) bool {
+	// DecodeConfiguration decodes numbers in interface values as float64.
+	port, _ := node["server_port"].(float64)
+	if port < 1 || port > 65535 || port != float64(int(port)) {
+		return false
+	}
+	required := map[string]any{"type": node["type"], "server": node["server"], "server_port": json.Number(strconv.Itoa(int(port)))}
+	switch node["type"] {
+	case "http", "socks":
+	case "vless":
+		required["uuid"] = node["uuid"]
+	case "ssh":
+		required["user"], required["host_key"] = node["user"], node["host_key"]
+		if key, ok := node["private_key"]; ok {
+			required["private_key"] = key
+		} else {
+			required["password"] = node["password"]
+		}
+	default:
+		return false
+	}
+	return subscriptions.ValidateOutbound(required) == nil
+}
+
+// ValidateOutboundDepth checks serialized paths independently of compilation.
+// Android counts each selector or detour edge. Repeated concrete proxies must
+// also be rejected when the issuer receives an already expanded graph.
 func ValidateOutboundDepth(raw []byte) error {
 	var nodes []map[string]any
 	if len(raw) > 262144 || identity.DecodeConfiguration(raw, &nodes) != nil || len(nodes) < 1 || len(nodes) > 64 {
 		return ErrInvalid
 	}
 	edges := make(map[string][]string, len(nodes))
+	profileBits := make(graphProfileBits)
+	reachable := make(map[string]uint64, len(nodes))
 	for _, node := range nodes {
 		tag, _ := node["tag"].(string)
 		kind, _ := node["type"].(string)
 		detour, valid := adaptiveIssuedString(node, "detour", false)
 		if _, exists := edges[tag]; exists || tag == "" || kind == "" || !valid {
 			return ErrInvalid
+		}
+		if concreteOutboundProfile(node) {
+			bit, err := profileBits.register(node)
+			if err != nil {
+				return ErrInvalid
+			}
+			reachable[tag] = bit
 		}
 		if _, restricted := node["restricted_detour"]; restricted {
 			_, fixed := node["detour"]
@@ -682,11 +726,15 @@ func ValidateOutboundDepth(raw []byte) error {
 		}
 		levels[tag] = -1 // A back edge to this node is a cycle.
 		depth := 0
+		// Compare this hop with each prefix independently. Alternatives
+		// and parallel XHTTP branches can legitimately share a proxy.
+		own := reachable[tag]
 		for _, child := range children {
 			height := visit(child)
-			if height < 0 || height >= 16 {
+			if height < 0 || height >= 16 || own&reachable[child] != 0 {
 				return -1
 			}
+			reachable[tag] |= reachable[child]
 			depth = max(depth, height+1)
 		}
 		levels[tag] = depth

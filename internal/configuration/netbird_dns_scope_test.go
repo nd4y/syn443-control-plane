@@ -72,6 +72,16 @@ func TestMeshDNSRejectsHiddenSystemBootstrapAndShadowedDNSOnlyZone(t *testing.T)
 	if _, err := CompileNetworkPlan(context.Background(), p, defaultGraphResolver()); err != nil {
 		t.Fatal(err)
 	}
+	// A numeric DNS endpoint routed through the peer also owns its explicit zone.
+	numeric := netbirdPlan()
+	numeric.Network.DNSServers["home-dns"] = DNSServer{Transport: "udp", Address: "192.0.2.53", Port: 53, Outbound: "home"}
+	if _, err := CompileNetworkPlan(context.Background(), numeric, defaultGraphResolver()); err != nil {
+		t.Fatal(err)
+	}
+	numeric.Network.DNSRules[0].QueryTypes = []string{"A"}
+	if _, err := CompileNetworkPlan(context.Background(), numeric, defaultGraphResolver()); err == nil {
+		t.Fatal("other record types could use the public resolver")
+	}
 	// This plan uses an IP route and assigns its private zone only in DNS.
 	p.Network.DNSRules = append([]DNSRule{{ID: "earlier", HostMatch: HostMatch{Domains: []string{"nas.home.example.invalid"}}, Server: "system"}}, p.Network.DNSRules...)
 	if _, err := CompileNetworkPlan(context.Background(), p, defaultGraphResolver()); err == nil {
@@ -103,5 +113,23 @@ func TestAdaptiveIssuedMeshRouteCannotLoseItsDNSBoundary(t *testing.T) {
 	dns["rules"].([]any)[0].(map[string]any)["server"] = "syn443_dns_system"
 	if ValidateAdaptiveIssuedEngine(adaptiveIssuedMarshal(t, wire)) == nil {
 		t.Fatal("public fallback in issued policy")
+	}
+}
+
+func TestMeshDNSFollowsNestedSelectorsAndAliasButNotTransit(t *testing.T) {
+	for _, tag := range []string{"alias", "pool", "choose", "exit"} {
+		plan := netbirdPlan()
+		plan.Graph.Chains["alias"] = Chain{DialOrder: []string{"home"}}
+		plan.Graph.Balancers["pool"] = Balancer{Type: "selector", Members: []string{"exit", "alias"}, Default: "exit"}
+		plan.Graph.Balancers["choose"] = Balancer{Type: "urltest", Members: []string{"pool", "socks"}, URL: "https://health.example.invalid/check", IntervalSeconds: 60}
+		plan.Network.Rules = append(plan.Network.Rules, RouteRule{ID: "test-name", HostMatch: HostMatch{Domains: []string{"nas.home.example.invalid"}}, Action: "route", Networks: []string{"tcp"}, Outbound: tag})
+		if _, err := CompileNetworkPlan(context.Background(), plan, defaultGraphResolver()); err != nil {
+			t.Fatal("explicit mesh resolver", tag, err)
+		}
+		plan.Network.DNSRules = nil
+		_, err := CompileNetworkPlan(context.Background(), plan, defaultGraphResolver())
+		if (err == nil) != (tag == "exit") {
+			t.Fatal("lost nested mesh selector or overblocked independent exit", tag, err)
+		}
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
@@ -104,6 +106,94 @@ func TestGraphSimplePathUsesAll32ProfileSlots(t *testing.T) {
 	}); err != ErrInvalid {
 		t.Fatal("33 profiles admitted", err)
 	}
+}
+
+func checkIssuedProfilePaths(t *testing.T, valid bool, nodes ...map[string]any) {
+	t.Helper()
+	for _, order := range []string{"original", "reversed"} {
+		raw, err := json.Marshal(nodes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = ValidateOutboundDepth(raw); valid && err != nil || !valid && err != ErrInvalid {
+			t.Fatalf("%s issued paths: valid=%v, error=%v", order, valid, err)
+		}
+		slices.Reverse(nodes)
+	}
+}
+
+func TestOutboundDepthRejectsRepeatedConcreteProfilesOnAnyIssuedPath(t *testing.T) {
+	for _, kind := range []string{"http", "socks", "vless", "ssh"} {
+		t.Run(kind, func(t *testing.T) {
+			// These are prepared engine nodes, not compiler input. An alias
+			// can occur in a nested, non-default alternative of a cached group.
+			entry := graphNode(kind)
+			entry["tag"] = "entry"
+			direct := map[string]any{"type": "direct", "tag": "direct"}
+			pick := map[string]any{"type": "selector", "tag": "pick", "outbounds": []string{"direct", "entry"}, "default": "direct"}
+			auto := map[string]any{"type": "urltest", "tag": "auto", "outbounds": []string{"direct", "pick"}, "url": "https://health.example.invalid/"}
+			exit := maps.Clone(entry)
+			exit["tag"] = "exit"
+			nodes := []map[string]any{entry, direct, pick, auto, exit}
+			checkIssuedProfilePaths(t, true, nodes...)
+			exit["detour"] = "auto"
+			checkIssuedProfilePaths(t, false, nodes...)
+			if kind == "vless" {
+				exit["uuid"] = "00000000-0000-0000-0000-000000000001"
+			} else {
+				exit["password"] = "fixture-distinct"
+			}
+			checkIssuedProfilePaths(t, true, nodes...)
+		})
+	}
+
+	// The issuer accepts up to 64 nodes, beyond the static compiler's 32 profiles.
+	nodes := make([]map[string]any, 64)
+	for i := range nodes {
+		nodes[i] = map[string]any{"type": "http", "tag": fmt.Sprintf("node%d", i), "server": "proxy.example.invalid", "server_port": 4000 + i}
+	}
+	nodes[63]["detour"] = "node62"
+	checkIssuedProfilePaths(t, true, nodes...)
+	nodes[63]["server_port"] = nodes[62]["server_port"]
+	checkIssuedProfilePaths(t, false, nodes...)
+}
+
+func TestOutboundDepthSeparatesParallelPrefixesAndIncompleteProfiles(t *testing.T) {
+	for _, node := range []map[string]any{
+		{"type": "http"},
+		{"type": "socks", "server": "proxy.example.invalid"},
+		{"type": "vless", "server": "proxy.example.invalid", "server_port": 443},
+		{"type": "ssh", "server": "proxy.example.invalid", "server_port": 22, "user": "fixture-user"},
+	} {
+		first, last := maps.Clone(node), maps.Clone(node)
+		first["tag"], last["tag"], last["detour"] = "one", "two", "one"
+		checkIssuedProfilePaths(t, true, first, last)
+	}
+
+	up, down := graphNode("http"), graphNode("http")
+	up["tag"], down["tag"] = "up", "down"
+	split := graphNode("vless")
+	split["tag"], split["detour"] = "split", "up"
+	split["transport"] = map[string]any{"type": "xhttp", "mode": "packet-up", "download": map[string]any{
+		"server": "receive.example.invalid", "server_port": 443, "detour": "down",
+	}}
+	checkIssuedProfilePaths(t, true, up, down, split)
+	// Reuse on the independent download branch is legal. Serial reuse of
+	// that branch's proxy, even when the upload branch differs, is not.
+	up["server"] = "other.example.invalid"
+	last := maps.Clone(down)
+	last["tag"], last["detour"] = "last", "split"
+	checkIssuedProfilePaths(t, false, up, down, split, last)
+	down["server"] = "different.example.invalid"
+	checkIssuedProfilePaths(t, true, up, down, split, last)
+	// A different routing tag for the download is not a new VLESS profile.
+	again := maps.Clone(split)
+	again["tag"], again["detour"] = "again", "split"
+	download := map[string]any{"server": "receive.example.invalid", "server_port": 443, "detour": "up"}
+	again["transport"] = map[string]any{"type": "xhttp", "mode": "packet-up", "download": download}
+	checkIssuedProfilePaths(t, false, up, down, split, again)
+	download["server"] = "other-receiver.example.invalid"
+	checkIssuedProfilePaths(t, true, up, down, split, again)
 }
 
 func TestAdaptiveSimplePathChecksEveryReachableHopAtCompilationAndIssuance(t *testing.T) {
