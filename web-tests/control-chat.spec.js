@@ -725,9 +725,16 @@ for(const surface of ['standalone','console']){
    const host=surface==='console'?origin:chatOrigin;
    await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
    await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
-   const session=page.waitForResponse(r=>r.url()===host+'/session'&&r.request().method()==='POST');
+   // Capture the actual fixture response before the browser consumes it.
+   // Chromium may release its network body by the time the composer opens.
+   let chatContext;
+   await page.route(host+'/session',async route=>{
+    const response=await route.fetch();
+    const body=await response.json();
+    if(chatContext===undefined)chatContext=body.chatContext;
+    await route.fulfill({response});
+   });
    const el=await compose(page);
-   const {chatContext}=await (await session).json();
    expect(typeof chatContext==='string'&&/^[A-Za-z0-9_-]{43}$/.test(chatContext)).toBe(true);
    const writes=[],afterSwitch=[];
    let switched=false;
