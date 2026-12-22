@@ -21,6 +21,7 @@ REQUIRED = frozenset((
     'TestSupportArchiveControlPrivateCutoffWithholdsLateCommit',
     'TestSupportArchiveGetReadsOnlyCurrentRequestWithFreshProof',
     'TestSupportArchiveGetPreservesStoredStateAcrossCommandExpiry',
+    'TestSupportArchiveGetAfterActualPurge',
     'TestSupportArchiveGetRejectsForeignOrReplacedAuthority',
     'TestSupportArchiveGetWithholdsStateWithoutDurableAudit',
 ))

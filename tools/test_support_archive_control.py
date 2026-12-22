@@ -16,7 +16,8 @@ class ArchiveControlEvidenceTest(unittest.TestCase):
 
     def test_every_actual_control_root_and_package_completion_are_required(self):
         rows = self.rows()
-        self.assertEqual(13, self.check(rows))
+        self.assertIn('TestSupportArchiveGetAfterActualPurge', REQUIRED)
+        self.assertEqual(14, self.check(rows))
         for index in range(len(rows)):
             with self.assertRaises(AssertionError):
                 self.check(rows[:index] + rows[index + 1:])
