@@ -23,6 +23,40 @@ test('three-way layer conflict requires an explicit local or server choice',()=>
  current.layers[1].permissions=null;
  const exact=mergeDeviceProposal(base,current,proposal,{[path]:'remote'});expect(exact.proposal.bundles[0].layers[1]).toEqual(current.layers[1]);
 });
+test('three-way comparison rejects unsupported fields without dropping independent web edits',()=>{
+ const {base,current,proposal}=fixture();
+ const dns='/network/dnsStrategy',timeout='/activation/timeoutSeconds',path='device/changes'+dns;
+ proposal.bundles[0].layers[1].changes[0].value='ipv4_only';
+ current.layers[1].changes[0].value='prefer_ipv6';
+ current.layers[1].changes.push(change(timeout,45));
+ current.layers[1].permissions.push({path:timeout,mode:'locked'});
+ // Inherited layers are copied intact. Only device and local layers are rebuilt.
+ current.layers[0].futureMetadata={version:2};
+ const originals=structuredClone([base,current,proposal]);
+ for(const kind of ['device','local']){
+  for(const source of ['base','current','draft']){
+   const [b,r,p]=structuredClone(originals);
+   const own={base:b.layers[1],current:r.layers[1],draft:p.bundles[0].layers[1]};
+   for(const layer of Object.values(own))layer.kind=kind;
+   own[source].futureMetadata={version:2};
+   const before=structuredClone([b,r,p]);
+   expect(()=>mergeDeviceProposal(b,r,p,{[kind+'/changes'+dns]:'local'})).toThrow('invalid');
+   expect([b,r,p]).toEqual(before);
+  }
+ }
+ const review=mergeDeviceProposal(base,current,proposal);
+ expect(review.ready).toBe(false);
+ expect(review.conflicts).toEqual([{path,base:change(dns,'prefer_ipv4'),local:change(dns,'ipv4_only'),remote:change(dns,'prefer_ipv6'),choice:''}]);
+ const resolved=mergeDeviceProposal(base,current,proposal,{[path]:'local'});
+ expect(resolved.ready).toBe(true);
+ const bundle=resolved.proposal.bundles[0];
+ expect(bundle.baseRevision).toBe(current.revision);
+ expect(bundle.baseHash).toBe(current.hash);
+ expect(bundle.layers[0]).toEqual(current.layers[0]);
+ expect(bundle.layers[1].changes).toEqual([change(timeout,45),change(dns,'ipv4_only')]);
+ expect(bundle.layers[1].permissions).toEqual(current.layers[1].permissions);
+ expect([base,current,proposal]).toEqual(originals);
+});
 test('three-way layer merge refuses inherited edits unbound history and overlapping paths',()=>{
  for(const fault of ['parent','hash','device','historical','overlap']){
   const {base,current,proposal}=fixture();

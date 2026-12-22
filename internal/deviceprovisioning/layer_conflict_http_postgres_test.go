@@ -50,7 +50,7 @@ func newConflictEditor(t *testing.T, oidc *configurationAdminOIDCFixture, client
 	return conflictEditor{actor, oidc.token(t, oidc.adminIssuer, client, subject, thumbprint, at), key}
 }
 
-func conflictSourceRefresh(t *testing.T, n networkFixture, clock func() time.Time) {
+func conflictSourceRefresh(t *testing.T, n networkFixture, clock func() time.Time) catalog.SnapshotView {
 	t.Helper()
 	ctx := t.Context()
 	prior, err := n.api.GetSource(ctx, n.actor, n.source.ID, clock())
@@ -81,10 +81,11 @@ func conflictSourceRefresh(t *testing.T, n networkFixture, clock func() time.Tim
 	}
 	for _, profile := range view.Profiles {
 		if profile.ID == n.ref.ProfileID {
-			return
+			return view
 		}
 	}
 	t.Fatal("source refresh must retain the existing referenced profile")
+	return catalog.SnapshotView{}
 }
 
 func conflictPublishedState(t *testing.T, device string) string {
@@ -98,6 +99,54 @@ func conflictPublishedState(t *testing.T, device string) string {
 		t.Fatal("snapshot layer, approval version and source-reference effects", err)
 	}
 	return digest + joinedTrialOrdinarySnapshot(t, device)
+}
+
+func resolveNativeDNSConflict(t *testing.T, base, current ConfigurationInventory, draft ConfigurationDraft) ConfigurationDraft {
+	t.Helper()
+	if len(draft.Proposal.Bundles) != 1 || len(current.Layers) != 2 ||
+		current.Layers[1].Kind != "device" || current.Layers[1].ID != current.Device {
+		t.Fatal("expected one assigned device override")
+	}
+	bundle := draft.Proposal.Bundles[0]
+	if bundle.Device != current.Device || bundle.BaseRevision != base.Revision || bundle.BaseHash != base.Hash {
+		t.Fatal("the retained draft lost its original base")
+	}
+	local, _, err := configuration.MergeNetworkPlan(t.Context(), bundle.Layers)
+	if err != nil {
+		t.Fatal("read the retained mobile changes", err)
+	}
+	review, err := configuration.Rebase(t.Context(), base.Effective.Document, local.Document, current.Effective.Document,
+		func(raw json.RawMessage) error {
+			_, err := configuration.DecodeNetworkPlan(raw)
+			return err
+		})
+	if err != configuration.ErrConflict || len(review.Conflicts) != 1 || !bytes.Equal(review.Document, current.Effective.Document) {
+		t.Fatal("unresolved conflict must keep the web value and independent web change for review", err)
+	}
+	conflict := review.Conflicts[0]
+	if conflict.Path != "/network/dnsStrategy" || !conflict.Base.Present || !conflict.Local.Present || !conflict.Server.Present ||
+		string(conflict.Base.Value) != `"prefer_ipv4"` || string(conflict.Local.Value) != `"ipv4_only"` || string(conflict.Server.Value) != `"prefer_ipv6"` {
+		t.Fatal("the conflict must expose the exact base, mobile and web values")
+	}
+
+	// Explicitly choose the mobile value for this path only. Start from the
+	// current layers so every other web edit survives without flattening them.
+	bundle.BaseRevision, bundle.BaseHash = current.Revision, current.Hash
+	bundle.Layers = append([]configuration.Layer(nil), current.Layers...)
+	device := &bundle.Layers[1]
+	device.Changes = append([]configuration.Change(nil), device.Changes...)
+	for i, change := range device.Changes {
+		if change.Path == conflict.Path && change.Operation == "set" && bytes.Equal(change.Value, conflict.Server.Value) {
+			device.Changes[i].Value = conflict.Local.Value
+			device.Revision++
+			draft.Proposal.Bundles = []LayerBundle{bundle}
+			draft.Proposal.DraftRevision++
+			draft.SavedAtMs = 0
+			return draft
+		}
+	}
+	t.Fatal("the reviewed DNS conflict did not match the device override")
+	return ConfigurationDraft{}
 }
 
 func TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot(t *testing.T) {
@@ -119,10 +168,23 @@ func TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot(t *testing
 			started := time.Now()
 			clock := func() time.Time { return n.f.now.Add(time.Since(started)) }
 			api.Configurations, api.Clock = control.ControlAction, clock
-			web := newConflictEditor(t, oidc, runtime.ClientIDs[0], "synthetic-ac27-web", n.actor.ID, clock())
-			native := newConflictEditor(t, oidc, runtime.ClientIDs[0], "synthetic-ac27-native", n.actor.ID, clock())
-			if web.actor == native.actor {
-				t.Fatal("the two editors must have separate signed identities")
+			web := newConflictEditor(t, oidc, "syn443-control-web", "synthetic-ac27-web", n.actor.ID, clock())
+			native := newConflictEditor(t, oidc, "syn443-control-mobile", "synthetic-ac27-native", n.actor.ID, clock())
+			if web.actor == native.actor || len(admins) != 2 {
+				t.Fatal("the two editors must have separate signed identities and client verifiers")
+			}
+			for i, verifier := range admins {
+				own, other := web, native
+				if runtime.ClientIDs[i] == "syn443-control-mobile" {
+					own, other = native, web
+				}
+				verified, err := verifier.Verify(t.Context(), own.token, clock())
+				if err != nil || enrollment.Owner(verified.Issuer, verified.Subject) != own.actor {
+					t.Fatal("the pinned client verifier rejected its editor", err)
+				}
+				if _, err := verifier.Verify(t.Context(), other.token, clock()); err == nil {
+					t.Fatal("the client verifier accepted a token for the other editor's client")
+				}
 			}
 			call := func(editor conflictEditor, action, op string, payload, out any, wantStatus int, review bool) {
 				t.Helper()
@@ -172,20 +234,27 @@ func TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot(t *testing
 					decoded.PreviewID != queued.ID || decoded.Preview.Actor != editor.actor || (decoded.Review != nil) != webReview {
 					t.Fatal("preview did not bind the original editor and response shape", name)
 				}
+				bundle := proposal.Bundles[0]
+				recipients := decoded.Preview.Recipients
+				if decoded.Preview.DraftID != proposal.DraftID || decoded.Preview.DraftRevision != proposal.DraftRevision ||
+					len(recipients) != 1 || recipients[0].Device != bundle.Device ||
+					recipients[0].BaseRevision != bundle.BaseRevision || recipients[0].BaseHash != bundle.BaseHash {
+					t.Fatal("preview did not bind the reviewed draft and device revision", name)
+				}
 				return configurationPublishInput{decoded.PreviewID, decoded.Ticket}
 			}
 			commit := func(editor conflictEditor, input configurationPublishInput, name string) {
 				t.Helper()
 				queued := request(editor, "configuration.publish", name+" publish", input, false)
 				if queued.State != "queued" {
-					t.Fatal("original web publication did not queue", name)
+					t.Fatal("publication did not queue", name)
 				}
 				if err := publisher.RunOnce(t.Context(), clock()); err != nil {
-					t.Fatal("publish the independently reviewed web edit", name, err)
+					t.Fatal("publish the reviewed edit", name, err)
 				}
 				result := request(editor, "configuration.request.get", name+" read publication", map[string]string{"id": queued.ID}, false)
 				if result.State != "published" {
-					t.Fatal("web publication did not reach terminal success", name)
+					t.Fatal("publication did not reach terminal success", name)
 				}
 			}
 			commit(web, preview(web, initial, "initial", true), "initial")
@@ -209,12 +278,18 @@ func TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot(t *testing
 			old := preview(native, saved.Proposal, "native captured", false)
 			wantRevision, wantStrategy := base.Revision, "prefer_ipv4"
 			if scenario == "web-head-advanced" || scenario == "both-advanced" {
-				commit(web, preview(web, edit("web-conflict-draft", "prefer_ipv6"), "web competitor", true), "web competitor")
+				webEdit := edit("web-conflict-draft", "prefer_ipv6")
+				if scenario == "both-advanced" {
+					device := &webEdit.Bundles[0].Layers[1]
+					device.Changes = append(device.Changes, configuration.Change{Path: "/activation/timeoutSeconds", Operation: "set", Value: json.RawMessage("45")})
+				}
+				commit(web, preview(web, webEdit, "web competitor", true), "web competitor")
 				wantRevision, wantStrategy = base.Revision+1, "prefer_ipv6"
 			}
+			var refreshed catalog.SnapshotView
 			if scenario == "source-snapshot-advanced" || scenario == "both-advanced" {
 				n.f.now = n.f.now.Add(2 * time.Second)
-				conflictSourceRefresh(t, n, clock)
+				refreshed = conflictSourceRefresh(t, n, clock)
 			}
 			preserved := conflictPublishedState(t, n.target.Device)
 			queued := request(native, "configuration.publish", "publish old native receipt", old, false)
@@ -238,17 +313,54 @@ func TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot(t *testing
 			var current, historical ConfigurationInventory
 			call(native, "configuration.inventory.get", "read real current head", map[string]string{"id": n.target.Device}, &current, http.StatusOK, false)
 			call(native, "configuration.history.get", "read immutable captured base", map[string]any{"id": n.target.Device, "revision": base.Revision, "hash": base.Hash}, &historical, http.StatusOK, false)
-			strategy := func(view ConfigurationInventory) string {
+			plan := func(view ConfigurationInventory) configuration.NetworkPlan {
 				t.Helper()
-				var document struct{ Network configuration.NetworkSettings }
-				if view.Effective == nil || json.Unmarshal(view.Effective.Document, &document) != nil {
-					t.Fatal("read real effective settings for comparison")
+				if view.Effective == nil {
+					t.Fatal("missing effective configuration")
 				}
-				return document.Network.DNSStrategy
+				document, err := configuration.DecodeNetworkPlan(view.Effective.Document)
+				if err != nil {
+					t.Fatal("read real effective settings for comparison", err)
+				}
+				return document
 			}
-			if current.Revision != wantRevision || strategy(current) != wantStrategy || historical.Revision != base.Revision ||
-				historical.Hash != base.Hash || !historical.Historical || historical.CurrentRevision != wantRevision || strategy(historical) != "prefer_ipv4" {
+			if current.Revision != wantRevision || plan(current).Network.DNSStrategy != wantStrategy || historical.Revision != base.Revision ||
+				historical.Hash != base.Hash || !historical.Historical || historical.CurrentRevision != wantRevision || plan(historical).Network.DNSStrategy != "prefer_ipv4" {
 				t.Fatal("server current and historical comparison inputs did not preserve the winning and captured values")
+			}
+			if scenario != "both-advanced" {
+				return
+			}
+			if plan(historical).Activation.TimeoutSeconds != 30 || plan(current).Activation.TimeoutSeconds != 45 {
+				t.Fatal("independent web override missing before rebase")
+			}
+			resolved := resolveNativeDNSConflict(t, historical, current, retained)
+			var rebased ConfigurationDraft
+			call(native, "configuration.layers.draft.put", "save resolved mobile draft", map[string]any{"draft": resolved}, &rebased, http.StatusOK, false)
+			if rebased.Revision != retained.Revision+1 || !reflect.DeepEqual(rebased.Proposal, resolved.Proposal) {
+				t.Fatal("the editor did not save the explicit resolution as the next draft revision")
+			}
+			fresh := preview(native, rebased.Proposal, "mobile rebased", false)
+			if fresh.PreviewID == old.PreviewID || fresh.Ticket == old.Ticket || conflictPublishedState(t, n.target.Device) != preserved {
+				t.Fatal("a fresh review must not reuse stale authority or change published state")
+			}
+			commit(native, fresh, "mobile rebased")
+			var final, previous ConfigurationInventory
+			call(web, "configuration.inventory.get", "read resolved publication", map[string]string{"id": n.target.Device}, &final, http.StatusOK, false)
+			call(native, "configuration.history.get", "read previous web revision", map[string]any{"id": n.target.Device, "revision": current.Revision, "hash": current.Hash}, &previous, http.StatusOK, false)
+			published := plan(final)
+			if final.Revision != current.Revision+1 || final.Hash == "" || final.Hash == current.Hash ||
+				published.Network.DNSStrategy != "ipv4_only" || published.Activation.TimeoutSeconds != 45 ||
+				!reflect.DeepEqual(final.Layers, rebased.Proposal.Bundles[0].Layers) {
+				t.Fatal("resolved publication lost the mobile choice or an independent web edit")
+			}
+			if !previous.Historical || previous.CurrentRevision != final.Revision || previous.Revision != current.Revision ||
+				previous.Hash != current.Hash || !reflect.DeepEqual(previous.Layers, current.Layers) || !reflect.DeepEqual(previous.Effective, current.Effective) {
+				t.Fatal("resolving the conflict rewrote the previous web version")
+			}
+			active, err := n.api.GetSnapshot(t.Context(), n.actor, n.source.ID, "", clock())
+			if err != nil || !reflect.DeepEqual(active, refreshed) {
+				t.Fatal("rebased publication changed the active subscription snapshot or its profiles", err)
 			}
 		})
 	}

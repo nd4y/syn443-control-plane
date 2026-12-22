@@ -102,6 +102,7 @@ expected = {
     'three-way layer conflict requires an explicit local or server choice',
     'three-way layer merge refuses inherited edits unbound history and overlapping paths',
     'three-way layer merge represents removals and concurrent creation without lost edits',
+    'three-way comparison rejects unsupported fields without dropping independent web edits',
     'private layer draft inventory lists metadata and reopens without implicit publication',
     'private layer draft inventory rejects substituted duplicate oversized and unexpected metadata',
     'private layer draft inventory disappears on rights withdrawal and logout',
