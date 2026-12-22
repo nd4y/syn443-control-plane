@@ -1,5 +1,22 @@
 # Implementation and acceptance snapshot
 
+## Verified requirements and acceptance boundaries
+
+The following evidence is tied to the tested revisions. These links do not
+identify the revision deployed on any server.
+
+| Scope | What ran |
+| --- | --- |
+| SUB-05, SUB-08 and SUB-09 | [Fetch and isolation](https://github.com/nd4y/syn443-control-plane/actions/runs/50865649890) and [imports and quarantine](https://github.com/nd4y/syn443-control-plane/actions/runs/50877531638) exercised five formats, response and time limits, unchanged validators, rejected local dial targets and profile loss boundaries. |
+| AC02 | [Mixed sources](https://github.com/nd4y/syn443-control-plane/actions/runs/50537170881) covered three independently owned inputs and signed delivery in SQL. The fixtures used synthetic credentials. |
+| ARC-05 and AC67 | [Graph bounds and UI preview](https://github.com/nd4y/syn443-control-plane/actions/runs/50903187782) and [Android traversal](https://github.com/nd4y/syn443-android/actions/runs/50870408963) exercised 500 profiles, complete finite search and continuation across a 64-state frontier. The planning clock was virtual. |
+| AC24 | [SQL restore and rollback](https://github.com/nd4y/syn443-control-plane/actions/runs/50877531638), [historical APK](https://github.com/nd4y/syn443-android/actions/runs/50819794619) and [compatible rollback](https://github.com/nd4y/syn443-android/actions/runs/47724127120) covered migration, recovery and identity retention. No production database rollback or lower-version Android install was required. |
+| AC70 | [SQL and identity tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50877531638) and [emulator recovery](https://github.com/nd4y/syn443-android/actions/runs/50886627560) used disposable keys and exercised replay, competing claims, and loss of the original device key. |
+
+[Group probe tests](https://github.com/nd4y/syn443-control-plane/actions/runs/50992193807)
+check the URL authority, each effective exit and old-format TCP checks at
+issuance. This is a subset of PROTO-01 and PROTO-03.
+
 ## Control Plane verification on 2026-12-22
 
 [Main run 50946511938](https://github.com/nd4y/syn443-control-plane/actions/runs/50946511938)

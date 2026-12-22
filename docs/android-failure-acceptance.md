@@ -17,7 +17,11 @@ AC17 includes actual refusal at the synthetic management socket while an indepen
 
 - `enrolledManagementOutageRetainsTunnelThroughControllerDeath`
 
-Independent IdP failure, a full telemetry queue and its durable accounting, and current physical pilot readback remain open.
+[Android run 50886627560](https://github.com/nd4y/syn443-android/actions/runs/50886627560)
+also exercised a 503 identity endpoint while management stayed online, refused
+telemetry, bounded the queue and counted losses. It then removed management,
+restarted the controller and recovered with the same binding. This is an
+isolated test. No live identity or telemetry outage was induced.
 
 ## Diagnostic privacy
 
