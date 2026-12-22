@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/nd4y/syn443-control-plane/internal/egress"
 )
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -108,4 +110,29 @@ func ManagementOrigin(raw string) (string, error) {
 		host += ":" + port
 	}
 	return "https://" + host, nil
+}
+
+// ValidNetBirdReturnTarget permits a numeric dial target only for the same
+// signed HTTPS origin. Keep the DNS name for TLS, without resolving it here.
+func ValidNetBirdReturnTarget(origin, address string) bool {
+	if canonical, err := ManagementOrigin(origin); err != nil || canonical != origin {
+		return false
+	}
+	// ManagementOrigin also supports legacy IP literals, ports and hostnames
+	// with underscores or a final dot. None are valid for a direct probe.
+	host := strings.TrimPrefix(origin, "https://")
+	if len(host) > 253 || strings.ContainsAny(host, ":_") || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+	}
+	if len(labels) < 2 || labels[len(labels)-1][0] < 'a' {
+		return false
+	}
+	ip, err := netip.ParseAddr(address)
+	return err == nil && ip.Is4() && egress.PublicIP(ip)
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -48,11 +49,15 @@ func TestRestrictedDetourMarkerPlacementBeforeSigning(t *testing.T) {
 		if withPeer {
 			p, now, _ = restrictedNetBirdFixture(t)
 		}
-		for _, field := range []string{"X-Note", "restricted_detour", "RESTRICTED_DETOUR", "restr\u0131cted_detour", "re\u017ftricted_detour"} {
+		for _, field := range []string{
+			"X-Note", "restricted_detour", "RESTRICTED_DETOUR", "restr\u0131cted_detour", "re\u017ftricted_detour",
+			"direct_return_ipv4", "DIRECT_RETURN_IPV4", "directReturnIPv4", "d\u0131rectReturnIPv4",
+			"direct-return-ipv4", "DIRECT-RETURN-\u0130PV4",
+		} {
 			for _, location := range []string{"headers", "array"} {
 				q := p
 				replaceAdaptivePolicyEngine(t, &q, func(root map[string]any) {
-					m := map[string]string{field: "restricted_detour"}
+					m := map[string]string{field: "restricted_detour direct_return_ipv4"}
 					if location == "array" {
 						root["extra"] = []any{[]any{m}}
 						return
@@ -74,6 +79,115 @@ func TestRestrictedDetourMarkerPlacementBeforeSigning(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Synthetic first-address and boundary samples for non-public IPv4 ranges.
+func syntheticReturnIP(a, b, c, d byte) string {
+	return netip.AddrFrom4([4]byte{a, b, c, d}).String()
+}
+
+func TestRestrictedNetBirdDirectReturnTargetRequiresCanonicalOriginAndPublicIPv4(t *testing.T) {
+	// Shared Android parity case. These strings never cause a lookup or dial.
+	const origin, address = "https://overlay.example.invalid", "8.8.4.4"
+	maxLabel := strings.Repeat("a", 63)
+	maxOrigin := "https://" + strings.Repeat(maxLabel+".", 3) + strings.Repeat("b", 61)
+	for _, valid := range []string{origin, "https://a-b.example", maxOrigin} {
+		if !policy.ValidNetBirdReturnTarget(valid, address) {
+			t.Errorf("valid return origin rejected: %q", valid)
+		}
+	}
+	for _, invalid := range []string{
+		"", "http://overlay.example.invalid", "https://Overlay.example.invalid", "https://user@overlay.example.invalid",
+		origin + "/", origin + "/path", origin + ":443", origin + ":8443", origin + "?", origin + "#",
+		"https://8.8.4.4", "https://[2606:4700:4700::1111]", "https://host", "https://host.localhost",
+		origin + ".", "https://host..invalid", "https://host.123", "https://host.1abc", "https://host_name.invalid",
+		"https://-host.invalid", "https://host-.invalid", "https://h\u00f6st.invalid", "https://" + maxLabel + "a.invalid", maxOrigin + "b",
+	} {
+		if policy.ValidNetBirdReturnTarget(invalid, address) {
+			t.Errorf("invalid return origin accepted: %q", invalid)
+		}
+	}
+	for _, invalid := range []string{
+		"", " ", "8.8.4.4 ", "08.8.4.4", "8.8.4.4:443", "8.8.4.4%eth0", "8.8.4", "8.8.4.256", "host.invalid",
+		"2606:4700:4700::1111", "::ffff:8.8.4.4", syntheticReturnIP(0, 1, 2, 3), syntheticReturnIP(10, 1, 2, 3), syntheticReturnIP(100, 64, 0, 1), "127.0.0.1", syntheticReturnIP(169, 254, 169, 254),
+		syntheticReturnIP(172, 16, 0, 1), syntheticReturnIP(192, 0, 0, 1), "192.0.2.1", syntheticReturnIP(192, 168, 1, 1), syntheticReturnIP(198, 18, 0, 1), "198.51.100.1", "203.0.113.1",
+		"224.0.0.1", syntheticReturnIP(240, 0, 0, 1), syntheticReturnIP(255, 255, 255, 255),
+	} {
+		if policy.ValidNetBirdReturnTarget(origin, invalid) {
+			t.Errorf("invalid return address accepted: %q", invalid)
+		}
+	}
+}
+
+func TestRestrictedNetBirdDirectReturnSigningBindsExactManagedPeer(t *testing.T) {
+	p, now, _ := restrictedNetBirdFixture(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const field, address = "direct_return_ipv4", "8.8.4.4"
+	for _, test := range []struct {
+		name  string
+		value any
+		want  bool
+	}{
+		{"granted", address, true}, {"legacy-origin-without-grant", nil, true},
+		{"legacy-origin-with-grant", address, false}, {"plain-direct", address, false},
+		{"vless", address, false}, {"missing-capability", address, false}, {"foreign", address, false},
+		{"root", address, false}, {"alias", address, false}, {"null", nil, false}, {"empty", "", false},
+		{"number", 4, false}, {"array", []string{address}, false}, {"private", syntheticReturnIP(10, 0, 0, 1), false},
+		{"mapped", "::ffff:8.8.4.4", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			q := p
+			if test.name == "plain-direct" || test.name == "vless" || test.name == "missing-capability" {
+				q.RequiredCapabilities = slices.DeleteFunc(slices.Clone(p.RequiredCapabilities), func(v string) bool { return v == policy.NetBirdRestricted })
+			}
+			replaceAdaptivePolicyEngine(t, &q, func(root map[string]any) {
+				nodes := root["outbounds"].([]any)
+				mesh := nodes[len(nodes)-1].(map[string]any)
+				mesh[field] = test.value
+				switch test.name {
+				case "legacy-origin-without-grant", "legacy-origin-with-grant":
+					mesh["management_url"] = "https://8.8.4.4:8443"
+					if test.want {
+						delete(mesh, field)
+					}
+				case "plain-direct", "vless":
+					delete(mesh, "restricted_detour")
+					if test.name == "vless" {
+						mesh["connection_mode"], mesh["detour"] = "vless", "gateway"
+					}
+				case "foreign":
+					delete(mesh, field)
+					nodes[len(nodes)-3].(map[string]any)[field] = address
+				case "root":
+					delete(mesh, field)
+					root[field] = address
+				case "alias":
+					mesh["directReturnIPv4"] = address
+				}
+			})
+			raw, err := json.Marshal(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := policy.Sign(raw, "fixture-root", key, q.TargetDevice, q.Revision, now)
+			if !test.want {
+				if err == nil || wire != "" {
+					t.Fatal("invalid return grant signed")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := policy.VerifyBound(wire, map[string]*ecdsa.PublicKey{"fixture-root": &key.PublicKey}, q.TargetDevice, q.KeyThumbprint, now)
+			if err != nil || got.EngineConfigB64 != q.EngineConfigB64 || got.ContentHash != q.ContentHash {
+				t.Fatal("signed peer or return grant changed")
+			}
+		})
 	}
 }
 

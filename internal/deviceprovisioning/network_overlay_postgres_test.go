@@ -46,6 +46,30 @@ func TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets(t *testing
 	if !slices.Equal(got, want) {
 		t.Fatal("prepared requirements did not bind the exact capabilities")
 	}
+	if bytes.Contains(prepared.EngineConfig, []byte("direct_return_ipv4")) {
+		t.Fatal("an emergency exit alone authorized a direct probe")
+	}
+
+	// Re-read the approved portable layer through the same source selection.
+	// The operator's explicit address must survive without granting capabilities.
+	plan.Graph.NetBird.DirectReturnIPv4 = "8.8.4.4"
+	configureAdaptiveNetworkFixture(t, &n, plan)
+	withProbe, err := n.authority.Prepare(t.Context(), target, n.f.now)
+	if err != nil || withProbe == nil ||
+		!bytes.Contains(withProbe.EngineConfig, []byte(`"direct_return_ipv4":"8.8.4.4"`)) ||
+		configuration.ValidateAdaptiveIssuedEngine(withProbe.EngineConfig) != nil {
+		t.Fatal("approved return probe did not survive preparation", err)
+	}
+	got = slices.Clone(withProbe.RequiredCapabilities)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatal("return probe changed the target's capabilities")
+	}
+	unsupported := target
+	unsupported.Capabilities = slices.DeleteFunc(slices.Clone(target.Capabilities), func(c string) bool { return c == policy.NetBirdRestricted })
+	if result, err := n.authority.Prepare(t.Context(), unsupported, n.f.now); result != nil || !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("return probe bypassed the restricted capability gate", err)
+	}
 }
 
 func TestSQLApprovedNetworkNetBirdRequiresAdvertisedCredentialModuleAndRetainsSourceFence(t *testing.T) {

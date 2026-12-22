@@ -45,7 +45,8 @@ func (p ProviderType) CheckV1(engine EngineRef) error {
 // repeated selector members are not additional SDK instances.
 func OutboundsV1(root map[string]json.RawMessage) ([]map[string]json.RawMessage, error) {
 	for key := range root {
-		if key != "outbounds" && (strings.EqualFold(key, "outbounds") || IsRestrictedDetour(key) || !noNestedDetour(root[key])) {
+		if key != "outbounds" && (strings.EqualFold(key, "outbounds") || IsRestrictedDetour(key) ||
+			IsDirectReturnIPv4(key) || !noNestedDetour(root[key])) {
 			return nil, ErrUnsupported
 		}
 	}
@@ -83,8 +84,18 @@ func IsRestrictedDetour(key string) bool {
 	return strings.EqualFold(foldI.Replace(key), "restricted_detour")
 }
 
+const directReturnField = "direct_return_ipv4"
+
+// IsDirectReturnIPv4 reserves all three spellings. Only the exact snake_case
+// key may grant a return probe, and only on the marked managed peer.
+func IsDirectReturnIPv4(field string) bool {
+	field = foldI.Replace(field)
+	return strings.EqualFold(field, directReturnField) || strings.EqualFold(field, "directReturnIPv4") ||
+		strings.EqualFold(field, "direct-return-ipv4")
+}
+
 // Android checks every object key before parsing the plan. Only classify
-// may admit the marker, directly on a managed peer. Walk the remaining
+// may admit these fields, directly on a managed peer. Walk the remaining
 // preflighted containers once, preserving number syntax and string values.
 func noNestedDetour(raw json.RawMessage) bool {
 	raw = bytes.TrimSpace(raw)
@@ -101,7 +112,7 @@ func noDetourKey(value any) bool {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, child := range v {
-			if IsRestrictedDetour(key) || !noDetourKey(child) {
+			if IsRestrictedDetour(key) || IsDirectReturnIPv4(key) || !noDetourKey(child) {
 				return false
 			}
 		}
@@ -123,7 +134,8 @@ func classify(node map[string]json.RawMessage) (bool, error) {
 	managed, hasManaged := node["managed"]
 	for field := range node {
 		if !noNestedDetour(node[field]) ||
-			IsRestrictedDetour(field) && (field != "restricted_detour" || kind != NetBirdWire || !hasManaged) {
+			IsRestrictedDetour(field) && (field != "restricted_detour" || kind != NetBirdWire || !hasManaged) ||
+			IsDirectReturnIPv4(field) && (field != directReturnField || kind != NetBirdWire || !hasManaged) {
 			return false, ErrUnsupported
 		}
 		folded := foldI.Replace(field)
@@ -154,6 +166,14 @@ func classify(node map[string]json.RawMessage) (bool, error) {
 	var origin string
 	if !hasManaged || json.Unmarshal(node["management_url"], &origin) != nil || origin == "" {
 		return false, ErrUnsupported
+	}
+	if raw, present := node[directReturnField]; present {
+		var mode, marker, address string
+		if _, fixed := node["detour"]; fixed || json.Unmarshal(node["connection_mode"], &mode) != nil || mode != "direct" ||
+			json.Unmarshal(node["restricted_detour"], &marker) != nil || !ValidID(marker) ||
+			json.Unmarshal(raw, &address) != nil || !ValidNetBirdReturnTarget(origin, address) {
+			return false, ErrUnsupported
+		}
 	}
 	// An approved template can contain an empty reference and zero version.
 	// Only the broker may replace these before the credential is requested.

@@ -3,7 +3,8 @@
 The existing approved layer/preview/publication workflow can now describe one
 managed NetBird node as `graph.netbird`. Its closed fields are `tag`, `overlayId`,
 `resourceId`, `networkId`, `identityEpoch`, `managementUrl`, optional `hostname`,
-`mode` and optional `detour`. Canonical HTTPS management origins and stable
+`mode`, optional `directIceTimeoutSeconds`, `detour`, `restrictedDetour`
+and `directReturnIPv4`. Canonical HTTPS management origins and stable
 identity identifiers are required. The portable document contains no setup key,
 provider token, SDK path, namespace, enrollment reference or forced-relay setting.
 
@@ -59,3 +60,27 @@ saved projection can lack these fields; the card reports the missing detail.
 Endpoints, peer addresses, setup references and SDK state stay out of the
 inventory. Current management connectivity, P2P and relay state come from
 the Android peer report.
+
+## Explicit permission to check a return to Direct
+
+A direct node can name a `restrictedDetour` when the policy enables
+cellular detection and the device can negotiate `netbird.restricted.v1`.
+The graph must provide a VLESS exit on every selectable branch.
+The optional `directReturnIPv4` field is a separate permission for one
+public IPv4 destination. Omitting it keeps direct return probes disabled.
+An empty value, null, alias, misplaced field or fixed VLESS assignment
+fails validation.
+
+The target is paired with the same node's canonical HTTPS management
+origin. Use a lower-case DNS hostname with at least two labels and the
+implicit port 443. The address must be a public IPv4 literal from the
+same address ranges accepted for cellular detection. A change to the
+address requires a new signed configuration.
+
+The compiler emits `direct_return_ipv4` on that managed outbound. It
+grants no permission for DNS, relay, signal, peer traffic or other
+management endpoints. A future check must authenticate the original
+hostname and bind the socket to the selected physical network. The
+controller removes the permission before passing either configuration
+to the SDK. Accepting the document does not advertise a capability,
+start a network check or change the selected transport.

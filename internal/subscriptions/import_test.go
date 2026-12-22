@@ -46,12 +46,17 @@ func document(m ...map[string]any) []byte {
 }
 func TestTransportHeadersReserveRestrictedDetourOnlyAsKey(t *testing.T) {
 	for _, kind := range []string{"ws", "xhttp"} {
-		for _, name := range []string{"X-Source", "restricted_detour", "Restricted_Detour", "restr\u0130cted_detour"} {
+		for _, name := range []string{
+			"X-Source", "restricted_detour", "Restricted_Detour", "restr\u0130cted_detour",
+			"direct_return_ipv4", "DIRECT_RETURN_IPV4", "directReturnIPv4", "d\u0131rectReturnIPv4",
+			"direct-return-ipv4", "DIRECT-RETURN-\u0130PV4",
+		} {
 			row := proxy("vless")
-			row["transport"] = map[string]any{"type": kind, "path": "/transport", "headers": map[string]string{name: "restricted_detour"}}
+			const value = "restricted_detour direct_return_ipv4"
+			row["transport"] = map[string]any{"type": kind, "path": "/transport", "headers": map[string]string{name: value}}
 			got, err := Import("source-a", salt(), "singbox", document(row))
 			if name == "X-Source" {
-				if err != nil || len(got) != 1 || !bytes.Contains(got[0].Outbound, []byte("restricted_detour")) {
+				if err != nil || len(got) != 1 || !bytes.Contains(got[0].Outbound, []byte(value)) {
 					t.Fatal("ordinary header value changed or rejected", kind)
 				}
 			} else if err == nil || len(got) != 0 {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/overlay"
+	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
 // NetBirdNode names an administratively assigned resource, never credentials or
@@ -24,6 +25,7 @@ type NetBirdNode struct {
 	Mode                    string `json:"mode"`
 	Detour                  string `json:"detour,omitempty"`
 	RestrictedDetour        string `json:"restrictedDetour,omitempty"`
+	DirectReturnIPv4        string `json:"directReturnIPv4,omitempty"`
 }
 
 func (NetBirdNode) String() string   { return "ConfigurationNetBird([redacted])" }
@@ -49,6 +51,11 @@ func (n *NetBirdNode) UnmarshalJSON(raw []byte) error {
 		if _, fixed := members["detour"]; fixed || !next.validRestrictedDetour() {
 			return ErrInvalid
 		}
+	}
+	// Presence authorizes a probe of this peer's management origin only.
+	// Reject null and empty values before omitempty can erase the distinction.
+	if _, present := members["directReturnIPv4"]; present && (next.DirectReturnIPv4 == "" || next.validate() != nil) {
+		return ErrInvalid
 	}
 	*n = next
 	return nil
@@ -85,6 +92,9 @@ func (n NetBirdNode) validate() error {
 	if n.RestrictedDetour != "" && !n.validRestrictedDetour() {
 		return ErrInvalid
 	}
+	if n.DirectReturnIPv4 != "" && (n.RestrictedDetour == "" || !policy.ValidNetBirdReturnTarget(n.ManagementURL, n.DirectReturnIPv4)) {
+		return ErrInvalid
+	}
 	if n.Mode != "direct" && n.Mode != "vless" || n.Mode == "direct" && n.Detour != "" || n.Mode == "vless" && (!graphTag(n.Detour) || n.Detour == n.Tag) {
 		return ErrInvalid
 	}
@@ -105,6 +115,9 @@ func (n NetBirdNode) outbound() map[string]any {
 	}
 	if n.RestrictedDetour != "" {
 		result["restricted_detour"] = n.RestrictedDetour
+	}
+	if n.DirectReturnIPv4 != "" {
+		result["direct_return_ipv4"] = n.DirectReturnIPv4
 	}
 	return result
 }
