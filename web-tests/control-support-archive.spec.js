@@ -108,7 +108,7 @@ test('archive request discards late responses and substituted content',async({pa
   }
   return route.fulfill({json:{...pending('device-b',Date.now()-1000,300),download:'synthetic forbidden content'}});
  });
- await open(page,request);
+ await open(page,request,true,false,true);
  await requestArchive(page);
  await entered;
  try{await select(page,'device-b');}finally{release();}
@@ -116,10 +116,14 @@ test('archive request discards late responses and substituted content',async({pa
  await field(page).locator('summary').click();
  await expect(field(page,'device')).toHaveText('device-b');
  await expect(field(page,'metadata')).toBeHidden();
+ await expect(field(page,'download-command')).toHaveValue('');
+ await expect(field(page,'download')).toBeDisabled();
  await expect(field(page,'retry')).toBeHidden();
  await requestArchive(page);
  await expect(field(page,'notice')).toHaveText('Ответ не соответствует выбранному устройству или запросу.');
  await expect(field(page,'metadata')).toBeHidden();
+ await expect(field(page,'download-command')).toHaveValue('');
+ await expect(field(page,'download')).toBeDisabled();
  await expect(field(page)).not.toContainText('synthetic forbidden content');
  expect(seen).toEqual(['device-a','device-b']);
 });
@@ -127,6 +131,54 @@ test('archive request discards late responses and substituted content',async({pa
 const archiveZIP=Buffer.from('504b030473796e7468657469632d617263686976652d7061796c6f6164','hex');
 const zipHeaders={'Content-Type':'application/zip','Content-Disposition':'attachment; filename="syn443-support.zip"',
  'Content-Length':String(archiveZIP.length),'Cache-Control':'no-store'};
+
+test('archive request clears the previous download ID while a same-device replacement is pending or failed',async({page,request})=>{
+ const seen=[],downloads=[],replacement='J'.repeat(42)+'A';
+ let enter,release;
+ const entered=new Promise(resolve=>{enter=resolve;});
+ const held=new Promise(resolve=>{release=resolve;});
+ await intercept(page,async(route,body)=>{
+  seen.push(route.request().postData());
+  if(seen.length===2){
+   enter();
+   await held;
+   return route.fulfill({status:503,json:{}});
+  }
+  const value=pending(body.payload.targetDevice,Date.now()-1000,body.payload.ttlSeconds);
+  if(seen.length===3)value.commandId=replacement;
+  return route.fulfill({json:value});
+ });
+ await page.route('**/control/archive/download',route=>{
+  downloads.push(route.request().postDataJSON().payload);
+  return route.fulfill({status:200,headers:zipHeaders,body:archiveZIP});
+ });
+ await open(page,request,true,false,true);
+ await requestArchive(page);
+ await expect(field(page,'download-command')).toHaveValue(commandId);
+ await expect(field(page,'download')).toBeEnabled();
+ await field(page,'duration').selectOption('900');
+ await requestArchive(page);
+ await entered;
+ try{
+  await expect(field(page,'metadata')).toBeHidden();
+  await expect(field(page,'download-command')).toHaveValue('');
+  await expect(field(page,'download-command')).toBeDisabled();
+  await expect(field(page,'download')).toBeDisabled();
+ }finally{release();}
+ await expect(field(page,'retry')).toBeEnabled();
+ await expect(field(page,'download-command')).toBeEnabled();
+ await expect(field(page,'download-command')).toHaveValue('');
+ await expect(field(page,'download')).toBeDisabled();
+ await expect(field(page,'metadata')).toBeHidden();
+ expect(downloads).toEqual([]);
+ await field(page,'retry').click();
+ await expect(field(page,'download-command')).toHaveValue(replacement);
+ expect(seen).toHaveLength(3);
+ expect(seen[1]).not.toBe(seen[0]);
+ expect(seen[2]).toBe(seen[1]);
+ await Promise.all([page.waitForEvent('download'),field(page,'download').click()]);
+ expect(downloads).toEqual([{commandId:replacement,targetDevice:'device-a'}]);
+});
 
 test('archive download follows explicit selection with the exact device and attachment',async({page,request})=>{
  const seen=[];

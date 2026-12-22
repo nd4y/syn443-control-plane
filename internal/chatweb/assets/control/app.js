@@ -2684,6 +2684,9 @@ async function supportArchiveRun(retry){
  if(!operation||operation.device!==selected.device)return;
  const owner={selected,operation,epoch:inventoryEpoch,session:sessionEpoch,controller:new AbortController()};
  resetSupportArchiveRead();
+ // A new request or retry supersedes the prior selection even if the reply
+ // never arrives. Download-only reauthentication keeps its explicit ID.
+ archiveField('download-command').value='';
  supportArchiveRequest=owner;
  supportArchiveRetry=null;
  archiveField('confirm').checked=false;

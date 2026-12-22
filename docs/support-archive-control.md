@@ -85,3 +85,12 @@ Local checks are syntax and privacy only. Hosted Go/PostgreSQL, production
 installation, joined Android foreground consent and live upload remain separate
 acceptance. Restricted CONFIG/POLICY worker activation and full admission
 lineage retention remain outside this slice; no background work is enabled.
+
+## Replacing an operator request
+
+The operator console clears the prior download selection before each new
+archive request or request retry. A failure, challenge or response for a
+previous selection must leave it empty. Only an authenticated response for
+the device and request still selected may populate the field. A populated
+command ID does not prove upload or authorize download. The download action
+continues to require its own device-scoped permission, current MFA and audit.
