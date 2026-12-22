@@ -117,7 +117,10 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 	}
 	// URL tests run independently of route_checks, including in cloned groups.
 	for _, n := range nodes {
-		if n.Type == "urltest" && !supports(n.Tag, checkNeedsIPv6(OutboundCheck{Target: n.URL})) {
+		if n.Type != "urltest" {
+			continue
+		}
+		if n.URL != "" && !validGroupProbeURL(n.URL) || !supports(n.Tag, checkNeedsIPv6(OutboundCheck{Target: n.URL})) {
 			return ErrInvalid
 		}
 	}

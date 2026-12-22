@@ -36,6 +36,21 @@ func supportsURLTest(capability GraphCapability, target string) bool {
 	return capability.TCP && (!capability.IPv4Only || !checkNeedsIPv6(OutboundCheck{Target: target}))
 }
 
+func validGroupProbeURL(target string) bool {
+	if len(target) > 2048 || strings.Contains(target, "#") {
+		return false
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if u.Port() != "" {
+		port, err := strconv.ParseUint(u.Port(), 10, 16)
+		return err == nil && port > 0
+	}
+	return true
+}
+
 // Graph is portable control data. Profile credentials come only from an
 // independently authorized immutable source selection, not arbitrary JSON.
 type Graph struct {
@@ -488,8 +503,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 					node["default"] = balancer.Default
 				}
 			} else {
-				u, e := url.Parse(balancer.URL)
-				if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(balancer.URL) > 2048 || balancer.IntervalSeconds < 30 || balancer.IntervalSeconds > 86400 || balancer.ToleranceMs < 0 || balancer.ToleranceMs > 10000 || balancer.Default != "" {
+				if !validGroupProbeURL(balancer.URL) || balancer.IntervalSeconds < 30 || balancer.IntervalSeconds > 86400 || balancer.ToleranceMs < 0 || balancer.ToleranceMs > 10000 || balancer.Default != "" {
 					return capability, ErrInvalid
 				}
 				if !supportsURLTest(capability, balancer.URL) {

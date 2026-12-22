@@ -248,6 +248,7 @@ jobs:
                 ["configuration", "TestExitCountryNetworkCompilerRejectsAmbiguousTargetsAndPredicates"],
                 ["configuration", "TestProbeAddressFamilyUsesEveryPossibleExit"],
                 ["configuration", "TestURLTestValidatesEffectiveDialTarget"],
+                ["configuration", "TestURLTestRejectsInvalidDialAuthorities"],
                 ["configuration", "TestIssuedProbesRequireTCPAndCompatibleURLBranches"],
                 ["configuration", "TestIncompatibleChainIsDistinctFromMalformedOrUnavailableInput"],
                 ["subscriptions", "TestSSHHostPinBoundaries"],

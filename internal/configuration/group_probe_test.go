@@ -6,6 +6,31 @@ import (
 	"testing"
 )
 
+func TestURLTestRejectsInvalidDialAuthorities(t *testing.T) {
+	for _, tc := range []struct {
+		target string
+		want   bool
+	}{
+		{"https://probe.example.invalid:1/", true},
+		{"https://[2001:db8::1]:65535/", true},
+		{"https://probe.example.invalid:65536/", false},
+		{"https://[2001:db8::1]:0/", false},
+		{"https://probe.example.invalid:/", false},
+		{"https://probe.example.invalid/#", false},
+		{"//probe.example.invalid/", false},
+		{"https://name@probe.example.invalid/", false},
+		{"ftp://probe.example.invalid/", false},
+	} {
+		g := graphBase()
+		g.Balancers["auto"] = Balancer{Type: "urltest", Members: []string{"entry"}, URL: tc.target, IntervalSeconds: 30}
+		_, err := CompileGraph(g, defaultGraphResolver())
+		raw := []byte(`{"outbounds":[{"tag":"entry","type":"direct"},{"tag":"auto","type":"urltest","url":"` + tc.target + `","outbounds":["entry"]}]}`)
+		if (err == nil) != tc.want || (ValidateIssuedCheckPlans(raw) == nil) != tc.want {
+			t.Fatal("unexpected URL authority decision", tc.target)
+		}
+	}
+}
+
 func TestURLTestValidatesEffectiveDialTarget(t *testing.T) {
 	const v6 = "https://[2001:db8::1]:8443/ok"
 	const domain = "https://probe.example.invalid/path/[::1]?addr=2001:db8::1"
