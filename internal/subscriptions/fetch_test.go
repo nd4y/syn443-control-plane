@@ -401,6 +401,94 @@ func TestSourceSizeAndCompressedBombAreBounded(t *testing.T) {
 		}
 	}
 }
+func TestServerFetchKeepsItsIdentityAcrossRedirects(t *testing.T) {
+	const body = "synthetic-profile"
+	var calls atomic.Int32
+	check := func(r *http.Request, step int32, authenticated bool) {
+		t.Helper()
+		if calls.Add(1) != step || r.Method != http.MethodGet {
+			t.Error("unexpected fetch sequence")
+		}
+		if ua := r.Header.Values("User-Agent"); len(ua) != 1 || ua[0] != "SYN443-Server/1" {
+			t.Error("server used a device identity")
+		}
+		if r.Header.Values("X-HWID") != nil || r.Header.Values("Referer") != nil {
+			t.Error("unexpected hardware or referring address header")
+		}
+		if authenticated {
+			if r.Header.Get("Authorization") != "Bearer synthetic" || r.Header.Get("X-API-Key") != "synthetic" {
+				t.Error("missing original credentials")
+			}
+		} else if r.Header.Values("Authorization") != nil || r.Header.Values("X-API-Key") != nil {
+			t.Error("source credentials escaped their redirect scope")
+		}
+		if step == 1 {
+			if r.Header.Get("If-None-Match") != `"original"` {
+				t.Error("original cache validator missing")
+			}
+		} else if r.Header.Values("If-None-Match") != nil {
+			t.Error("redirect reused an original validator")
+		}
+	}
+	var returnURL atomic.Value
+	other, peer := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		check(r, 3, false)
+		w.Header().Set("Location", returnURL.Load().(string))
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	})
+	config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			check(r, 1, true)
+			w.Header().Set("Location", "/same")
+			w.WriteHeader(http.StatusFound)
+		case "/same":
+			check(r, 2, true)
+			w.Header().Set("Location", other.URL)
+			w.WriteHeader(http.StatusFound)
+		case "/return":
+			check(r, 4, false)
+			w.Header().Set("ETag", `"redirected"`)
+			io.WriteString(w, body)
+		default:
+			t.Error("unexpected subscription path")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	returnURL.Store(config.URL + "/return")
+	config.Network.Roots.AddCert(peer.Certificate())
+	config.RedirectOrigins = []string{other.URL}
+	config.Headers = map[string]string{"uSeR-aGeNt": "SyntheticMobile/1", "Authorization": "Bearer synthetic", "X-API-Key": "synthetic"}
+	if err := ValidateFetchConfig(config); err != nil {
+		t.Fatal("a device credential must still accept a custom user agent")
+	}
+	got, err := Fetch(t.Context(), config, Cache{ETag: `"original"`}, fetchNow)
+	if err != nil || calls.Load() != 4 || string(got.Raw) != body || got.Cache != (Cache{}) || got.NotModified {
+		t.Fatal("expected a full response after three redirects")
+	}
+	if config.Headers["uSeR-aGeNt"] != "SyntheticMobile/1" || len(config.Headers) != 3 {
+		t.Fatal("server request mutated the device credential")
+	}
+}
+
+func TestServerFetchRejectsHardwareHeadersBeforeNetwork(t *testing.T) {
+	var calls atomic.Int32
+	config, _ := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	for _, key := range []string{"X-HWID", "x-hWiD", "HWID", "X-Device-ID"} {
+		config.Headers = map[string]string{key: "synthetic", "User-Agent": "SyntheticMobile/1"}
+		if !errors.Is(ValidateFetchConfig(config), ErrUnsupported) {
+			t.Fatal("hardware header passed credential validation")
+		}
+		got, err := Fetch(t.Context(), config, Cache{}, fetchNow)
+		if !errors.Is(err, ErrUnsupported) || len(got.Raw) != 0 || calls.Load() != 0 {
+			t.Fatal("hardware header reached the provider")
+		}
+	}
+}
+
 func TestRedirectValidationAndNoCrossOriginCredentialOrCache(t *testing.T) {
 	seen := atomic.Int32{}
 	other, otherServer := fetchFixture(t, func(w http.ResponseWriter, r *http.Request) {

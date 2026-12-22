@@ -199,19 +199,23 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 		if e != nil {
 			return result, ErrInvalid
 		}
-		req.Header.Set("User-Agent", "SYN443/1")
 		req.Header.Set("Accept-Encoding", "gzip")
-		if o == initial {
-			for k, v := range headers {
-				req.Header[k] = append([]string(nil), v...)
+		if o != initial {
+			// A redirect back to the source cannot restore its credentials.
+			headers = nil
+		}
+		for k, v := range headers {
+			req.Header[k] = append([]string(nil), v...)
+		}
+		// Device leases can carry a custom User-Agent. The worker always
+		// identifies itself as the server, including on every redirect.
+		req.Header.Set("User-Agent", "SYN443-Server/1")
+		if !redirected {
+			if cached.ETag != "" {
+				req.Header.Set("If-None-Match", cached.ETag)
 			}
-			if !redirected {
-				if cached.ETag != "" {
-					req.Header.Set("If-None-Match", cached.ETag)
-				}
-				if cached.LastModified != "" {
-					req.Header.Set("If-Modified-Since", cached.LastModified)
-				}
+			if cached.LastModified != "" {
+				req.Header.Set("If-Modified-Since", cached.LastModified)
 			}
 		}
 		res, e := client.Do(req)
