@@ -1561,6 +1561,8 @@ jobs:
             TestChatUploadLimitsReductionPreservesReservationsAndLifetime \
             TestChatCredentialsStayOutOfSQLResponsesAndStandardLogs \
             TestChatLinkedAttachmentRechecksDownloadAuthorityForEveryPart \
+            TestChatOwnershipAndLiveAdminRevocation \
+            TestChatCompletedUploadRechecksRevokedAdminBeforeSend \
             TestChatPeerReadSeparatesOwnerDevicesOperatorsAndForeignUsers \
             TestChatPeerReadInOwnConversationSurvivesAdminRoleChanges \
             TestChatTwoAttachmentSendRejectsIncompleteOrForeignUploadBeforeAtomicReplay \

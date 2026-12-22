@@ -241,6 +241,64 @@ func TestChatOwnershipAndLiveAdminRevocation(t *testing.T) {
 		t.Fatal("publisher read chat contents")
 	}
 }
+
+func TestChatCompletedUploadRechecksRevokedAdminBeforeSend(t *testing.T) {
+	f, owner := chatSetup(t)
+	conversation := chatSelf(t, f, owner)
+	admin := chatOther(t, f, "synthetic-admin")
+	other := chatOther(t, f, "synthetic-other")
+	chatAdmin(t, admin, true)
+
+	data := []byte("synthetic staged attachment")
+	upload := chatBegin(t, f, admin, conversation, chatID("a"), data, "application/octet-stream", "file")
+	chatCall(t, f, admin, "uploads/part", map[string]any{
+		"upload": upload, "part": 0, "data": data, "sha256": supportchat.Hash(data),
+	}, http.StatusOK)
+	chatCall(t, f, admin, "uploads/complete", map[string]string{"upload": upload}, http.StatusOK)
+
+	checkStaged := func() {
+		t.Helper()
+		var staged bool
+		err := fixtureOwner.QueryRow(`SELECT EXISTS (
+			SELECT 1 FROM chat_uploads u
+			JOIN chat_conversations c ON c.id=u.conversation
+			JOIN chat_chunks p ON p.upload=u.id AND p.part=0
+			WHERE u.id=$1 AND c.id=$2 AND u.sender=$3 AND p.data=$4
+			AND u.complete AND u.message_id IS NULL AND c.next_seq=1
+			AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE conversation=c.id)
+		)`, upload, conversation, admin.owner, data).Scan(&staged)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !staged {
+			t.Fatal("expected a completed, unlinked upload and an empty conversation")
+		}
+	}
+	denied := func(client chatClient, action string, body any) {
+		t.Helper()
+		r := chatCall(t, f, client, action, body, http.StatusForbidden)
+		var failure struct {
+			Code string `json:"code"`
+		}
+		if identity.Decode(r.Body.Bytes(), &failure, true) != nil || failure.Code != "access_denied" ||
+			len(r.Header().Values("Content-Disposition")) != 0 {
+			t.Fatalf("%s did not return the fixed access denial", action)
+		}
+	}
+
+	checkStaged()
+	request := supportchat.SendRequest{Conversation: conversation, ClientID: chatID("b"), Attachments: []string{upload}}
+	chatAdmin(t, admin, false)
+	denied(admin, "send", request)
+	checkStaged()
+	// The same session still works for the sender's own conversation.
+	chatSelf(t, f, admin)
+	for _, client := range []chatClient{owner, other, admin} {
+		denied(client, "uploads/status", map[string]string{"upload": upload})
+		denied(client, "download", map[string]any{"attachment": upload, "part": 0})
+	}
+}
+
 func chatBegin(t *testing.T, f *fixture, c chatClient, conv, client string, data []byte, mime, kind string) string {
 	req := supportchat.UploadRequest{Conversation: conv, ClientID: client, Name: "synthetic.bin", MIME: mime, Size: int64(len(data)), SHA256: supportchat.Hash(data), Kind: kind}
 	r := chatCall(t, f, c, "uploads/begin", req, 200)
