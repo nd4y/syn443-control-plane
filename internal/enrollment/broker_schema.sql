@@ -70,3 +70,30 @@ CREATE INDEX IF NOT EXISTS identity_overlay_grants_wrapped ON identity_overlay_g
 -- Also erase withdrawn pre-migration copies without waiting for a worker lease.
 UPDATE identity_overlay_broker SET secret=NULL
  WHERE secret IS NOT NULL AND (withdraw_key OR retire OR provider_used>0);
+
+-- Run withdrawal under the same device lock as reservation and revocation.
+-- The dispatch UPDATE serializes on the broker row. A worker resolving a
+-- resource after claim must recheck these flags before calling the provider.
+-- Never grant the device API a general ability to update the broker.
+CREATE OR REPLACE FUNCTION public.identity_overlay_on_device_revoke()
+ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF TG_RELID <> 'public.identity_devices'::regclass OR TG_OP <> 'UPDATE' THEN
+  RAISE EXCEPTION 'invalid overlay withdrawal trigger';
+ END IF;
+ UPDATE public.identity_overlay_broker
+ SET retire=true,withdraw_key=true
+ WHERE device=OLD.id AND (NOT retire OR NOT withdraw_key);
+ RETURN NULL;
+END; $$;
+REVOKE ALL ON FUNCTION public.identity_overlay_on_device_revoke() FROM PUBLIC;
+DROP TRIGGER IF EXISTS identity_overlay_device_withdrawal ON public.identity_devices;
+CREATE TRIGGER identity_overlay_device_withdrawal AFTER UPDATE OF active ON public.identity_devices
+ FOR EACH ROW WHEN (OLD.active AND NOT NEW.active)
+ EXECUTE FUNCTION public.identity_overlay_on_device_revoke();
+
+-- Include reservations created before this trigger existed. The existing
+-- broker guard erases setup material without losing reconciliation evidence.
+UPDATE public.identity_overlay_broker b SET retire=true,withdraw_key=true
+ FROM public.identity_devices d
+ WHERE d.id=b.device AND NOT d.active AND (NOT b.retire OR NOT b.withdraw_key);

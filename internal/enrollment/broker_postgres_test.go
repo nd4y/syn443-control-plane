@@ -405,6 +405,123 @@ func TestSQLBrokerRevokedReservationAndResourceOutageNeverDispatch(t *testing.T)
 		})
 	}
 }
+
+func TestSQLBrokerDeviceWithdrawalRollsBackWithDevice(t *testing.T) {
+	f := newBrokerFixture(t)
+	f.reserve(t)
+	tx, err := fixtureOwner.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE identity_devices SET active=false WHERE id=$1", f.session.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	var stopped bool
+	if err = tx.QueryRow("SELECT retire AND withdraw_key FROM identity_overlay_broker WHERE device=$1", f.session.DeviceID).Scan(&stopped); err != nil || !stopped {
+		t.Fatal("broker withdrawal was deferred", err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t)
+	if f.provider.create != 1 || f.state(t) != "issued" {
+		t.Fatal("aborted revocation affected a live reservation")
+	}
+}
+
+func TestSQLBrokerDeviceRevokeAfterDispatchReconcilesWithoutDelivery(t *testing.T) {
+	f := newBrokerFixture(t)
+	f.reserve(t)
+	f.provider.beforeCreate = func() {
+		if f.state(t) != "dispatched" {
+			t.Fatal("expected a previously committed dispatch")
+		}
+		body, _ := json.Marshal(map[string]string{"requestId": random()})
+		expect(t, f.fixture.call(t, f.client, "POST", "/v1/device/revoke", f.session.AccessToken, f.session.Nonce, body), 204)
+	}
+	f.run(t)
+	var safe bool
+	if err := fixtureOwner.QueryRow(`SELECT retire AND withdraw_key AND secret IS NULL AND provider_id<>''
+		FROM identity_overlay_broker WHERE device=$1`, f.session.DeviceID).Scan(&safe); err != nil || !safe {
+		t.Fatal("late provider response lost ownership or restored the credential", err)
+	}
+	f.run(t)
+	f.run(t)
+	if f.state(t) != "retired" || f.provider.create != 1 || f.provider.disable != 1 || f.provider.removePeer != 0 {
+		t.Fatal("dispatched operation was not reconciled exactly once")
+	}
+}
+
+func TestSQLBrokerDeviceRevokeAfterClaimPreventsDispatchBeforeSchedule(t *testing.T) {
+	for _, mode := range []string{"device", "owner-cleanup"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newBrokerFixture(t)
+			f.reserve(t)
+			// Resolve is called after the worker committed its lease, but
+			// before dispatch. No scheduler or direct SQL withdrawal intervenes.
+			resolved := false
+			var leaseUntil int64
+			resolver := brokerResolverFunc(func(_ context.Context, scope BrokerScope) (BrokerProvider, func(), error) {
+				var claimed bool
+				err := fixtureOwner.QueryRow(`SELECT d.active AND b.state='queued' AND b.lease<>''
+					AND b.lease_until_ms>$2 AND b.deadline_ms>b.lease_until_ms AND b.dispatched_ms=0
+					AND NOT b.retire AND NOT b.withdraw_key, b.lease_until_ms
+					FROM identity_overlay_broker b JOIN identity_devices d ON d.id=b.device
+					WHERE b.device=$1`, f.session.DeviceID, f.clock.UnixMilli()).Scan(&claimed, &leaseUntil)
+				if err != nil || !claimed || resolved || scope.Binding.Address.DeviceID != f.session.DeviceID {
+					t.Fatal("expected a single active, claimed reservation", err)
+				}
+				resolved = true
+				client, token, nonce := f.client, f.session.AccessToken, f.session.Nonce
+				path := "/v1/device/revoke"
+				body, _ := json.Marshal(map[string]string{"requestId": random()})
+				if mode == "owner-cleanup" {
+					path = "/v1/identity/devices/revoke"
+					client = key(t)
+					token = f.token(client)
+					body, _ = json.Marshal(Cleanup{random(), []string{f.binding.KeyThumbprint}})
+					challenge := f.fixture.call(t, client, "POST", path, token, "", body)
+					expect(t, challenge, 401)
+					nonce = challenge.Header().Get("DPoP-Nonce")
+				}
+				// Repeat with the same request and a fresh proof. Neither
+				// successful response may leave dispatch authority behind.
+				for range 2 {
+					expect(t, f.fixture.call(t, client, "POST", path, token, nonce, body), 204)
+					var withdrawn bool
+					err := fixtureOwner.QueryRow(`SELECT NOT d.active AND b.retire AND b.withdraw_key
+						AND b.dispatched_ms=0 AND b.secret IS NULL
+						FROM identity_overlay_broker b JOIN identity_devices d ON d.id=b.device
+						WHERE b.device=$1`, f.session.DeviceID).Scan(&withdrawn)
+					if err != nil || !withdrawn {
+						t.Error("revocation acknowledged before broker withdrawal", err)
+					}
+				}
+				if f.call(t, false).Code != 403 {
+					t.Fatal("revoked session could still request a setup credential")
+				}
+				return f.provider, nil, nil
+			})
+			err := f.worker.RunOverlayBrokerOnce(context.Background(), resolver, f.clock)
+			if !resolved || f.provider.create != 0 || !errors.Is(err, ErrConflict) {
+				t.Fatal("revoked reservation crossed the dispatch fence", err)
+			}
+			// Reclaim the abandoned lease while the original setup deadline is
+			// still live. This must not rely on a later publisher sweep either.
+			f.clock = time.UnixMilli(leaseUntil)
+			f.run(t)
+			var retired bool
+			err = fixtureOwner.QueryRow(`SELECT state='retired' AND dispatched_ms=0 AND provider_id=''
+				AND secret IS NULL AND deadline_ms>$2 FROM identity_overlay_broker WHERE device=$1`,
+				f.session.DeviceID, f.clock.UnixMilli()).Scan(&retired)
+			if err != nil || !retired || f.provider.create != 0 {
+				t.Fatal("retry after lease expiry restored revoked enrollment authority", err)
+			}
+		})
+	}
+}
+
 func TestSQLBrokerIndependentPublicationRejectsChangedGrantPolicyExpiryAndLateFence(t *testing.T) {
 	for _, scenario := range []string{"grant", "policy", "expiry", "fence"} {
 		t.Run(scenario, func(t *testing.T) {

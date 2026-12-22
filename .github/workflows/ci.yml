@@ -1610,6 +1610,11 @@ jobs:
             TestChatPeerReadSeparatesOwnerDevicesOperatorsAndForeignUsers \
             TestChatPeerReadInOwnConversationSurvivesAdminRoleChanges \
             TestChatTwoAttachmentSendRejectsIncompleteOrForeignUploadBeforeAtomicReplay \
+            TestSQLBrokerDeviceWithdrawalRollsBackWithDevice \
+            TestSQLBrokerDeviceRevokeAfterDispatchReconcilesWithoutDelivery \
+            TestSQLBrokerDeviceRevokeAfterClaimPreventsDispatchBeforeSchedule \
+            TestSQLBrokerDeviceRevokeAfterClaimPreventsDispatchBeforeSchedule/device \
+            TestSQLBrokerDeviceRevokeAfterClaimPreventsDispatchBeforeSchedule/owner-cleanup \
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation \
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation/lost-reply \
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation/after-commit-before-http \

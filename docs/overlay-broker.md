@@ -1,5 +1,20 @@
 # Durable managed-overlay broker (runtime integration in progress)
 
+## Device revocation and pending dispatch
+
+Revoking a device or removing it through owner cleanup sets both broker
+withdrawal flags in the same database transaction. A rollback leaves the
+reservation usable. A committed revocation before dispatch prevents a
+leased worker from creating the key, even before the publisher's next sweep.
+This also covers inactive devices during migration. The API role receives
+no new write permission on broker rows.
+
+A dispatch already committed can still reach the provider. Reconciliation
+must inspect that operation, discard any returned secret and finish remote
+cleanup using ownership evidence. A successful device revocation does not
+prove removal of a peer or revocation of credentials from a read-only
+subscription source.
+
 ## Worker readiness
 
 Run `overlay-worker --check-ready` with the service's private
