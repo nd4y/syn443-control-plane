@@ -4553,8 +4553,8 @@
   "evidenceSnapshot": {
     "date": "2026-12-22",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "2a000c2e09147610fc01b0ec4ac20f8a3ab03362",
-    "controlPlaneSource": "9f498caaf404060a0fa110f604b10faff3b2e704",
-    "scope": "Control Plane main run 51056369276 passed all eight jobs, including PostgreSQL, browser, capability and signed delivery checks. Android remains pinned to the previous accepted inventory at run 50870408963. The register records component scope separately from device and deployment checks."
+    "androidSource": "3eee916552e9b65b18e492323309d7b5834b5ee2",
+    "controlPlaneSource": "1716007163895f7a97e82c10c4b6cf6bb528442e",
+    "scope": "Protected Control Plane run 51095328216 passed all eight jobs. Protected Android run 51053644939 verified the pinned build on three emulator API levels. This register tracks component evidence separately from deployment and physical acceptance."
   }
 }
