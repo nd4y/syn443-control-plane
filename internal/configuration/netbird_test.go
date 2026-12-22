@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"reflect"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/policy"
+	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
 func managedNetBird() *NetBirdNode {
@@ -95,7 +97,8 @@ func TestNetBirdRestrictedDetourGraphChecksEveryAlternative(t *testing.T) {
 	}
 }
 
-func TestNetBirdRestrictedDetourBindsOnePeerAndRequiresDetection(t *testing.T) {
+func restrictedNetBirdFixture(t *testing.T) (NetworkPlan, map[ProfileReference]subscriptions.Profile) {
+	t.Helper()
 	plan, profiles := adaptiveCompilerFixture(t, 1, "NON_RU")
 	plan.Graph.NetBird = managedNetBird()
 	plan.Graph.NetBird.DirectICETimeoutSeconds = 8
@@ -108,15 +111,22 @@ func TestNetBirdRestrictedDetourBindsOnePeerAndRequiresDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	profiles[graphRef("vless")] = profile
-	if _, err := CompileNetworkPlan(t.Context(), plan, adaptiveCompilerResolver(profiles)); err == nil {
-		t.Fatal("automatic underlay granted without cellular checks")
-	}
 	plan.Network.CellularDetection = &policy.CellularDetectionGrant{
 		Control: policy.CellularProbeEndpoint{Address: "8.8.8.8", Hostname: "control.example.invalid", Port: 443, Path: "/probe"},
 		Comparisons: []policy.CellularProbeEndpoint{
 			{Address: "1.1.1.1", Hostname: "one.example.invalid", Port: 443, Path: "/probe"},
 			{Address: "9.9.9.9", Hostname: "two.example.invalid", Port: 443, Path: "/probe"},
 		},
+	}
+	return plan, profiles
+}
+
+func TestNetBirdRestrictedDetourBindsOnePeerAndRequiresDetection(t *testing.T) {
+	plan, profiles := restrictedNetBirdFixture(t)
+	unapproved := plan
+	unapproved.Network.CellularDetection = nil
+	if _, err := CompileNetworkPlan(t.Context(), unapproved, adaptiveCompilerResolver(profiles)); err == nil {
+		t.Fatal("automatic underlay granted without cellular checks")
 	}
 	compiled, err := CompileNetworkPlan(t.Context(), plan, adaptiveCompilerResolver(profiles))
 	if err != nil || ValidateAdaptiveIssuedEngine(compiled.EngineConfig) != nil {
@@ -192,6 +202,113 @@ func TestNetBirdRestrictedDetourBindsOnePeerAndRequiresDetection(t *testing.T) {
 			rejectAdaptiveIssued(t, adaptiveIssuedMarshal(t, root))
 		})
 	}
+}
+
+func TestNetBirdDirectReturnIPv4PortablePresenceAndRedaction(t *testing.T) {
+	plan, _ := restrictedNetBirdFixture(t)
+	peer := plan.Graph.NetBird
+	original := adaptiveIssuedMarshal(t, plan)
+	if bytes.Contains(original, []byte("directReturnIPv4")) {
+		t.Fatal("a restricted detour alone must not authorize a direct probe")
+	}
+	peer.DirectReturnIPv4 = "8.8.4.4"
+	raw := adaptiveIssuedMarshal(t, plan)
+	decoded, err := DecodeNetworkPlan(raw)
+	if err != nil || decoded.Graph.NetBird == nil || *decoded.Graph.NetBird != *peer ||
+		!bytes.Equal(raw, adaptiveIssuedMarshal(t, decoded)) {
+		t.Fatal("portable return probe did not survive a closed round trip")
+	}
+	for _, item := range []any{peer, plan.Graph, plan} {
+		text := fmt.Sprintf("%v %+v %#v", item, item, item)
+		if strings.Contains(text, peer.DirectReturnIPv4) || strings.Contains(text, peer.ManagementURL) {
+			t.Fatal("diagnostics disclosed the management probe target")
+		}
+	}
+
+	const field = `"directReturnIPv4":"8.8.4.4"`
+	for i, invalid := range []string{
+		`"directReturnIPv4":null`, `"directReturnIPv4":""`, `"directReturnIPv4":42`, `"directReturnIPv4":true`,
+		`"directReturnIPv4":["8.8.4.4"]`, `"directReturnIPv4":{}`, `"directReturnIpv4":"8.8.4.4"`,
+		`"direct_return_ipv4":"8.8.4.4"`, field + "," + field, field + `,"detour":null`,
+		`"directReturnIPv4":"127.0.0.1"`, `"directReturnIPv4":"192.0.2.1"`, `"directReturnIPv4":"::ffff:8.8.4.4"`,
+	} {
+		replaced := bytes.Replace(raw, []byte(field), []byte(invalid), 1)
+		if _, err := DecodeNetworkPlan(replaced); err != ErrInvalid {
+			t.Fatal("invalid portable return target accepted", i)
+		}
+	}
+	for i, change := range []func(*NetBirdNode){
+		func(n *NetBirdNode) { n.RestrictedDetour = "" },
+		func(n *NetBirdNode) { n.Mode, n.Detour, n.RestrictedDetour = "vless", "exit", "" },
+		func(n *NetBirdNode) { n.Detour = "exit" },
+		func(n *NetBirdNode) { n.IdentityEpoch = 0 },
+		func(n *NetBirdNode) { n.ManagementURL = "https://8.8.4.4" },
+		func(n *NetBirdNode) { n.ManagementURL += ":8443" },
+		func(n *NetBirdNode) { n.ManagementURL += ":443" },
+		func(n *NetBirdNode) { n.DirectReturnIPv4 = netip.AddrFrom4([4]byte{10, 0, 0, 1}).String() },
+	} {
+		graph := netbirdPlan().Graph
+		graph.NetBird.RestrictedDetour, graph.NetBird.DirectReturnIPv4 = "exit", peer.DirectReturnIPv4
+		change(graph.NetBird)
+		if _, err := CompileGraph(graph, defaultGraphResolver()); err != ErrInvalid {
+			t.Fatal("invalid return probe survived Go graph construction", i)
+		}
+		if _, err := DecodeGraph(adaptiveIssuedMarshal(t, graph)); err != ErrInvalid {
+			t.Fatal("invalid return probe survived portable graph decoding", i)
+		}
+	}
+	peer.DirectReturnIPv4 = ""
+	if !bytes.Equal(original, adaptiveIssuedMarshal(t, plan)) {
+		t.Fatal("removing explicit authorization changed the original draft")
+	}
+}
+
+func TestNetBirdDirectReturnIPv4IssuedRoundTrip(t *testing.T) {
+	plan, profiles := restrictedNetBirdFixture(t)
+	resolve := adaptiveCompilerResolver(profiles)
+	legacy, err := CompileNetworkPlan(t.Context(), plan, resolve)
+	if err != nil || bytes.Contains(legacy.EngineConfig, []byte("direct_return_ipv4")) {
+		t.Fatal("legacy restricted peer must have no return probe")
+	}
+	plan.Graph.NetBird.DirectReturnIPv4 = "8.8.4.4"
+	compiled, err := CompileNetworkPlan(t.Context(), plan, resolve)
+	if err != nil || ValidateAdaptiveIssuedEngine(compiled.EngineConfig) != nil ||
+		!slices.Equal(legacy.RequiredEngineFeatures, compiled.RequiredEngineFeatures) ||
+		legacy.AlgorithmRevision != compiled.AlgorithmRevision || legacy.ContentHash == compiled.ContentHash {
+		t.Fatal("invalid probe projection, capability change or unbound content hash")
+	}
+	root := adaptiveIssuedDecode(t, compiled.EngineConfig)
+	var peer map[string]any
+	for _, value := range root["outbounds"].([]any) {
+		node := value.(map[string]any)
+		if node["type"] == "netbird" {
+			peer = node
+		}
+	}
+	if peer["direct_return_ipv4"] != plan.Graph.NetBird.DirectReturnIPv4 {
+		t.Fatal("approved return address did not reach the managed peer")
+	}
+	delete(peer, "direct_return_ipv4")
+	if !adaptiveIssuedEqual(root, adaptiveIssuedDecode(t, legacy.EngineConfig)) {
+		t.Fatal("return probe changed identity, routing or another engine field")
+	}
+	for _, value := range []any{nil, "", true, 42, []string{"8.8.4.4"}, netip.AddrFrom4([4]byte{10, 0, 0, 1}).String(), "192.0.2.1", "::1"} {
+		peer["direct_return_ipv4"] = value
+		rejectAdaptiveIssued(t, adaptiveIssuedMarshal(t, root))
+	}
+	delete(peer, "direct_return_ipv4")
+	peer["directReturnIPv4"] = "8.8.4.4"
+	rejectAdaptiveIssued(t, adaptiveIssuedMarshal(t, root))
+	delete(peer, "directReturnIPv4")
+	peer["direct_return_ipv4"] = "8.8.4.4"
+	peer["management_url"] = "https://8.8.4.4"
+	rejectAdaptiveIssued(t, adaptiveIssuedMarshal(t, root))
+	peer["management_url"] = plan.Graph.NetBird.ManagementURL
+	delete(peer, "restricted_detour")
+	rejectAdaptiveIssued(t, adaptiveIssuedMarshal(t, root))
+	delete(peer, "direct_ice_timeout_seconds")
+	peer["connection_mode"], peer["detour"] = "vless", "exit"
+	rejectAdaptiveIssued(t, adaptiveIssuedMarshal(t, root))
 }
 
 func netbirdPlan() NetworkPlan {

@@ -558,7 +558,8 @@ func validateTransport(m map[string]any) error {
 			return ErrInvalid
 		}
 		for k, v := range h {
-			if len(k) == 0 || len(k) > 128 || binding.IsRestrictedDetour(k) || strings.ContainsAny(k, "\r\n\x00:") {
+			if len(k) == 0 || len(k) > 128 || binding.IsRestrictedDetour(k) || binding.IsDirectReturnIPv4(k) ||
+				strings.ContainsAny(k, "\r\n\x00:") {
 				return ErrInvalid
 			}
 			if !stringsValue(v, 4096) {

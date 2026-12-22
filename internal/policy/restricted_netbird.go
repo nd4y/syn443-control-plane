@@ -13,6 +13,11 @@ import (
 // Supporting direct and VLESS separately never authorizes an automatic switch.
 const NetBirdRestricted = "netbird.restricted.v1"
 
+// ValidNetBirdReturnTarget shares the wire validator with the configuration compiler.
+func ValidNetBirdReturnTarget(origin, address string) bool {
+	return binding.ValidNetBirdReturnTarget(origin, address)
+}
+
 var restrictedHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
 func restrictedTag(tag string) bool {
@@ -34,7 +39,7 @@ func validRestrictedPlan(root map[string]json.RawMessage, nodes []map[string]jso
 		}
 		for k := range node {
 			switch k {
-			case "type", "tag", "managed", "management_url", "connection_mode", "restricted_detour":
+			case "type", "tag", "managed", "management_url", "connection_mode", "restricted_detour", "direct_return_ipv4":
 			case "hostname":
 				var h string
 				if json.Unmarshal(node[k], &h) != nil || !restrictedHost.MatchString(h) {

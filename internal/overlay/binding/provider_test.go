@@ -2,6 +2,7 @@ package binding
 
 import (
 	"encoding/json"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,52 @@ func TestV1WireSeparatesProviderModelAndSingleActiveNetwork(t *testing.T) {
 			if _, err := examine(wrap(`{"` + key + `":null,` + node[1:])); err == nil {
 				t.Fatal("runtime field or alias accepted", key)
 			}
+		}
+	}
+}
+
+func TestDirectReturnIPv4RequiresMarkedManagedPeerBeforeReservation(t *testing.T) {
+	const grant = `"direct_return_ipv4":"8.8.4.4"`
+	const peer = `{"type":"netbird","tag":"mesh","management_url":"https://overlay.example.invalid",` +
+		`"managed":{"overlayId":"mesh","resourceId":"resource-a","networkId":"network-a","identityEpoch":1,"setupReference":"","setupVersion":0},` +
+		`"connection_mode":"direct","restricted_detour":"gateway",` + grant + `}`
+	accept := func(doc string) bool {
+		t.Helper()
+		root := map[string]json.RawMessage{"outbounds": json.RawMessage("[" + doc + "]")}
+		nodes, err := OutboundsV1(root)
+		return err == nil && len(nodes) == 1
+	}
+	if !accept(peer) || !accept(strings.Replace(peer, ","+grant, "", 1)) {
+		t.Fatal("valid managed template rejected")
+	}
+	for _, invalid := range []string{
+		strings.Replace(peer, `"restricted_detour":"gateway",`, "", 1),
+		strings.Replace(peer, `"direct"`, `"vless"`, 1),
+		strings.Replace(peer, grant, `"detour":null,`+grant, 1),
+		strings.Replace(peer, "8.8.4.4", netip.AddrFrom4([4]byte{100, 64, 0, 1}).String(), 1),
+		strings.Replace(peer, "overlay.example.invalid", "overlay.example.invalid:443", 1),
+		strings.Replace(peer, "overlay.example.invalid", "local", 1),
+		strings.Replace(peer, "overlay.example.invalid", "8.8.4.4", 1),
+		strings.Replace(peer, "overlay.example.invalid", "overlay.example.invalid.", 1),
+		strings.Replace(peer, "overlay.example.invalid", strings.Repeat("a", 64)+".invalid", 1),
+	} {
+		if accept(invalid) {
+			t.Fatal("invalid direct return template accepted")
+		}
+	}
+	for _, field := range []string{"direct_return_ipv4", "DIRECT_RETURN_IPV4", "directReturnIPv4", "Direct-Return-IPv4", "d\u0131rectReturnIPv4"} {
+		if field != "direct_return_ipv4" && accept(strings.Replace(peer, "direct_return_ipv4", field, 1)) {
+			t.Fatal("return alias accepted", field)
+		}
+		for _, kind := range []string{"direct", "vless"} {
+			doc := `{"type":"` + kind + `","` + field + `":"8.8.4.4"}`
+			var hop map[string]json.RawMessage
+			if json.Unmarshal([]byte(doc), &hop) != nil || accept(doc) || ValidCatalogueHop(hop) {
+				t.Fatal("return target on non-overlay transport", kind, field)
+			}
+		}
+		if accept(`{"type":"vless","transport":[{"` + field + `":null}]}`) {
+			t.Fatal("nested return target accepted", field)
 		}
 	}
 }

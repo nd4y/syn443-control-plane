@@ -492,7 +492,7 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 }
 
 func adaptiveIssuedNetBird(node map[string]any) error {
-	if !adaptiveIssuedFields(node, "type tag connection_mode management_url managed hostname detour restricted_detour direct_ice_timeout_seconds") {
+	if !adaptiveIssuedFields(node, "type tag connection_mode management_url managed hostname detour restricted_detour direct_return_ipv4 direct_ice_timeout_seconds") {
 		return ErrInvalid
 	}
 	managed, ok := node["managed"].(map[string]any)
@@ -510,6 +510,11 @@ func adaptiveIssuedNetBird(node map[string]any) error {
 	var valid bool
 	if _, present := node["restricted_detour"]; present {
 		if n.RestrictedDetour, valid = adaptiveIssuedString(node, "restricted_detour", true); !valid {
+			return ErrInvalid
+		}
+	}
+	if _, present := node["direct_return_ipv4"]; present {
+		if n.DirectReturnIPv4, valid = adaptiveIssuedString(node, "direct_return_ipv4", true); !valid {
 			return ErrInvalid
 		}
 	}
