@@ -230,3 +230,20 @@ using an independently passing path before penalizing a route. The result
 contains neither response bytes nor their digest. A monitored site that
 changes its response requires a new policy. Physical captive-portal acceptance
 remains open.
+
+## Status checks and automatic selection
+
+For **automatic route selection**, a status match alone cannot distinguish
+the expected service from a sign-in page or CAPTCHA. A selector or adaptive
+group that uses `https_status` must also require application evidence on
+the same path. Use `https_body` for fixed content or `https_204` for an
+empty response. A validated exit address, exit country or SSH banner can
+also supply independent evidence where supported. TCP and TLS alone cannot.
+
+In a named profile, every successful combination must include such a check.
+For example, `any(status, body)` is insufficient. Both `all(status, body)`
+and a two-of-three quorum over status, strict 204 and a banner qualify.
+A required gate also counts. A check on another outbound never counts.
+Standalone status diagnostics retain the requested method and status code.
+Existing automated plans relying on a status code alone must add the
+independent check before publication. No target or method is substituted.

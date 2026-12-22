@@ -460,7 +460,7 @@ func routeFailover(graph CompiledGraph, settings NetworkSettings) (map[string]an
 		byOutbound[check.Outbound] = check
 	}
 	base := byOutbound[plan.Selector]
-	if !base.Required || base.Profile != nil || base.Validate() != nil {
+	if !base.Required || base.Profile != nil || base.ValidateIntent(plan.Intent) != nil {
 		return nil, ErrInvalid
 	}
 	for _, check := range base.AllChecks() {
