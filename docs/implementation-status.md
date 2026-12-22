@@ -7,6 +7,7 @@ identify the revision deployed on any server.
 
 | Scope | What ran |
 | --- | --- |
+| AUTH-05 | [PostgreSQL](https://github.com/nd4y/syn443-control-plane/actions/runs/50998906753) verified repeat revoke, fresh cleanup, restore fencing and revocation replay. [Android](https://github.com/nd4y/syn443-android/actions/runs/50870408963) verified local erasure, a frozen engine during logout and late completions on API 29, 35 and 37.0. Provider-side invalidation is tracked separately in AC22. |
 | SUB-05, SUB-08 and SUB-09 | [Fetch and isolation](https://github.com/nd4y/syn443-control-plane/actions/runs/50865649890) and [imports and quarantine](https://github.com/nd4y/syn443-control-plane/actions/runs/50877531638) exercised five formats, response and time limits, unchanged validators, rejected local dial targets and profile loss boundaries. |
 | AC02 | [Mixed sources](https://github.com/nd4y/syn443-control-plane/actions/runs/50537170881) covered three independently owned inputs and signed delivery in SQL. The fixtures used synthetic credentials. |
 | ARC-05 and AC67 | [Graph bounds and UI preview](https://github.com/nd4y/syn443-control-plane/actions/runs/50903187782) and [Android traversal](https://github.com/nd4y/syn443-android/actions/runs/50870408963) exercised 500 profiles, complete finite search and continuation across a 64-state frontier. The planning clock was virtual. |

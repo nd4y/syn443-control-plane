@@ -226,12 +226,17 @@
     {
       "id": "AUTH-05",
       "text": "Выйти из аккаунта и выключить VPN - разные действия. Выход удаляет локальные сессии и секреты приложения, завершает VPN и снимает локальную регистрацию; серверный отзыв выполняется идемпотентно. Системные настройки Android пользователь меняет средствами ОС.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/enrollment-pilot.md",
         "docs/identity-lifecycle.md",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
-      ]
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/enrollment/store_postgres_test.go",
+        "internal/enrollment/cleanup_postgres_test.go",
+        "tools/check_session_boundary_evidence.py"
+      ],
+      "implementationScope": "An exact repeated revoke succeeds twice. The revoked device cannot refresh or fetch policy. Lost outcomes can be retired after fresh authentication. Disposable Android fixtures separately prove local retirement and the distinction between Stop and Logout."
     },
     {
       "id": "ONB-01",
