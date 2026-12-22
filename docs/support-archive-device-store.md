@@ -91,3 +91,24 @@ acceptance audit. The Actions checker requires all eight actual root
 run/pass pairs and package completion, with negative checker tests. Local work
 is limited to syntax, source/fixture review and privacy checks; PostgreSQL and
 Go results must come from the hosted run of the exact published commit.
+
+## Current session authority for Android
+
+Before requesting an offer and again before submission, POST exactly `{}`
+to `/v1/device/support-archive/authority` with the device session and fresh
+DPoP. The response is the closed, canonical eight-field document in
+`contracts/v1/support-archive-session-authority.schema.json`. Match the
+device, key thumbprint and session generation against the current session.
+The support epoch and revocation floor are independent of route policy
+versions. A signed offer must not supply its own comparison values.
+The statement expires at the earliest account, access or refresh deadline.
+A revoked or replaced session cannot reuse it.
+
+This read is restricted to the current device. It neither creates a command
+nor gives consent. It never returns an operator identity, account grant hash,
+archive, peer, credential or list of devices. The archive endpoints remain
+disabled by default. For an already opted-in service, apply the owner
+definitions including device schema and role grants before enabling the new
+binary. Recheck the current external epoch and the original command grant in
+the submission transaction as before. No handset may fall back to a cached
+statement, policy epoch or an ordinary local support bundle.

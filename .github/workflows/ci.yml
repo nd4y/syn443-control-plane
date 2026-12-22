@@ -367,6 +367,7 @@ jobs:
                 "TestArchiveCiphertextStoredOpenRechecksAllAuthenticatedMembers"
               ]) and passed("enrollment"; [
                 "TestSupportArchiveUploadRequiresExactClosedHTTPBodyAndStaysDisabledByDefault",
+                "TestSupportArchiveSessionAuthorityRequiresExactCurrentSession",
                 "TestSupportArchiveUploadSealsOnceAndReturnsImmutableReceipt",
                 "TestSupportArchiveUploadRejectsForeignOrExpiredAuthorityBeforeStorage",
                 "TestSupportArchiveOfferReturnsOnlyTheCurrentPortablePermit"

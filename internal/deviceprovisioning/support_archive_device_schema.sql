@@ -18,6 +18,32 @@ BEGIN
 END$$;
 REVOKE ALL ON FUNCTION public.managed_support_archive_device_scope(text,text,text,text,bigint,bigint,bigint) FROM PUBLIC;
 
+-- Independent device session projection. No command, operator ACL or offer
+-- is consulted. The shared scope locks the account, device and session first.
+CREATE OR REPLACE FUNCTION public.managed_support_archive_device_authority(
+ p_device text,p_key text,p_grant text,p_session text,p_epoch bigint,p_at bigint,p_retention bigint)
+RETURNS TABLE(revocation_floor bigint,session_generation bigint,until_ms bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE started timestamptz:=clock_timestamp();
+BEGIN
+ until_ms:=public.managed_support_archive_device_scope(p_device,p_key,p_grant,p_session,p_epoch,p_at,p_retention);
+ PERFORM 1 FROM public.managed_support_status_epoch e WHERE e.singleton AND e.security_epoch=p_epoch FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'support archive device denied' USING ERRCODE='42501'; END IF;
+ SELECT GREATEST(af.floor,df.floor),s.generation INTO revocation_floor,session_generation
+ FROM public.identity_devices d
+ JOIN public.identity_sessions s ON s.device=d.id
+ JOIN public.managed_support_status_account_floors af ON af.owner=d.owner
+ JOIN public.managed_support_status_device_floors df ON df.device=d.id
+ WHERE d.id=p_device AND s.id=p_session AND s.generation BETWEEN 0 AND 9007199254740991
+  AND af.floor BETWEEN 1 AND 9007199254740991 AND df.floor BETWEEN 1 AND 9007199254740991
+ FOR SHARE OF af,df;
+ IF NOT FOUND OR until_ms<=p_at+GREATEST(0,ceil(extract(epoch FROM (clock_timestamp()-started))*1000)::bigint) THEN
+  RAISE EXCEPTION 'support archive device denied' USING ERRCODE='42501';
+ END IF;
+ RETURN NEXT;
+END$$;
+REVOKE ALL ON FUNCTION public.managed_support_archive_device_authority(text,text,text,text,bigint,bigint,bigint) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION public.managed_support_archive_device_lock(
  p_device text,p_key text,p_grant text,p_session text,p_id text,p_epoch bigint,p_at bigint,p_retention bigint)
 RETURNS TABLE(command bytea,request_hash text,approval bytea,approval_hash text,approved_at_ms bigint,approval_until_ms bigint,

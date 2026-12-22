@@ -40,6 +40,7 @@
     "local-trial-vectors.json": "f7067b3382d74bacedb528e8bfb9b1386b93c7460ac5aa3127cbf222f32fef0e",
     "support-route-diagnostic-result.schema.json": "5b82d10d4d305310f5f9fd40d135b95c9519b714d451a31a65336b1785cb687a",
     "route-check-conditions-preview.schema.json": "cb6e9189a94743d49720c953ce001dc771ccc9dd9ee912b554793ca33c54fdb7",
-    "support-archive-android-vector.json": "67d522c5b1c2434718a95de4545fb3a71d72348c7b11b6065ec0a63b2ce6f35e"
+    "support-archive-android-vector.json": "67d522c5b1c2434718a95de4545fb3a71d72348c7b11b6065ec0a63b2ce6f35e",
+    "support-archive-session-authority.schema.json": "df1d4fba9eff6440c6e163d200dd8b80be2078b517a51bdd673c025951322920"
   }
 }
