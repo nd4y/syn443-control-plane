@@ -720,6 +720,74 @@ for(const surface of ['standalone','console']){
  const file=name=>({name,mimeType:'text/plain',buffer:Buffer.from('Synthetic attachment')});
  const stored=async request=>(await request.post(chatOrigin+'/fixture/state',{data:{}})).json();
 
+ for(const stage of ['prepared','resumed']){
+  test(`stale chat context rejects a ${stage} upload before publication on ${surface}`,async({page,request})=>{
+   const host=surface==='console'?origin:chatOrigin;
+   await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
+   await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
+   const session=page.waitForResponse(r=>r.url()===host+'/session'&&r.request().method()==='POST');
+   const el=await compose(page);
+   const {chatContext}=await (await session).json();
+   expect(typeof chatContext==='string'&&/^[A-Za-z0-9_-]{43}$/.test(chatContext)).toBe(true);
+   const writes=[],afterSwitch=[];
+   let switched=false;
+   page.on('request',req=>{
+    const path=new URL(req.url()).pathname;
+    if(switched&&(path==='/session'||path.startsWith('/chat/')))afterSwitch.push(path);
+    if(path==='/chat/send'||path.startsWith('/chat/uploads/')){
+     writes.push({path,original:req.headers()['x-syn443-chat-context']===chatContext});
+    }
+   });
+   if(stage==='prepared'){
+    await el('file').setInputFiles(file('staged.txt'));
+    // Hold only this synthetic file's read, before the first server reservation.
+    await el('file').evaluate(input=>{
+     const selected=input.files[0],read=selected.arrayBuffer.bind(selected);
+     selected.arrayBuffer=async()=>{
+      const data=await read();
+      await new Promise(resolve=>{window.fixtureReleaseRead=resolve;});
+      return data;
+     };
+    });
+    await el('send').click();
+    await expect.poll(()=>page.evaluate(()=>typeof window.fixtureReleaseRead==='function')).toBe(true);
+    expect(writes).toHaveLength(0);
+   }else{
+    // Store one part under the original session. Interrupt the second part only.
+    let parts=0;
+    await page.route('**/chat/uploads/part',route=>++parts===2?
+     route.fulfill({status:503,json:{}}):route.continue());
+    await el('file').setInputFiles({...file('partial.txt'),buffer:Buffer.alloc(256*1024+1,65)});
+    await el('send').click();
+    await expect(el('status')).toContainText('Не удалось завершить операцию');
+    await expect(el('send')).toBeEnabled();
+    expect(writes.map(w=>w.path)).toEqual(['/chat/uploads/begin','/chat/uploads/part','/chat/uploads/part']);
+    expect(await stored(request)).toMatchObject({uploads:1,messages:0});
+   }
+
+   // A different tab has changed the session. The old page still owns the draft.
+   expect((await request.post(host+'/fixture/rotate-chat-context',{data:{}})).status()).toBe(200);
+   switched=true;
+   const denied=page.waitForResponse(r=>r.url()===host+'/chat/uploads/begin');
+   if(stage==='prepared')await page.evaluate(()=>window.fixtureReleaseRead());
+   else await el('send').click();
+   expect((await denied).status()).toBe(401);
+   await expect(el('status')).toContainText('Войдите снова');
+   await expect(el('text')).toHaveValue('');
+   await expect(el('file')).toHaveValue('');
+   await expect(el('attachment')).toBeEmpty();
+   await expect(el('inbox').locator('li')).toHaveCount(0);
+   await expect(el('messages').locator('li')).toHaveCount(0);
+   await expect(el('cancel-files')).toBeHidden();
+   await expect(el('discard')).toBeDisabled();
+   await expect(el('send')).toBeDisabled();
+   await page.clock.fastForward(70_000);
+   expect(afterSwitch).toEqual(['/chat/uploads/begin']);
+   expect(writes.every(w=>w.original)).toBe(true);
+   expect(await stored(request)).toMatchObject({uploads:stage==='prepared'?0:1,messages:0});
+  });
+ }
+
  test(`local attachment errors preserve the draft and polling on ${surface}`,async({page,request})=>{
   await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
   await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));

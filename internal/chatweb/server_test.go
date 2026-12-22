@@ -66,10 +66,26 @@ func webFixture(t *testing.T) (*Server, *httptest.Server, *identity.Principal) {
 	return s, issuer, p
 }
 func webCall(s *Server, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
-	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	var contexts []string
+	if cookie != nil && strings.HasPrefix(path, "/chat/") {
+		// The context stays immutable for this session. Do not call /session
+		// here: it would compete for the same gate as the request under test.
+		s.mu.Lock()
+		if v := s.sessions[cookie.Value]; v != nil && v.chatContext != "" {
+			contexts = []string{v.chatContext}
+		}
+		s.mu.Unlock()
+	}
+	return requestWithChatContext(s, path, strings.NewReader(body), cookie, contexts...)
+}
+func requestWithChatContext(s *Server, path string, body io.Reader, cookie *http.Cookie, contexts ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", path, body)
 	r.Header.Set("Origin", s.config.Origin)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Syn443-CSRF", "1")
+	for _, value := range contexts {
+		r.Header.Add("X-Syn443-Chat-Context", value)
+	}
 	if cookie != nil {
 		r.AddCookie(cookie)
 	}
@@ -78,6 +94,10 @@ func webCall(s *Server, path, body string, cookie *http.Cookie) *httptest.Respon
 	return w
 }
 func loginWeb(t *testing.T, s *Server) *http.Cookie {
+	t.Helper()
+	return loginWebReplacing(t, s, nil)
+}
+func loginWebReplacing(t *testing.T, s *Server, previous *http.Cookie) *http.Cookie {
 	t.Helper()
 	w := webCall(s, "/login", "{}", nil)
 	if w.Code != 200 {
@@ -96,6 +116,9 @@ func loginWeb(t *testing.T, s *Server) *http.Cookie {
 	callback := "/callback?" + url.Values{"code": {"test-code"}, "state": {u.Query().Get("state")}, "iss": {s.config.Issuer}}.Encode()
 	r := httptest.NewRequest("GET", callback, nil)
 	r.AddCookie(w.Result().Cookies()[0])
+	if previous != nil {
+		r.AddCookie(previous)
+	}
 	out := httptest.NewRecorder()
 	s.ServeHTTP(out, r)
 	if out.Code != 303 || out.Header().Get("Location") != "/" {
@@ -174,9 +197,7 @@ func TestChatDownloadsUseFixedAttachmentHeadersOnlyForAuthorizedJSON(t *testing.
 func TestOAuthPKCEBoundKeyNonceProxyRefreshAndLogout(t *testing.T) {
 	s, _, principal := webFixture(t)
 	cookie := loginWeb(t, s)
-	if w := webCall(s, "/session", "{}", cookie); w.Code != 200 {
-		t.Fatal(w.Code)
-	}
+	initial := readChatContext(t, s, cookie)
 	if w := webCall(s, "/chat/self", "{}", cookie); w.Code != 200 || !strings.Contains(w.Body.String(), `"admin":true`) {
 		t.Fatal(w.Code)
 	}
@@ -186,6 +207,9 @@ func TestOAuthPKCEBoundKeyNonceProxyRefreshAndLogout(t *testing.T) {
 	principal.Methods = []string{"pwd", "otp"}
 	if w := webCall(s, "/chat/self", "{}", cookie); w.Code != 200 {
 		t.Fatal("refresh", w.Code)
+	}
+	if readChatContext(t, s, cookie) != initial {
+		t.Fatal("refresh replaced the live chat session")
 	}
 	if w := webCall(s, "/logout", "{}", cookie); w.Code != 200 {
 		t.Fatal(w.Code)

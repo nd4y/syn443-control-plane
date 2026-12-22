@@ -2,6 +2,7 @@
 import http from 'node:http';import fs from 'node:fs';import crypto from 'node:crypto';
 const conversation='a'.repeat(32),owner='A'.repeat(43);let messages=[],uploads=new Map(),calls=0,auth=true,denied=false,failSend=false;
 const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
+let chatContext=crypto.randomBytes(32).toString('base64url');
 const server=http.createServer(async(req,res)=>{
  // Fixture controls use a dedicated closed connection. The Playwright request
  // pool can otherwise reuse its idle pre-upload socket at the Node keep-alive
@@ -10,13 +11,15 @@ const server=http.createServer(async(req,res)=>{
  const send=(status,data)=>{const headers={'Content-Type':'application/json','Cache-Control':'no-store'};if(req.url.startsWith('/fixture/'))headers.Connection='close';res.writeHead(status,headers);res.end(JSON.stringify(data));};
  if(req.method==='GET'&&['/','/app.js','/style.css','/support-controller.js','/support-video.js'].includes(req.url)){const name=req.url==='/'?'index.html':req.url.slice(1);res.writeHead(200,{'Content-Type':name.endsWith('js')?'text/javascript':name.endsWith('css')?'text/css':'text/html','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"});res.end(fs.readFileSync(new URL('../internal/chatweb/assets/'+name,import.meta.url)));return;}
  let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>360448){send(413,{});return;}}const body=JSON.parse(raw||'{}');
- if(req.url==='/fixture/reset'){messages=[];uploads=new Map();calls=0;auth=true;denied=false;failSend=!!body.failSend;send(200,{});return;}
+ if(req.url==='/fixture/rotate-chat-context'){chatContext=crypto.randomBytes(32).toString('base64url');send(200,{});return;}
+ if(req.url==='/fixture/reset'){chatContext=crypto.randomBytes(32).toString('base64url');messages=[];uploads=new Map();calls=0;auth=true;denied=false;failSend=!!body.failSend;send(200,{});return;}
  if(req.url==='/fixture/state'){send(200,{messages:messages.length,uploads:uploads.size,calls});return;}
  if(req.url==='/fixture/revoke'){denied=true;send(200,{});return;}
  if(req.url==='/fixture/expire'){auth=false;send(200,{});return;}
  calls++;if(req.headers['x-syn443-csrf']!=='1'||req.headers.origin!=='http://127.0.0.1:17850'){send(403,{});return;}
  if(!auth){send(401,{});return;}
- if(req.url==='/session'){send(200,{authenticated:true});return;}
+ if(req.url.startsWith('/chat/')&&req.headers['x-syn443-chat-context']!==chatContext){send(401,{});return;}
+ if(req.url==='/session'){send(200,{chatContext,authenticated:true});return;}
  if(req.url==='/logout'){auth=false;send(200,{ok:true});return;}
  if(denied&&req.url.startsWith('/chat/')){send(403,{});return;}
  switch(req.url){

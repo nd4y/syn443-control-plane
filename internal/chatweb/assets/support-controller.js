@@ -132,7 +132,7 @@ function releasePreview(){
  previewRegion.replaceChildren();previewRegion.hidden=true;
 }
 let viewer='',confirmedRead=0;
-let authenticated=false,thread='',messages=[],inbox=[],pending=null,busy=false,epoch=0,nextPoll=0;
+let authenticated=false,chatContext='',thread='',messages=[],inbox=[],pending=null,busy=false,epoch=0,nextPoll=0;
 let composing=false,uploadOwner=null;
 let historyPage=null,olderEnd=false,newerEnd=false,inboxPage=null,moreInbox=false,inboxEnd=null;
 let workEpoch=null,authorityRequired=false,failures=0,manualAt=0,destroyed=false;
@@ -159,7 +159,7 @@ function clearLookup(clearField=false){
  $('incident-result').textContent='';
  $('incident-result').hidden=true;
 }
-function forget(){clearLookup(true);if(embedded)$('empty').hidden=true;releasePrepared();releasePreview();epoch++;viewer='';authenticated=false;thread='';resetHistory();inbox=[];inboxPage=null;inboxEnd=null;moreInbox=false;pending=null;composing=false;$('text').value='';$('file').value='';$('attachment').textContent='';$('messages').replaceChildren();$('inbox').replaceChildren();$('thread-title').textContent='Выберите диалог';}
+function forget(){clearLookup(true);if(embedded)$('empty').hidden=true;releasePrepared();releasePreview();epoch++;viewer='';authenticated=false;chatContext='';thread='';resetHistory();inbox=[];inboxPage=null;inboxEnd=null;moreInbox=false;pending=null;composing=false;$('text').value='';$('file').value='';$('attachment').textContent='';$('messages').replaceChildren();$('inbox').replaceChildren();$('thread-title').textContent='Выберите диалог';}
 function canRemoveFiles(){
  return !!(authenticated&&thread&&$('file').files.length&&!pending?.dispatched&&
   (!busy||pending&&uploadOwner===pending&&workEpoch===epoch));
@@ -188,7 +188,12 @@ async function request(path,body={},timeout=25000){
  const current=epoch,controller=new AbortController();requests.add(controller);
  const timer=setTimeout(()=>controller.abort(),timeout);
  try{
- const response=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json','X-Syn443-CSRF':'1'},body:JSON.stringify(body),signal:controller.signal});
+ const headers={'Content-Type':'application/json','X-Syn443-CSRF':'1'};
+ if(path.startsWith('/chat/')){
+  if(!chatContext){forget();throw Error('auth');}
+  headers['X-Syn443-Chat-Context']=chatContext;
+ }
+ const response=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers,body:JSON.stringify(body),signal:controller.signal});
  if(current!==epoch)throw Error('stale');
  if(response.status===401){forget();controls();throw Error('auth');}
  if(response.status===403){forget();controls();throw Error('denied');}
@@ -330,7 +335,14 @@ async function loadInbox(action='poll'){
  inbox=rows;
  renderInbox();
 }
-async function boot(){await request('/session');authenticated=true;const own=await api('self');if(!own.admin){forget();throw Error('denied');}viewer=typeof own.conversation?.owner==='string'?own.conversation.owner:'';
+async function boot(){
+ const session=await request('/session');
+ if(session?.authenticated!==true||typeof session.chatContext!=='string'||!/^[a-zA-Z0-9_-]{43}$/.test(session.chatContext)){
+  forget();throw Error('denied');
+ }
+ chatContext=session.chatContext;
+ authenticated=true;
+ const own=await api('self');if(!own.admin){forget();throw Error('denied');}viewer=typeof own.conversation?.owner==='string'?own.conversation.owner:'';
  await loadInbox();status('Выберите диалог.');}
 $('login').onclick=()=>work(async()=>{const result=await request('/login');const url=new URL(result.url);if(url.protocol!=='https:'&&url.hostname!=='127.0.0.1')throw Error('invalid');location.assign(url.href);});
 $('logout').onclick=()=>work(async()=>{await request('/logout');forget();status('Сессия завершена.');});
