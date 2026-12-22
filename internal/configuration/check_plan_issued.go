@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/routecheck"
@@ -196,16 +197,50 @@ func ValidateIssuedCheckPlans(raw []byte) error {
 			}
 		}
 	}
-	for _, p := range plans {
-		if _, failover := root["route_failover"]; failover && p.Profile != nil {
+	var selection map[string]bool
+	if failover, ok := root["route_failover"]; ok {
+		var group struct {
+			Selector string   `json:"selector"`
+			Members  []string `json:"members"`
+		}
+		if json.Unmarshal(failover, &group) != nil || group.Selector == "" || len(group.Members) < 2 || len(group.Members) > 8 {
 			return ErrInvalid
+		}
+		// Confirm membership using the issued selector, not just the advisory list.
+		matched := false
+		for _, raw := range outbounds {
+			var selector routeSelectorNode
+			if json.Unmarshal(raw, &selector) != nil {
+				return ErrInvalid
+			}
+			if selector.Tag == group.Selector {
+				matched = selector.Kind == "selector" && slices.Equal(selector.Members, group.Members)
+			}
+		}
+		if !matched {
+			return ErrInvalid
+		}
+		selection = map[string]bool{group.Selector: true}
+		for _, member := range group.Members {
+			if member == "" || selection[member] {
+				return ErrInvalid
+			}
+			selection[member] = true
 		}
 	}
 	for _, p := range plans {
+		if selection != nil && (p.Profile != nil || selection[p.Outbound] && p.ValidateIntent("INTERNAL") != nil) {
+			return ErrInvalid
+		}
 		if !tags[p.Outbound] || seen[p.Outbound] {
 			return ErrInvalid
 		}
 		seen[p.Outbound] = true
+	}
+	for tag := range selection {
+		if !seen[tag] {
+			return ErrInvalid
+		}
 	}
 	return validateConcreteCheckPaths(outbounds, plans, managed)
 }

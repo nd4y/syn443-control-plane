@@ -418,8 +418,69 @@ func (p Plan) GateChecks() []Check {
 	}
 	return out
 }
+
+// statusAloneCanPass runs on a validated plan. All operators are monotone:
+// if even the set of every weak observation cannot satisfy the expression,
+// every successful execution must contain an independent application check.
+func (p Plan) statusAloneCanPass() bool {
+	hasStatus := false
+	weak := func(c Check) bool {
+		switch c.Method {
+		case "https_body", "https_204", "https_exit_ip", "https_exit_country", "ssh_banner":
+			return false
+		case "https_status":
+			hasStatus = true
+		}
+		return true
+	}
+	if p.Profile == nil {
+		for _, c := range p.Checks {
+			if !weak(c) {
+				return false // Every ordered check is mandatory.
+			}
+		}
+		return hasStatus
+	}
+	passed := make(map[string]bool, len(p.Profile.Leaves))
+	for _, leaf := range p.Profile.Leaves {
+		passed[leaf.ID] = weak(leaf.Check)
+	}
+	if !hasStatus {
+		return false
+	}
+	for _, gate := range p.Profile.Gates {
+		if !passed[gate] {
+			return false
+		}
+	}
+	for _, stage := range p.Profile.Stages {
+		if !stage.satisfiedBy(passed) {
+			return false
+		}
+	}
+	return true
+}
+
+func (e Expr) satisfiedBy(passed map[string]bool) bool {
+	if e.Leaf != "" {
+		return passed[e.Leaf]
+	}
+	children, needed := e.All, len(e.All)
+	if e.Any != nil {
+		children, needed = e.Any, 1
+	} else if e.Quorum != nil {
+		children, needed = e.Quorum.Of, e.Quorum.K
+	}
+	for _, child := range children {
+		if child.satisfiedBy(passed) {
+			needed--
+		}
+	}
+	return needed <= 0
+}
+
 func (p Plan) ValidateIntent(intent string) error {
-	if p.Validate() != nil || intent != "INTERNAL" && intent != "RU" && intent != "NON_RU" {
+	if p.Validate() != nil || p.statusAloneCanPass() || intent != "INTERNAL" && intent != "RU" && intent != "NON_RU" {
 		return ErrInvalid
 	}
 	matched := false
