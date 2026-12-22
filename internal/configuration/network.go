@@ -635,6 +635,9 @@ func CompileNetwork(graph CompiledGraph, settings NetworkSettings) (json.RawMess
 		node["action"], node["server"] = "route", dnsTag(rule.Server)
 		dnsRules = append(dnsRules, node)
 	}
+	if err := validateMeshDNS(graph, settings); err != nil {
+		return nil, err
+	}
 	metadata, err := routeChecks(graph, settings.RouteChecks)
 	if err != nil {
 		return nil, err

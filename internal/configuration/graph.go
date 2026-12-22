@@ -1,8 +1,10 @@
 package configuration
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"sort"
@@ -176,6 +178,50 @@ type adaptiveGroupDeclaration struct {
 	Tag      string
 	MaxHops  int
 	IPv4Only bool
+	Profiles graphProfileSet
+}
+
+type graphProfileSet map[[sha256.Size]byte]bool
+
+// Match adaptive snapshot identity. The original tag and the compiler's
+// detour are routing metadata. All credentials and transport settings count.
+func graphProfileFingerprint(node map[string]any) ([sha256.Size]byte, error) {
+	profile := maps.Clone(node)
+	delete(profile, "tag")
+	delete(profile, "detour")
+	canonical, err := json.Marshal(profile)
+	if err != nil {
+		return [sha256.Size]byte{}, ErrInvalid
+	}
+	return sha256.Sum256(canonical), nil
+}
+
+// Index only static profiles (32 at compilation, at most 64 wire nodes at
+// issuance). A private catalogue of 500 hops never consumes these slots.
+type graphProfileBits map[[sha256.Size]byte]uint64
+
+func (bits graphProfileBits) register(node map[string]any) (uint64, error) {
+	key, err := graphProfileFingerprint(node)
+	if err != nil {
+		return 0, err
+	}
+	if bits[key] == 0 {
+		if len(bits) >= 64 {
+			return 0, ErrInvalid
+		}
+		bits[key] = 1 << len(bits)
+	}
+	return bits[key], nil
+}
+
+func (bits graphProfileBits) overlap(profiles graphProfileSet) uint64 {
+	var mask uint64
+	for key, bit := range bits {
+		if profiles[key] {
+			mask |= bit
+		}
+	}
+	return mask
 }
 
 func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscriptions.Profile, error), adaptive map[string]adaptiveGroupDeclaration) (CompiledGraph, error) {
@@ -238,6 +284,10 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 	sort.Strings(keys)
 	leaves := map[string]map[string]any{}
 	cache := map[ProfileReference]subscriptions.Profile{}
+	// Track possible proxy hops before generating detour tags. Alternatives
+	// can share a hop, but successive chain members must have disjoint sets.
+	profileBits := make(graphProfileBits, len(g.Profiles))
+	reachable := make(map[string]uint64, len(keys))
 	emit := func(node any) error {
 		if len(result.Outbounds) >= 64 {
 			return ErrInvalid
@@ -283,12 +333,19 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 		if e != nil || !ok || profile.ID != ref.ProfileID || node["tag"] != profile.ID || node["type"] != profile.Kind || subscriptions.ValidateOutbound(node) != nil {
 			return CompiledGraph{}, ErrInvalid
 		}
+		reachable[tag], e = profileBits.register(node)
+		if e != nil {
+			return CompiledGraph{}, ErrInvalid
+		}
 		node["tag"] = tag
 		leaves[tag] = node
 		result.Capabilities[tag] = graphProfile(node, features)
 		if e = emit(node); e != nil {
 			return CompiledGraph{}, e
 		}
+	}
+	for tag, group := range managed {
+		reachable[tag] = profileBits.overlap(adaptive[group].Profiles)
 	}
 	groups := map[string]map[string]any{}
 	expanded := 0
@@ -420,6 +477,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 					return GraphCapability{}, ErrInvalid
 				}
 				capability.Hops += child.Hops
+				reachable[tag] = reachable[underlay]
 				level = levels[underlay] + 1
 			}
 			features["netbird."+g.NetBird.Mode] = true
@@ -446,6 +504,10 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				if e != nil {
 					return capability, e
 				}
+				if reachable[tag]&reachable[member] != 0 {
+					return capability, ErrInvalid
+				}
+				reachable[tag] |= reachable[member]
 				if i == 0 {
 					capability = child
 					previous = member
@@ -489,6 +551,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				if e != nil {
 					return capability, e
 				}
+				reachable[tag] |= reachable[member]
 				capability.TCP = capability.TCP && child.TCP
 				capability.UDP = capability.UDP && child.UDP
 				capability.IPv4Only = capability.IPv4Only || child.IPv4Only

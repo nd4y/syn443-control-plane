@@ -473,29 +473,35 @@ func (g *Graph) Allows(groupID, mode string, path []string) bool {
 // The path is borrowed for the duration of check and may occur in several
 // templates. A group without a usable path grants no transport authority.
 func (g *Graph) AllReachablePaths(check func(path []string) bool) bool {
+	return check != nil && g.AllReachableGroupPaths(func(_ string, path []string) bool { return check(path) })
+}
+
+// AllReachableGroupPaths preserves the owning group in the same bounded
+// traversal. A complete path can belong to more than one group.
+func (g *Graph) AllReachableGroupPaths(check func(groupID string, path []string) bool) bool {
 	if check == nil {
 		return false
 	}
 	var path [4]string
-	var walk func(group, [][]string, int) bool
-	walk = func(row group, slots [][]string, i int) bool {
+	var walk func(string, group, [][]string, int) bool
+	walk = func(groupID string, row group, slots [][]string, i int) bool {
 		if i == len(slots) {
-			return check(path[:i:i])
+			return check(groupID, path[:i:i])
 		}
 		for _, name := range slots[i] {
 			if !g.allowsNext(row, "", path[:i], name, i == len(slots)-1) {
 				continue
 			}
 			path[i] = name
-			if !walk(row, slots, i+1) {
+			if !walk(groupID, row, slots, i+1) {
 				return false
 			}
 		}
 		return true
 	}
-	for _, row := range g.groups {
+	for groupID, row := range g.groups {
 		for _, name := range row.templates {
-			if !walk(row, g.templates[name].slots, 0) {
+			if !walk(groupID, row, g.templates[name].slots, 0) {
 				return false
 			}
 		}

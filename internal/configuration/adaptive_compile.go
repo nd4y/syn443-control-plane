@@ -85,20 +85,30 @@ type adaptiveCarrier struct {
 	cap  GraphCapability
 }
 
-// Use the same transport rules for every possible selection as for a static
-// detour. TCP-only route intent does not imply TCP on each hop's wire.
-func adaptiveCarriersSupported(graph *routegraph.Graph, carriers map[string]adaptiveCarrier, ipv4Only map[string]bool) bool {
+// Check every possible selection and retain the profiles that can occur
+// anywhere on a complete path of each group, including non-exit hops.
+func adaptiveReachableProfiles(graph *routegraph.Graph, carriers map[string]adaptiveCarrier, ipv4Only map[string]bool) (map[string]graphProfileSet, bool) {
+	keys := make(map[string][sha256.Size]byte, len(carriers))
+	seen := make(graphProfileSet, len(carriers))
+	for hop, carrier := range carriers {
+		key, err := graphProfileFingerprint(carrier.node)
+		if err != nil || seen[key] {
+			return nil, false
+		}
+		keys[hop] = key
+		seen[key] = true
+	}
+	profiles := make(map[string]graphProfileSet)
 	// A group's required IPv6 support applies even when all probes use names.
 	// A SOCKS4 prefix can still reach an IPv6-capable exit over IPv4.
-	if len(ipv4Only) != 0 {
-		for _, group := range graph.GroupIDs() {
-			info, _ := graph.GroupInfo(group)
-			if slices.Contains(info.Features, "IPV6") && graph.HasReachableExit(group, ipv4Only) {
-				return false
-			}
+	for _, group := range graph.GroupIDs() {
+		profiles[group] = make(graphProfileSet)
+		info, _ := graph.GroupInfo(group)
+		if slices.Contains(info.Features, "IPV6") && graph.HasReachableExit(group, ipv4Only) {
+			return nil, false
 		}
 	}
-	return graph.AllReachablePaths(func(path []string) bool {
+	ok := graph.AllReachableGroupPaths(func(group string, path []string) bool {
 		prefix := carriers[path[0]].cap
 		for _, hop := range path[1:] {
 			next := carriers[hop]
@@ -108,8 +118,12 @@ func adaptiveCarriersSupported(graph *routegraph.Graph, carriers map[string]adap
 				return false
 			}
 		}
+		for _, hop := range path {
+			profiles[group][keys[hop]] = true
+		}
 		return true
 	})
+	return profiles, ok
 }
 
 // Mirrors the native wire's combined token/depth/member/array budget over the
@@ -274,13 +288,15 @@ func compileAdaptiveNetworkPlan(ctx context.Context, plan NetworkPlan, resolve f
 		catalogue[hop] = node
 		carriers[hop] = adaptiveCarrier{node, capability}
 	}
-	if !adaptiveCarriersSupported(decoded.graph, carriers, ipv4Only) {
+	reachable, ok := adaptiveReachableProfiles(decoded.graph, carriers, ipv4Only)
+	if !ok {
 		return CompiledNetworkPlan{}, ErrUnsupportedChain
 	}
 	// Only a reachable SOCKS4/4a exit constrains the destination family.
 	// Propagate that derived capability through the ordinary route compiler.
 	for group, declaration := range declarations {
 		declaration.IPv4Only = decoded.graph.HasReachableExit(group, ipv4Only)
+		declaration.Profiles = reachable[group]
 		declarations[group] = declaration
 	}
 	graphValue, err := subscriptions.DecodeJSON(decoded.metadata)

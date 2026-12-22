@@ -365,7 +365,7 @@ func TestFinalTransportDropPreservesOrderedAlternatesAndFullRuleBudget(t *testin
 				if e != nil {
 					t.Fatal(e)
 				}
-				return adaptiveIssuedRoute(encoded, graph)
+				return adaptiveIssuedRoute(encoded, graph, &NetworkSettings{})
 			}
 			if err := issued(); err != nil {
 				t.Fatal("compiler output rejected on readback", err)

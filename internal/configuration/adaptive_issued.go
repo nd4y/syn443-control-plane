@@ -2,7 +2,6 @@ package configuration
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -43,16 +42,20 @@ func ValidateAdaptiveIssuedEngine(raw []byte) error {
 	if root.CellularDetection != nil && !policy.ValidCellularDetectionJSON(root.CellularDetection) {
 		return ErrInvalid
 	}
-	graph, groups, ipv4Only, err := decodeAdaptiveIssuedWire(root.Adaptive)
+	graph, groups, catalogue, err := decodeAdaptiveIssuedWire(root.Adaptive)
 	if err != nil {
 		return ErrInvalid
 	}
-	nodes, caps, err := adaptiveIssuedOutbounds(root.Outbounds, graph, groups, ipv4Only, root.CellularDetection != nil)
+	ipv4Only := catalogue.ipv4Only
+	nodes, caps, err := adaptiveIssuedOutbounds(root.Outbounds, graph, groups, catalogue, root.CellularDetection != nil)
 	if err != nil {
 		return ErrInvalid
 	}
 	compiled := CompiledGraph{Outbounds: root.Outbounds, Capabilities: caps}
-	if adaptiveIssuedChecks(root.Checks, nodes, caps, graph, groups, ipv4Only) != nil || adaptiveIssuedRoute(root.Route, compiled) != nil || adaptiveIssuedDNS(root.DNS, compiled) != nil {
+	settings := NetworkSettings{DNSServers: make(map[string]DNSServer)}
+	if adaptiveIssuedChecks(root.Checks, nodes, caps, graph, groups, ipv4Only) != nil ||
+		adaptiveIssuedRoute(root.Route, compiled, &settings) != nil ||
+		adaptiveIssuedDNS(root.DNS, compiled, &settings) != nil || validateMeshDNS(compiled, settings) != nil {
 		return ErrInvalid
 	}
 	return nil
@@ -156,8 +159,13 @@ func adaptiveIssuedB64(v any) ([]byte, bool) {
 	return r, e == nil && len(r) > 0 && len(r) <= 262144 && base64.RawURLEncoding.EncodeToString(r) == s
 }
 
-func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string, map[string]bool, error) {
-	bad := func() (*routegraph.Graph, map[string]string, map[string]bool, error) {
+type adaptiveIssuedCatalogue struct {
+	ipv4Only  map[string]bool
+	reachable map[string]graphProfileSet
+}
+
+func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string, *adaptiveIssuedCatalogue, error) {
+	bad := func() (*routegraph.Graph, map[string]string, *adaptiveIssuedCatalogue, error) {
 		return nil, nil, nil, ErrInvalid
 	}
 	if len(raw) < 1 || len(raw) > MaxAdaptivePlanBytes {
@@ -193,7 +201,6 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 	}
 	ids := make([]string, 0, len(catalogue))
 	carriers := make(map[string]adaptiveCarrier, len(catalogue))
-	aliases := map[[32]byte]bool{}
 	ipv4Only := map[string]bool{}
 	size := 0
 	for hop, value := range catalogue {
@@ -220,23 +227,17 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 			ipv4Only[hop] = true
 		}
 		carriers[hop] = adaptiveCarrier{node, capability}
-		delete(node, "tag")
-		fingerprintRaw, e := json.Marshal(node)
-		if e != nil {
-			return bad()
-		}
-		fingerprint := sha256.Sum256(fingerprintRaw)
-		if aliases[fingerprint] {
-			return bad()
-		}
-		aliases[fingerprint] = true
 		ids = append(ids, hop)
 	}
 	if _, ok = readAdaptiveIssuedJSON(metadata, &remaining, adaptiveIssuedJSONLimits{128, 4096, true}); !ok {
 		return bad()
 	}
 	graph, e := routegraph.Decode(metadata, ids)
-	if e != nil || !adaptiveCarriersSupported(graph, carriers, ipv4Only) {
+	if e != nil {
+		return bad()
+	}
+	reachable, ok := adaptiveReachableProfiles(graph, carriers, ipv4Only)
+	if !ok {
 		return bad()
 	}
 	values, obj := root["groups"].(map[string]any)
@@ -264,7 +265,7 @@ func decodeAdaptiveIssuedWire(raw []byte) (*routegraph.Graph, map[string]string,
 			return bad()
 		}
 	}
-	return graph, groups, ipv4Only, nil
+	return graph, groups, &adaptiveIssuedCatalogue{ipv4Only: ipv4Only, reachable: reachable}, nil
 }
 
 func adaptiveIssuedFields(node map[string]any, names string) bool {
@@ -321,9 +322,11 @@ func adaptiveIssuedObject(raw []byte) (map[string]any, bool) {
 	return m, e == nil && ok
 }
 
-func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, groups map[string]string, ipv4Only map[string]bool, hasCellularDetection bool) (map[string]map[string]any, map[string]GraphCapability, error) {
+func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, groups map[string]string, catalogue *adaptiveIssuedCatalogue, hasCellularDetection bool) (map[string]map[string]any, map[string]GraphCapability, error) {
 	bad := func() (map[string]map[string]any, map[string]GraphCapability, error) { return nil, nil, ErrInvalid }
 	nodes := map[string]map[string]any{}
+	profileBits := make(graphProfileBits)
+	reachable := make(map[string]uint64, len(raws))
 	managed := map[string]string{}
 	for group, tag := range groups {
 		managed[tag] = group
@@ -384,6 +387,11 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 			if subscriptions.ValidateOutbound(clone) != nil {
 				return bad()
 			}
+			bit, err := profileBits.register(clone)
+			if err != nil {
+				return bad()
+			}
+			reachable[tag] = bit
 			if _, present := node["detour"]; present {
 				if _, ok := adaptiveIssuedString(node, "detour", true); !ok {
 					return bad()
@@ -432,7 +440,8 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 		case "syn443-adaptive":
 			group := n["group"].(string)
 			info, _ := graph.GroupInfo(group)
-			result = GraphCapability{IPv4Only: graph.HasReachableExit(group, ipv4Only), TCP: true, Hops: info.MaxHops}
+			result = GraphCapability{IPv4Only: graph.HasReachableExit(group, catalogue.ipv4Only), TCP: true, Hops: info.MaxHops}
+			reachable[tag] = profileBits.overlap(catalogue.reachable[group])
 		case "selector":
 			result = GraphCapability{TCP: true, UDP: true}
 			members, _ := adaptiveIssuedStrings(n["outbounds"], 1, 16)
@@ -441,6 +450,7 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 				if e != nil {
 					return result, e
 				}
+				reachable[tag] |= reachable[member]
 				result.TCP = result.TCP && child.TCP
 				result.UDP = result.UDP && child.UDP
 				result.IPv4Only = result.IPv4Only || child.IPv4Only
@@ -458,22 +468,24 @@ func adaptiveIssuedOutbounds(raws []json.RawMessage, graph *routegraph.Graph, gr
 				if e != nil || !child.TCP || child.Hops >= 4 || netbirdVLESSDetour(raws, detour) != nil || adaptiveGraphDependency(raws, detour) {
 					return result, ErrInvalid
 				}
+				reachable[tag] = reachable[detour]
 				result.Hops += child.Hops
 				level = levels[detour] + 1
 			}
 		default:
 			result = graphProfile(n, map[string]bool{})
-			if detour, exists := n["detour"]; exists {
-				child, e := visit(detour.(string), depth+1)
-				if e != nil {
+			if detour, exists := n["detour"].(string); exists {
+				child, e := visit(detour, depth+1)
+				if e != nil || reachable[tag]&reachable[detour] != 0 {
 					return result, ErrInvalid
 				}
+				reachable[tag] |= reachable[detour]
 				var supported bool
 				result, supported = extendProfile(child, result, n)
 				if !supported {
 					return result, ErrInvalid
 				}
-				level = levels[detour.(string)] + 1
+				level = levels[detour] + 1
 			}
 		}
 		if result.Hops > 4 || depth+level > 16 {
@@ -628,7 +640,7 @@ func adaptiveIssuedMatch(node map[string]any) (HostMatch, bool) {
 	return match, true
 }
 
-func adaptiveIssuedRoute(raw []byte, compiled CompiledGraph) error {
+func adaptiveIssuedRoute(raw []byte, compiled CompiledGraph, settings *NetworkSettings) error {
 	root, ok := adaptiveIssuedObject(raw)
 	if !ok || len(root) != 2 || !adaptiveIssuedFields(root, "rules final") {
 		return ErrInvalid
@@ -719,11 +731,12 @@ func adaptiveIssuedRoute(raw []byte, compiled CompiledGraph) error {
 		if e != nil || !adaptiveIssuedEqual(node, emitted) {
 			return ErrInvalid
 		}
+		settings.Rules = append(settings.Rules, rule)
 	}
 	return nil
 }
 
-func adaptiveIssuedDNS(raw []byte, compiled CompiledGraph) error {
+func adaptiveIssuedDNS(raw []byte, compiled CompiledGraph, settings *NetworkSettings) error {
 	root, ok := adaptiveIssuedObject(raw)
 	if !ok || len(root) != 4 || !adaptiveIssuedFields(root, "servers rules final strategy") {
 		return ErrInvalid
@@ -793,11 +806,13 @@ func adaptiveIssuedDNS(raw []byte, compiled CompiledGraph) error {
 		if e != nil || !adaptiveIssuedEqual(node, emitted) {
 			return ErrInvalid
 		}
+		settings.DNSServers[tag] = server
 	}
 	final, ok := adaptiveIssuedString(root, "final", true)
 	if !ok || !known[final] || !known["syn443_dns_system"] {
 		return ErrInvalid
 	}
+	settings.DNSFinal = final
 	rules, ok := root["rules"].([]any)
 	if !ok || len(rules) > 64 {
 		return ErrInvalid
@@ -835,6 +850,7 @@ func adaptiveIssuedDNS(raw []byte, compiled CompiledGraph) error {
 		if !adaptiveIssuedEqual(node, emitted) {
 			return ErrInvalid
 		}
+		settings.DNSRules = append(settings.DNSRules, DNSRule{HostMatch: match, Server: server, QueryTypes: queries})
 	}
 	return nil
 }
