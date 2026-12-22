@@ -15,6 +15,7 @@ var capabilityName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var capabilityDeviceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 const maximumCapabilityRevision = identity.MaxApprovedCapabilities - 3
+const previousInventoryLimit = 19
 
 // CapabilityState is availability, never an account grant or permission to
 // publish. Version0 comes from the immutable independently approved enrollment.
@@ -95,6 +96,54 @@ func matchesLegacyCapabilityEnrollment(ctx context.Context, query CapabilityQuer
 	return matched, err
 }
 
+// Only a byte-for-byte approved predecessor can be returned to a rolled
+// back APK. Never synthesize an inventory by filtering the current head.
+func verifiedInventoryAncestor(ctx context.Context, query CapabilityQuery, device string, original, caps []string, raw []byte, version int64) (CapabilityState, error) {
+	if version == 0 {
+		initial, _, err := canonicalCapabilities(original)
+		if err != nil || !slices.Equal(initial, caps) {
+			return CapabilityState{}, ErrUnavailable
+		}
+	} else {
+		var stored []byte
+		err := query.QueryRowContext(ctx, `SELECT capabilities FROM identity_capability_versions
+     WHERE device=$1 AND revision=$2 AND body_hash=$3`, device, version, identity.Hash(raw)).Scan(&stored)
+		if err != nil || !slices.Equal(stored, raw) {
+			return CapabilityState{}, ErrUnavailable
+		}
+	}
+	return CapabilityState{Capabilities: caps, Version: version, Hash: identity.Hash(raw)}, nil
+}
+
+// An older APK may have upgraded from its full HTTPS-body inventory,
+// with the detector already approved or approved in the same transaction.
+// An absent predecessor is not a smaller grant. Writes still target the head.
+func beforeExtendedInventory(ctx context.Context, query CapabilityQuery, device string, approved CapabilityState, original []string) (CapabilityState, error) {
+	candidate := approved.Capabilities
+	for _, marker := range []string{"netbird.direct", "netbird.vless", policy.NetBirdRestricted} {
+		if prior := withoutLegacyOptionalCapability(candidate, marker); prior != nil {
+			candidate = prior
+		}
+	}
+	for len(candidate) >= 16 {
+		if len(candidate) <= previousInventoryLimit {
+			caps, raw, err := canonicalCapabilities(candidate)
+			if err != nil {
+				return CapabilityState{}, ErrUnavailable
+			}
+			version, ok, err := legacyCapabilityRevision(ctx, query, device, approved, caps, raw)
+			if err != nil {
+				return CapabilityState{}, err
+			}
+			if ok {
+				return verifiedInventoryAncestor(ctx, query, device, original, caps, raw, version)
+			}
+		}
+		candidate = withoutLegacyOptionalCapability(candidate, policy.CellularDetectionCapability)
+	}
+	return CapabilityState{}, errClientCapabilityRequired
+}
+
 // A legacy client reads availability before attempting same-key enrollment.
 // It can repeat its 17-name XMux declaration or the previous 16-name one,
 // never an invented subset or the hash of an unrelated revision. The head
@@ -117,20 +166,7 @@ func legacyReadSnapshot(ctx context.Context, query CapabilityQuery, device strin
 			return CapabilityState{}, err
 		}
 		if matched {
-			if version == 0 {
-				initial, _, err := canonicalCapabilities(original)
-				if err != nil || !slices.Equal(initial, caps) {
-					return CapabilityState{}, ErrUnavailable
-				}
-			} else {
-				var stored []byte
-				err = query.QueryRowContext(ctx, `SELECT capabilities FROM identity_capability_versions
-     WHERE device=$1 AND revision=$2 AND body_hash=$3`, device, version, identity.Hash(raw)).Scan(&stored)
-				if err != nil || !slices.Equal(stored, raw) {
-					return CapabilityState{}, ErrUnavailable
-				}
-			}
-			return CapabilityState{Capabilities: caps, Version: version, Hash: identity.Hash(raw)}, nil
+			return verifiedInventoryAncestor(ctx, query, device, original, caps, raw, version)
 		}
 		if len(candidate) != 17 {
 			break
@@ -144,8 +180,12 @@ func legacyCapabilityRevision(ctx context.Context, query CapabilityQuery, device
 	if approved.Version < 1 || len(declared) < 16 || len(declared) >= len(approved.Capabilities) {
 		return 0, false, nil
 	}
-	// All three optional approvals can arrive in any order or together.
+	// Optional approvals can arrive in any order or together.
 	// Their projections alone are not proof that an older build was approved.
+	markers := []string{policy.RouteHTTPSBody, policy.CellularDetectionCapability, policy.RouteXHTTPXMux}
+	if len(approved.Capabilities) > previousInventoryLimit {
+		markers = append(markers, "netbird.direct", "netbird.vless", policy.NetBirdRestricted)
+	}
 	generations := make(map[string]int)
 	var collect func([]string)
 	collect = func(caps []string) {
@@ -161,7 +201,7 @@ func legacyCapabilityRevision(ctx context.Context, query CapabilityQuery, device
 		if len(caps) == len(declared) {
 			return
 		}
-		for _, marker := range []string{policy.RouteHTTPSBody, policy.CellularDetectionCapability, policy.RouteXHTTPXMux} {
+		for _, marker := range markers {
 			if prior := withoutLegacyOptionalCapability(caps, marker); prior != nil {
 				collect(prior)
 			}
@@ -173,7 +213,7 @@ func legacyCapabilityRevision(ctx context.Context, query CapabilityQuery, device
 		return 0, false, nil
 	}
 	// Follow only the actual immutable predecessor chain, bounded to the
-	// three optional additions. A single approval may have added several.
+	// optional additions. A single approval may have added several.
 	hash := approved.Hash
 	revision := approved.Version
 	for ; revision > 0 && generations[hash] > len(declared); revision-- {

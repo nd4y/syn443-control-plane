@@ -25,16 +25,23 @@ print(f'Contract {lock["version"]}: hashes, {len(data["cases"])} valid and {len(
 enrollment_api = json.loads((root / "contracts/v1/enrollment-openapi.json").read_text())
 inventory_schemas = enrollment_api["components"]["schemas"]
 for name in ("Enroll", "CapabilityInput", "CapabilitySnapshot"):
-    assert inventory_schemas[name]["properties"]["capabilities"]["maxItems"] == 19
+    assert inventory_schemas[name]["properties"]["capabilities"]["maxItems"] == 22
 for name in ("CapabilitySnapshot", "CapabilityRequest"):
-    assert inventory_schemas[name]["properties"]["version"]["maximum"] == 16
+    assert inventory_schemas[name]["properties"]["version"]["maximum"] == 19
 hint = "X-SYN443-Device-Capability-Schema"
 for path, methods in enrollment_api["paths"].items():
     for method, action in methods.items():
         if not isinstance(action, dict):
             continue
         proof_marker = [p for p in action.get("parameters", []) if p.get("name") == "X-SYN443-Accept-HTTPS-Body"]
-        negotiated = method == "get" and path in {"/v1/device/policy", "/v1/device/capabilities", "/v1/devices/capabilities"}
+        inventory = method in ("get", "post") and path in {"/v1/device/capabilities", "/v1/devices/capabilities"}
+        extension = [p for p in action.get("parameters", []) if p.get("name") == "X-SYN443-Accept-Extended-Capabilities"]
+        assert len(extension) == int(inventory)
+        if inventory:
+            item, = extension
+            assert item["in"] == "header" and item["required"] is False
+            assert item["schema"] == {"type": "string", "const": "1"}
+        negotiated = inventory or (method == "get" and path == "/v1/device/policy")
         assert len(proof_marker) == int(negotiated)
         if negotiated:
             marker, = proof_marker
@@ -48,7 +55,8 @@ for path, methods in enrollment_api["paths"].items():
             )
             assert (header is not None) == expected
             if expected:
-                assert header["schema"] == {"type": "string", "enum": ["18/15", "19/16"]}
+                versions = ["18/15", "19/16"] + (["22/19"] if inventory else [])
+                assert header["schema"] == {"type": "string", "enum": versions}
 
 # LOG-07 is a data/model contract, not an enabled endpoint or trusted permit.
 assert {"support-status.schema.json", "support-status-vectors.json"} <= lock["files"].keys()

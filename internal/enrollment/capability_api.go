@@ -29,6 +29,7 @@ type CapabilityRequestView struct {
 }
 type CapabilityReceipt struct {
 	legacyRead bool   // GET negotiation only. Never serialized into approval evidence.
+	extended   bool   // HTTP representation limit only. The publisher authenticates the signed body.
 	Token      string `json:"token"`
 	Proof      string `json:"proof"`
 	URI        string `json:"uri"`
@@ -70,6 +71,12 @@ func (s *Store) queueCapability(ctx context.Context, tx *sql.Tx, a account, devi
 		return nil, e
 	}
 	if len(raw) == 0 {
+		if !receipt.extended && len(state.Capabilities) > previousInventoryLimit {
+			state, e = beforeExtendedInventory(ctx, tx, device, state, request.Capabilities)
+			if e != nil {
+				return nil, e
+			}
+		}
 		if receipt.legacyRead {
 			state, e = legacyReadSnapshot(ctx, tx, device, state, request.Capabilities)
 			if e != nil {
@@ -81,6 +88,9 @@ func (s *Store) queueCapability(ctx context.Context, tx *sql.Tx, a account, devi
 	input, e := capabilityInput(raw)
 	if e != nil {
 		return nil, e
+	}
+	if len(input.Capabilities) > previousInventoryLimit && !receipt.extended {
+		return nil, identity.ErrInvalid
 	}
 	var savedHash, savedKind, savedGrant string
 	view := CapabilityRequestView{RequestID: input.RequestID}

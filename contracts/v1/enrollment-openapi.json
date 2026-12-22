@@ -500,7 +500,7 @@
             "headers": {
               "Cache-Control": {"schema": {"const": "no-store"}},
               "X-SYN443-Device-Capability-Schema": {
-                "description": "Optional only for client_capability_required after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1 or route.https-body.v1. Clients that opt in to HTTPS body checks receive 19/16. Legacy clients receive 18/15. It is not a per-device row, approval, enrollment permission or classic rollout hint. All unrelated failures omit it.",
+                "description": "Optional only for client_capability_required after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1 or route.https-body.v1. Clients that opt in to HTTPS body checks receive 19/16 or, with the extended inventory flag, 22/19. Legacy clients receive 18/15. It is not a per-device row, approval, enrollment permission or classic rollout hint. All unrelated failures omit it.",
                 "schema": {"type": "string", "enum": ["18/15", "19/16"]}
               }
             },
@@ -529,7 +529,7 @@
             "description": "Device/key-scoped payload version2: ES256/JCS policy binds targetDevice and keyThumbprint to the client-owned P-256 key. A registration response device ID alone is insufficient.",
             "headers": {
               "X-SYN443-Device-Capability-Schema": {
-                "description": "Optional only after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1 or route.https-body.v1. Clients that opt in to HTTPS body checks receive 19/16. Legacy clients receive 18/15. It is not a per-device row, approval, enrollment permission or classic rollout hint. Classic and XMUX-only policies omit it; signed body and ETag are unchanged.",
+                "description": "Optional only after the current key-bound policy was authenticated and verified to require network.cellular-detection.v1 or route.https-body.v1. Clients that opt in to HTTPS body checks receive 19/16 or, with the extended inventory flag, 22/19. Legacy clients receive 18/15. It is not a per-device row, approval, enrollment permission or classic rollout hint. Classic and XMUX-only policies omit it; signed body and ETag are unchanged.",
                 "schema": {"type": "string", "enum": ["18/15", "19/16"]}
               },
               "X-SYN443-Measurement-Scope": {
@@ -854,11 +854,18 @@
         ],
         "parameters": [
           {
+            "name": "X-SYN443-Accept-Extended-Capabilities",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "A single 1 together with the HTTPS body flag negotiates up to 22 names and revision 19. Both are required for proposals above 19. A smaller reader receives an exact approved predecessor or 409. This does not opt in to any policy feature."
+          },
+          {
             "name": "X-SYN443-Accept-HTTPS-Body",
             "in": "header",
             "required": false,
             "schema": { "type": "string", "const": "1" },
-            "description": "A single 1 requests the full current approval, up to 19 names and revision 16. Without it, a body-capable head requires an exact historical declaration for legacy login or returns 409."
+            "description": "A single 1 requests up to 19 names and revision 16 unless the extended inventory is also requested. Without it, a body-capable head requires an exact historical declaration for legacy login or returns 409."
           },
           {
             "name": "DPoP",
@@ -913,10 +920,10 @@
             "description": "Current approval or the last compatible historical declaration.",
             "headers": {
               "X-SYN443-Device-Capability-Schema": {
-                "description": "Maximum capability count and approved history revision. Clients that opt in to HTTPS body checks receive 19/16. Legacy clients receive 18/15. Proposals still require independent approval.",
+                "description": "Maximum capability count and approved history revision. Clients that opt in to HTTPS body checks receive 19/16 or, with the extended inventory flag, 22/19. Legacy clients receive 18/15. Proposals still require independent approval.",
                 "schema": {
                   "type": "string",
-                  "enum": ["18/15", "19/16"]
+                  "enum": ["18/15", "19/16", "22/19"]
                 }
               }
             },
@@ -939,6 +946,20 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-SYN443-Accept-HTTPS-Body",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "Must be sent exactly once with value 1 for extended proposals above 19 names."
+          },
+          {
+            "name": "X-SYN443-Accept-Extended-Capabilities",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "A single 1 together with the HTTPS body flag negotiates up to 22 names and revision 19. Both are required for proposals above 19. A smaller reader receives an exact approved predecessor or 409. This does not opt in to any policy feature."
+          },
           {
             "name": "DPoP",
             "in": "header",
@@ -1022,11 +1043,18 @@
         ],
         "parameters": [
           {
+            "name": "X-SYN443-Accept-Extended-Capabilities",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "A single 1 together with the HTTPS body flag negotiates up to 22 names and revision 19. Both are required for proposals above 19. A smaller reader receives an exact approved predecessor or 409. This does not opt in to any policy feature."
+          },
+          {
             "name": "X-SYN443-Accept-HTTPS-Body",
             "in": "header",
             "required": false,
             "schema": { "type": "string", "const": "1" },
-            "description": "A single 1 requests the full current approval, up to 19 names and revision 16. Without it, a body-capable head requires an exact historical declaration for legacy login or returns 409."
+            "description": "A single 1 requests up to 19 names and revision 16 unless the extended inventory is also requested. Without it, a body-capable head requires an exact historical declaration for legacy login or returns 409."
           },
           {
             "name": "DPoP",
@@ -1098,6 +1126,20 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-SYN443-Accept-HTTPS-Body",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "Must be sent exactly once with value 1 for extended proposals above 19 names."
+          },
+          {
+            "name": "X-SYN443-Accept-Extended-Capabilities",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "A single 1 together with the HTTPS body flag negotiates up to 22 names and revision 19. Both are required for proposals above 19. A smaller reader receives an exact approved predecessor or 409. This does not opt in to any policy feature."
+          },
           {
             "name": "DPoP",
             "in": "header",
@@ -1553,8 +1595,8 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 19,
-            "description": "New keys declare at most 18 capabilities. The upper bound of 19 is reserved for an existing key with a matching approved inventory.",
+            "maxItems": 22,
+            "description": "New keys declare at most 18 capabilities. The upper bound of 22 is reserved for an existing key with a matching approved inventory.",
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -1782,7 +1824,7 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 19,
+            "maxItems": 22,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -1804,7 +1846,7 @@
           "version": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 16
+            "maximum": 19
           },
           "hash": {
             "type": "string",
@@ -1813,7 +1855,7 @@
           "capabilities": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 19,
+            "maxItems": 22,
             "uniqueItems": true,
             "items": {
               "type": "string",
@@ -1850,7 +1892,7 @@
           "version": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 16
+            "maximum": 19
           },
           "hash": {
             "type": "string",
