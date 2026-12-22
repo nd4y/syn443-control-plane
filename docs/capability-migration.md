@@ -1,7 +1,7 @@
 # Independently approved device capabilities
 
 The original approved enrollment request and receipt remain immutable. A fresh
-login with a different set receives409 `capabilities_update_required`; it cannot
+login with a different set receives HTTP 409 `capabilities_update_required`. It cannot
 replace that evidence, mint an extra session on conflict or upgrade itself.
 Capability availability does not widen an account grant or publish a VPN policy.
 
@@ -14,14 +14,33 @@ original approved request. Neither endpoint accepts a target device/owner URL.
 The authenticated device snapshot returns one `X-SYN443-Device-Capability-Schema`
 header. Existing readers receive `18/15`. A single
 `X-SYN443-Accept-HTTPS-Body: 1` on the device GET selects `19/16` for
-the maximum inventory and history revision supported by this API.
+the inventory and history revision. On the two capability endpoints,
+sending both the HTTPS body header and
+`X-SYN443-Accept-Extended-Capabilities: 1` exactly once selects `22/19`.
+The OIDC endpoint negotiates the same inventory without a schema header.
+Older clients reading an expanded inventory, including a 19-name
+intermediate NetBird upgrade, receive an exact predecessor from the
+original enrollment or the immutable approval chain. One batch can add
+the NetBird features together with XMux, HTTPS body checks or the
+detector. A missing compatible predecessor returns 409.
+The policy endpoint retains its independent representation checks.
+
+Migrate all services before approving the larger inventory. Migration
+raises the history constraint from revision 16 to 19 without modifying
+existing approvals. An older publisher cannot process expanded heads.
+Once an expanded approval exists, keep a compatible server during an APK
+rollback. Do not truncate the history or drop an approved capability.
 Device proposals still require independent publisher approval.
 A client with a legacy snapshot and no schema hint can continue reading its
 compatible signed policy using the approved capabilities it already has.
 
 POST to the same endpoint submits closed `requestId`, `previousHash` and
 `capabilities`. The set must retain all currently approved features, contain the
-three base capabilities, and have at most 19 distinct bounded names. Reordering
+three base capabilities, and have at most 22 distinct bounded names.
+Proposals above 19 require both headers on POST. The signed policy retains
+its own 16-requirement limit. Enrollment for a fresh key retains its
+18-name limit. Neither detection nor automatic switching is enabled by
+negotiating inventory size. Reordering
 and an already aligned set do not create another version. A changed request
 under the same ID conflicts; a lost acknowledgement returns the original result
 after authentication/live scope is checked again. Only API request columns are
@@ -47,8 +66,8 @@ and roles before starting the updated binaries; runtime never self-migrates.
 
 Pending requests are limited to4 and retained request receipts to64 per device.
 Expired queued requests are rejected and credentials erased; terminal metadata
-is cleaned after24hours in bounded batches. Strict capability additions imply at
-most 16 approved versions. Historical availability is non-secret and immutable.
+is cleaned after 24 hours in bounded batches. Strict capability additions imply at
+most 19 approved versions. Historical availability is non-secret and immutable.
 Current head/version/hash/canonical-body corruption fails closed. Original
 enrollment evidence, local device keys, sessions and native VPN intent are not
 rewritten by an upgrade. Ordinary renewal and actual configuration previews use

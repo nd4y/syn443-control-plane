@@ -22,6 +22,7 @@ const acceptAdaptiveXMux = "X-SYN443-Accept-Adaptive-XMux"
 const acceptCellularDetection = "X-SYN443-Accept-Cellular-Detection"
 const acceptRestrictedNetBird = "X-SYN443-Accept-NetBird-Restricted"
 const acceptHTTPSBody = "X-SYN443-Accept-HTTPS-Body"
+const acceptExtendedCapabilities = "X-SYN443-Accept-Extended-Capabilities"
 const deviceCapabilitySchemaHeader = "X-SYN443-Device-Capability-Schema"
 
 func acceptedFeature(r *http.Request, header string) bool {
@@ -45,7 +46,25 @@ func acceptsPolicyRepresentation(r *http.Request, required []string) bool {
 	return true
 }
 
+// Availability negotiation is distinct from the feature opt-ins on policy
+// delivery. A reader can understand a larger inventory without saying that
+// a particular overlay can start.
+func extendedCapabilityReader(r *http.Request) bool {
+	return acceptedFeature(r, acceptHTTPSBody) && acceptedFeature(r, acceptExtendedCapabilities)
+}
+
+func capabilityReceipt(r *http.Request, token, uri string, now time.Time) CapabilityReceipt {
+	return CapabilityReceipt{
+		legacyRead: r.Method == http.MethodGet && !acceptedFeature(r, acceptHTTPSBody),
+		extended:   extendedCapabilityReader(r),
+		Token:      token, Proof: r.Header.Get("DPoP"), URI: uri, AcceptedAt: now.Unix(),
+	}
+}
+
 func deviceCapabilitySchema(r *http.Request) string {
+	if r.URL != nil && r.URL.Path == "/v1/device/capabilities" && extendedCapabilityReader(r) {
+		return "22/19"
+	}
 	if acceptedFeature(r, acceptHTTPSBody) {
 		return "19/16"
 	}
@@ -452,7 +471,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failure(w, identity.ErrInvalid)
 			return
 		}
-		value, e := a.Store.CapabilityOIDC(ctx, principal, proof, raw, CapabilityReceipt{legacyRead: r.Method == http.MethodGet && !acceptedFeature(r, acceptHTTPSBody), Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
+		value, e := a.Store.CapabilityOIDC(ctx, principal, proof, raw, capabilityReceipt(r, token, a.Origin+path, now), now)
 		if e != nil {
 			failure(w, e)
 			return
@@ -584,7 +603,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/v1/device/capabilities" {
-		value, e := a.Store.CapabilityDevice(ctx, binding, token, proof, raw, CapabilityReceipt{legacyRead: r.Method == http.MethodGet && !acceptedFeature(r, acceptHTTPSBody), Token: token, Proof: r.Header.Get("DPoP"), URI: a.Origin + path, AcceptedAt: now.Unix()}, now)
+		value, e := a.Store.CapabilityDevice(ctx, binding, token, proof, raw, capabilityReceipt(r, token, a.Origin+path, now), now)
 		if e != nil {
 			failure(w, e)
 			return

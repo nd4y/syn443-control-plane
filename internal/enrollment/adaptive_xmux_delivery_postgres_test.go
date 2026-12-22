@@ -117,7 +117,7 @@ func TestSQLCellularRecoveryHintRequiresCurrentVerifiedPublication(t *testing.T)
 	r := fetch()
 	expect(t, r, http.StatusOK)
 	if values := r.Header().Values(deviceCapabilitySchemaHeader); len(values) != 1 || values[0] != "18/15" ||
-		identity.MaxDeviceCapabilities != 18 || identity.MaxApprovedCapabilities != 19 || maximumCapabilityRevision != 16 {
+		identity.MaxDeviceCapabilities != 18 || identity.MaxApprovedCapabilities != 22 || maximumCapabilityRevision != 19 {
 		t.Fatal("verified delivery did not match the fixed API schema generation")
 	}
 	revision, sealed, envelope := publishedConfiguration(t, f, device.DeviceID)

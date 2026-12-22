@@ -55,7 +55,7 @@ const MaxDeviceCapabilities = 18
 
 // MaxApprovedCapabilities includes the independently approved additive upgrade
 // that an existing device may also present during reauthentication.
-const MaxApprovedCapabilities = 19
+const MaxApprovedCapabilities = 22
 
 // DecodeOperatorDocument is the owner-file entry point, not an identity request.
 func DecodeOperatorDocument(raw []byte, dst any) error { return DecodeConfiguration(raw, dst) }

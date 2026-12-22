@@ -666,3 +666,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"enrollment-openapi[.]json": "a9fb6f28f767ac72119ece17dfc32854e23dc8099c692cdd61193b5a4de55548",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public enrollment-openapi.json extended inventory negotiation contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"enrollment-openapi[.]json": "6fc16033587f800a35177ac54857bf1b558ce0d02aa7377dbd891ba484e41821",?\s*$''']
