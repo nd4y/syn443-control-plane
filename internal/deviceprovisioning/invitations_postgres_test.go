@@ -53,8 +53,13 @@ func (f *fixture) approve(t *testing.T, state invitation.ClaimState) {
 }
 func (f *fixture) invitationAPI(t *testing.T, store *enrollment.Store) *enrollment.API {
 	t.Helper()
+	return f.invitationAPIWithVerifier(t, store, f.v)
+}
+
+func (f *fixture) invitationAPIWithVerifier(t *testing.T, store *enrollment.Store, verifier enrollment.Verifier) *enrollment.API {
+	t.Helper()
 	roots := map[string]*ecdsa.PublicKey{"fixture-root": &f.key.PublicKey}
-	api, e := enrollment.NewAPI(store, f.v, "https://api.example.invalid", roots, false)
+	api, e := enrollment.NewAPI(store, verifier, "https://api.example.invalid", roots, false)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -329,6 +334,15 @@ func (v unavailableInvitationVerifier) Verify(ctx context.Context, _ string, _ t
 }
 
 func TestSQLApprovedInvitationRetrievesBoundPolicyWhileIdPResponds503(t *testing.T) {
+	checkApprovedInvitationDuringIdPOutage(t, false)
+}
+
+func TestSQLApprovedInvitationRetrievesBoundPolicyAfterColdStartWithIdP503(t *testing.T) {
+	checkApprovedInvitationDuringIdPOutage(t, true)
+}
+
+func checkApprovedInvitationDuringIdPOutage(t *testing.T, coldStart bool) {
+	t.Helper()
 	f := newFixture(t)
 	bridge, _, store := f.bridge(t)
 	state := f.approved(t)
@@ -340,9 +354,14 @@ func TestSQLApprovedInvitationRetrievesBoundPolicyWhileIdPResponds503(t *testing
 	if err := publisher.RunOnce(t.Context(), f.now); err != nil {
 		t.Fatal(err)
 	}
+	// Only an already approved, published device survives the outage.
+	before := invitationAuthoritySnapshot(t, 1, 0)
+	const realm = "/realms/device"
+	const discovery = realm + "/.well-known/openid-configuration"
 	var lookups atomic.Int32
 	identityProvider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if r.TLS == nil || r.Method != http.MethodGet || r.RequestURI != discovery {
+			t.Error("unexpected issuer request")
 			http.NotFound(w, r)
 			return
 		}
@@ -350,10 +369,23 @@ func TestSQLApprovedInvitationRetrievesBoundPolicyWhileIdPResponds503(t *testing
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer identityProvider.Close()
-	api := f.invitationAPI(t, store)
 	idpClient := identityProvider.Client()
 	idpClient.Timeout = 5 * time.Second
-	api.Verifier = unavailableInvitationVerifier{client: idpClient, url: identityProvider.URL}
+	var verifier enrollment.Verifier
+	if coldStart {
+		// The real API verifier starts without cached keys. Discovery fails
+		// before the first API request and Verify must honor its backoff.
+		config := enrollment.Config{Issuer: identityProvider.URL + realm, Audience: "syn443-api", ClientID: "syn443-android"}
+		provider, chat, err := config.APIProviders(t.Context(), idpClient.Transport, true)
+		if err != nil || provider == nil || chat != nil || lookups.Load() != 1 {
+			t.Fatal("invitation verifier did not start after discovery returned 503", err, lookups.Load())
+		}
+		verifier = provider
+	} else {
+		// Exercise a 503 during ordinary enrollment on an already running API.
+		verifier = unavailableInvitationVerifier{client: idpClient, url: identityProvider.URL + discovery}
+	}
+	api := f.invitationAPIWithVerifier(t, store, verifier)
 	server := httptest.NewTLSServer(api)
 	defer server.Close()
 	client := server.Client()
@@ -382,8 +414,14 @@ func TestSQLApprovedInvitationRetrievesBoundPolicyWhileIdPResponds503(t *testing
 		}
 		return response.StatusCode, response.Header.Get("Content-Type"), body
 	}
+	if !coldStart && lookups.Load() != 0 {
+		t.Fatal("issuer requested before ordinary enrollment")
+	}
 	if got, _, _ := call(http.MethodPost, "/v1/devices/enroll", token, "", []byte(`{}`)); got != http.StatusUnauthorized || lookups.Load() != 1 {
 		t.Fatal("ordinary enrollment did not exercise the unavailable IdP", got, lookups.Load())
+	}
+	if invitationAuthoritySnapshot(t, 1, 0) != before {
+		t.Fatal("failed OIDC enrollment changed the approved invitation or device")
 	}
 	id, _ := random()
 	finish, _ := json.Marshal(invitation.DeviceRequest{ID: state.ID, RequestID: id})
@@ -402,6 +440,7 @@ func TestSQLApprovedInvitationRetrievesBoundPolicyWhileIdPResponds503(t *testing
 	if value, err := policy.VerifyBound(string(signedPolicy), roots, session.DeviceID, thumb, f.now.Add(3*time.Second)); err != nil || value.Revision != 1 {
 		t.Fatal("the returned policy did not verify for the original device key")
 	}
+	invitationAuthoritySnapshot(t, 1, 1)
 }
 
 func TestSQLPublisherRechecksRevocationAndFailureBackoff(t *testing.T) {

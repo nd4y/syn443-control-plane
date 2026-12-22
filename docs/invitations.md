@@ -65,6 +65,23 @@ ciphertext key, installation anchor, signed descriptor and pinned admin verifier
 settings. API, worker and control origins/issuers must agree; startup refuses an
 unexpected runtime SQL role. The source worker receives no invitation key.
 
+When an approved invitation already has a published policy, the enrollment
+API can restart even if discovery or signing key retrieval temporarily fails
+at the configured identity provider. This exception applies only after
+validation of the invitation descriptor, origin, issuer, service and database
+role. HTTP 502, 503 and 504, connection refusal, DNS failures and request
+timeouts before response headers can start the device verifier with no keys.
+The same rule applies to an independent web chat verifier for the same issuer.
+Each verifier rejects tokens until its own pinned discovery and key validation
+succeed. After the 30 second retry interval, a request can trigger recovery.
+Cancellation, bad certificates, redirects and invalid metadata fail startup.
+
+A different chat issuer, separate archive download authority, publication
+worker and operator services retain their normal startup requirements. This
+path cannot issue or approve invitations during an outage or replace an
+expired device session. The usual device proof, nonce, expiry and revocation
+checks remain mandatory.
+
 The publication worker independently verifies original issue/approval/claim
 receipts, then creates the ordinary unapproved identity device under exact
 account/invitation/version fences. Per-item30-second backoff prevents a bad

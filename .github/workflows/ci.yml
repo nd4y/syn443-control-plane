@@ -172,6 +172,11 @@ jobs:
           jq -es '
             map(select(.Action != "output")) as $events
             | all([
+                ["identity", "TestInvitationProviderTransientStartup"],
+                ["identity", "TestInvitationProviderRejectsUntrustedMetadata"],
+                ["identity", "TestInvitationProviderRejectsCancelledContext"],
+                ["identity", "TestInvitationProviderRecoveryKeepsOIDCBindings"],
+                ["enrollment", "TestAPIProvidersIsolateInvitationOutageFromOtherIssuers"],
                 ["subscriptions", "TestLastModifiedOnlySurvivesConditionalRevalidation"],
                 ["subscriptions", "TestMihomoRejectsCustomTagsOnValidProfiles"],
                 ["subscriptions", "TestHTTPSGzipQuotaAndConditionalCache"],
@@ -1513,6 +1518,8 @@ jobs:
                 "TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice/canceled_window_hides_retained_counters",
                 "TestAdvisoryResetRequiresOnlineExactAuthorityAndSpendsNonceOnce",
                 "TestSQLInvitationToPublisherToNormalSessionAndCancellation",
+                "TestSQLApprovedInvitationRetrievesBoundPolicyWhileIdPResponds503",
+                "TestSQLApprovedInvitationRetrievesBoundPolicyAfterColdStartWithIdP503",
                  "TestSQLExistingKeyCannotBeReassignedByInvitation",
                  "TestHistoricalConfigurationRestorePreservesDraftReplayAndFencesOldWriter",
                  "TestConfigurationHTTPOriginalReceiptPreviewPublishAndPoll",

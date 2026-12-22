@@ -88,9 +88,35 @@ func (c Config) ValidateChat() error {
 	return nil
 }
 
+// APIProviders may tolerate a temporary issuer outage only after the
+// enrollment API has installed the validated invitation store. Web chat has
+// its own credentials and must never switch to another issuer on failure.
+func (c Config) APIProviders(ctx context.Context, transport http.RoundTripper, invitations bool) (*identity.Provider, Verifier, error) {
+	if c.ValidateChat() != nil {
+		return nil, nil, identity.ErrInvalid
+	}
+	create := identity.NewProvider
+	if invitations {
+		create = identity.NewInvitationEnrollmentProvider
+	}
+	device, err := create(ctx, c.Issuer, c.Audience, c.ClientID, transport, c.FixtureHTTP)
+	if err != nil {
+		return nil, nil, err
+	}
+	web, err := c.chatProvider(ctx, transport, invitations)
+	if err != nil {
+		return nil, nil, err
+	}
+	return device, web, nil
+}
+
 // ChatProvider pins one operator-owned web issuer. An omitted override preserves
 // existing deployments; it never tries multiple issuers or borrows device tokens.
 func (c Config) ChatProvider(ctx context.Context, transport http.RoundTripper) (Verifier, error) {
+	return c.chatProvider(ctx, transport, false)
+}
+
+func (c Config) chatProvider(ctx context.Context, transport http.RoundTripper, invitations bool) (Verifier, error) {
 	if e := c.ValidateChat(); e != nil {
 		return nil, e
 	}
@@ -101,7 +127,11 @@ func (c Config) ChatProvider(ctx context.Context, transport http.RoundTripper) (
 	if c.ChatWebIssuer != "" {
 		issuer = c.ChatWebIssuer
 	}
-	provider, e := identity.NewProvider(ctx, issuer, c.ChatWebAudience, c.ChatWebClientID, transport, c.FixtureHTTP)
+	create := identity.NewProvider
+	if invitations && issuer == c.Issuer {
+		create = identity.NewInvitationEnrollmentProvider
+	}
+	provider, e := create(ctx, issuer, c.ChatWebAudience, c.ChatWebClientID, transport, c.FixtureHTTP)
 	if e != nil {
 		return nil, e
 	}

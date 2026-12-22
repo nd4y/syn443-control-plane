@@ -3,10 +3,13 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -19,7 +22,24 @@ type Provider struct {
 	attempted time.Time
 }
 
+var errProviderOffline = errors.New("identity provider unavailable")
+
 func NewProvider(ctx context.Context, issuer, audience, clientID string, transport http.RoundTripper, loopbackFixture bool) (*Provider, error) {
+	return newProvider(ctx, issuer, audience, clientID, transport, loopbackFixture, false)
+}
+
+// NewInvitationEnrollmentProvider lets an invitation-enabled enrollment API
+// resume serving already authorized devices when the issuer is offline.
+// It cannot grant an OIDC identity without successful discovery and JWKS.
+// All other services retain the eager startup check in NewProvider.
+func NewInvitationEnrollmentProvider(ctx context.Context, issuer, audience, clientID string, transport http.RoundTripper, loopbackFixture bool) (*Provider, error) {
+	return newProvider(ctx, issuer, audience, clientID, transport, loopbackFixture, true)
+}
+
+func newProvider(ctx context.Context, issuer, audience, clientID string, transport http.RoundTripper, loopbackFixture, allowOffline bool) (*Provider, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return nil, ErrInvalid
+	}
 	u, e := url.Parse(issuer)
 	if audience == "" || clientID == "" || len(audience) > 128 || len(clientID) > 128 || e != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || u.Host == "" || strings.HasSuffix(issuer, "/") || u.Scheme != "https" && !(loopbackFixture && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "") {
 		return nil, ErrInvalid
@@ -28,8 +48,17 @@ func NewProvider(ctx context.Context, issuer, audience, clientID string, transpo
 		transport = &http.Transport{Proxy: nil, ResponseHeaderTimeout: 3 * time.Second, MaxIdleConns: 4, IdleConnTimeout: 30 * time.Second}
 	}
 	p := &Provider{gate: make(chan struct{}, 1), oidc: OIDC{Issuer: issuer, Audience: audience, Client: clientID}, client: &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	if e = p.reload(ctx, time.Now()); e != nil {
-		return nil, e
+	e = p.reload(ctx, time.Now())
+	if ctx.Err() != nil {
+		return nil, ErrInvalid
+	}
+	if e == errProviderOffline && allowOffline {
+		// A fresh provider has no keys. Verify will retry through the same
+		// single-flight gate after its ordinary thirty-second backoff.
+		return p, nil
+	}
+	if e != nil {
+		return nil, ErrInvalid
 	}
 	return p, nil
 }
@@ -40,10 +69,20 @@ func (p *Provider) get(ctx context.Context, endpoint string) ([]byte, error) {
 	}
 	r, e := p.client.Do(req)
 	if e != nil {
+		var dns *net.DNSError
+		var failure net.Error
+		if ctx.Err() == nil && (errors.As(e, &dns) || errors.Is(e, syscall.ECONNREFUSED) ||
+			errors.As(e, &failure) && failure.Timeout()) {
+			return nil, errProviderOffline
+		}
 		return nil, ErrInvalid
 	}
 	defer r.Body.Close()
-	if r.StatusCode != 200 {
+	switch r.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return nil, errProviderOffline
+	default:
 		return nil, ErrInvalid
 	}
 	raw, e := io.ReadAll(io.LimitReader(r.Body, 65537))
@@ -84,7 +123,7 @@ func (p *Provider) Verify(ctx context.Context, token string, now time.Time) (Pri
 	case <-ctx.Done():
 		return Principal{}, ErrInvalid
 	}
-	if time.Since(p.loaded) > 5*time.Minute {
+	if p.loaded.IsZero() || time.Since(p.loaded) > 5*time.Minute {
 		if time.Since(p.attempted) < 30*time.Second {
 			return Principal{}, ErrInvalid
 		}
