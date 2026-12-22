@@ -468,10 +468,22 @@ async function startDetectorBridge(page,request,options={remoteChanged:true}){
 }
 async function meshSection(page,name){
  const menu=page.locator('#console-nav-toggle');
- if(await menu.isVisible()&&await menu.getAttribute('aria-expanded')==='false')await menu.click();
- await page.getByRole('link',{name,exact:true}).click();
+ const mobile=await menu.isVisible();
+ if(mobile){
+  await expect(menu).toHaveAttribute('aria-expanded','false');
+  await menu.click({timeout:5000});
+  await expect(menu).toHaveAttribute('aria-expanded','true');
+ }
+ const link=page.locator('#console-nav').getByRole('link',{name,exact:true});
+ await expect(link).toBeVisible();
+ await link.click({timeout:5000});
+ // A disabled button can still match while its section is hidden. Wait
+ // for hashchange to switch pages and close the previous mobile menu.
+ await expect(page.locator('#section-context')).toHaveText(name);
+ if(mobile)await expect(menu).toHaveAttribute('aria-expanded','false');
 }
 async function startMeshBridge(page,request,restore=false){
+ page.setDefaultTimeout(8000);
  const direct={tag:'mesh',overlayId:'team',resourceId:'provider-a',networkId:'team-a',identityEpoch:5,
   managementUrl:'https://overlay.example.invalid',hostname:'desk',mode:'direct'};
  const reserve={...direct,restrictedDetour:'proxy',directReturnIPv4:'1.1.1.1',directIceTimeoutSeconds:20};
