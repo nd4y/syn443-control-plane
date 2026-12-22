@@ -1,5 +1,28 @@
 # Implementation and acceptance snapshot
 
+## Control Plane verification on 2026-12-22
+
+[Main run 50946511938](https://github.com/nd4y/syn443-control-plane/actions/runs/50946511938)
+passed all eight jobs for `82ca4dae`. The reviewed evidence includes
+332 Playwright cases, of which 46 exercised the chat on the control surfaces.
+
+- **Support chat.** A session change blocks both a prepared upload and a
+  resumed upload before publication. Downloads require a fresh authorization
+  decision for every part. The credential check covers the tested HTTP
+  headers and bodies, eight SQL tables and the standard Go application log.
+  It does not examine an external reverse proxy or a handset log.
+- **Storage.** An owner can set pending and total byte limits, count limits
+  and the expiry of new uploads. The default lifetime is 24 hours.
+  Administrators must schedule the cleanup command. The limit change never
+  rewrites existing reservations. Published messages have a separate
+  [retention scope](support-chat.md#upload-capacity).
+- **Route selection.** A status-only HTTPS result can be diagnostic.
+  Automatic selection requires an independent application response on the
+  same path. Review existing plans before issuing an updated policy.
+- **Identity.** The isolated Keycloak tests exercise exact mobile redirects,
+  S256, proof binding and refresh with the original key. Live connectivity
+  and a new interactive login require separate evidence.
+
 ## Single overlay network
 
 PROTO-04 was verified on the two main branches. The provider, resource,
@@ -306,17 +329,21 @@ the cellular and background circumstances in the specification.
 
 ## Embedded engine build identification (MOD-07)
 
-Android v158 shows the source revisions of the embedded sing-box and NetBird
-modules in Diagnostics. The local archive includes both full revisions.
-The Android build checks those values against the native lock and the actual
-debug, release and upgrade packages. Diagnostics reads this metadata from
-the installed APK. The reviewed Android run passed all eight checks,
-including the display and archive tests on API 29, 35 and 37.
-The Control Plane Devices workspace shows the verified Android release and
-both engine revisions. A fresh device report with the matching build number
-opens the catalogue from the card. The revisions describe the reviewed APK.
-Device-reported versions, the complete compatibility matrix and live console acceptance remain
-open. [Android review and test evidence](https://github.com/nd4y/syn443-android/actions/runs/45262510774).
+The Devices workspace uses the reviewed Android v227 package metadata.
+The catalogue lists sing-box and NetBird by their upstream source revisions.
+A shortcut appears on the device card only when the client has reported
+the matching build recently. An unknown or expired build cannot inherit
+that shortcut. The revision labels describe the package. They do not prove
+that either engine is running on a device.
+
+The [Android main verification](https://github.com/nd4y/syn443-android/actions/runs/50870408963)
+passed 1,105 instrumentation cases on each of API 29, 35 and 37.0.
+The diagnostic screen test reads the packaged revisions before collection
+and checks the displayed values. The diagnostic archive includes both full
+hashes. The [Control Plane suite](https://github.com/nd4y/syn443-control-plane/actions/runs/50946511938)
+checked the two shortcut states with the previous catalogue. The current
+catalogue needs the same checks. A recent device report does not attest
+to the contents of an installed package.
 
 ## Personal policies (AC01)
 

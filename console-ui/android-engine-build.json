@@ -1,7 +1,7 @@
 {
-  "androidRevision": "5292786b4f23b87879ef10cb438c5ba875d35c91",
-  "versionCode": 220,
-  "versionName": "0.9.192-reserve-confirmation",
+  "androidRevision": "2a000c2e09147610fc01b0ec4ac20f8a3ab03362",
+  "versionCode": 227,
+  "versionName": "0.9.199-managed-write-guard",
   "engines": {
     "sing-box": "f4cd71253d9ce90126dcd78d58dd7428a6e622a0",
     "NetBird": "cf017119711184a0661062a0c8ac2043e4e8d411"
