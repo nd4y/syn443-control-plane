@@ -68,6 +68,7 @@ jobs:
       - run: python3 -m unittest discover -s tools -p 'test_nekobox_migration_preview.py'
       - run: python3 -m unittest discover -s tools -p 'test_overlay_image.py'
       - run: python3 -m unittest discover -s tools -p 'test_web_image_acceptance.py'
+      - run: python3 -m unittest discover -s tools -p 'test_chat_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_native_publication_evidence.py'
       - run: python3 -m unittest discover -s tools -p 'test_enrollment_release.py'
       - run: python3 -m unittest discover -s tools -p 'test_release_licenses.py'
@@ -261,6 +262,21 @@ jobs:
               ][];
               . as $case
               | [$events[] | select(.Package == ("github.com/nd4y/syn443-control-plane/internal/" + $case[0]) and .Test == $case[1]) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es '
+            . as $events | all([
+              ["supportchat", "TestUploadBoundariesAndSafeNames"],
+              ["supportchat", "TestMediaSniffDoesNotTrustDeclaredType"],
+              ["supportchat", "TestUploadLimitsValidateEveryBound"],
+              ["supportchat", "TestChatWireContractIsClosedAndMatchesRuntime"],
+              ["chatweb", "TestChatContextBoundToLoginAndNeverForwarded"],
+              ["chatweb", "TestChatContextRejectsInvalidHeadersBeforeBodyAndGate"],
+              ["chatweb", "TestChatDownloadsUseFixedAttachmentHeadersOnlyForAuthorizedJSON/standalone"],
+              ["chatweb", "TestChatDownloadsUseFixedAttachmentHeadersOnlyForAuthorizedJSON/console"]
+            ][];
+              . as $case
+              | [$events[] | select(.Package == ("github.com/nd4y/syn443-control-plane/internal/" + $case[0])
+                and .Test == $case[1] and .Action != "output") | .Action] == ["run", "pass"])
           ' exit-country-core-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_route_diagnostic_startup.py exit-country-core-tests.jsonl --stage ordinary
@@ -1537,6 +1553,7 @@ jobs:
             TestChatUploadLifetimeKeepsExpiredForeignBytesUntilPruned \
             TestChatUploadLimitsOwnerOnlyCASAuditAndMigration \
             TestChatUploadLimitsReductionPreservesReservationsAndLifetime \
+            TestChatCredentialsStayOutOfSQLResponsesAndStandardLogs \
             TestChatLinkedAttachmentRechecksDownloadAuthorityForEveryPart \
             TestChatPeerReadSeparatesOwnerDevicesOperatorsAndForeignUsers \
             TestChatPeerReadInOwnConversationSurvivesAdminRoleChanges \
