@@ -82,13 +82,19 @@ At most16 unfinished records are admitted per device. The API cannot reserve,
 read a provider secret, mark work complete or grant publication authority.
 
 The provider worker cannot read identity devices/sessions, insert requests, change
-scope/retirement intent or sign policy. It claims a45-second SQL lease with
+scope/retirement intent or sign policy. It claims a 45-second SQL lease with
 `SKIP LOCKED`, resolves the pinned resource/account and commits `dispatched` before
 issuing exactly one POST. A resource outage before dispatch retains retry authority.
 A process crash or lost POST reply only permits exact-operation reconciliation;
 missing/multiple matches never mean create again. Unresolved creation becomes
-blocked after26 hours. Late replies cannot overwrite an expired/replaced lease
+blocked after 26 hours. Late replies cannot overwrite an expired/replaced lease
 and do not independently revoke another worker's current provider key.
+
+The attempt counter saturates at 10,000. At that point normal scheduling
+stops. Withdrawal, expiry and retirement can still close a queued operation
+locally or reconcile a previous dispatch. A failed cleanup at the limit
+waits a minute before retrying. Leases, ownership checks and the ban on
+replaying creation requests still apply.
 
 Credential cleanup and peer retirement are separate. At the short SYN443
 deadline or confirmed use, the worker disables the one-off provider key, retaining

@@ -247,9 +247,13 @@ func (s *Store) claimBroker(ctx context.Context, now time.Time) (*brokerJob, err
 	j := &brokerJob{}
 	var protected []byte
 	var hash string
+	// The counter limits normal scheduling, never cleanup. At saturation
+	// a queued job can only close locally. All other eligible jobs reconcile
+	// a previous dispatch under the usual lease and ownership checks.
 	e = tx.QueryRowContext(ctx, `SELECT device,reference,version,operation,state,provider_id,deadline_ms,dispatched_ms,provider_expires_ms,provider_used,retire,scope,scope_hash,secret,peer_evidence,namespace,created_ms,withdraw_key FROM identity_overlay_broker WHERE lease_until_ms<=$1 AND next_ms<=$1 AND (
  (state='cleared' AND retire AND provider_used=0 AND peer_evidence IS NULL AND secret IS NULL)
- OR (attempts<10000 AND state NOT IN ('retired','blocked','cleared') AND (state<>'established' OR retire)))
+ OR (state NOT IN ('retired','blocked','cleared') AND (state<>'established' OR retire)
+     AND (attempts<10000 OR retire OR withdraw_key OR deadline_ms<=$1)))
  ORDER BY next_ms,created_ms,device LIMIT 1 FOR UPDATE SKIP LOCKED`, now.UnixMilli()).Scan(&j.device, &j.ref, &j.version, &j.operation, &j.state, &j.providerID, &j.deadline, &j.dispatched, &j.providerExpires, &j.used, &j.retire, &protected, &hash, &j.secret, &j.peer, &j.namespace, &j.created, &j.withdraw)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil
@@ -282,16 +286,21 @@ func (s *Store) claimBroker(ctx context.Context, now time.Time) (*brokerJob, err
 		}
 		return nil, tx.Commit()
 	}
-	j.lease = random()
 	state := j.state
 	dispatch := j.dispatched
+	var leaseUntil int64
 	if state == "queued" && (j.retire || j.withdraw || j.deadline <= now.UnixMilli()) {
 		state = "cleared"
 		if j.retire {
 			state = "retired"
 		}
+		// This transition is final under the row lock. No provider worker
+		// will receive this job, so there is no lease for it to release.
+	} else {
+		j.lease = random()
+		leaseUntil = now.Add(45 * time.Second).UnixMilli()
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE identity_overlay_broker SET lease=$4,lease_until_ms=$5,state=$6,dispatched_ms=$7,attempts=attempts+1 WHERE device=$1 AND reference=$2 AND version=$3`, j.device, j.ref, j.version, j.lease, now.Add(45*time.Second).UnixMilli(), state, dispatch)
+	_, e = tx.ExecContext(ctx, `UPDATE identity_overlay_broker SET lease=$4,lease_until_ms=$5,state=$6,dispatched_ms=$7,attempts=LEAST(10000,attempts+1) WHERE device=$1 AND reference=$2 AND version=$3`, j.device, j.ref, j.version, j.lease, leaseUntil, state, dispatch)
 	if e != nil {
 		return nil, e
 	}
@@ -328,7 +337,9 @@ func (s *Store) finishBroker(ctx context.Context, j *brokerJob, state string, ke
 	if peer == nil {
 		peer = j.peer
 	}
-	result, e := s.DB.ExecContext(ctx, `UPDATE identity_overlay_broker SET state=$5,provider_id=$6,provider_expires_ms=$7,provider_used=$8,secret=CASE WHEN withdraw_key OR retire OR deadline_ms<=$13 THEN NULL ELSE $9::bytea END,peer_evidence=$10,error_code=$11,lease='',lease_until_ms=0,next_ms=$12 WHERE device=$1 AND reference=$2 AND version=$3 AND lease=$4 AND lease_until_ms>$13`, j.device, j.ref, j.version, j.lease, state, id, expires, used, secret, peer, code, now.Add(5*time.Second).UnixMilli(), now.UnixMilli())
+	// Repeated provider failures must not monopolize the cleanup queue.
+	// Successful transitions retain the short interval between phases.
+	result, e := s.DB.ExecContext(ctx, `UPDATE identity_overlay_broker SET state=$5,provider_id=$6,provider_expires_ms=$7,provider_used=$8,secret=CASE WHEN withdraw_key OR retire OR deadline_ms<=$13 THEN NULL ELSE $9::bytea END,peer_evidence=$10,error_code=$11,lease='',lease_until_ms=0,next_ms=CASE WHEN attempts=10000 AND $11<>'' THEN $14::bigint ELSE $12::bigint END WHERE device=$1 AND reference=$2 AND version=$3 AND lease=$4 AND lease_until_ms>$13`, j.device, j.ref, j.version, j.lease, state, id, expires, used, secret, peer, code, now.Add(5*time.Second).UnixMilli(), now.UnixMilli(), now.Add(time.Minute).UnixMilli())
 	if e != nil {
 		return e
 	}
