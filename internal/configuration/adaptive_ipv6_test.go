@@ -4,11 +4,113 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
+
+var adaptiveIPv6Requirements = []struct {
+	shape, version string
+	reject         bool
+}{
+	{"single", "4", true}, {"single", "4a", true},
+	{"mixed", "4", true}, {"mixed", "4a", true}, {"mixed", "5", false},
+	{"last-hop", "4a", true}, {"prefix", "4a", false},
+	{"disconnected", "4", false}, {"ineligible", "4a", false}, {"tcp-only", "4", false},
+}
+
+// Leave the SSH banner probe on a hostname and use no IPv6 literals anywhere.
+// Only the group's declared requirement can reject an incompatible exit.
+func setAdaptiveIPv6Requirement(graph map[string]any, shape string) {
+	features := []string{"TCP", "IPV6"}
+	if shape == "tcp-only" {
+		features = []string{"TCP"}
+	}
+	graph["groups"].([]any)[0].(map[string]any)["features"] = features
+	hops := graph["hops"].([]any)
+	for _, hop := range hops {
+		hop.(map[string]any)["features"] = features
+	}
+	template := graph["templates"].([]any)[0].(map[string]any)
+	switch shape {
+	case "single":
+		template["slots"] = [][]string{{"hop-000"}}
+	case "ineligible":
+		hops[0].(map[string]any)["features"] = []string{"TCP"}
+	case "prefix", "last-hop", "disconnected":
+		first, last := "hop-000", "hop-001"
+		if shape == "last-hop" {
+			first, last = last, first
+		}
+		exits := []string{last}
+		if shape == "disconnected" {
+			// The template mentions the IPv4-only exit but no edge reaches it.
+			first = "hop-002"
+			exits = append(exits, "hop-000")
+		}
+		template["slots"] = [][]string{{first}, exits}
+		graph["edges"] = []any{map[string]any{"from": first, "to": last, "features": features}}
+	}
+}
+
+func TestAdaptiveCompilerEnforcesGroupIPv6WithoutLiteralTargets(t *testing.T) {
+	for _, tc := range adaptiveIPv6Requirements {
+		t.Run(tc.shape+"/"+tc.version, func(t *testing.T) {
+			plan, profiles := adaptiveCompilerFixture(t, 3, "INTERNAL")
+			raw, err := base64.RawURLEncoding.DecodeString(plan.Adaptive.MetadataB64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			graph := adaptiveIssuedDecode(t, raw)
+			setAdaptiveIPv6Requirement(graph, tc.shape)
+			plan.Adaptive.MetadataB64 = base64.RawURLEncoding.EncodeToString(adaptiveIssuedMarshal(t, graph))
+			for i, kind := range []string{"socks", "http"} {
+				ref := ProfileReference{"source-a", fmt.Sprintf("source-a_profile-%03d", i)}
+				node := graphNode(kind)
+				node["tag"], node["server"] = ref.ProfileID, fmt.Sprintf("192.0.2.%d", i+1)
+				if i == 0 {
+					node["version"] = tc.version
+				}
+				profiles[ref] = subscriptions.Profile{ID: ref.ProfileID, Kind: kind, Outbound: adaptiveIssuedMarshal(t, node)}
+			}
+			compiled, err := CompileNetworkPlan(t.Context(), plan, adaptiveCompilerResolver(profiles))
+			if tc.reject {
+				if !errors.Is(err, ErrUnsupportedChain) || len(compiled.EngineConfig) != 0 {
+					t.Fatal("unusable IPv6 exit did not prevent compilation", err)
+				}
+			} else if err != nil || ValidateAdaptiveIssuedEngine(compiled.EngineConfig) != nil {
+				t.Fatal("compatible adaptive exit rejected", err)
+			}
+		})
+	}
+}
+
+func TestAdaptiveIssuerEnforcesGroupIPv6WithoutLiteralTargets(t *testing.T) {
+	// Mutate a valid wire document directly, bypassing profile resolution and
+	// compilation of the incompatible configuration.
+	base := adaptiveIssuedFixture(t, 3, "INTERNAL")
+	for _, tc := range adaptiveIPv6Requirements {
+		t.Run(tc.shape+"/"+tc.version, func(t *testing.T) {
+			root := adaptiveIssuedDecode(t, base)
+			wire, catalogue, graph := adaptiveIssuedParts(t, root)
+			setAdaptiveIPv6Requirement(graph, tc.shape)
+			node := catalogue["hop-000"].(map[string]any)
+			node["type"], node["version"], node["server"] = "socks", tc.version, "192.0.2.1"
+			catalogue["hop-001"].(map[string]any)["server"] = "192.0.2.2"
+			raw := adaptiveIssuedRewrap(t, root, wire, catalogue, graph)
+			issued, checks := ValidateAdaptiveIssuedEngine(raw), ValidateIssuedCheckPlans(raw)
+			var want error
+			if tc.reject {
+				want = ErrInvalid
+			}
+			if issued != want || checks != want {
+				t.Fatal("issued IPv6 requirement disagrees with reachable exits", issued, checks)
+			}
+		})
+	}
+}
 
 func TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughReachableSOCKS4Exit(t *testing.T) {
 	for _, tc := range []struct {
