@@ -3748,13 +3748,14 @@
     {
       "id": "AC27",
       "specRow": " Параллельная правка web/телефон и обновление подписки | Конфликт выявлен, тройное сравнение корректно, чужие/новые поля не перезаписаны старой копией |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/deviceprovisioning/layer_conflict_http_postgres_test.go#TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot",
         "internal/configuration/rebase_test.go#TestThreeWayRebasePreservesIndependentChangesAndReportsTriples",
-        "cmd/layer-fixture/main_test.go#TestLayerProjectionRebaseChosenLayersAreExplicitAndCurrentRestrictionsStillApply"
+        "cmd/layer-fixture/main_test.go#TestLayerProjectionRebaseChosenLayersAreExplicitAndCurrentRestrictionsStillApply",
+        "web-tests/layer-merge.spec.js"
       ],
-      "implementationScope": "The SQL-backed HTTP test rejects a stale native publication after a web edit, a subscription snapshot change, or both between preview and commit. It preserves the draft and current head. Three-way rebase tests preserve independent changes, expose conflicting base, local and server values and enforce current permissions."
+      "implementationScope": "Protected runs 51053644939 (Android) and 51095328216 (Control Plane) verified the conflict on isolated fixtures. Separate mobile and web clients raced a subscription refresh in PostgreSQL. The stale write was rejected. Explicit three-way DNS resolution, fresh preview and publication preserved independent web changes, history and the refreshed source. Web tests rejected unsupported fields. Eight JVM checks and two Android checks per API (29, 35 and 37.0) established client behavior separately. No live account was edited."
     },
     {
       "id": "AC28",
@@ -3861,9 +3862,10 @@
       "specRow": " Неподдерживаемая URI-схема, чужой origin, истёкшее/повторное приглашение, поддельная роль | Привязка отклонена без выдачи VPN/admin секретов и изменения действующего аккаунта |",
       "status": "partial",
       "evidence": [
-        "internal/invitation/store_postgres_test.go#TestSQLInvitationWrongKeyExpiryMFAAndRevocation"
+        "internal/invitation/store_postgres_test.go#TestSQLInvitationWrongKeyExpiryMFAAndRevocation",
+        "internal/deviceprovisioning/invitations_postgres_test.go#TestSQLInvitationToPublisherToNormalSessionAndCancellation"
       ],
-      "implementationScope": "Invitation claims reject replacement of the original key and reuse after expiry. Issuance requires fresh MFA and a revoked invitation cannot be approved. Mobile link handling is outside this test."
+      "implementationScope": "The HTTP fixture checks a signed forged role before and after enrollment and a second claimant with a fresh key. It compares the account, grants, device, invitation and session before and after denial. The original claimant can recover its status. Separate SQL fixtures cover expiry and attempted reassignment. Cross-client verification awaits protected results."
     },
     {
       "id": "AC35",
@@ -4551,8 +4553,8 @@
   "evidenceSnapshot": {
     "date": "2026-12-22",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "2a000c2e09147610fc01b0ec4ac20f8a3ab03362",
-    "controlPlaneSource": "9f498caaf404060a0fa110f604b10faff3b2e704",
-    "scope": "Control Plane main run 51056369276 passed all eight jobs, including PostgreSQL, browser, capability and signed delivery checks. Android remains pinned to the previous accepted inventory at run 50870408963. The register records component scope separately from device and deployment checks."
+    "androidSource": "3eee916552e9b65b18e492323309d7b5834b5ee2",
+    "controlPlaneSource": "1716007163895f7a97e82c10c4b6cf6bb528442e",
+    "scope": "Protected Control Plane run 51095328216 passed all eight jobs. Protected Android run 51053644939 verified the pinned build on three emulator API levels. This register tracks component evidence separately from deployment and physical acceptance."
   }
 }

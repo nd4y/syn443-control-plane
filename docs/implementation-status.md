@@ -7,6 +7,7 @@ identify the revision deployed on any server.
 
 | Scope | What ran |
 | --- | --- |
+| AC27 | [Control Plane](https://github.com/nd4y/syn443-control-plane/actions/runs/51095328216) rejected a stale publication when the web client and subscription changed together. The mobile client selected a DNS value, prepared a new preview and retained the web edit and new source. [Android](https://github.com/nd4y/syn443-android/actions/runs/51053644939) verified merge choices separately on the JVM and three emulator API levels. |
 | AC60 | [Route checks and editor](https://github.com/nd4y/syn443-control-plane/actions/runs/51056369276) verified the exact HTTPS body digest through editing, publishing and issuance. A status code remains available for a diagnostic check. Automatic selection requires independent application evidence even for nested alternatives. Device-side endpoint attribution is evaluated separately. |
 | AC96 | [PostgreSQL and browser tests](https://github.com/nd4y/syn443-control-plane/actions/runs/51056369276) rejected access after administrator revocation at upload and after completion, before send. Both web clients blocked stale prepared and resumed uploads. Device queue ownership is covered by Android tests. |
 | AC97 | [SQL, HTTP and web tests](https://github.com/nd4y/syn443-control-plane/actions/runs/51056369276) exercised per-part ownership and revocation, fixed attachment headers and inert HTML/SVG downloads. Hostile text remained text. Synthetic credential sentinels stayed out of the checked SQL tables, responses and standard logs. |
@@ -350,19 +351,19 @@ the cellular and background circumstances in the specification.
 
 ## Embedded engine build identification (MOD-07)
 
-The Devices workspace uses the reviewed Android v227 package metadata.
+The Devices workspace uses the reviewed Android v249 package metadata.
 The catalogue lists sing-box and NetBird by their upstream source revisions.
 A shortcut appears on the device card only when the client has reported
 the matching build recently. An unknown or expired build cannot inherit
 that shortcut. The revision labels describe the package. They do not prove
 that either engine is running on a device.
 
-The [Android main verification](https://github.com/nd4y/syn443-android/actions/runs/50870408963)
-passed 1,105 instrumentation cases on each of API 29, 35 and 37.0.
+The [Android main verification](https://github.com/nd4y/syn443-android/actions/runs/51053644939)
+passed 1,194 instrumentation cases on each of API 29, 35 and 37.0.
 The diagnostic screen test reads the packaged revisions before collection
 and checks the displayed values. The diagnostic archive includes both full
 hashes. The [Control Plane suite](https://github.com/nd4y/syn443-control-plane/actions/runs/50961942630)
-checked the v227 catalogue and both shortcut states. A fresh matching report
+checked the previous v227 catalogue and both shortcut states. A fresh matching report
 opens the catalogue. An unknown build, an expired report or an absent report
 leaves the shortcut hidden. Devices with reporting disabled can still receive
 policies. Their last observation keeps its original timestamp.

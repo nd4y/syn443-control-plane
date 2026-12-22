@@ -4,8 +4,8 @@ Specification 0.9. Each item appears once. The columns show which component regi
 
 | Scope | Total | Both | Android only | Control Plane only | Neither |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Requirements | 292 | 146 | 61 | 85 | 0 |
-| Acceptance scenarios | 98 | 47 | 22 | 28 | 1 |
+| Requirements | 292 | 148 | 61 | 83 | 0 |
+| Acceptance scenarios | 98 | 48 | 23 | 27 | 0 |
 
 ## Component acceptance
 
@@ -13,10 +13,10 @@ Each cell counts items at that exact status in the component register. Scenarios
 
 | Scope | Component | Planned | Partial | Implemented | Verified |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Requirements | Android | 85 | 205 | 1 | 1 |
+| Requirements | Android | 83 | 201 | 0 | 8 |
 | Requirements | Control Plane | 61 | 209 | 0 | 22 |
-| Acceptance scenarios | Android | 29 | 60 | 0 | 9 |
-| Acceptance scenarios | Control Plane | 23 | 53 | 0 | 22 |
+| Acceptance scenarios | Android | 27 | 52 | 0 | 19 |
+| Acceptance scenarios | Control Plane | 23 | 52 | 0 | 23 |
 
 ## Requirement families
 
@@ -26,7 +26,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 | MOD | 10 | 10 | 0 | 0 | 0 |
 | AUTH | 5 | 4 | 0 | 1 | 0 |
 | ONB | 4 | 3 | 0 | 1 | 0 |
-| SUB | 12 | 1 | 0 | 11 | 0 |
+| SUB | 12 | 3 | 0 | 9 | 0 |
 | EXT | 10 | 0 | 0 | 10 | 0 |
 | CFG | 6 | 2 | 0 | 4 | 0 |
 | PROV | 8 | 6 | 1 | 1 | 0 |
@@ -62,7 +62,7 @@ Each cell counts items at that exact status in the component register. Scenarios
 Download `product-requirements` from the CI run for this Control Plane revision. The CSV lists every requirement and acceptance scenario with both original status values. Look up the item ID in its component register for evidence and remaining scope.
 
 - [Control Plane register](requirements-register.json)
-- [Android register at 2a000c2e0914](https://github.com/nd4y/syn443-android/blob/2a000c2e09147610fc01b0ec4ac20f8a3ab03362/docs/requirements-register.json)
+- [Android register at 3eee916552e9](https://github.com/nd4y/syn443-android/blob/3eee916552e9b65b18e492323309d7b5834b5ee2/docs/requirements-register.json)
 - [Technical specification](spec/TECHNICAL_SPEC_RU.md)
 - [Live and release acceptance records](implementation-status.md)
 
