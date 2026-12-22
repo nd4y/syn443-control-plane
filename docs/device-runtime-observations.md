@@ -102,3 +102,36 @@ still show the engine state within its own observation period.
 A selector check describes the member that served that check. Other selectors,
 application flows and individual overlay peer connections can take different
 paths.
+
+## Registration revocation
+
+The console reads `configuration.revocation.get` for one exact device ID.
+Enter the ID in the revocation view even after the device leaves the active
+inventory. A current session, a device read grant, and an approved device
+belonging to an enabled, unexpired account are required. A denied request
+is not evidence of withdrawal. This audited view does not reactivate
+configuration, runtime, history or draft reads for revoked devices.
+
+The reply records the ID, observation time, SYN443 registration state,
+NetBird broker outcome and the limit on external proxy revocation.
+A revoked registration stops new control-plane access. It cannot immediately
+erase an offline device or disable external provider credentials.
+Removing a subscription from the control plane is not a provider receipt.
+
+| NetBird outcome | Meaning within the broker records for this device |
+| --- | --- |
+| untracked | No operation is recorded. A manually connected peer may still exist. |
+| never_issued | The recorded operations ended without evidence of peer registration. |
+| managed | A managed peer was registered and is not awaiting withdrawal. |
+| pending | Work remains, including reconciliation after a provider call. |
+| blocked | An operation requires attention or its evidence is incomplete. |
+| confirmed | Recorded peer retirement completed, with no unresolved operations. |
+
+The broker result reflects persisted observations. It is not a live Cloud
+query. Expiring or deleting a setup key does not itself remove an existing
+peer. A single unresolved attempt prevents a combined confirmation. The
+control API may execute only the scoped lookup function. It cannot read the
+broker table or retrieve peer identifiers, keys or provider responses.
+Apply the configuration and broker schemas and roles before starting the
+updated API. Verify the owner, restricted grants and locked search path
+as part of the normal migration and runtime checks.

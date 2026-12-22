@@ -82,6 +82,8 @@ test('mobile source review blocks older candidates after revocation expiry or qu
   await expect(summary).toContainText(reason);
   await expect(summary).toContainText('Принять версию нельзя');
   await expect(page.locator('#source-version')).toContainText(reason);
+  if(state==='revoked')await expect(page.locator('#source-version')).toContainText('Их отзыв не подтверждён.');
+  else await expect(page.locator('#source-version')).not.toContainText('Их отзыв не подтверждён.');
   await expect(page.locator('#source-review-changes')).toContainText('Previous proxy');
   await expect(check).not.toBeChecked();
   await check.check();await expect(approve).toBeDisabled();
@@ -122,6 +124,26 @@ async function sourceEditorPage(page,request){
  await page.locator('#load-sources').click();
  return page.getByRole('button',{name:'Настроить источник'}).first();
 }
+test('mobile source details distinguish stopped issuance from external profile revocation',async({page,request})=>{
+ let detail={...boundSource,state:'revoked'};
+ const calls=[];
+ await page.route('**/control/action',async route=>{
+  const {action}=route.request().postDataJSON();
+  if(action.startsWith('source.'))calls.push(action);
+  if(action==='source.list')return route.fulfill({json:{sources:[boundSource],next:''}});
+  if(action==='source.get')return route.fulfill({json:detail});
+  return route.fallback();
+ });
+ const edit=await sourceEditorPage(page,request),version=page.locator('#source-version');
+ await edit.click();
+ await expect(version).toBeVisible();
+ await expect(version).toContainText('Доступ отозван. SYN443 не выдаёт профили из этого источника.');
+ await expect(version).toContainText('Ранее выданные профили могут по-прежнему работать у провайдера. Их отзыв не подтверждён.');
+ detail={...boundSource,revision:8};
+ await edit.click();
+ await expect(version).toHaveText('Версия источника: 8 · Активен');
+ expect(calls).toEqual(['source.list','source.get','source.get']);
+});
 test('source provider types distinguish all fetch modes without entering writes',async({page,request})=>{
  const {resourceId,externalUserId,...base}=boundSource;
  const rows=[

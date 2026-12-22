@@ -70,9 +70,14 @@ func TestSupportArchiveUploadRequiresExactClosedHTTPBodyAndStaysDisabledByDefaul
 type archiveUploadBackendFixture struct {
 	stored    *archiveStoredUpload
 	authority archiveUploadAuthority
+	session   archiveSessionState
 	checks    int
 	denyEpoch bool
 	noOffer   bool
+}
+
+func (b *archiveUploadBackendFixture) sessionAuthority(context.Context, *sql.Tx, DeviceAuthority, time.Time) (archiveSessionState, error) {
+	return b.session, nil
 }
 
 func (b *archiveUploadBackendFixture) offer(_ context.Context, _ *sql.Tx, _ DeviceAuthority, _ time.Time) (*archiveUploadAuthority, error) {
@@ -275,6 +280,57 @@ func TestSupportArchiveUploadRejectsForeignOrExpiredAuthorityBeforeStorage(t *te
 	f.backend.authority.operator.GrantIncarnation++
 	if _, err := f.service.accept(ctx, nil, f.device, body, parts, f.policyRoots, current); err != ErrDenied || f.backend.stored != nil {
 		t.Fatal("recreated grant accepted", err)
+	}
+}
+
+func TestSupportArchiveSessionAuthorityRequiresExactCurrentSession(t *testing.T) {
+	request := func(raw string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, supportArchiveAuthorityPath, bytes.NewBufferString(raw))
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+	w := httptest.NewRecorder()
+	(&API{}).ServeHTTP(w, request("{}"))
+	if w.Code != http.StatusNotFound || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("default API exposed archive session authority")
+	}
+	for _, raw := range []string{"{}", "", "[]", "{ }", `{"deviceId":"another-device"}`} {
+		body, ok := readArchiveDeviceBody(httptest.NewRecorder(), request(raw))
+		if ok != (raw == "{}") || ok && string(body) != "{}" || !ok && body != nil {
+			t.Fatal("authority request accepted a noncanonical selector")
+		}
+	}
+	f := newArchiveUploadFixture(t)
+	f.backend.noOffer = true
+	f.device.Binding.Generation = 7
+	f.device.Binding.RefreshUntil = f.now.Add(3 * time.Minute).Unix()
+	state := archiveSessionState{epoch: 2, floor: 51, generation: 7, untilMs: f.device.Binding.RefreshUntil * 1000}
+	f.backend.session = state
+	read := func() (archiveUploadReply, error) {
+		return f.service.sessionAuthority(t.Context(), nil, f.device, func() time.Time { return f.now })
+	}
+	got, err := read()
+	if err != nil || got.epoch != state.epoch || got.untilMs != state.untilMs || len(got.body) == 0 ||
+		bytes.Contains(got.body, []byte(f.device.GrantHash)) || bytes.Contains(got.body, []byte(f.backend.authority.permit)) {
+		t.Fatal("independent session authority was unavailable or disclosed private data")
+	}
+	for _, invalid := range []archiveSessionState{
+		{0, 51, 7, state.untilMs}, {2, 0, 7, state.untilMs}, {2, 51, 6, state.untilMs},
+		{2, 51, 7, state.untilMs + 1}, {2, 51, 7, state.untilMs - 1},
+	} {
+		f.backend.session = invalid
+		if reply, err := read(); err != ErrDenied || reply.body != nil {
+			t.Fatal("unbound session projection returned")
+		}
+	}
+	f.backend.session, f.backend.denyEpoch = state, true
+	if reply, err := read(); err != ErrDenied || reply.body != nil {
+		t.Fatal("stale epoch accepted before commit")
+	}
+	f.backend.denyEpoch = false
+	f.now = time.UnixMilli(state.untilMs)
+	if reply, err := read(); err != ErrDenied || reply.body != nil {
+		t.Fatal("expired authority returned")
 	}
 }
 

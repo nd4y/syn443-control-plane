@@ -83,6 +83,14 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 		return len(raw) <= 8192
 	case "telemetry.summary.get":
 		return true
+	case "configuration.revocation.get":
+		// Revoked devices must never fall through to inventory or a wider
+		// payload. The catalog separately enforces the current device ACL.
+		var fields map[string]json.RawMessage
+		var device string
+		return len(raw) <= 1024 && supportConsoleRequestID.MatchString(request.RequestID) &&
+			identity.Decode(request.Payload, &fields, true) == nil && len(fields) == 1 &&
+			json.Unmarshal(fields["id"], &device) == nil && promotionObjectID.MatchString(device)
 	case "configuration.layers.draft.put":
 		return len(raw) <= consoleLayerDraftLimit
 	case "configuration.protocol.get", "configuration.promotion.prepare":

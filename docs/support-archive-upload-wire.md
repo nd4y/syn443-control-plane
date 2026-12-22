@@ -128,3 +128,17 @@ boundaries, borrowed ownership, writer errors and exact live receipt correlation
 Actions requires each actual root and package completion through the existing
 core JSON stream. Four validator negatives and fixed contract hashes prevent
 missing/substituted evidence. No local Go execution or live acceptance is implied.
+
+## Android projection interoperability
+
+The shared `support-archive-android-vector.json` fixture is a deterministic
+synthetic ZIP with one allowlisted health document and an exact manifest.
+The phone JVM test compares the ZIP bytes to its own encoder. The Go test
+checks the digest and manifest, calls the production remote projection
+verifier and rejects even a whitespace change to the separately reviewed
+manifest. This fixture does not grant device consent or activate upload.
+
+The PostgreSQL invitation suite also drops committed claim and completion
+responses across NetBird provisioning. It requires a single device, session,
+key reservation and consumed peer observation after replay and policy renewal.
+The provider is simulated. This test cannot establish live Cloud behavior.

@@ -22,6 +22,7 @@ const promotionField='/network/dnsStrategy',promotionValues=['prefer_ipv4','pref
 let promotionEditor=null,promotionSource=null,promotionReview=null,promotionTimer=null,promotionEpoch=0;
 let assignmentRequest=null,assignmentChoice=null,assignmentTimer=null,assignmentSourceChoices='';
 let inventoryEpoch=0,cardExpiries=[],cardReceiptTimer;
+let revocationRead=null;
 let historyRequest=null,historyDecisionRollback=null,historyDeviceRestore=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
 let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
@@ -968,6 +969,7 @@ function controls(){
  }
  $('console-shell').classList.toggle('signed-in',authenticated);
  for(const id of ['load-sources','load-inventory','open-draft','save-draft','new-draft','new-source','save-source'])$(id).disabled=busy||!authenticated||!!pending;
+ revocationControls();
  telemetryModeControls();
  for(const id of sourceFields)$(id).disabled=busy||!authenticated||!!pending||sourceIdentity&&['source-id','source-owner','source-mode','source-resource','source-external'].includes(id);
  const sourceMode=$('source-mode').value,deviceSource=sourceMode==='device';
@@ -1017,6 +1019,7 @@ function controls(){
  routeConditionsPreviewControls();
 }
 function clearInventory(){
+ clearDeviceRevocation();
  $('inventory-application').textContent='';
  legacyRuntimeRead=false;
  inventoryEpoch++;clearTimeout(cardReceiptTimer);cardExpiries=[];
@@ -1292,6 +1295,7 @@ $('telemetry-form').onsubmit=event=>{
 async function work(fn){if(busy)return;busy=true;controls();try{await fn();}catch(error){if(error.message==='stale_session')return;status(({groupImpact:'Не удалось сверить итоговые настройки устройств. Повторите проверку задания перед публикацией.',timeout:'Сервер не ответил вовремя. Повторите действие.',anonymous:'Войдите с административной учётной записью.',login:'Сессия завершена. Войдите снова.',denied:'Доступ отозван или недостаточно прав.',reauth:'Для операции нужно подтвердить вход. Правки и подготовленный запрос остаются в этой вкладке.',popup:'Разрешите новую вкладку для Keycloak и повторите подтверждение входа.',conflict:'Версия изменилась. Откройте текущий черновик перед новой правкой.',controlShare:'Для одного идентификатора раскатки задайте одинаковую долю контрольной группы.',invalid:'Проверьте поля и структуру данных.',size:'Данные превышают допустимый размер.',importSize:'Файл подписки или запрос превышает допустимый размер.'})[error.message]||'Сервер недоступен. Правка остаётся только в памяти этой вкладки.',error.message==='anonymous'?'info':'danger');}finally{busy=false;controls();if(reauthenticationFocus&&authenticated){reauthenticationFocus=false;$('reauthentication-title').focus();}}}
 
 function sessionCapabilities(value){
+ clearDeviceRevocation();
  if(!value||value.authenticated!==true)throw Error('invalid');
  const available=value.reauthenticationAvailable===true;
  if(available&&(typeof value.reauthenticationFresh!=='boolean'||typeof value.reauthenticationIssuer!=='string'))throw Error('invalid');
@@ -3110,6 +3114,87 @@ async function stageHistoryDraft(deviceRestore){
 }
 $('inventory-history-decision-rollback').onclick=()=>work(()=>stageHistoryDraft(false));
 $('inventory-history-device-restore').onclick=()=>work(()=>stageHistoryDraft(true));
+const peerRevocationLabels={
+ untracked:'Нет сведений об операциях с пиром.',
+ never_issued:'В учтённых операциях пир не был зарегистрирован.',
+ managed:'Пир зарегистрирован и активен.',
+ pending:'Ожидается подтверждение отзыва пира.',
+ blocked:'Отзыв пира заблокирован. Требуется проверка администратора.',
+ confirmed:'Отзыв пира подтверждён.'
+};
+function revocationControls(){
+ $('device-revocation-read').disabled=busy||!authenticated||!!pending||!!revocationRead;
+}
+function clearDeviceRevocation(){
+ const prior=revocationRead;revocationRead=null;prior?.controller.abort();
+ $('device-revocation-view').hidden=true;
+ $('device-revocation-clear').hidden=true;
+ for(const key of ['notice','id','time','access','peer'])$('device-revocation-'+key).replaceChildren();
+ $('device-revocation-time').removeAttribute('datetime');
+ revocationControls();
+}
+async function readDeviceRevocation(){
+ // An inactive registration may have no current inventory card. Authorization
+ // for this exact ID is checked by the server on every explicit read.
+ const foreground=()=>authenticated&&!document.hidden&&!$('inventory-title').closest('.workspace-page').hidden;
+ if(!foreground()||busy||pending||revocationRead)return;
+ clearDeviceRevocation();
+ const field=$('inventory-device'),id=field.value.trim(),notice=$('device-revocation-notice');
+ if(!deviceID.test(id)){
+  notice.textContent='Введите ID устройства. Допустимы латинские буквы, цифры, дефис и подчёркивание.';
+  field.focus();return;
+ }
+ const owner={session:sessionEpoch,epoch:inventoryEpoch,controller:new AbortController()};
+ revocationRead=owner;revocationControls();
+ const current=()=>revocationRead===owner&&owner.session===sessionEpoch&&owner.epoch===inventoryEpoch&&
+  foreground()&&field.value.trim()===id;
+ notice.textContent='Проверяем отзыв доступа…';
+ $('device-revocation-clear').hidden=false;
+ try{
+  const view=await action('configuration.revocation.get',{id},owner.controller.signal);
+  if(!current())return;
+  const keys=['device','controlAccess','netbirdPeer','proxyRevocation','observedAtMs'];
+  if(!closedObject(view,keys)||Object.keys(view).length!==keys.length||view.device!==id||
+   !['active','revoked'].includes(view.controlAccess)||typeof view.netbirdPeer!=='string'||
+   !Object.hasOwn(peerRevocationLabels,view.netbirdPeer)||view.proxyRevocation!=='unsupported'||
+   !supportStatusTimestamp(view.observedAtMs))throw Error('invalid_reply');
+  const time=$('device-revocation-time'),observed=inventoryDate(view.observedAtMs);
+  time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'medium',timeStyle:'medium'}).format(view.observedAtMs);
+  time.dateTime=observed;
+  $('device-revocation-id').textContent=id;
+  $('device-revocation-access').textContent=view.controlAccess==='active'?'Активна':'Отозвана';
+  $('device-revocation-peer').textContent=peerRevocationLabels[view.netbirdPeer];
+  $('device-revocation-view').hidden=false;
+  notice.textContent='Проверка завершена.';
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){
+    status(error.message==='login'?'Сессия завершена. Войдите снова.':'Недостаточно прав для проверки отзыва доступа.','danger');
+    controls();
+   }
+   return;
+  }
+  notice.textContent=({
+   not_found:'Устройство не найдено или недоступно для проверки. Проверьте ID и права доступа.',
+   invalid:'Проверьте ID устройства и доступность проверки на сервере.',
+   invalid_reply:'Сервер вернул некорректный результат. Повторите проверку.',
+   timeout:'Сервер не ответил вовремя. Повторите проверку.',
+   reauth:'Подтвердите вход и повторите проверку.'
+  })[error.message]||'Не удалось проверить отзыв доступа. Повторите попытку.';
+  if(error.message==='reauth')controls();
+ }finally{
+  if(revocationRead===owner){
+   if(!current())clearDeviceRevocation();
+   else{revocationRead=null;revocationControls();}
+  }
+ }
+}
+$('device-revocation-read').onclick=()=>void readDeviceRevocation();
+$('device-revocation-clear').onclick=()=>{clearDeviceRevocation();$('device-revocation-read').focus();};
+$('inventory-form').addEventListener('reset',clearDeviceRevocation);
+$('inventory-device').addEventListener('change',clearDeviceRevocation);
+for(const name of ['hashchange','pagehide','syn443-console-session-ended'])window.addEventListener(name,clearDeviceRevocation);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearDeviceRevocation();});
 async function loadInventory(){
  const device=$('inventory-device').value.trim();
  if(!deviceID.test(device))throw Error('invalid');
@@ -3148,6 +3233,10 @@ async function loadInventory(){
   clearInventory();
   if(error.message==='timeout'&&authenticated){
    $('inventory-status').textContent='Сервер не ответил вовремя. Откройте карточку ещё раз.';
+   return;
+  }
+  if(error.message==='not_found'&&authenticated){
+   $('inventory-status').textContent='Карточка недоступна. Проверить отзыв доступа по ID можно отдельно.';
    return;
   }
   $('inventory-status').textContent=error.message==='invalid'?'Карточка не соответствует выбранному устройству.':
@@ -3748,6 +3837,8 @@ function hasReviewCandidate(source){
  return Boolean(source.candidateSnapshot) && source.candidateSnapshot!==source.activeSnapshot;
 }
 function sourceStateDetail(source){
+ if(source.state==='revoked')return sourceStateLabel(source.state)+'. SYN443 не выдаёт профили из этого источника. '+
+  'Ранее выданные профили могут по-прежнему работать у провайдера. Их отзыв не подтверждён.';
  if(source.state!=='quarantined')return sourceStateLabel(source.state);
  if(hasReviewCandidate(source))return 'Можно сравнить сохранённую версию профилей. Неудачные загрузки показаны отдельно в истории обновлений.';
  return source.activeSnapshot
@@ -3779,7 +3870,7 @@ async function saveSource(){
  pendingKind='source';pending=JSON.stringify({version:1,action:'source.put',requestId:crypto.randomUUID()}).slice(0,-1)+',"payload":{"source":'+JSON.stringify(source)+',"secret":'+secret+'}}';await retry();
 }
 $('login').onclick=()=>work(async()=>{const device=linkedDevice();const result=await request('/login',device?{device}:{});const target=new URL(result.url);if(target.protocol!=='https:'&&!(location.hostname==='127.0.0.1'&&target.protocol==='http:'&&target.hostname==='127.0.0.1'))throw Error('invalid');location.assign(target.href);});
-$('logout').onclick=()=>work(async()=>{try{await request('/logout',{});}finally{authenticated=false;erase();if(linkedDevice())history.replaceState(null,'','/#inventory-title');}status('Вы вышли. Локальная копия черновика очищена.');});
+$('logout').onclick=()=>work(async()=>{clearDeviceRevocation();try{await request('/logout',{});}finally{authenticated=false;erase();if(linkedDevice())history.replaceState(null,'','/#inventory-title');}status('Вы вышли. Локальная копия черновика очищена.');});
 $('device-search').oninput=filterDevices;
 $('search-all-devices').onclick=()=>work(()=>loadDevices(false,$('device-search').value.trim()));
 $('device-search').onkeydown=event=>{

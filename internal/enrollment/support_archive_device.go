@@ -12,10 +12,12 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 	"github.com/nd4y/syn443-control-plane/internal/supportarchive"
+	"github.com/nd4y/syn443-control-plane/internal/supportstatus"
 )
 
 const supportArchiveUploadPath = "/v1/device/support-archive/upload"
 const supportArchiveOfferPath = "/v1/device/support-archive/offer"
+const supportArchiveAuthorityPath = "/v1/device/support-archive/authority"
 const archiveMediaType = "application/vnd.syn443.support-archive.v1"
 const archiveMaxRetention = 30 * 24 * time.Hour
 const archiveMinBody = supportarchive.UploadHeaderBytes + 1 + 1 + 22
@@ -26,10 +28,16 @@ const archiveMinBody = supportarchive.UploadHeaderBytes + 1 + 1 + 22
 // receipt, and must commit them together with audit. epoch is the current
 // external security head, checked on both sides of the transaction commit.
 type supportArchiveUploadBackend interface {
+	sessionAuthority(context.Context, *sql.Tx, DeviceAuthority, time.Time) (archiveSessionState, error)
 	offer(context.Context, *sql.Tx, DeviceAuthority, time.Time) (*archiveUploadAuthority, error)
 	load(context.Context, *sql.Tx, DeviceAuthority, string, time.Time) (archiveUploadAuthority, error)
 	store(context.Context, *sql.Tx, DeviceAuthority, archiveStoredUpload) error
 	epoch(context.Context, int64) error
+}
+
+// Independent session observation. It contains no archive command or operator grant.
+type archiveSessionState struct {
+	epoch, floor, generation, untilMs int64
 }
 
 type archiveUploadAuthority struct {
@@ -74,8 +82,8 @@ func archiveBadRequest(w http.ResponseWriter, status int) {
 // The enrollment HTTP server already bounds reads to ten seconds.
 func readArchiveDeviceBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	media, lower, upper := archiveMediaType, int64(archiveMinBody), int64(supportarchive.MaxUploadBytes)
-	offer := r.URL.Path == supportArchiveOfferPath
-	if offer {
+	emptyRequest := r.URL.Path == supportArchiveOfferPath || r.URL.Path == supportArchiveAuthorityPath
+	if emptyRequest {
 		media, lower, upper = "application/json", 2, 2
 	}
 	if len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Content-Encoding")) != 0 ||
@@ -100,7 +108,7 @@ func readArchiveDeviceBody(w http.ResponseWriter, r *http.Request) ([]byte, bool
 		archiveBadRequest(w, http.StatusBadRequest)
 		return nil, false
 	}
-	if offer && !bytes.Equal(raw, []byte("{}")) {
+	if emptyRequest && !bytes.Equal(raw, []byte("{}")) {
 		clear(raw)
 		archiveBadRequest(w, http.StatusBadRequest)
 		return nil, false
@@ -169,10 +177,15 @@ func (a *API) serveSupportArchiveDevice(w http.ResponseWriter, r *http.Request) 
 	value, err := a.Store.WithDeviceSession(ctx, binding, token, proof, current(), func(ctx context.Context, tx *sql.Tx, device DeviceAuthority) (DeviceResult, error) {
 		var reply archiveUploadReply
 		var err error
-		if isUpload {
+		switch r.URL.Path {
+		case supportArchiveUploadPath:
 			reply, err = svc.accept(ctx, tx, device, raw, parts, svc.policyRoots, current)
-		} else {
+		case supportArchiveOfferPath:
 			reply, err = svc.offer(ctx, tx, device, svc.policyRoots, current)
+		case supportArchiveAuthorityPath:
+			reply, err = svc.sessionAuthority(ctx, tx, device, current)
+		default:
+			return DeviceResult{}, ErrDenied
 		}
 		return DeviceResult{Value: reply, UntilMs: reply.untilMs}, err
 	})
@@ -192,6 +205,34 @@ func (a *API) serveSupportArchiveDevice(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(reply.body)
+}
+
+func (s *supportArchiveDevice) sessionAuthority(ctx context.Context, tx *sql.Tx, device DeviceAuthority, current func() time.Time) (archiveUploadReply, error) {
+	state, err := s.backend.sessionAuthority(ctx, tx, device, current())
+	if err != nil {
+		return archiveUploadReply{}, err
+	}
+	b := device.Binding
+	if state.epoch < 1 || state.epoch > supportstatus.MaxInteger || state.floor < 1 || state.floor > supportstatus.MaxInteger ||
+		state.generation < 0 || state.generation > supportstatus.MaxInteger || state.generation != b.Generation ||
+		state.untilMs != min(device.AccountUntilMs, b.AccessUntil*1000, b.RefreshUntil*1000) || state.untilMs > supportstatus.MaxInteger ||
+		s.backend.epoch(ctx, state.epoch) != nil || current().UnixMilli() >= state.untilMs {
+		return archiveUploadReply{}, ErrDenied
+	}
+	body, err := supportStatusCanonical(struct {
+		SchemaVersion        int    `json:"schemaVersion"`
+		DeviceID             string `json:"deviceId"`
+		KeyThumbprint        string `json:"keyThumbprint"`
+		AuthorizationBinding string `json:"authorizationBinding"`
+		SecurityEpoch        int64  `json:"securityEpoch"`
+		RevocationFloor      int64  `json:"revocationFloor"`
+		SessionGeneration    int64  `json:"sessionGeneration"`
+		UntilMs              int64  `json:"untilMs"`
+	}{1, b.Device, b.Jkt, identity.Hash([]byte(b.Jkt + "\x00" + device.GrantHash)), state.epoch, state.floor, state.generation, state.untilMs}, 512)
+	if err != nil {
+		return archiveUploadReply{}, err
+	}
+	return archiveUploadReply{body: body, untilMs: state.untilMs, epoch: state.epoch}, nil
 }
 
 func (s *supportArchiveDevice) verify(a archiveUploadAuthority, device DeviceAuthority,

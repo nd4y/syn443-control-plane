@@ -94,6 +94,23 @@ func (d *supportArchiveSQLDevice) scope(ctx context.Context, tx *sql.Tx, a Devic
 	return d.currentEpoch(ctx)
 }
 
+func (d *supportArchiveSQLDevice) sessionAuthority(ctx context.Context, tx *sql.Tx, a DeviceAuthority, at time.Time) (archiveSessionState, error) {
+	started := time.Now()
+	epoch, err := d.scope(ctx, tx, a, at)
+	if err != nil {
+		return archiveSessionState{}, err
+	}
+	state := archiveSessionState{epoch: epoch}
+	err = tx.QueryRowContext(ctx, `SELECT revocation_floor,session_generation,until_ms
+ FROM public.managed_support_archive_device_authority($1,$2,$3,$4,$5,$6,$7)`,
+		a.Binding.Device, a.Binding.Jkt, a.GrantHash, a.Binding.Session, epoch, at.Add(time.Since(started)).UnixMilli(), d.retention.Milliseconds()).
+		Scan(&state.floor, &state.generation, &state.untilMs)
+	if err != nil {
+		return archiveSessionState{}, supportStatusDeviceSQLError(err)
+	}
+	return state, nil
+}
+
 const archiveDeviceProjection = `command,request_hash,approval,approval_hash,approved_at_ms,approval_until_ms,
  permit,permit_hash,issued_at_ms,permit_until_ms,requester_hash,grant_incarnation,operator_until_ms,authority_until_ms,
  wire_receipt,confirmation,retention_end_ms`

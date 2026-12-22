@@ -248,7 +248,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.serveSupportArchiveDownload(w, r)
 		return
 	}
-	if a.supportArchive != nil && r.Method == http.MethodPost && (path == supportArchiveUploadPath || path == supportArchiveOfferPath) {
+	if a.supportArchive != nil && r.Method == http.MethodPost &&
+		(path == supportArchiveUploadPath || path == supportArchiveOfferPath || path == supportArchiveAuthorityPath) {
 		a.serveSupportArchiveDevice(w, r)
 		return
 	}

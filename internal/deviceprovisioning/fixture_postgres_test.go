@@ -27,7 +27,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
-var fixtureOwner, fixtureControl, fixtureDevice, fixtureSigner, fixtureSourceWorker *sql.DB
+var fixtureOwner, fixtureControl, fixtureDevice, fixtureSigner, fixtureSourceWorker, fixtureOverlayWorker *sql.DB
 var fixtureControlDSN string
 
 func TestMain(m *testing.M) {
@@ -45,7 +45,7 @@ func TestMain(m *testing.M) {
 	for _, item := range []struct {
 		name   string
 		target **sql.DB
-	}{{"syn443_identity_api", &fixtureDevice}, {"syn443_identity_publisher", &fixtureSigner}, {"syn443_control_api", &fixtureControl}, {"syn443_source_worker", &fixtureSourceWorker}} {
+	}{{"syn443_identity_api", &fixtureDevice}, {"syn443_identity_publisher", &fixtureSigner}, {"syn443_control_api", &fixtureControl}, {"syn443_source_worker", &fixtureSourceWorker}, {"syn443_overlay_worker", &fixtureOverlayWorker}} {
 		password, _ := random()
 		var statement string
 		var exists bool
@@ -77,6 +77,7 @@ func TestMain(m *testing.M) {
 		panic(e)
 	}
 	code := m.Run()
+	fixtureOverlayWorker.Close()
 	fixtureSourceWorker.Close()
 	fixtureSigner.Close()
 	fixtureDevice.Close()

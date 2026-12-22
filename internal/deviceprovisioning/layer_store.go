@@ -112,6 +112,9 @@ func ConfigurationRuntimeRole(ctx context.Context, db *sql.DB, publisher bool) e
 	if e := db.QueryRowContext(ctx, `SELECT current_user,session_user,rolsuper OR rolinherit OR rolbypassrls OR rolcreatedb OR rolcreaterole OR EXISTS(SELECT 1 FROM pg_auth_members WHERE member=r.oid) OR has_schema_privilege(current_user,'public','CREATE') FROM pg_roles r WHERE rolname=current_user`).Scan(&current, &session, &unsafe); e != nil || current != expected || session != expected || unsafe {
 		return enrollment.ErrDenied
 	}
+	if !publisher && !revocationRoleRestricted(ctx, db) {
+		return enrollment.ErrDenied
+	}
 	for _, table := range []string{"managed_configuration_previews", "managed_configuration_versions", "managed_configuration_heads"} {
 		var read, insert, update, remove bool
 		if e := db.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,$1::text,'SELECT'),has_any_column_privilege(current_user,$1::text,'INSERT'),has_any_column_privilege(current_user,$1::text,'UPDATE'),has_table_privilege(current_user,$1::text,'DELETE')`, table).Scan(&read, &insert, &update, &remove); e != nil || !read || remove || insert != publisher || update != (publisher && table == "managed_configuration_heads") {

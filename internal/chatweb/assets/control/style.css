@@ -254,6 +254,7 @@ pre:not(:empty) {
 #layer-promotion { min-inline-size: 0; margin-block: 1rem; overflow-wrap: anywhere; }
 #pending { border-inline-start: 3px solid var(--warning); }
 
+#device-revocation-notice:empty { display: none; }
 .inventory-form { display: flex; align-items: end; gap: 0.75rem; }
 .inventory-form > div { flex: 1 1 18rem; max-inline-size: 36rem; min-inline-size: 0; }
 .inventory-form .pf-v6-c-button { margin: 0; }
@@ -377,8 +378,13 @@ pre:not(:empty) {
 }
 @media (max-width: 32rem) {
   .brand-product { display: none; }
-  .inventory-form { display: block; }
-  .inventory-form .pf-v6-c-button { inline-size: 100%; margin-block-start: 0.75rem; }
+  .inventory-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: stretch; gap: 0.5rem; }
+  .inventory-form > div { grid-column: 1 / -1; }
+  .inventory-form .pf-v6-c-button {
+    min-inline-size: 0; min-block-size: 2.75rem; padding-inline: 0.25rem;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  .inventory-action-subject { display: none; }
   #inventory-meta { grid-template-columns: minmax(0, 1fr); }
   #inventory-meta dd { margin-block-end: 0.5rem; }
 }

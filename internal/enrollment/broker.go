@@ -53,6 +53,8 @@ func (b BrokerScope) validate(now time.Time) error {
 	return nil
 }
 
+const brokerReservationColumns = "device,reference,version,owner,jkt,namespace,resource,resource_revision,scope_hash,scope,operation,deadline_ms,created_ms,next_ms,security_epoch,grant_hash"
+
 // ReserveOverlayBroker must execute in the publisher's final transaction. It
 // derives account/device ownership from locked SQL rows and rechecks the external
 // resource/approval fence. Duplicate requests preserve the original operation.
@@ -114,7 +116,7 @@ func (s *Store) ReserveOverlayBroker(ctx context.Context, tx *sql.Tx, b BrokerSc
 		return ErrUnavailable
 	}
 	protected := s.Seal(raw, brokerAAD(b.Binding.Address.DeviceID, b.Binding.Reference, b.Binding.Version, "scope"))
-	_, e = tx.ExecContext(ctx, `INSERT INTO identity_overlay_broker(device,reference,version,owner,jkt,namespace,resource,resource_revision,scope_hash,scope,operation,deadline_ms,created_ms,next_ms,security_epoch,grant_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14,$15)`, b.Binding.Address.DeviceID, b.Binding.Reference, b.Binding.Version, owner, jkt, namespace, b.Binding.Address.ResourceID, b.ResourceRevision, hash, protected, random(), b.DeadlineMs, now.UnixMilli(), b.Binding.SecurityEpoch, b.GrantHash)
+	_, e = tx.ExecContext(ctx, `INSERT INTO identity_overlay_broker(`+brokerReservationColumns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14,$15)`, b.Binding.Address.DeviceID, b.Binding.Reference, b.Binding.Version, owner, jkt, namespace, b.Binding.Address.ResourceID, b.ResourceRevision, hash, protected, random(), b.DeadlineMs, now.UnixMilli(), b.Binding.SecurityEpoch, b.GrantHash)
 	return e
 }
 
@@ -198,17 +200,40 @@ func unmarshalBrokerPeer(raw []byte) (netbirdapi.PeerOwnership, error) {
 	return netbirdapi.PeerOwnership{ResourceID: r.ResourceID, AccountID: r.AccountID, PeerID: r.PeerID, SetupKeyID: r.SetupKeyID, OperationName: r.OperationName, EventID: r.EventID, RegisteredAt: registered, CreatedAt: created}, nil
 }
 
+// Check effective column grants, including both missing permissions and
+// additional columns that would let a publisher fabricate worker outcomes.
+func (s *Store) brokerWriteColumns(ctx context.Context, insert, update string) error {
+	var safe bool
+	err := s.DB.QueryRowContext(ctx, `WITH broker_columns AS (
+ SELECT attname::text AS col,
+  has_column_privilege(current_user,attrelid,attnum,'INSERT') AS can_insert,
+  has_column_privilege(current_user,attrelid,attnum,'UPDATE') AS can_update
+ FROM pg_catalog.pg_attribute
+ WHERE attrelid='public.identity_overlay_broker'::regclass AND attnum>0 AND NOT attisdropped
+)
+SELECT has_table_privilege(current_user,'public.identity_overlay_broker','SELECT')
+ AND NOT has_table_privilege(current_user,'public.identity_overlay_broker','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ AND ARRAY(SELECT col FROM broker_columns WHERE can_insert ORDER BY col COLLATE "C")
+   = ARRAY(SELECT col FROM unnest(string_to_array($1::text,',')) AS expected(col) ORDER BY col COLLATE "C")
+ AND ARRAY(SELECT col FROM broker_columns WHERE can_update ORDER BY col COLLATE "C")
+   = ARRAY(SELECT col FROM unnest(string_to_array($2::text,',')) AS expected(col) ORDER BY col COLLATE "C")`, insert, update).Scan(&safe)
+	if err != nil || !safe {
+		return ErrDenied
+	}
+	return nil
+}
+
 func (s *Store) BrokerRuntimeRole(ctx context.Context) error {
 	var current, session string
 	var unsafe bool
-	e := s.DB.QueryRowContext(ctx, `SELECT current_user,session_user,rolsuper OR rolcreaterole OR rolcreatedb OR rolinherit OR rolbypassrls OR EXISTS(SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid) OR has_schema_privilege(current_user,'public','CREATE') OR has_table_privilege(current_user,'identity_devices','SELECT') OR has_table_privilege(current_user,'identity_sessions','SELECT') OR has_table_privilege(current_user,'identity_overlay_grants','INSERT') OR has_table_privilege(current_user,'identity_overlay_broker','INSERT') OR has_column_privilege(current_user,'identity_overlay_broker','scope','UPDATE') OR has_column_privilege(current_user,'identity_overlay_broker','retire','UPDATE') OR has_column_privilege(current_user,'identity_overlay_broker','withdraw_key','UPDATE') FROM pg_roles WHERE rolname=current_user`).Scan(&current, &session, &unsafe)
+	e := s.DB.QueryRowContext(ctx, `SELECT current_user,session_user,rolsuper OR rolcreaterole OR rolcreatedb OR rolinherit OR rolbypassrls OR EXISTS(SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid) OR has_schema_privilege(current_user,'public','CREATE') OR has_table_privilege(current_user,'identity_devices','SELECT') OR has_table_privilege(current_user,'identity_sessions','SELECT') OR has_table_privilege(current_user,'identity_overlay_grants','INSERT') OR has_any_column_privilege(current_user,'public.identity_overlay_broker','INSERT') FROM pg_roles WHERE rolname=current_user`).Scan(&current, &session, &unsafe)
 	if e != nil || unsafe || current != "syn443_overlay_worker" || session != current {
 		return ErrDenied
 	}
 	if e = s.DB.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,'identity_overlay_reference_heads','INSERT') OR has_column_privilege(current_user,'identity_overlay_reference_heads','reference','UPDATE') OR has_column_privilege(current_user,'identity_overlay_reference_heads','retired','UPDATE')`).Scan(&unsafe); e != nil || unsafe {
 		return ErrDenied
 	}
-	return nil
+	return s.brokerWriteColumns(ctx, "", "state,lease,lease_until_ms,next_ms,attempts,dispatched_ms,provider_id,provider_expires_ms,provider_used,secret,peer_evidence,error_code")
 }
 
 // Claim preserves queued authority while resolving the resource. RunOnce commits

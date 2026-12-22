@@ -17,7 +17,10 @@ class ArchiveDeviceStoreEvidenceTest(unittest.TestCase):
     def test_every_actual_device_store_root_and_package_completion_are_required(self):
         rows = self.rows()
         self.assertIn('TestSupportArchiveDeviceStoreRejectsHiddenSecretBeforePersistence', REQUIRED)
-        self.assertEqual(9, self.check(rows))
+        self.assertIn('TestSupportArchiveDeviceStoreReadsIndependentSessionAuthority', REQUIRED)
+        self.assertIn('TestSupportArchiveDeviceStoreRejectsUnboundSessionAuthority', REQUIRED)
+        self.assertIn('TestSupportArchiveDeviceStoreWithholdsObsoleteSessionAuthority', REQUIRED)
+        self.assertEqual(12, self.check(rows))
         for index in range(len(rows)):
             with self.assertRaises(AssertionError):
                 self.check(rows[:index] + rows[index + 1:])

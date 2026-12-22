@@ -116,12 +116,14 @@ func (f *archiveDeviceStoreFixture) uploadHealth(t *testing.T, alternate bool, h
 	return frame.Bytes(), parts
 }
 
+const archiveSessionPath = "/v1/device/support-archive/authority"
+
 func (f *archiveDeviceStoreFixture) httpRequest(t *testing.T, path string, raw, signedBody []byte) *http.Request {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
 	r.RemoteAddr = "127.0.0.1:49001"
 	r.Header.Set("Content-Type", "application/vnd.syn443.support-archive.v1")
-	if path == "/v1/device/support-archive/offer" {
+	if path == "/v1/device/support-archive/offer" || path == archiveSessionPath {
 		r.Header.Set("Content-Type", "application/json")
 	}
 	r.Header.Set("Authorization", "DPoP "+f.session.AccessToken)
@@ -162,6 +164,192 @@ func (f *archiveDeviceStoreFixture) stored(t *testing.T) (wire, ciphertext []byt
 		t.Fatal("read owner custody evidence", err)
 	}
 	return
+}
+
+func TestSupportArchiveDeviceStoreReadsIndependentSessionAuthority(t *testing.T) {
+	f := newArchiveDeviceStoreFixture(t, nil)
+	raw := []byte("{}")
+	check := func(grant string, floor, until int64) {
+		t.Helper()
+		thumb := f.first.Command.KeyThumbprint
+		expected, err := json.Marshal(map[string]any{
+			"schemaVersion": 1, "deviceId": f.session.DeviceID, "keyThumbprint": thumb,
+			"authorizationBinding": identity.Hash([]byte(thumb + "\x00" + grant)),
+			"securityEpoch":        f.f.head.Load(), "revocationFloor": floor,
+			"sessionGeneration": f.session.Generation, "untilMs": until,
+		})
+		reply := f.call(t, archiveSessionPath, raw)
+		if err != nil || reply.Code != http.StatusOK || !bytes.Equal(reply.Body.Bytes(), expected) ||
+			reply.Header().Get("Content-Type") != "application/json" || reply.Header().Get("Cache-Control") != "no-store" ||
+			reply.Header().Get("Date") == "" {
+			t.Fatal("archive authority was not the exact canonical device projection", reply.Code)
+		}
+		f.offers(t, 0)
+		f.rows(t, 0)
+	}
+	check(f.f.n.target.GrantHash, f.first.Command.RevocationFloor, f.session.AccessUntilMs)
+
+	// Rotate the actual access token and nonce. The previous proof still has
+	// the right device key but must no longer retrieve any session state.
+	previous := f.httpRequest(t, archiveSessionPath, raw, raw)
+	refresh := []byte(`{"requestId":"synthetic-archive-session-refresh"}`)
+	const path = "/v1/device/session/refresh"
+	r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(refresh))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "DPoP "+f.session.RefreshToken)
+	r.Header.Set("DPoP", signed(t, f.f.n.f.phone, f.api.Origin+path, f.session.RefreshToken, f.session.Nonce, refresh, f.api.Clock()))
+	reply := httptest.NewRecorder()
+	f.api.ServeHTTP(reply, r)
+	generation := f.session.Generation
+	if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &f.session) != nil || f.session.Generation != generation+1 {
+		t.Fatal("archive device generation rotation failed", reply.Code)
+	}
+	reply = httptest.NewRecorder()
+	f.api.ServeHTTP(reply, previous)
+	if reply.Code != http.StatusForbidden || reply.Body.String() != "{\"code\":\"access_denied\"}\n" {
+		t.Fatal("previous access token returned session authority", reply.Code)
+	}
+	check(f.f.n.target.GrantHash, f.first.Command.RevocationFloor, f.session.AccessUntilMs)
+
+	// An account change invalidates the pending offer. A session observation
+	// must follow the new floor and deadline, never echo the old command.
+	grant := identity.Hash([]byte("new synthetic archive grant"))
+	until := f.api.Clock().Add(time.Minute).Unix()
+	if _, err := fixtureOwner.Exec(`UPDATE identity_accounts SET grant_hash=$2,valid_until=$3 WHERE owner=$1`, f.f.n.target.Owner, grant, until); err != nil {
+		t.Fatal(err)
+	}
+	var floor int64
+	if err := fixtureOwner.QueryRow(`SELECT floor FROM managed_support_status_account_floors WHERE owner=$1`, f.f.n.target.Owner).Scan(&floor); err != nil ||
+		floor <= f.first.Command.RevocationFloor || until*1000 >= f.session.AccessUntilMs {
+		t.Fatal("account floor or deadline did not change", err)
+	}
+	check(grant, floor, until*1000)
+	if got := f.call(t, "/v1/device/support-archive/offer", raw); got.Code != http.StatusNoContent || got.Body.Len() != 0 {
+		t.Fatal("session projection authorized a stale archive offer", got.Code)
+	}
+	f.offers(t, 0)
+}
+
+func TestSupportArchiveDeviceStoreRejectsUnboundSessionAuthority(t *testing.T) {
+	f := newArchiveDeviceStoreFixture(t, nil)
+	raw := []byte("{}")
+	request := func() *http.Request { return f.httpRequest(t, archiveSessionPath, raw, raw) }
+	send := func(r *http.Request, status int, code string) {
+		t.Helper()
+		reply := httptest.NewRecorder()
+		f.api.ServeHTTP(reply, r)
+		if reply.Code != status || code != "" && reply.Body.String() != "{\"code\":\""+code+"\"}\n" {
+			t.Fatal("unexpected archive authority response", status, reply.Code)
+		}
+	}
+	r := request()
+	r.Method = http.MethodGet
+	send(r, http.StatusNotFound, "")
+	r = request()
+	r.Header.Del("DPoP")
+	send(r, http.StatusUnauthorized, "identity_invalid")
+	send(f.httpRequest(t, archiveSessionPath, raw, []byte("[]")), http.StatusUnauthorized, "identity_invalid")
+	r = request()
+	r.Header.Set("DPoP", f.httpRequest(t, "/v1/device/support-archive/offer", raw, raw).Header.Get("DPoP"))
+	send(r, http.StatusUnauthorized, "identity_invalid")
+	r = request()
+	r.Header.Set("DPoP", signed(t, f.f.n.f.key, f.api.Origin+archiveSessionPath, f.session.AccessToken, f.session.Nonce, raw, f.api.Clock()))
+	send(r, http.StatusForbidden, "access_denied")
+	r = request()
+	r.Header.Set("DPoP", signed(t, f.f.n.f.phone, f.api.Origin+archiveSessionPath, f.session.AccessToken, "synthetic-wrong-nonce", raw, f.api.Clock()))
+	send(r, http.StatusUnauthorized, "use_dpop_nonce")
+	first, replay := request(), request()
+	replay.Header.Set("DPoP", first.Header.Get("DPoP"))
+	send(first, http.StatusOK, "")
+	send(replay, http.StatusUnauthorized, "proof_replayed")
+
+	args := f.args(t, f.at)
+	args = append(args[:4], args[5:]...)
+	const query = `SELECT * FROM managed_support_archive_device_authority($1,$2,$3,$4,$5,$6,$7)`
+	for _, db := range []*sql.DB{fixtureOwner, fixtureControl, fixtureSigner, fixtureSourceWorker} {
+		if _, err := db.Exec(query, args...); err == nil {
+			t.Fatal("foreign role reached archive session authority")
+		}
+	}
+	for i, other := range []string{"another-device", identity.Hash([]byte("other key")), identity.Hash([]byte("other grant")), "another-session"} {
+		wrong := append([]any(nil), args...)
+		wrong[i] = other
+		if _, err := fixtureDevice.Exec(query, wrong...); err == nil {
+			t.Fatal("foreign device scope reached archive session authority", i)
+		}
+	}
+	f.offers(t, 0)
+	f.rows(t, 0)
+}
+
+func TestSupportArchiveDeviceStoreWithholdsObsoleteSessionAuthority(t *testing.T) {
+	raw := []byte("{}")
+	var epoch int64
+	var proof identity.Proof
+	// The DPoP replay row becomes visible to an independent connection only
+	// after WithDeviceSession commits. Rotate the external epoch at that point.
+	head := func(ctx context.Context) (int64, error) {
+		if epoch == 0 {
+			return 1, nil
+		}
+		if proof.Thumbprint != "" {
+			var committed bool
+			if err := fixtureOwner.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM identity_replays WHERE jkt=$1 AND jti=$2)`,
+				proof.Thumbprint, proof.Claims.Jti).Scan(&committed); err != nil {
+				return 0, err
+			}
+			if committed {
+				return epoch + 1, nil
+			}
+		}
+		return epoch, nil
+	}
+	f := newArchiveDeviceStoreFixture(t, head)
+	epoch = f.f.head.Load() + 1
+	denied := func() {
+		t.Helper()
+		reply := f.call(t, archiveSessionPath, raw)
+		if reply.Code != http.StatusForbidden || reply.Body.String() != "{\"code\":\"access_denied\"}\n" {
+			t.Fatal("obsolete device authority disclosed", reply.Code)
+		}
+	}
+	denied()
+	epoch = f.f.head.Load()
+	request := f.httpRequest(t, archiveSessionPath, raw, raw)
+	var err error
+	proof, err = identity.VerifyProof(request.Header.Get("DPoP"), identity.ProofContext{
+		Method: http.MethodPost, URI: f.api.Origin + archiveSessionPath, Token: f.session.AccessToken,
+		Nonce: f.session.Nonce, BodyHash: identity.Hash(raw), Now: f.api.Clock(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := httptest.NewRecorder()
+	f.api.ServeHTTP(reply, request)
+	if reply.Code != http.StatusServiceUnavailable || reply.Body.String() != "{\"code\":\"temporarily_unavailable\"}\n" {
+		t.Fatal("epoch rotation after commit disclosed stale authority", reply.Code)
+	}
+	proof = identity.Proof{}
+	if got := f.call(t, archiveSessionPath, raw); got.Code != http.StatusOK {
+		t.Fatal("current epoch did not recover session projection", got.Code)
+	}
+	sessionID := f.args(t, f.at)[3]
+	if _, err := fixtureOwner.Exec(`UPDATE identity_sessions SET access_until=$2 WHERE id=$1`, sessionID, f.api.Clock().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	denied()
+	if _, err := fixtureOwner.Exec(`UPDATE identity_sessions SET access_until=$2 WHERE id=$1`, sessionID, f.session.AccessUntilMs/1000); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.call(t, archiveSessionPath, raw); got.Code != http.StatusOK {
+		t.Fatal("restored synthetic session was not current", got.Code)
+	}
+	if _, err := fixtureOwner.Exec(`UPDATE identity_devices SET active=false WHERE id=$1`, f.session.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	denied()
+	f.offers(t, 0)
+	f.rows(t, 0)
 }
 
 func TestSupportArchiveDeviceStoreJoinsRealSignersDPoPAndCiphertext(t *testing.T) {
