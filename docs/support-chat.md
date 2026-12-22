@@ -252,8 +252,12 @@ The video test produced a smaller MP4 with AVC video and AAC audio, at most
 cancelled an active conversion and compared the temporary files before and after.
 All three cases passed using local fixtures. [Android media tests](https://github.com/nd4y/syn443-android/blob/59435db187d782766ef99e5b7dc8ceef65bb42dd/app/src/androidTest/kotlin/io/syn443/android/ChatStorageTest.kt)
 
-AC94 still needs the full image-format and memory-bound matrix. AC95 also
-requires the user flows for unsupported encoders and insufficient storage.
+[Android run 50640177433](https://github.com/nd4y/syn443-android/actions/runs/50640177433)
+covers the AC94 JPEG, PNG and WebP cases on all three emulator versions.
+It verifies orientation, metadata removal, the 64 megapixel input limit,
+the 1600-pixel output bound, the upload cap and preservation of the source.
+The bounds test does not measure peak resident memory. Video failure and
+storage limits belong to AC95.
 
 Both web chat surfaces send only when the user activates the send button. Enter while composing or an implicit form submission leaves the draft editable. Invalid Unicode stays in the draft for correction before upload. Keyboard users can focus the send button and activate it with Enter or Space.
 

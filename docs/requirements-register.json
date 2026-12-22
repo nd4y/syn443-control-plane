@@ -50,15 +50,15 @@
     {
       "id": "ARC-05",
       "text": "Разрешённый граф конечен и объявлен шаблонами ingress/transit/egress с cardinality/edge constraints. Reference limit: до4096 различных цепочек на intent, четыре proxy hops, до64 resident frontier states плюс компактный cursor; каталог500профилей не означает500 в каждой позиции четырёх hops. Preview вычисляет/оценивает верхнюю границу, превышение отклоняется с предложением сузить шаблон. Нельзя незаметно обрезать хвост и затем заявить полный coverage. Порядок enumeration и продолжение детерминированы; на малом конечном fixture полнота обхода проверяется.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/adaptive-route-graph.md#preview-candidate-counts",
         "internal/routegraph/graph_test.go",
         "internal/chatweb/route_bounds_test.go",
-        "web-tests/control.spec.js"
+        "web-tests/control.spec.js",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries"
       ],
-      "implementationScope": "Shared Go/Kotlin bounds and conformance fixtures, including 500 catalogue entries and a hard limit of 4096 candidates per intent. The console previews per-group and deduplicated per-intent bounds before saving a draft.",
-      "remainingScope": "Accept deterministic resume and bounded frontier residency on the deployed device with a managed adaptive graph, alongside the deployed console."
+      "implementationScope": "Verified per-intent counts, duplicate and disconnected templates, four-hop and 4,096 limits, an actionable size preview, and deterministic bounded client enumeration. See the paired Android evidence in the snapshot."
     },
     {
       "id": "ARC-06",
@@ -333,16 +333,19 @@
     {
       "id": "SUB-05",
       "text": "В первой версии импортеры принимают поддерживаемое подмножество URI/base64, sing-box JSON, Xray JSON и Mihomo YAML. Матрица поддерживаемых полей обязательна. Неподдерживаемый протокол или поле показывается явно; неизвестные параметры нельзя молча отбрасывать.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/subscription-import.md",
         "internal/subscriptions/import.go",
         "internal/subscriptions/import_test.go",
         "internal/subscriptions/quarantine.go",
-        "internal/subscriptions/quarantine_test.go"
+        "internal/subscriptions/quarantine_test.go",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/subscriptions/xmux_test.go",
+        "internal/subscriptions/rejection_test.go",
+        "internal/subscriptions/scalar_escape_test.go"
       ],
-      "implementationScope": "Bounded all-or-nothing URI/base64/sing-box/Xray/Mihomo profile normalization with explicit field matrix, private source-scoped HMAC IDs and pure candidate-removal quarantine assessment; Actions acceptance pending.",
-      "remainingScope": "Persistent source/grant/snapshot management, fetch modes, sync/reconciliation, exact candidate review, compiler/publication and administrative/device flows remain required for full M3."
+      "implementationScope": "URI, base64, sing-box, Xray and Mihomo imports are all-or-nothing within the published protocol matrix. Unsupported options produce an explicit rejection."
     },
     {
       "id": "SUB-06",
@@ -379,20 +382,25 @@
     {
       "id": "SUB-08",
       "text": "Загрузка идемпотентна, использует ETag/Last-Modified, ограничения размера и времени, backoff и изоляцию источников. Начальные лимиты: 10 MiB распакованного ответа, 5000 профилей на источник, 30 секунд загрузки. YAML не исполняет пользовательские теги. Защита от SSRF проверяет DNS, redirects и фактический адрес соединения; внутренние адреса разрешаются только для явно доверенных источников.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/control-catalog.md",
         "docs/implementation-status.md#hosted-device-subscription-transport",
         "internal/catalog/worker.go",
         "internal/catalog/store_postgres_test.go",
         "internal/catalog/resource_postgres_test.go",
-        "internal/catalog/review_postgres_test.go"
-      ]
+        "internal/catalog/review_postgres_test.go",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/subscriptions/fetch.go",
+        "internal/subscriptions/fetch_test.go",
+        "internal/catalog/device_sync_postgres_test.go"
+      ],
+      "implementationScope": "Verified source isolation, validators, scheduling and bounded retries, actual destination and redirect checks, YAML handling, the 10 MiB expanded limit, 5,000 entries and the 30 second fetch budget."
     },
     {
       "id": "SUB-09",
       "text": "Пустой ответ, HTML вместо подписки, ошибка авторизации или резкое исчезновение профилей не удаляют последнюю рабочую выдачу автоматически. Кандидат помещается в карантин. Начальный порог проверки - исчезновение более 20% профилей или любого профиля, на который ссылается маршрут/цепочка. Явный отзыв доступа или подтверждённое истечение не подменяются бесконечным кэшем.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/subscription-import.md",
         "internal/subscriptions/import.go",
@@ -411,10 +419,10 @@
         "internal/deviceprovisioning/profile_dependencies_postgres_test.go",
         "internal/chatweb/source_review_test.go",
         "web-tests/source-review.spec.js",
-        "tools/check_web_evidence.py"
+        "tools/check_web_evidence.py",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries"
       ],
-      "implementationScope": "A failed job identifies an unreadable or unauthorized update in source history without storing its body or replacing a pending review. The catalog preserves the approved snapshot after a malformed import and requires review for excessive removals or broken route references. A late malformed or transient response cannot supersede a newer administrative promotion. Confirmed provider revocation, expiry and exhausted quota block selection and retire older approvals. Recovery with more than 20% of profiles removed requires a new review, with the old head still unavailable to the signer. The mobile console compares both snapshot profile sets and binds an explicit approval or rejection to the candidate, active head and source revision.",
-      "remainingScope": "End-to-end administrative and physical device readback of quarantine and provider revocation remains open."
+      "implementationScope": "Verified selection, quarantine on invalid data and losses over 20 percent or a referenced profile, and hard expiry and revocation. A 20 percent change without a referenced loss does not trigger the threshold."
     },
     {
       "id": "SUB-10",
@@ -806,8 +814,12 @@
         "internal/configuration/network.go",
         "internal/configuration/check_plan_issued.go",
         "internal/configuration/adaptive_compile_test.go",
-        "internal/enrollment/adaptive_configuration_authority_test.go"
-      ]
+        "internal/enrollment/adaptive_configuration_authority_test.go",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/configuration/group_probe_test.go"
+      ],
+      "implementationScope": "The graph compiler and issued-document checks include URL tests after alias and chain expansion. Implicit probes and explicit TCP plans require compatible exits.",
+      "remainingScope": "Finish the protocol matrix across supported carrier combinations and client versions."
     },
     {
       "id": "PROTO-02",
@@ -841,10 +853,12 @@
         "internal/configuration/network.go",
         "internal/configuration/adaptive_compile.go",
         "internal/configuration/adaptive_issued.go",
-        "internal/configuration/adaptive_ipv6_test.go"
+        "internal/configuration/adaptive_ipv6_test.go",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/configuration/group_probe_test.go"
       ],
-      "remainingScope": "Hosted Android emulator checks cover IPv4 and explicit IPv6 denial or tunneled egress. Physical dual-stack and transport-specific release acceptance remain open.",
-      "implementationScope": "Explicit IPv6 routing checks include every reachable exit of an adaptive group both at compilation and independent issuance. External dual-stack acceptance remains open."
+      "remainingScope": "Physical IPv6, loss and failover checks and broad routing rules are tracked separately.",
+      "implementationScope": "The compiler and issuer reject IPv6 literals in implicit group checks through IPv4-only exits, including aliases, while retaining valid proxy prefixes."
     },
     {
       "id": "PROTO-04",
@@ -3493,11 +3507,12 @@
     {
       "id": "AC02",
       "specRow": " Remnawave плюс две внешние подписки | Итоговые профили назначены правильно, секреты источников не раскрыты посторонним |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
-        "internal/deviceprovisioning/mixed_sources_postgres_test.go"
+        "internal/deviceprovisioning/mixed_sources_postgres_test.go",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries"
       ],
-      "remainingScope": "The hosted case binds a signed publication to an actual SQL fixture device. Physical use of the three-provider policy and live provider credentials remain separate."
+      "implementationScope": "The real SQL and signed delivery fixture combines one Remnawave source and two external sources, checks the resulting device selection, and denies cross-owner access. No real subscriptions are part of the fixture."
     },
     {
       "id": "AC03",
@@ -3694,13 +3709,14 @@
     {
       "id": "AC24",
       "specRow": " Обновление APK/схемы, восстановление сервера из backup | Конфиг/identity сохранены при разрешённой миграции, rollback/restore действительно проверены |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/database-recovery.md",
-        "internal/enrollment/restore_postgres_test.go"
+        "internal/enrollment/restore_postgres_test.go",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "cmd/enrollment-admin/upgrade_postgres_test.go"
       ],
-      "implementationScope": "Device session and signed policy are checked through the restricted API against a restored SQL snapshot.",
-      "remainingScope": "Deployed server recovery and the complete APK, state migration and rollback matrix."
+      "implementationScope": "Verified backup restore, idempotent schema changes, failed migration rollback and a signed application upgrade with preserved identity. A compatible same-version rollback is distinct from an Android version downgrade."
     },
     {
       "id": "AC25",
@@ -4155,13 +4171,15 @@
     {
       "id": "AC67",
       "specRow": " 500профилей и ограниченное пространство цепочек | Нет декартового взрыва/потери хвоста; превышенный graph отклонён до публикации, маленький допустимый граф покрыт полностью |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/deviceprovisioning/adaptive_network_postgres_test.go",
         "internal/configuration/adaptive_compile_test.go",
-        "docs/adaptive-catalogue-snapshot.md"
+        "docs/adaptive-catalogue-snapshot.md",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/routegraph/graph_test.go"
       ],
-      "remainingScope": "The publisher signs all 500 adaptive profiles and rejects a 501-profile successor. The Android coordinator reaches the last candidate with synthetic outcomes. Physical throughput and resource acceptance remain open."
+      "implementationScope": "Graph and publisher boundary checks cover 500 profiles, reject 501, count template overflow before publication and pair with bounded Android cursor and complete small-graph tests."
     },
     {
       "id": "AC68",
@@ -4187,17 +4205,19 @@
     {
       "id": "AC70",
       "specRow": " Replay device request, refresh reuse, ключ утрачен; QR claim/approve race | DPoP/key/audience/status и anti-replay проверены; approval связан с точным key, чужой claim/старыйID не регистрируются |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/invitation/store_postgres_test.go",
         "internal/invitation/boundaries_postgres_test.go",
         "internal/deviceprovisioning/invitations_postgres_test.go",
         "internal/enrollment/store_postgres_test.go",
         "internal/enrollment/session_boundary_postgres_test.go",
-        "docs/verified-policy-and-routing.md"
+        "docs/verified-policy-and-routing.md",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/identity/crypto_test.go",
+        "internal/enrollment/cleanup_postgres_test.go"
       ],
-      "remainingScope": "Verify loss and recovery with a separate physical test enrollment while preserving existing device keys.",
-      "implementationScope": "PostgreSQL replay, exact refresh receipt, competing claim and ownership checks passed in run 50758583176. Android run 50752532241 covered absent and replaced keys after restart using an isolated alias."
+      "implementationScope": "Replay, recovery of the same refresh receipt, binding to the claimant key, rejection of stale identity and competing QR claims run against isolated SQL and disposable client identities."
     },
     {
       "id": "AC71",
@@ -4519,7 +4539,7 @@
     "date": "2026-12-22",
     "inventory": "docs/implementation-status.md",
     "androidSource": "2a000c2e09147610fc01b0ec4ac20f8a3ab03362",
-    "controlPlaneSource": "82ca4daef717abf9f084f89b607c355d93adc46a",
-    "scope": "Android main run 50870408963 verifies v227 on three emulator API levels. Control Plane main run 50946511938 covers chat session isolation, quota migration, OIDC and route selection. The implementation snapshot distinguishes build checks from device acceptance."
+    "controlPlaneSource": "3a6f5cc6db320912b2ccf90e5a91045c20e82b97",
+    "scope": "Android main run 50870408963 verifies v227 on three Android API levels. Control Plane PR run 50992193807 covers effective group probes, the SQL and Keycloak checks and 332 UI tests. The acceptance snapshot also identifies earlier paired evidence. Deployment is separate."
   }
 }
