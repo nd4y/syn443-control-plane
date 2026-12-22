@@ -215,7 +215,13 @@ func (s *Store) RuntimeRole(ctx context.Context, publisher bool) error {
 		 OR has_column_privilege(current_user,'identity_devices','publication_source_hash','UPDATE')`).Scan(&unsafe); e != nil || unsafe {
 			return ErrDenied
 		}
-		if e = s.DB.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,'chat_admins','INSERT') OR has_column_privilege(current_user,'chat_admins','enabled','UPDATE')`).Scan(&unsafe); e != nil || unsafe {
+		if e = s.DB.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,'chat_admins','INSERT') OR has_column_privilege(current_user,'chat_admins','enabled','UPDATE')
+         OR has_any_column_privilege(current_user,'chat_upload_limits','INSERT')
+         OR has_table_privilege(current_user,'chat_upload_limits','INSERT,DELETE,TRUNCATE,TRIGGER')
+         OR EXISTS (SELECT 1 FROM unnest(ARRAY['singleton','revision','pending_count','pending_bytes','total_bytes','shared_count','shared_bytes','lifetime_hours']) AS c(col)
+                    WHERE has_column_privilege(current_user,'chat_upload_limits',c.col,'UPDATE'))
+         OR has_table_privilege(current_user,'chat_upload_limits_audit','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+         OR has_any_column_privilege(current_user,'chat_upload_limits_audit','SELECT,INSERT,UPDATE')`).Scan(&unsafe); e != nil || unsafe {
 			return ErrDenied
 		}
 	}

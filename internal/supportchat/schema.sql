@@ -45,3 +45,28 @@ CREATE INDEX IF NOT EXISTS chat_upload_sender ON chat_uploads(sender);
 CREATE INDEX IF NOT EXISTS chat_attachments ON chat_uploads(message_id);
 CREATE INDEX IF NOT EXISTS chat_incident_reference ON chat_messages ((left(client_id,12)))
  WHERE split_part(text,chr(10),1)='Обращение SYN-' || left(client_id,12);
+
+-- One row serializes all new reservations across users and API replicas.
+CREATE TABLE IF NOT EXISTS chat_upload_limits (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ revision bigint NOT NULL CHECK (revision > 0),
+ pending_count bigint NOT NULL CHECK (pending_count BETWEEN 1 AND 64),
+ pending_bytes bigint NOT NULL CHECK (pending_bytes BETWEEN 1 AND 1099511627776),
+ total_bytes bigint NOT NULL CHECK (total_bytes BETWEEN pending_bytes AND 1099511627776),
+ shared_count bigint NOT NULL CHECK (shared_count BETWEEN 1 AND 65536),
+ shared_bytes bigint NOT NULL CHECK (shared_bytes BETWEEN 1 AND 1099511627776),
+ lifetime_hours bigint NOT NULL CHECK (lifetime_hours BETWEEN 1 AND 168),
+ lock_guard integer NOT NULL DEFAULT 0 CHECK (lock_guard = 0)
+);
+INSERT INTO chat_upload_limits
+ (singleton,revision,pending_count,pending_bytes,total_bytes,shared_count,shared_bytes,lifetime_hours)
+ VALUES(true,1,8,104857600,1073741824,512,1073741824,24)
+ ON CONFLICT (singleton) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS chat_upload_limits_audit (
+ revision bigint PRIMARY KEY CHECK (revision > 1),
+ changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ changed_by text NOT NULL DEFAULT current_user,
+ previous_limits jsonb NOT NULL,
+ new_limits jsonb NOT NULL
+);

@@ -845,7 +845,7 @@
     {
       "id": "PROTO-04",
       "text": "Первая версия поддерживает один активный NetBird account/network на устройстве. Общая модель должна различать providerType, resourceId, networkId и локальную идентичность overlay, не делая NetBird единственным допустимым архитектурным типом. Одновременные overlay-сети, несколько NetBird сетей, Tailscale/ZeroTier и межсетевое объединение не входят в реализацию 1.0.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/overlay/binding/provider_test.go",
         "internal/enrollment/configuration_authority_test.go",
@@ -853,7 +853,10 @@
         "internal/policy/bundle_test.go",
         "internal/policy/adaptive_policy_test.go",
         "docs/portable-netbird.md",
-        "internal/configuration/netbird_test.go"
+        "internal/configuration/netbird_test.go",
+        "docs/implementation-status.md#single-overlay-network",
+        "internal/overlay/identity_test.go",
+        "internal/enrollment/broker_policy_postgres_test.go"
       ]
     },
     {
@@ -2606,7 +2609,10 @@
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
         "web-tests/chat.spec.js",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "internal/supportchat/upload_limits.go",
+        "internal/enrollment/chat_limits_postgres_test.go",
+        "internal/enrollment/chat_atomic_postgres_test.go"
       ],
       "text": "Загрузка возобновляема частями до256KiB, с контрольными суммами, ограничением параллелизма и сроком жизни незавершённого upload. Сообщение с вложениями публикуется атомарно только после проверки всех файлов. Отмена, обрыв Wi-Fi и смерть процесса не оставляют видимого неполного сообщения и не смешивают байты разных отправителей. Общая квота на незавершённые uploads ограничивает расход SQL."
     },
@@ -2690,7 +2696,11 @@
         "web-tests/chat.spec.js",
         "docs/implementation-status.md#evidence-index-and-register-semantics",
         "internal/enrollment/chat_prune_postgres_test.go",
-        "docs/implementation-status.md#physical-wi-fi-recovery-and-support---2026-11-20"
+        "docs/implementation-status.md#physical-wi-fi-recovery-and-support---2026-11-20",
+        "internal/supportchat/upload_limits.go",
+        "internal/enrollment/chat_limits_audit_postgres_test.go",
+        "cmd/enrollment-admin/chat_limits.go",
+        "docs/support-chat.md#upload-capacity"
       ],
       "text": "SQL имеет конфигурируемые retention и квоты; Исходные пределы: незавершённые и непривязанные загрузки удаляются через 24 часа; целевой срок хранения сообщений и привязанных файлов - 365 суток при доступном лимите. Изменение срока и удаление истории - административная операция с аудитом без содержимого сообщений. В базовой реализации достаточно очистки истёкших uploads; полный интерфейс retention явно отмечается отдельно до его реализации."
     },
