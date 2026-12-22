@@ -128,7 +128,18 @@ func installEnrollmentSupportArchive(ctx context.Context, api *enrollment.API, c
 		return identity.ErrInvalid
 	}
 	var allowed bool
+	// The authority projection must have an explicit, non-delegable grant to
+	// the device API alone. The operator's status projection stays inaccessible.
 	err := api.Store.DB.QueryRowContext(check, `SELECT current_user='syn443_identity_api' AND session_user='syn443_identity_api'
+ AND EXISTS (
+  SELECT 1 FROM pg_catalog.pg_proc p
+  WHERE p.oid=pg_catalog.to_regprocedure('public.managed_support_archive_device_authority(text,text,text,text,bigint,bigint,bigint)')
+   AND p.prokind='f' AND p.prosecdef AND p.proretset AND p.prorettype='record'::regtype
+   AND p.proowner=(SELECT relowner FROM pg_catalog.pg_class WHERE oid='public.managed_support_archive_commands'::regclass)
+   AND EXISTS (SELECT 1 FROM pg_catalog.unnest(p.proconfig) s(v) WHERE replace(v,' ','')='search_path=pg_catalog,pg_temp')
+   AND p.proacl IS NOT NULL AND pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE')
+   AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) g
+     WHERE g.grantee<>p.proowner AND (g.grantee<>'syn443_identity_api'::regrole::oid OR g.is_grantable)))
  AND NOT COALESCE(pg_catalog.has_sequence_privilege(pg_catalog.to_regclass('public.managed_support_archive_incarnation_sequence'), 'SELECT,USAGE,UPDATE'), true)
  AND NOT EXISTS (SELECT 1 FROM pg_catalog.unnest($1::text[]) AS required(signature)
   WHERE NOT COALESCE(pg_catalog.has_function_privilege(pg_catalog.to_regprocedure(required.signature), 'EXECUTE'), false))
@@ -147,6 +158,7 @@ func installEnrollmentSupportArchive(ctx context.Context, api *enrollment.API, c
 			"public.managed_support_archive_device_lock(text,text,text,text,text,bigint,bigint,bigint)",
 			"public.managed_support_status_device_session(text,text,text,text,bigint,bigint)",
 			"public.managed_support_archive_control_authority(text,text,bigint,bigint)",
+			"public.managed_support_archive_control_get(text,text,text,text,text,bigint,bigint,bigint,bigint)",
 		}, []string{
 			"public.managed_support_archive_incarnations",
 			"public.managed_support_archive_commands", "public.managed_support_archive_admissions",

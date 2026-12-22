@@ -21,7 +21,6 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/invitation"
-	"github.com/nd4y/syn443-control-plane/internal/supportarchive"
 )
 
 type archiveStartupDatabase struct {
@@ -108,15 +107,12 @@ func newArchiveStartupDatabase(t *testing.T, database string) *archiveStartupDat
 	for _, schema := range []string{
 		enrollment.Schema, catalog.Schema, invitation.Schema, deviceprovisioning.ConfigurationSchema,
 		enrollment.Roles, catalog.Roles, invitation.Roles, deviceprovisioning.ConfigurationRoles,
-		supportarchive.OwnerStorageSchema, deviceprovisioning.ArchiveAdmissionSchema, deviceprovisioning.ArchiveControlSchema,
-		deviceprovisioning.ArchiveConfigurationSchema, deviceprovisioning.ArchivePolicySchema,
-		deviceprovisioning.SupportArchiveDeviceStorageSchema, deviceprovisioning.SupportArchiveDeviceSchema,
-		deviceprovisioning.SupportArchiveDeviceRoles, deviceprovisioning.SupportArchiveDeviceStoreSchema,
 	} {
 		if _, err := f.owner.Exec(schema); err != nil {
 			t.Fatal("exported owner schema/roles", err)
 		}
 	}
+	upgradeArchiveStartupSchema(t, f.owner)
 	for _, role := range roles[1:] {
 		f.roles[role] = open(role)
 	}
