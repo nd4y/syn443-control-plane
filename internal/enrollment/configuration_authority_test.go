@@ -233,8 +233,10 @@ func TestPreparedConfigurationRejectsUnfencedUnsupportedAndNativeAuthorityInputs
 	}
 }
 
+const preparedMeshNode = `{"type":"netbird","tag":"mesh","management_url":"https://api.example.invalid","managed":{"overlayId":"mesh","resourceId":"resource-a","networkId":"network-a","identityEpoch":1,"setupReference":"","setupVersion":0}}`
+
 func TestPreparedNetworkAdmitsOnlyOneExactManagedNetwork(t *testing.T) {
-	const node = `{"type":"netbird","tag":"mesh","management_url":"https://api.example.invalid","managed":{"overlayId":"mesh","resourceId":"resource-a","networkId":"network-a","identityEpoch":1,"setupReference":"","setupVersion":0}}`
+	const node = preparedMeshNode
 	engine := func(nodes string) []byte {
 		return []byte(`{"outbounds":[` + nodes + `],"route":{"final":"mesh"}}`)
 	}
@@ -251,5 +253,101 @@ func TestPreparedNetworkAdmitsOnlyOneExactManagedNetwork(t *testing.T) {
 		if err := validatePreparedNetwork(engine(invalid)); err == nil {
 			t.Fatal("prepared overlay ambiguity admitted")
 		}
+	}
+}
+
+func TestPreparedStaticMeshRequiresPrivateDNSOnEverySelectedExit(t *testing.T) {
+	graph, err := configuration.CompileGraph(configuration.Graph{
+		Final:    "egress",
+		Profiles: map[string]configuration.ProfileReference{"egress": {SourceID: "source", ProfileID: "source_profile"}},
+		NetBird:  &configuration.NetBirdNode{Tag: "mesh", OverlayID: "mesh", ResourceID: "resource-a", NetworkID: "network-a", IdentityEpoch: 1, ManagementURL: "https://api.example.invalid", Mode: "direct"},
+		Chains:   map[string]configuration.Chain{"alias": {DialOrder: []string{"mesh"}}},
+		Balancers: map[string]configuration.Balancer{
+			"pool":   {Type: "selector", Members: []string{"direct", "alias"}, Default: "direct"},
+			"choose": {Type: "urltest", Members: []string{"pool", "egress"}, URL: "https://health.example.invalid/check", IntervalSeconds: 60},
+		},
+	}, func(ref configuration.ProfileReference) (subscriptions.Profile, error) {
+		return subscriptions.Profile{ID: ref.ProfileID, Kind: "http", Outbound: json.RawMessage(`{"type":"http","tag":"source_profile","server":"proxy.example.invalid","server_port":443}`)}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := configuration.NetworkSettings{
+		SchemaVersion: 1, RequiredNetworks: []string{"tcp"}, DNSFinal: "system", DNSStrategy: "prefer_ipv4",
+		DNSServers: map[string]configuration.DNSServer{"home-dns": {Transport: "netbird", Outbound: "mesh"}},
+		DNSRules:   []configuration.DNSRule{{ID: "zone", HostMatch: configuration.HostMatch{DomainSuffixes: []string{"home.example.invalid"}}, Server: "home-dns"}},
+		Rules:      []configuration.RouteRule{{ID: "private-host", HostMatch: configuration.HostMatch{Domains: []string{"nas.home.example.invalid"}}, Networks: []string{"tcp"}, Action: "route", Outbound: "choose"}},
+	}
+	// The last of 129 emitted rules is the compiler's UDP drop for HTTP.
+	for i := 1; i < 128; i++ {
+		settings.Rules = append(settings.Rules, configuration.RouteRule{ID: "ip-" + strconv.Itoa(i), IPPrefixes: []string{"192.0.2." + strconv.Itoa(i) + "/32"}, Action: "route", Outbound: "direct"})
+	}
+	raw, err := configuration.CompileNetwork(graph, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, payload, now := configuredPreparation(t)
+	prepared.EngineConfig = raw
+	prepared.RequiredCapabilities = []string{"netbird.direct"}
+	caps := append(payload.RequiredCapabilities, "netbird.direct")
+	if err := applyPreparedConfiguration(&payload, prepared, caps, now); err != nil || payload.EngineConfigB64 != base64.RawURLEncoding.EncodeToString(raw) {
+		t.Fatal("compiler-produced static overlay rejected or rewritten", err)
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &root); err != nil {
+		t.Fatal(err)
+	}
+	delete(root, "dns")
+	without, err := json.Marshal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]string{
+		"missing":           string(without),
+		"public":            strings.Replace(string(raw), `"server":"home-dns"`, `"server":"syn443_dns_system"`, 1),
+		"partial":           strings.Replace(string(raw), `"server":"home-dns"`, `"server":"home-dns","query_type":["A"]`, 1),
+		"ambiguous members": strings.Replace(string(raw), `"outbounds":["mesh"]`, `"outbounds":["mesh"],"Outbounds":["direct"]`, 1),
+		"ambiguous tag":     strings.Replace(string(raw), `"tag":"alias"`, `"tag":"alias","Tag":"unused"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			prepared, payload, now := configuredPreparation(t)
+			prepared.EngineConfig = []byte(bad)
+			prepared.RequiredCapabilities = []string{"netbird.direct"}
+			if !errors.Is(applyPreparedConfiguration(&payload, prepared, caps, now), identity.ErrInvalid) || payload.EngineConfigB64 != "" || payload.ContentHash != "" || len(payload.RequiredCapabilities) != 3 {
+				t.Fatal("changed DNS admitted or candidate modified")
+			}
+		})
+	}
+}
+
+func TestPreparedStaticMeshKeepsLegacyIPOnlyAndRejectsPartialDNS(t *testing.T) {
+	const ip = `{"ip_cidr":"100.64.0.0/10","outbound":"mesh"}`
+	const named = `{"domain":"nas.home.example.invalid","outbound":"mesh"}`
+	const private = `{"action":"route","domain_suffix":["home.example.invalid"],"server":"private-ip"}`
+	const public = `{"action":"route","domain":["nas.home.example.invalid"],"query_type":["HTTPS"],"server":"syn443_dns_system"}`
+	dns := func(rules, final string) string {
+		return `,"dns":{"strategy":"prefer_ipv4","servers":[{"type":"local","tag":"syn443_dns_system"},{"type":"udp","tag":"private-ip","server":"192.0.2.53","server_port":53,"detour":"mesh"}],"rules":[` + rules + `],"final":"` + final + `"}`
+	}
+	for _, tc := range []struct {
+		name, route, dns string
+		ok               bool
+	}{
+		{"IP only", ip, "", true},
+		{"unrelated host", strings.Replace(named, `"mesh"`, `"direct"`, 1), "", true},
+		{"unprotected name", named, "", false},
+		{"numeric default", named, dns("", "private-ip"), true},
+		{"numeric server without mesh", named, strings.Replace(dns("", "private-ip"), `,"detour":"mesh"`, "", 1), false},
+		{"private DNS only zone", ip, dns(private, "syn443_dns_system"), true},
+		{"shadowed DNS only zone", ip, dns(public+","+private, "syn443_dns_system"), false},
+		{"private first", named, dns(private+","+public, "syn443_dns_system"), true},
+		{"shadowed private default", named, dns(public, "private-ip"), false},
+		{"unverified condition", `{"type":"logical","mode":"or","rules":[{"domain":"nas.home.example.invalid"}],"outbound":"mesh"}`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"outbounds":[` + preparedMeshNode + `,{"type":"direct","tag":"direct"}],"route":{"rules":[` + tc.route + `],"final":"direct"}` + tc.dns + `}`)
+			if err := validatePreparedNetwork(raw); (err == nil) != tc.ok {
+				t.Fatal("unexpected prepared mesh DNS decision", err)
+			}
+		})
 	}
 }

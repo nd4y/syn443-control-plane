@@ -66,6 +66,27 @@ func graphBase() Graph {
 func defaultGraphResolver() func(ProfileReference) (subscriptions.Profile, error) {
 	return graphResolver(map[string]map[string]any{"http": graphNode("http"), "vless": graphNode("vless"), "socks": graphNode("socks")})
 }
+
+// Add distinct VLESS hops so budget tests exercise the limit, not repeated profiles.
+func addGraphVLESS(g *Graph, tags ...string) func(ProfileReference) (subscriptions.Profile, error) {
+	base := defaultGraphResolver()
+	extra := make(map[ProfileReference]subscriptions.Profile, len(tags))
+	for _, tag := range tags {
+		ref := graphRef(tag)
+		g.Profiles[tag] = ref
+		node := graphNode("vless")
+		node["tag"], node["server"] = ref.ProfileID, tag+".example.invalid"
+		raw, _ := json.Marshal(node)
+		extra[ref] = subscriptions.Profile{ID: ref.ProfileID, Kind: "vless", Outbound: raw}
+	}
+	return func(ref ProfileReference) (subscriptions.Profile, error) {
+		if profile, ok := extra[ref]; ok {
+			return profile, nil
+		}
+		return base(ref)
+	}
+}
+
 func graphOutbounds(t *testing.T, g CompiledGraph) map[string]map[string]any {
 	t.Helper()
 	out := map[string]map[string]any{}
@@ -168,9 +189,10 @@ func TestGraphEntryBalancersNestedPrefixesAndFourHopBound(t *testing.T) {
 	if e != nil || out.Capabilities["tunnel"].Hops != 2 || !out.Capabilities["tunnel"].UDP {
 		t.Fatal("selector entry chain", e)
 	}
-	g.Chains["long"] = Chain{[]string{"tunnel", "entry", "exit"}}
+	resolve := addGraphVLESS(&g, "third", "fourth", "extra")
+	g.Chains["long"] = Chain{[]string{"tunnel", "third", "fourth"}}
 	g.Final = "long"
-	out, e = CompileGraph(g, defaultGraphResolver())
+	out, e = CompileGraph(g, resolve)
 	if e != nil || out.Capabilities["long"].Hops != 4 {
 		t.Fatal("four-hop prefix rejected", e)
 	}
@@ -178,8 +200,8 @@ func TestGraphEntryBalancersNestedPrefixesAndFourHopBound(t *testing.T) {
 	if nodes["long"]["detour"] != "syn443_hop_long_1" || nodes["syn443_hop_long_1"]["detour"] != "tunnel" {
 		t.Fatal("nested dial order lost")
 	}
-	g.Chains["fifth"] = Chain{[]string{"long", "exit"}}
-	if _, e = CompileGraph(g, defaultGraphResolver()); !errors.Is(e, ErrInvalid) {
+	g.Chains["fifth"] = Chain{[]string{"long", "extra"}}
+	if _, e = CompileGraph(g, resolve); !errors.Is(e, ErrInvalid) {
 		t.Fatal("fifth hop accepted", e)
 	}
 	g = graphBase()
@@ -300,20 +322,18 @@ func TestGraphSchemaAndResourceBudgets(t *testing.T) {
 	g = graphBase()
 	g.Chains = map[string]Chain{}
 	for i := 0; i < 16; i++ {
-		g.Chains[fmt.Sprintf("chain%d", i)] = Chain{[]string{"entry", "exit", "socks", "exit"}}
+		g.Chains[fmt.Sprintf("chain%d", i)] = Chain{[]string{"entry", "exit", "socks", "last"}}
 	}
-	// Use distinct aliases for repeated physical profiles to test wire-node count
-	// independently of the duplicate logical-hop rejection.
-	g.Profiles["last"] = graphRef("vless")
+	resolve := addGraphVLESS(&g, "last")
 	g.Final = "chain0"
-	for i := 0; i < 13; i++ {
+	for i := 0; i < 11; i++ {
 		g.Profiles[fmt.Sprintf("extra%d", i)] = graphRef("http")
 	}
-
-	for tag := range g.Chains {
-		g.Chains[tag] = Chain{[]string{"entry", "exit", "socks", "last"}}
+	if out, err := CompileGraph(g, resolve); err != nil || len(out.Outbounds) != 64 {
+		t.Fatal("64 outbounds should fit", err)
 	}
-	if _, e = CompileGraph(g, defaultGraphResolver()); !errors.Is(e, ErrInvalid) {
+	g.Profiles["overflow"] = graphRef("http")
+	if _, e = CompileGraph(g, resolve); !errors.Is(e, ErrInvalid) {
 		t.Fatal("64 outbound budget bypassed")
 	}
 	g = Graph{Profiles: map[string]ProfileReference{}, Final: "direct"}

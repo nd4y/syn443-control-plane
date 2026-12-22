@@ -120,26 +120,26 @@ func TestGraphLaterDirectIsAnAliasOfItsPrefixAndNeverPhysicalEscape(t *testing.T
 }
 func TestGraphContextExpansionEnforcesPhysicalHopAndNodeBudgets(t *testing.T) {
 	g := graphBase()
+	resolve := addGraphVLESS(&g, "fourth", "fifth")
 	g.Chains["prefix"] = Chain{[]string{"entry", "exit", "socks"}}
-	g.Chains["tail"] = Chain{[]string{"entry", "exit"}}
+	g.Chains["tail"] = Chain{[]string{"fourth", "fifth"}}
 	g.Chains["tunnel"] = Chain{[]string{"prefix", "tail"}}
-	if _, e := CompileGraph(g, defaultGraphResolver()); !errors.Is(e, ErrInvalid) {
+	if _, e := CompileGraph(g, resolve); !errors.Is(e, ErrInvalid) {
 		t.Fatal("later nested fifth physical hop admitted", e)
 	}
-	g = graphBase()
-	g.Chains["prefix"] = Chain{[]string{"entry", "exit", "socks"}}
-	g.Balancers["pick"] = Balancer{Type: "selector", Members: []string{"exit"}}
+	g.Balancers["pick"] = Balancer{Type: "selector", Members: []string{"fourth"}}
 	g.Chains["tunnel"] = Chain{[]string{"prefix", "pick"}}
-	out, e := CompileGraph(g, defaultGraphResolver())
+	out, e := CompileGraph(g, resolve)
 	if e != nil || out.Capabilities["tunnel"].Hops != 4 {
 		t.Fatal("valid expanded fourth hop rejected", e)
 	}
 	g = graphBase()
-	g.Balancers["fan"] = Balancer{Type: "selector", Members: []string{"entry", "socks", "exit"}}
+	resolve = addGraphVLESS(&g, "other")
+	g.Balancers["fan"] = Balancer{Type: "selector", Members: []string{"other", "socks", "exit"}}
 	for _, tag := range []string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"} {
 		g.Chains[tag] = Chain{[]string{"entry", "fan"}}
 	}
-	if _, e = CompileGraph(g, defaultGraphResolver()); !errors.Is(e, ErrInvalid) {
+	if _, e = CompileGraph(g, resolve); !errors.Is(e, ErrInvalid) {
 		t.Fatal("expanded native node budget bypassed", e)
 	}
 }

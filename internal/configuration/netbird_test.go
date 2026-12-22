@@ -55,10 +55,10 @@ func TestNetBirdRestrictedDetourPortablePresence(t *testing.T) {
 func TestNetBirdRestrictedDetourGraphChecksEveryAlternative(t *testing.T) {
 	g := netbirdPlan().Graph
 	g.NetBird.RestrictedDetour = "choose"
-	g.Profiles["one"], g.Profiles["two"], g.Profiles["three"] = graphRef("vless"), graphRef("vless"), graphRef("vless")
+	resolve := addGraphVLESS(&g, "one", "two", "three")
 	g.Chains["via"] = Chain{DialOrder: []string{"one", "two", "exit"}}
 	g.Balancers["choose"] = Balancer{Type: "selector", Members: []string{"exit", "via"}}
-	compiled, err := CompileGraph(g, defaultGraphResolver())
+	compiled, err := CompileGraph(g, resolve)
 	if err != nil || compiled.Capabilities["home"].Hops != 4 {
 		t.Fatal("longest alternative was not counted", err)
 	}
@@ -66,18 +66,18 @@ func TestNetBirdRestrictedDetourGraphChecksEveryAlternative(t *testing.T) {
 		t.Fatal("restricted underlay compiled without detection")
 	}
 	g.Chains["via"] = Chain{DialOrder: []string{"one", "two", "three", "exit"}}
-	if _, err := CompileGraph(g, defaultGraphResolver()); err == nil {
+	if _, err := CompileGraph(g, resolve); err == nil {
 		t.Fatal("fifth hop admitted")
 	}
 	g.Chains["via"] = Chain{DialOrder: []string{"adaptive-foreign", "exit"}}
 	groups := map[string]adaptiveGroupDeclaration{"foreign": {Tag: "adaptive-foreign", MaxHops: 1}}
-	if _, err := compileGraphWithAdaptive(g, defaultGraphResolver(), groups); err != ErrUnsupportedChain {
+	if _, err := compileGraphWithAdaptive(g, resolve, groups); err != ErrUnsupportedChain {
 		t.Fatal("terminal VLESS concealed an adaptive underlay", err)
 	}
 	delete(g.Chains, "via")
 	for _, member := range []string{"home", "direct", "entry", "missing", "choose"} {
 		g.Balancers["choose"] = Balancer{Type: "selector", Members: []string{"exit", member}}
-		if _, err := CompileGraph(g, defaultGraphResolver()); err == nil {
+		if _, err := CompileGraph(g, resolve); err == nil {
 			t.Fatal("invalid alternative admitted", member)
 		}
 	}

@@ -743,3 +743,27 @@ until corrected in a new revision. An administrator can save a draft while
 repairing conflicting DNS rules. This covers the DNS conflict check. The
 independent signed update, retention and rate limits for portable rule sets
 remain to be implemented.
+
+## NetBird names and simple paths
+
+Route names assigned to a NetBird outbound and names assigned to NetBird
+DNS are private. Give those names an earlier DNS rule for the same peer
+that covers every query type, or choose that peer's resolver as the
+default. A DNS server at a literal address reached through the peer also
+qualifies. A public exception for a subdomain or even one record type
+before full coverage prevents publication. Place unrelated public regular
+expressions after the private match because the compiler cannot generally
+prove disjointness. A resolver hostname under the private zone would
+itself use system DNS for bootstrap, so use its assigned address.
+
+IP-only routes and a final outbound alone do not establish domain ownership.
+The compiler does not derive private suffixes from an address range. It
+does not move rules or switch an operator's resolver. The adaptive wire
+validator repeats these checks independently.
+
+Every possible route has at most four proxy hops. Two consecutive sections
+of a path cannot use the same resolved profile, even under different names
+or inside nested chains and selectors. Independent alternatives may share
+a profile. Identity includes credentials and transport options. A generated
+tag or detour does not change profile identity. Reachable members of an
+adaptive group also participate in this check.

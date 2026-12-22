@@ -93,6 +93,42 @@ func TestSharedRouteGraphConformance(t *testing.T) {
 	}
 }
 
+func TestAllReachableGroupPathsPreservesOwnersOfSharedPaths(t *testing.T) {
+	raw, ids := syntheticGraph(t, 3, []int{2})
+	raw = mutate(t, raw, func(doc map[string]any) {
+		doc["templates"] = append(doc["templates"].([]any), map[string]any{
+			"id": "private", "slots": [][]string{{ids[2]}},
+		})
+		doc["groups"] = append(doc["groups"].([]any), map[string]any{
+			"id": "second", "intent": "NON_RU", "features": []string{"TCP"}, "templates": []string{"wide", "private"},
+		})
+	})
+	graph, err := Decode(raw, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]int)
+	if !graph.AllReachableGroupPaths(func(group string, path []string) bool {
+		if len(path) != 1 || !graph.Allows(group, "WIFI", path) {
+			t.Fatal("traversal attributed a path to the wrong group")
+		}
+		seen[group+"/"+path[0]]++
+		return true
+	}) || !reflect.DeepEqual(seen, map[string]int{
+		"foreign/node-000": 1, "foreign/node-001": 1,
+		"second/node-000": 1, "second/node-001": 1, "second/node-002": 1,
+	}) {
+		t.Fatal("shared path lost a group or acquired another one")
+	}
+	visits := 0
+	if graph.AllReachableGroupPaths(nil) || graph.AllReachableGroupPaths(func(string, []string) bool {
+		visits++
+		return false
+	}) || visits != 1 {
+		t.Fatal("group traversal ignored rejection")
+	}
+}
+
 // Compare the bounded join with the single-path predicate on small graphs.
 // Only this test oracle enumerates candidate sequences.
 func checkReachableExits(t *testing.T) {

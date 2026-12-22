@@ -178,6 +178,7 @@ func validatePreparedNetwork(raw []byte) error {
 		return identity.ErrInvalid
 	}
 	tags := map[string]bool{}
+	hasMesh := false
 	for _, node := range outbounds {
 		var tag, kind string
 		if json.Unmarshal(node["tag"], &tag) != nil || len(tag) < 1 || len(tag) > 256 || tags[tag] || json.Unmarshal(node["type"], &kind) != nil {
@@ -198,6 +199,7 @@ func validatePreparedNetwork(raw []byte) error {
 				return identity.ErrInvalid
 			}
 		case binding.NetBirdWire:
+			hasMesh = true
 			for field := range node {
 				if binding.IsLocalNetBirdField(field) {
 					return identity.ErrInvalid
@@ -212,6 +214,9 @@ func validatePreparedNetwork(raw []byte) error {
 		Final string `json:"final"`
 	}
 	if json.Unmarshal(root["route"], &route) != nil || !tags[route.Final] {
+		return identity.ErrInvalid
+	}
+	if hasMesh && !adaptive && configuration.ValidateStaticMeshDNS(root) != nil {
 		return identity.ErrInvalid
 	}
 	return nil

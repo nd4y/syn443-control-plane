@@ -1,8 +1,10 @@
 package configuration
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"sort"
@@ -176,6 +178,58 @@ type adaptiveGroupDeclaration struct {
 	Tag      string
 	MaxHops  int
 	IPv4Only bool
+	Profiles graphProfileSet
+}
+
+type graphProfileSet map[[sha256.Size]byte]bool
+
+// Match adaptive snapshot identity. The original tag and the compiler's
+// detour are routing metadata. All credentials and transport settings count.
+func graphProfileFingerprint(node map[string]any) ([sha256.Size]byte, error) {
+	profile := maps.Clone(node)
+	delete(profile, "tag")
+	delete(profile, "detour")
+	if transport, ok := node["transport"].(map[string]any); ok && node["type"] == "vless" && transport["type"] == "xhttp" {
+		if download, ok := transport["download"].(map[string]any); ok {
+			transport, download = maps.Clone(transport), maps.Clone(download)
+			delete(download, "detour")
+			transport["download"] = download
+			profile["transport"] = transport
+		}
+	}
+	canonical, err := json.Marshal(profile)
+	if err != nil {
+		return [sha256.Size]byte{}, ErrInvalid
+	}
+	return sha256.Sum256(canonical), nil
+}
+
+// Index only static profiles (32 at compilation, at most 64 wire nodes at
+// issuance). A private catalogue of 500 hops never consumes these slots.
+type graphProfileBits map[[sha256.Size]byte]uint64
+
+func (bits graphProfileBits) register(node map[string]any) (uint64, error) {
+	key, err := graphProfileFingerprint(node)
+	if err != nil {
+		return 0, err
+	}
+	if bits[key] == 0 {
+		if len(bits) >= 64 {
+			return 0, ErrInvalid
+		}
+		bits[key] = 1 << len(bits)
+	}
+	return bits[key], nil
+}
+
+func (bits graphProfileBits) overlap(profiles graphProfileSet) uint64 {
+	var mask uint64
+	for key, bit := range bits {
+		if profiles[key] {
+			mask |= bit
+		}
+	}
+	return mask
 }
 
 func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscriptions.Profile, error), adaptive map[string]adaptiveGroupDeclaration) (CompiledGraph, error) {
@@ -238,6 +292,10 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 	sort.Strings(keys)
 	leaves := map[string]map[string]any{}
 	cache := map[ProfileReference]subscriptions.Profile{}
+	// Track possible proxy hops before generating detour tags. Alternatives
+	// can share a hop, but successive chain members must have disjoint sets.
+	profileBits := make(graphProfileBits, len(g.Profiles))
+	reachable := make(map[string]uint64, len(keys))
 	emit := func(node any) error {
 		if len(result.Outbounds) >= 64 {
 			return ErrInvalid
@@ -283,12 +341,19 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 		if e != nil || !ok || profile.ID != ref.ProfileID || node["tag"] != profile.ID || node["type"] != profile.Kind || subscriptions.ValidateOutbound(node) != nil {
 			return CompiledGraph{}, ErrInvalid
 		}
+		reachable[tag], e = profileBits.register(node)
+		if e != nil {
+			return CompiledGraph{}, ErrInvalid
+		}
 		node["tag"] = tag
 		leaves[tag] = node
 		result.Capabilities[tag] = graphProfile(node, features)
 		if e = emit(node); e != nil {
 			return CompiledGraph{}, e
 		}
+	}
+	for tag, group := range managed {
+		reachable[tag] = profileBits.overlap(adaptive[group].Profiles)
 	}
 	groups := map[string]map[string]any{}
 	expanded := 0
@@ -420,6 +485,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 					return GraphCapability{}, ErrInvalid
 				}
 				capability.Hops += child.Hops
+				reachable[tag] = reachable[underlay]
 				level = levels[underlay] + 1
 			}
 			features["netbird."+g.NetBird.Mode] = true
@@ -446,6 +512,10 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				if e != nil {
 					return capability, e
 				}
+				if reachable[tag]&reachable[member] != 0 {
+					return capability, ErrInvalid
+				}
+				reachable[tag] |= reachable[member]
 				if i == 0 {
 					capability = child
 					previous = member
@@ -489,6 +559,7 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 				if e != nil {
 					return capability, e
 				}
+				reachable[tag] |= reachable[member]
 				capability.TCP = capability.TCP && child.TCP
 				capability.UDP = capability.UDP && child.UDP
 				capability.IPv4Only = capability.IPv4Only || child.IPv4Only
@@ -554,21 +625,57 @@ func compileGraphWithAdaptive(g Graph, resolve func(ProfileReference) (subscript
 	return result, nil
 }
 
-// ValidateOutboundDepth checks the serialized outbounds array, including nodes
-// created by chain expansion. Android counts each selector or detour edge, even
-// when several detours came from one logical chain. Physical hops are separate.
+// A structural node alone is not evidence that two proxies are identical.
+// Check the required fields against the profile schema. Optional wire settings
+// (including separate XHTTP downloads) still participate in the fingerprint.
+func concreteOutboundProfile(node map[string]any) bool {
+	// DecodeConfiguration decodes numbers in interface values as float64.
+	port, _ := node["server_port"].(float64)
+	if port < 1 || port > 65535 || port != float64(int(port)) {
+		return false
+	}
+	required := map[string]any{"type": node["type"], "server": node["server"], "server_port": json.Number(strconv.Itoa(int(port)))}
+	switch node["type"] {
+	case "http", "socks":
+	case "vless":
+		required["uuid"] = node["uuid"]
+	case "ssh":
+		required["user"], required["host_key"] = node["user"], node["host_key"]
+		if key, ok := node["private_key"]; ok {
+			required["private_key"] = key
+		} else {
+			required["password"] = node["password"]
+		}
+	default:
+		return false
+	}
+	return subscriptions.ValidateOutbound(required) == nil
+}
+
+// ValidateOutboundDepth checks serialized paths independently of compilation.
+// Android counts each selector or detour edge. Repeated concrete proxies must
+// also be rejected when the issuer receives an already expanded graph.
 func ValidateOutboundDepth(raw []byte) error {
 	var nodes []map[string]any
 	if len(raw) > 262144 || identity.DecodeConfiguration(raw, &nodes) != nil || len(nodes) < 1 || len(nodes) > 64 {
 		return ErrInvalid
 	}
 	edges := make(map[string][]string, len(nodes))
+	profileBits := make(graphProfileBits)
+	reachable := make(map[string]uint64, len(nodes))
 	for _, node := range nodes {
 		tag, _ := node["tag"].(string)
 		kind, _ := node["type"].(string)
 		detour, valid := adaptiveIssuedString(node, "detour", false)
 		if _, exists := edges[tag]; exists || tag == "" || kind == "" || !valid {
 			return ErrInvalid
+		}
+		if concreteOutboundProfile(node) {
+			bit, err := profileBits.register(node)
+			if err != nil {
+				return ErrInvalid
+			}
+			reachable[tag] = bit
 		}
 		if _, restricted := node["restricted_detour"]; restricted {
 			_, fixed := node["detour"]
@@ -619,11 +726,15 @@ func ValidateOutboundDepth(raw []byte) error {
 		}
 		levels[tag] = -1 // A back edge to this node is a cycle.
 		depth := 0
+		// Compare this hop with each prefix independently. Alternatives
+		// and parallel XHTTP branches can legitimately share a proxy.
+		own := reachable[tag]
 		for _, child := range children {
 			height := visit(child)
-			if height < 0 || height >= 16 {
+			if height < 0 || height >= 16 || own&reachable[child] != 0 {
 				return -1
 			}
+			reachable[tag] |= reachable[child]
 			depth = max(depth, height+1)
 		}
 		levels[tag] = depth
