@@ -810,8 +810,8 @@ func TestSQLBrokerQueuedWithdrawalAndInFlightCreationNeverExposeASetupValue(t *t
 			}
 			f.run(t)
 			var secret []byte
-			if e := fixtureOwner.QueryRow(`SELECT secret FROM identity_overlay_broker`).Scan(&secret); e != nil || len(secret) != 0 {
-				t.Fatal("late creation exposed withdrawn setup value", e)
+			if e := fixtureOwner.QueryRow(`SELECT secret FROM identity_overlay_broker WHERE lease='' AND lease_until_ms=0`).Scan(&secret); e != nil || len(secret) != 0 {
+				t.Fatal("withdrawal retained the lease or exposed the setup value", e)
 			}
 			if !dispatched && (f.state(t) != "cleared" || f.provider.create != 0) {
 				t.Fatal("queued withdrawn request dispatched")
@@ -1336,7 +1336,7 @@ func TestSQLBrokerSaturatedCounterOnlyPermitsCleanup(t *testing.T) {
 				want = "retired"
 			}
 			var erased bool
-			err := fixtureOwner.QueryRow(`SELECT secret IS NULL AND attempts=10000 AND lease=''
+			err := fixtureOwner.QueryRow(`SELECT secret IS NULL AND attempts=10000 AND lease='' AND lease_until_ms=0
  FROM identity_overlay_broker WHERE device=$1`, f.session.DeviceID).Scan(&erased)
 			if err != nil || !erased || f.state(t) != want || f.provider.create != creates || f.provider.disable != creates || f.provider.remove != creates || f.provider.removePeer != 0 {
 				t.Fatal("saturated cleanup changed ownership, repeated a POST, or left an active key", err)
