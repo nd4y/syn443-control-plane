@@ -1324,6 +1324,9 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
+          for test in TestInvitationFormattingRedactsPrivateFieldsWithoutChangingWire TestClaimBoundsAndProtectedDataDomains; do
+            jq -es --arg test "$test" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/invitation" and .Test == $test and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
+          done
           for test in TestDiagnosticWindowHTTPRequiresExactDeviceActionAndFreshAssurance TestDiagnosticWindowConcurrentCreateCommitsAtMostOneRequest TestDiagnosticWindowOrderSurvivesClockReversalAndReplay; do
             jq -es --arg test "$test" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $test and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
