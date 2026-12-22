@@ -9,6 +9,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -389,6 +390,83 @@ func TestSupportArchiveDeviceStoreJoinsRealSignersDPoPAndCiphertext(t *testing.T
 	empty := f.call(t, "/v1/device/support-archive/offer", []byte("{}"))
 	if empty.Code != http.StatusNoContent || empty.Body.Len() != 0 || empty.Header().Get("Date") == "" {
 		t.Fatal("stored offer not empty", empty.Code)
+	}
+}
+
+func TestSupportArchiveDeviceStoreRejectsUnconfirmedUploadsWithValidDPoP(t *testing.T) {
+	const path = "/v1/device/support-archive/upload"
+	f := newArchiveDeviceStoreFixture(t, nil)
+	approved, parts := f.upload(t, false)
+	seen := make(map[string]bool)
+	post := func(body []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		// Prove this exact transmission independently of the decision inside it.
+		req := f.httpRequest(t, path, body, body)
+		proof, err := identity.VerifyProof(req.Header.Get("DPoP"), identity.ProofContext{
+			Method: http.MethodPost, URI: f.api.Origin + path, Token: f.session.AccessToken,
+			Nonce: f.session.Nonce, BodyHash: identity.Hash(body), Now: f.api.Clock(),
+		})
+		if err != nil || proof.Thumbprint != f.first.Command.KeyThumbprint || seen[proof.Claims.Jti] {
+			t.Fatal("expected a fresh device proof bound to the exact upload")
+		}
+		seen[proof.Claims.Jti] = true
+		reply := httptest.NewRecorder()
+		f.api.ServeHTTP(reply, req)
+		return reply
+	}
+
+	// WriteUpload refuses invalid confirmations. Rebuild only the confirmation
+	// segment and its length, preserving the exact manifest and ZIP.
+	frame := func(confirmation []byte) []byte {
+		header := bytes.Clone(approved[:supportarchive.UploadHeaderBytes])
+		binary.BigEndian.PutUint32(header[12:16], uint32(len(confirmation)))
+		return bytes.Join([][]byte{header, confirmation, parts.Manifest, parts.Archive}, nil)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(parts.ConfirmationBytes, &fields); err != nil {
+		t.Fatal(err)
+	}
+	original, err := json.Marshal(fields)
+	if err != nil || !bytes.Equal(frame(original), approved) {
+		t.Fatal("rebuilding the approved frame changed its bytes")
+	}
+	reject := func(name string, confirmation []byte) {
+		t.Helper()
+		reply := post(frame(confirmation))
+		if reply.Code != http.StatusBadRequest || !bytes.Equal(reply.Body.Bytes(), []byte(`{"code":"invalid_support_archive"}`)) {
+			t.Fatal("unconfirmed upload did not receive the closed rejection", name, reply.Code)
+		}
+		f.rows(t, 0)
+	}
+	reject("missing confirmation", nil)
+	for _, tc := range []struct{ name, decision string }{
+		{"missing decision", ""}, {"null decision", "null"},
+		{"boolean consent", "true"}, {"declined", `"declined"`},
+	} {
+		if tc.decision == "" {
+			delete(fields, "decision")
+		} else {
+			fields["decision"] = json.RawMessage(tc.decision)
+		}
+		changed, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reject(tc.name, changed)
+	}
+
+	// The same live permit and session still admit the original approved bytes.
+	accepted := post(approved)
+	receipt, err := supportarchive.DecodeUploadReceipt(accepted.Body.Bytes())
+	if accepted.Code != http.StatusOK || err != nil || receipt.CommandID != f.id || receipt.UploadHash != identity.Hash(approved) {
+		t.Fatal("approved upload failed after rejected decisions", accepted.Code)
+	}
+	f.rows(t, 1)
+	wire, ciphertext, binding, manifest := f.stored(t)
+	plain, err := f.codec.OpenStored(ciphertext, manifest, binding, f.at)
+	defer clear(plain)
+	if err != nil || !bytes.Equal(wire, accepted.Body.Bytes()) || !bytes.Equal(plain, parts.Archive) {
+		t.Fatal("only the approved archive and receipt may be stored")
 	}
 }
 
