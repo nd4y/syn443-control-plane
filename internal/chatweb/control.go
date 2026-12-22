@@ -55,7 +55,7 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 		}
 		_, err := supportstatus.DecodeReconnectRequest(request.Payload)
 		return err == nil
-	case supportarchive.RequestGrant:
+	case supportarchive.RequestGrant, supportarchive.GetGrant:
 		if !capabilities.archive || len(raw) > 4096 || !supportConsoleRequestID.MatchString(request.RequestID) {
 			return false
 		}
@@ -63,7 +63,11 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 		if err != nil || !bytes.Equal(raw, canonical) {
 			return false
 		}
-		_, err = supportarchive.DecodeRequest(request.Payload)
+		if request.Action == supportarchive.GetGrant {
+			_, err = supportarchive.DecodeGet(request.Payload)
+		} else {
+			_, err = supportarchive.DecodeRequest(request.Payload)
+		}
 		return err == nil
 	case routediagnostic.RequestGrant:
 		if !capabilities.routeDiagnostic || len(raw) > 4096 || !supportConsoleRequestID.MatchString(request.RequestID) {

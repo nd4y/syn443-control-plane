@@ -96,6 +96,12 @@ func checkArchiveUpgradeRoleFence(t *testing.T, db *sql.DB) {
 	if err := db.QueryRow(`SELECT
 		COALESCE(has_function_privilege('syn443_control_api',to_regprocedure(
 		 'public.managed_support_archive_control_admit(text,text,text,text,text,integer,bigint,bigint,bytea,bytea,bigint,bigint)'),'EXECUTE'),false)
+		AND COALESCE(has_function_privilege('syn443_control_api',to_regprocedure(
+		 'public.managed_support_archive_control_get(text,text,text,text,text,bigint,bigint,bigint,bigint)'),'EXECUTE'),false)
+		AND NOT COALESCE(has_function_privilege('syn443_identity_api',to_regprocedure(
+		 'public.managed_support_archive_control_get(text,text,text,text,text,bigint,bigint,bigint,bigint)'),'EXECUTE'),true)
+		AND NOT COALESCE(has_function_privilege('syn443_identity_publisher',to_regprocedure(
+		 'public.managed_support_archive_control_get(text,text,text,text,text,bigint,bigint,bigint,bigint)'),'EXECUTE'),true)
 		AND COALESCE(has_function_privilege('syn443_identity_publisher',to_regprocedure(
 		 'public.managed_support_archive_config_candidates(bigint,bigint)'),'EXECUTE'),false)
 		AND COALESCE(has_function_privilege('syn443_identity_publisher',to_regprocedure(

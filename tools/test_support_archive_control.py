@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_support_archive_control import PACKAGE, REQUIRED, SOURCE, verify, verify_source
+from check_support_archive_control import GET_SOURCE, PACKAGE, REQUIRED, SOURCE, verify, verify_source
 
 
 class ArchiveControlEvidenceTest(unittest.TestCase):
@@ -16,7 +16,7 @@ class ArchiveControlEvidenceTest(unittest.TestCase):
 
     def test_every_actual_control_root_and_package_completion_are_required(self):
         rows = self.rows()
-        self.assertEqual(9, self.check(rows))
+        self.assertEqual(13, self.check(rows))
         for index in range(len(rows)):
             with self.assertRaises(AssertionError):
                 self.check(rows[:index] + rows[index + 1:])
@@ -49,8 +49,15 @@ class ArchiveControlEvidenceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / SOURCE
             path.parent.mkdir(parents=True)
+            other_source = Path(directory) / GET_SOURCE
+            other_source.write_bytes((root / GET_SOURCE).read_bytes())
             for changed in (source.replace(first, 'TestRenamedSigning'), source.replace(first, other),
                             source + '\nfunc TestExtraSigning(t *testing.T) {}\n'):
                 path.write_text(changed, encoding='utf-8')
                 with self.assertRaises(AssertionError):
                     verify_source(Path(directory))
+            path.write_text(source, encoding='utf-8')
+            verify_source(Path(directory))
+            other_source.write_text('', encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                verify_source(Path(directory))

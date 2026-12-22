@@ -6,6 +6,23 @@ startup caller, role account, automatic migration, signer or owner DSN to the
 Control service. `ConfigurationControl.SupportArchive` remains nil by default.
 An ordinary role cannot read or write archive command/proof tables directly.
 
+## Read an existing command
+
+Use `support.archive.get` in the Control console after selecting the device and
+command. Each click sends a new request ID and an exact-body proof. The read
+requires fresh MFA and a separate device-specific grant. The original operator
+must still hold the same request authority. Granting this action does not
+enable downloading, collecting, decrypting or uploading any archive.
+
+The console accepts only a response for that exact device and command.
+`pending` means the upload window is still open. A matching, audited receipt
+within retention gives `stored`, even after the submission deadline. An
+`expired` result does not imply the user refused consent. Unavailable or
+unauthorized reads give no state. The result is withheld if the audit fails.
+No new grant is assigned automatically. Archive support remains opt-in.
+
+## Request admission
+
 The operator boundary verifies the exact canonical envelope, current OIDC/MFA
 principal and HTTP DPoP before creating `ArchiveOperatorScope`. The SQL adapter
 opens the purpose-bound sealed receipt with the existing restricted Control

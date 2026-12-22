@@ -216,6 +216,10 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 		defer clear(receipt.Body)
 		return c.requestArchive(ctx, receipt, current)
 	}
+	if c.SupportArchive != nil && envelope.Action == supportarchive.GetGrant {
+		defer clear(receipt.Body)
+		return c.getArchive(ctx, receipt, current)
+	}
 	if supportstatus.IsAdminGrant(envelope.Action) && (e == nil || errors.Is(e, catalog.ErrReauthentication)) {
 		return c.supportStatusOperator(ctx, actor, envelope, authorityUntil, current, receipt, e == nil)
 	}

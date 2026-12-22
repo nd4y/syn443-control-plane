@@ -283,7 +283,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		value, e = a.Invitations(ctx, token, r.Header.Get("DPoP"), raw, now)
 	} else if action.Action == "configuration.preview.request" || action.Action == "configuration.publish" || action.Action == "configuration.request.get" || action.Action == "configuration.inventory.get" || action.Action == "configuration.devices.list" || action.Action == "configuration.runtime.get" || action.Action == "configuration.layers.draft.get" || action.Action == "configuration.layers.draft.put" || action.Action == "configuration.layers.drafts.list" || action.Action == "configuration.layers.draft.discard" || action.Action == "configuration.history.get" || action.Action == "configuration.protocol.get" ||
 		action.Action == "configuration.revocation.get" || action.Action == "diagnostics.window.create" || action.Action == "diagnostics.window.get" || action.Action == "diagnostics.window.cancel" || action.Action == "diagnostics.window.result.read" || action.Action == "configuration.rollout.preflight" || action.Action == "configuration.promotion.prepare" || supportstatus.IsAdminGrant(action.Action) ||
-		action.Action == supportstatus.ReconnectRequestGrant || action.Action == supportarchive.RequestGrant || action.Action == contract.RequestGrant || action.Action == localtrial.Action {
+		action.Action == supportstatus.ReconnectRequestGrant || action.Action == supportarchive.RequestGrant || action.Action == supportarchive.GetGrant || action.Action == contract.RequestGrant || action.Action == localtrial.Action {
 		if a.Configurations == nil {
 			apiFailure(w, ErrDenied)
 			return
@@ -292,7 +292,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ctx = context.WithValue(ctx, configurationReviewContextKey{}, headers[0])
 		}
 		configurationNow := now
-		if action.Action == supportarchive.RequestGrant || action.Action == contract.RequestGrant || action.Action == localtrial.Action || action.Action == "configuration.revocation.get" {
+		if action.Action == supportarchive.RequestGrant || action.Action == supportarchive.GetGrant || action.Action == contract.RequestGrant || action.Action == localtrial.Action || action.Action == "configuration.revocation.get" {
 			// These actions use millisecond request times. Preserve the
 			// original subsecond and elapsed verification/body-read time without
 			// bypassing the durable clock floor or changing other action paths.

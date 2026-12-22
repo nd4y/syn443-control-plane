@@ -55,10 +55,15 @@ type ArchiveOperatorBackend interface {
 
 func verifyArchiveOperator(ctx context.Context, verifier invitation.Verifier, receipt invitation.Receipt,
 	origin, acr string, now time.Time) (ArchiveOperatorScope, error) {
+	return verifyArchiveAction(ctx, verifier, receipt, origin, acr, now, supportarchive.RequestGrant)
+}
+
+func verifyArchiveAction(ctx context.Context, verifier invitation.Verifier, receipt invitation.Receipt,
+	origin, acr string, now time.Time, action string) (ArchiveOperatorScope, error) {
 	zero := ArchiveOperatorScope{}
 	var envelope invitation.Envelope
 	if ctx == nil || ctx.Err() != nil || verifier == nil || len(receipt.Body) > maxSupportStatusOperatorBody ||
-		identity.DecodeConfiguration(receipt.Body, &envelope) != nil || envelope.Version != 1 || envelope.Action != supportarchive.RequestGrant ||
+		identity.DecodeConfiguration(receipt.Body, &envelope) != nil || envelope.Version != 1 || envelope.Action != action ||
 		!configurationRequestID.MatchString(envelope.RequestID) ||
 		receipt.URI != origin+"/v1/control/action" || receipt.AcceptedAt < 1 || receipt.AcceptedAt > now.Unix() ||
 		receipt.AcceptedAt <= now.Unix()-180 || receipt.AcceptedAt > supportstatus.MaxInteger/1000 ||
@@ -69,8 +74,22 @@ func verifyArchiveOperator(ctx context.Context, verifier invitation.Verifier, re
 	if err != nil || !bytes.Equal(canonical, receipt.Body) {
 		return zero, enrollment.ErrDenied
 	}
-	request, err := supportarchive.DecodeRequest(envelope.Payload)
-	if err != nil {
+	var device, commandID string
+	var ttl int
+	switch action {
+	case supportarchive.RequestGrant:
+		request, err := supportarchive.DecodeRequest(envelope.Payload)
+		if err != nil {
+			return zero, enrollment.ErrDenied
+		}
+		device, ttl = request.TargetDevice, request.TTLSeconds
+	case supportarchive.GetGrant:
+		query, err := supportarchive.DecodeGet(envelope.Payload)
+		if err != nil {
+			return zero, enrollment.ErrDenied
+		}
+		device, commandID = query.TargetDevice, query.CommandID
+	default:
 		return zero, enrollment.ErrDenied
 	}
 	actor, _, until, err := verifyConfigurationReceiptPrincipal(ctx, verifier, receipt, envelope, acr, now, true)
@@ -80,9 +99,12 @@ func verifyArchiveOperator(ctx context.Context, verifier invitation.Verifier, re
 	if err != nil || !archiveAdmissionDigest(actor) || until <= now.Unix() || until > supportstatus.MaxInteger/1000 {
 		return zero, enrollment.ErrDenied
 	}
-	return ArchiveOperatorScope{Actor: actor, RequestID: envelope.RequestID, Device: request.TargetDevice,
-		CommandID: archiveCommandID(actor, envelope.RequestID), PayloadHash: identity.Hash(envelope.Payload),
-		BodyHash: identity.Hash(receipt.Body), TTLSeconds: request.TTLSeconds,
+	if action == supportarchive.RequestGrant {
+		commandID = archiveCommandID(actor, envelope.RequestID)
+	}
+	return ArchiveOperatorScope{Actor: actor, RequestID: envelope.RequestID, Device: device,
+		CommandID: commandID, PayloadHash: identity.Hash(envelope.Payload),
+		BodyHash: identity.Hash(receipt.Body), TTLSeconds: ttl,
 		AcceptedAtMs: receipt.AcceptedAt * 1000, PrincipalUntilMs: until * 1000}, nil
 }
 
