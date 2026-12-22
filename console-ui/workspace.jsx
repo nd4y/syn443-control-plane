@@ -1327,6 +1327,12 @@ function Publication() {
         <p id="layer-cellular-plan-help">
           Сохраните план с проверками для выбранного устройства и его текущей исходной версией. Для переноса нужен собственный слой устройства.
         </p>
+        <Button id="layer-from-mesh-plan" variant="secondary" isDisabled aria-describedby="layer-mesh-plan-help">
+          Перенести только путь NetBird
+        </Button>
+        <p id="layer-mesh-plan-help">
+          Сохраните план для текущей версии устройства. В его слое должны совпадать сеть, проверки мобильной сети, правила выбора, профили и привязка NetBird. Кнопка меняет только путь в редакторе слоя.
+        </p>
       </div>
       <p id="layer-unsaved-hint" hidden>
         Сохраните текущий черновик или очистите поле предложения слоёв перед началом новой правки.

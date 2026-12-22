@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
@@ -20,10 +22,19 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
+func TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice(t *testing.T) {
+	checkRestrictedNetBirdDelivery(t, false)
+}
+
+func TestSQLRestrictedNetBirdDeviceLayerChangesReserveWithoutRotatingIdentity(t *testing.T) {
+	checkRestrictedNetBirdDelivery(t, true)
+}
+
 // Two independently approved SQL layer revisions for the same installation.
 // The policy publisher reads the signed previews through SQLNetworkLayers.
 // No prepared engine, broker reference or HTTP response is injected.
-func TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice(t *testing.T) {
+func checkRestrictedNetBirdDelivery(t *testing.T, deviceLayer bool) {
+	t.Helper()
 	const (
 		service    = "service-a"
 		origin     = "https://overlay.example.invalid"
@@ -34,8 +45,11 @@ func TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice(t *tes
 	ctx := t.Context()
 	f := newFixture(t)
 	f.overlayGroups = map[string][]string{resource: {"group-a"}}
-	n, control, proposal, publisher := layerPublisherForNetwork(t, networkFixtureWithSource(t, f,
-		"vless://11111111-2222-4333-8444-555555555555@exit.example.invalid:443"))
+	source := "vless://11111111-2222-4333-8444-555555555555@exit.example.invalid:443"
+	if deviceLayer {
+		source += "\nvless://22222222-3333-4444-8555-666666666666@reserve.example.invalid:443"
+	}
+	n, control, proposal, publisher := layerPublisherForNetwork(t, networkFixtureWithSource(t, f, source))
 	device := n.target.Device
 	body, code := f.deviceCall(t, n.deviceStore, "/v1/invitations/complete", n.claim,
 		identity.Hash([]byte("approved overlay device completion")))
@@ -108,27 +122,51 @@ func TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice(t *tes
 	plan.Graph.NetBird = &configuration.NetBirdNode{Tag: "home", OverlayID: "home", ResourceID: resource, NetworkID: "tenant",
 		IdentityEpoch: 1, ManagementURL: origin, Mode: "direct", RestrictedDetour: "exit"}
 	plan.Network.CellularDetection = adaptiveCellularGrant()
+	addresses := []string{"", "8.8.4.4"}
+	if deviceLayer {
+		snapshot, err := n.api.GetSnapshot(ctx, n.actor, n.source.ID, "", f.now)
+		if err != nil || len(snapshot.Profiles) != 2 || snapshot.Profiles[0].ID != n.ref.ProfileID ||
+			snapshot.Profiles[1].ID == n.ref.ProfileID {
+			t.Fatal("expected two distinct VLESS exits", err)
+		}
+		plan.Graph.Profiles["reserve"] = configuration.ProfileReference{SourceID: n.source.ID, ProfileID: snapshot.Profiles[1].ID}
+		addresses[0] = "1.1.1.1"
+	}
 	namespace, err := overlay.Namespace(overlay.Address{ServiceID: service, OwnerTag: completed.OwnerTag, DeviceID: device,
 		OverlayID: "home", Provider: "netbird", ResourceID: resource, NetworkID: "tenant", IdentityEpoch: 1, ManagementURL: origin})
 	if err != nil {
 		t.Fatal("derive namespace from the authenticated account", err)
 	}
 	var original enrollment.ManagedOverlayReference
-	for i, address := range []string{"", "8.8.4.4"} {
+	for i, address := range addresses {
 		revision := int64(i + 1)
+		detour := "exit"
 		plan.Graph.NetBird.DirectReturnIPv4 = address
-		raw, err := json.Marshal(plan)
-		var fields map[string]json.RawMessage
-		if err != nil || json.Unmarshal(raw, &fields) != nil {
-			t.Fatal("encode portable plan")
+		if deviceLayer && i == 1 {
+			detour = "reserve"
+			plan.Graph.NetBird.RestrictedDetour = detour
+			proposal = deviceReserveDraft(t, n, control, proposal, plan)
+		} else {
+			raw, err := json.Marshal(plan)
+			var fields map[string]json.RawMessage
+			if err != nil || json.Unmarshal(raw, &fields) != nil {
+				t.Fatal("encode portable plan")
+			}
+			bundle := &proposal.Bundles[0]
+			layer := &bundle.Layers[0]
+			names := []string{"schemaVersion", "graph", "network", "activation", "adaptive"}
+			if deviceLayer {
+				bundle.Layers = append(bundle.Layers, configuration.Layer{Kind: "device", ID: device})
+				layer = &bundle.Layers[1]
+				names = []string{"graph", "network", "adaptive"}
+			}
+			layer.Revision = revision
+			layer.Changes = nil
+			for _, name := range names {
+				layer.Changes = append(layer.Changes, configuration.Change{Path: "/" + name, Operation: "set", Value: fields[name]})
+			}
 		}
 		bundle := &proposal.Bundles[0]
-		layer := &bundle.Layers[0]
-		layer.Revision = revision
-		layer.Changes = nil
-		for _, name := range []string{"schemaVersion", "graph", "network", "activation", "adaptive"} {
-			layer.Changes = append(layer.Changes, configuration.Change{Path: "/" + name, Operation: "set", Value: fields[name]})
-		}
 		preview := prepareLayerPreview(t, n, control, proposal, publisher, "preview return "+address)
 		queueLayerPublish(t, n, control, preview, "publish return "+address)
 		if err := publisher.RunOnce(ctx, f.now.Add(time.Second)); err != nil {
@@ -142,7 +180,7 @@ func TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice(t *tes
 			prepared.Source.Hash != preview.Preview.DraftHash || configuration.ValidateAdaptiveIssuedEngine(prepared.EngineConfig) != nil {
 			t.Fatal("independently prepare the exact approved SQL layer", revision, err)
 		}
-		if before := checkReturnTarget(t, prepared.EngineConfig, address); before.SetupReference != "" || before.SetupVersion != 0 {
+		if before := checkReturnTarget(t, prepared.EngineConfig, detour, address); before.SetupReference != "" || before.SetupVersion != 0 {
 			t.Fatal("portable plan supplied its own broker reference", revision)
 		}
 		if err := n.publisher.RunOnce(ctx, f.now); err != nil {
@@ -173,7 +211,7 @@ func TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice(t *tes
 		if err != nil || configuration.ValidateAdaptiveIssuedEngine(issued) != nil {
 			t.Fatal("invalid adaptive engine after broker materialization", revision)
 		}
-		ref := checkReturnTarget(t, issued, address)
+		ref := checkReturnTarget(t, issued, detour, address)
 		if ref.SetupReference == "" || ref.SetupVersion != 1 || i > 0 && ref != original {
 			t.Fatal("lost or rotated broker reference", revision)
 		}
@@ -191,11 +229,84 @@ func TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice(t *tes
 			t.Fatal("unexpected namespace, duplicate reservation or retired identity", revision, err)
 		}
 		bundle.BaseRevision, bundle.BaseHash = revision, preview.Preview.DraftHash
-		proposal.TargetKind, proposal.TargetID = "template", layer.ID
+		if deviceLayer {
+			view, err := inventoryCall(t, n, control, device, "device layers after "+address)
+			if err != nil || view.State != "assigned" || view.Device != device || view.Revision != revision ||
+				view.Hash != bundle.BaseHash || !reflect.DeepEqual(view.Layers, bundle.Layers) {
+				t.Fatal("published device layers differ from approved proposal", revision, err)
+			}
+		} else {
+			proposal.TargetKind, proposal.TargetID = "template", bundle.Layers[0].ID
+		}
 	}
 }
 
-func checkReturnTarget(t *testing.T, raw []byte, address string) enrollment.ManagedOverlayReference {
+func deviceReserveDraft(t *testing.T, n networkFixture, control *ConfigurationControl, proposal LayerProposal, plan configuration.NetworkPlan) LayerProposal {
+	t.Helper()
+	ctx, device := t.Context(), n.target.Device
+	current, err := inventoryCall(t, n, control, device, "assigned device before reserve edit")
+	if err != nil || current.State != "assigned" || current.Device != device || current.Revision != 1 || current.Historical ||
+		current.Hash != proposal.Bundles[0].BaseHash || len(current.Layers) != 2 || current.Layers[0].Kind != "template" {
+		t.Fatal("load assigned device layers", err)
+	}
+	draft := catalog.NetworkDraft{ID: "mesh-source", TargetKind: "device", TargetID: device, Plan: plan,
+		BaseRevision: current.Revision, BaseHash: current.Hash}
+	if _, err := n.api.PutNetworkDraft(ctx, n.actor, draft, "save-reserve", n.f.now); err != nil {
+		t.Fatal("save device-bound network draft", err)
+	}
+	saved, err := n.api.GetNetworkDraft(ctx, n.actor, draft.ID, n.f.now)
+	if err != nil || saved.Revision != 1 || saved.TargetKind != "device" || saved.TargetID != current.Device ||
+		saved.BaseRevision != current.Revision || saved.BaseHash != current.Hash || saved.Plan.Graph.NetBird == nil {
+		t.Fatal("network draft lost its device or base", err)
+	}
+	// Start with the actual assigned layer. Never replace the peer or copy
+	// unrelated fields out of the private draft.
+	own := &current.Layers[1]
+	if own.Kind != "device" || own.ID != device || own.Revision != 1 || len(own.Changes) != 3 {
+		t.Fatal("missing device-owned network sections")
+	}
+	for i, path := range []string{"/graph", "/network", "/adaptive"} {
+		if own.Changes[i].Path != path || own.Changes[i].Operation != "set" {
+			t.Fatal("expected a whole section set by the device layer", path)
+		}
+	}
+	network, err := json.Marshal(saved.Plan.Network)
+	adaptive, adaptiveErr := json.Marshal(saved.Plan.Adaptive)
+	if err != nil || adaptiveErr != nil || !bytes.Equal(network, own.Changes[1].Value) || !bytes.Equal(adaptive, own.Changes[2].Value) {
+		t.Fatal("network or adaptive settings differ from the assigned device")
+	}
+	var graph configuration.Graph
+	if json.Unmarshal(own.Changes[0].Value, &graph) != nil || graph.NetBird == nil ||
+		graph.NetBird.RestrictedDetour != "exit" || graph.NetBird.DirectReturnIPv4 != "1.1.1.1" {
+		t.Fatal("unexpected original reserve")
+	}
+	graph.NetBird.RestrictedDetour = saved.Plan.Graph.NetBird.RestrictedDetour
+	graph.NetBird.DirectReturnIPv4 = saved.Plan.Graph.NetBird.DirectReturnIPv4
+	if !reflect.DeepEqual(graph, saved.Plan.Graph) {
+		t.Fatal("reserve edit changed other graph fields")
+	}
+	own.Changes[0].Value, err = json.Marshal(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own.Revision++
+	previous := proposal.Bundles[0].Layers
+	proposal.DraftID = "mesh-device"
+	proposal.Bundles[0].Layers = current.Layers
+	layerDraft := ConfigurationDraft{ID: proposal.DraftID, Proposal: proposal}
+	stored, err := draftCall(t, n, control, "configuration.layers.draft.put", "save device reserve layer", map[string]any{"draft": layerDraft})
+	if err != nil || stored.Revision != 1 || !reflect.DeepEqual(stored.Proposal, proposal) {
+		t.Fatal("private layer draft changed the proposal", err)
+	}
+	before, err := inventoryCall(t, n, control, device, "private draft not yet published")
+	if err != nil || before.Revision != current.Revision || before.Hash != current.Hash || !reflect.DeepEqual(before.Layers, previous) ||
+		!reflect.DeepEqual(previous[0], current.Layers[0]) || !reflect.DeepEqual(previous[1].Changes[1:], own.Changes[1:]) {
+		t.Fatal("saving the draft changed the assignment, template or other device settings", err)
+	}
+	return stored.Proposal
+}
+
+func checkReturnTarget(t *testing.T, raw []byte, detour, address string) enrollment.ManagedOverlayReference {
 	t.Helper()
 	for _, key := range []string{`"hold_`, `"setup_key"`, `"managed_namespace"`, `"state_directory"`} {
 		if bytes.Contains(raw, []byte(key)) {
@@ -227,7 +338,7 @@ func checkReturnTarget(t *testing.T, raw []byte, address string) enrollment.Mana
 		peers++
 		ref = node.Managed
 		var got string
-		if node.Mode != "direct" || node.Detour != "exit" || node.Origin != "https://overlay.example.invalid" ||
+		if node.Mode != "direct" || node.Detour != detour || node.Origin != "https://overlay.example.invalid" ||
 			ref.OverlayID != "home" || ref.ResourceID != "overlay-resource" || ref.NetworkID != "tenant" || ref.IdentityEpoch != 1 ||
 			(address == "" && node.Target != nil) || (address != "" && (json.Unmarshal(node.Target, &got) != nil || got != address)) {
 			t.Fatal("incorrect peer, fallback or explicit direct return target")

@@ -8,6 +8,10 @@ root = ET.parse(Path(__file__).resolve().parent.parent / 'web-tests/results.xml'
 cases = list(root.iter('testcase'))
 expected = {
     'phone edits a NetBird path without changing identity or publishing',
+    'phone stages only the saved NetBird reserve in the existing device layer',
+    'phone restores direct NetBird in the existing device layer without saving it',
+    'phone refuses NetBird layer transfer across changed identity exits or detector',
+    'phone protects unsaved plans and layers during NetBird transfer',
     'phone saves and reopens a direct NetBird reserve before returning to direct or fixed VLESS',
     'phone rejects unsafe NetBird reserves and drops unapplied inputs on draft replacement',
     'phone validates direct NetBird ICE timeout before preparing a personal plan',

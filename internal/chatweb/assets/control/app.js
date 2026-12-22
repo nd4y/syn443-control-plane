@@ -4422,6 +4422,63 @@ function cellularLayerSource(){
  if(network&&(network.operation!=='set'||!network.value||typeof network.value!=='object'||Array.isArray(network.value)))return null;
  return opened.cellularDetection;
 }
+const meshRouteKeys=['mode','detour','directIceTimeoutSeconds','restrictedDetour','directReturnIPv4'];
+function sameLayerValue(a,b,depth=0){
+ // Response key order is irrelevant. List order, scalar types and all
+ // unrecognized fields are part of the comparison.
+ if(depth>48)return false;
+ if(typeof a==='number'&&!Number.isSafeInteger(a))return false;
+ if(a===b)return true;
+ if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+ const keys=Object.keys(a);
+ return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameLayerValue(a[k],b[k],depth+1));
+}
+function meshRoute(node,graph){
+ if(!node||typeof node!=='object'||Array.isArray(node)||!['direct','vless'].includes(node.mode))return null;
+ const fixed=node.mode==='vless',reserve=Object.hasOwn(node,'restrictedDetour');
+ if(fixed!==Object.hasOwn(node,'detour')||reserve!==Object.hasOwn(node,'directReturnIPv4')||fixed&&reserve)return null;
+ if(Object.hasOwn(node,'directIceTimeoutSeconds')&&(fixed||!Number.isInteger(node.directIceTimeoutSeconds)||!validIceTimeout(String(node.directIceTimeoutSeconds))))return null;
+ if(reserve&&(!meshReturnOrigin(node.managementUrl)||!publicMeshAddress(node.directReturnIPv4)))return null;
+ if((fixed||reserve)&&!meshExits(graph).includes(fixed?node.detour:node.restrictedDetour))return null;
+ return Object.fromEntries(meshRouteKeys.filter(k=>Object.hasOwn(node,k)).map(k=>[k,node[k]]));
+}
+function meshLayerSource(){
+ try{
+  // Reuse the saved plan's recipient, base hash, revision and exact text
+  // fence. Never infer a peer or its graph from the public status summary.
+  const device=layerInventory;
+  if(!cellularLayerSource()||device.historical||$('inventory-device').value.trim()!==device.device||
+     device.layers.filter(l=>l.kind==='template').length!==1||device.layers.filter(l=>l.kind==='device').length!==1||device.layers.some(l=>l.kind==='local'))return null;
+  const plan=routeDraft();
+  if(!meshHasDetection(plan))return null;
+  const layer=ownDeviceLayer(device);
+  function whole(path){
+   const selected=layer.changes.filter(c=>c.path===path||c.path.startsWith(path+'/'));
+   if(selected.length!==1||selected[0].path!==path||selected[0].operation!=='set')return null;
+   return selected[0].value;
+  }
+  const graph=whole('/graph'),target=plan.value.graph;
+  if(!Number.isSafeInteger(layer.revision)||layer.revision<1||!graph?.netbird||!target.netbird||!sameLayerValue(whole('/network'),plan.network)||
+     !sameLayerValue(whole('/adaptive'),plan.value.adaptive))return null;
+  const next=meshRoute(target.netbird,target);
+  if(!next)return null;
+  const proposed={...graph.netbird};
+  for(const k of meshRouteKeys)delete proposed[k];
+  Object.assign(proposed,next);
+  if(sameLayerValue(proposed,graph.netbird)||!sameLayerValue({...graph,netbird:proposed},target))return null;
+  return proposed;
+ }catch{return null;}
+}
+function transferMeshRoute(){
+ if(!authenticated||pending||layerJob||hasUnsavedLayerProposal())throw Error('invalid');
+ const node=meshLayerSource();
+ if(!node)throw Error('invalid');
+ const device=structuredClone(layerInventory),own=ownDeviceLayer(device);
+ own.changes.find(c=>c.path==='/graph').value.netbird=node;
+ own.revision++;
+ setNewLayerDraft(device,device.mode,device.layers,device.approvalUntilMs);
+ status('Путь NetBird перенесён в черновик слоя устройства. Сохраните и проверьте изменения перед публикацией.');
+}
 function assignmentTemplate(view,device,now){
  if(!view||view.historical||view.device!==device||view.state!=='assigned'||
    !Number.isSafeInteger(view.revision)||view.revision<1||typeof view.hash!=='string'||!/^[0-9a-f]{64}$/.test(view.hash)||
@@ -4699,6 +4756,7 @@ function layerControls(){
  $('layer-from-device').disabled=disabled||!!layerJob||!layerInventory||layerInventory.state==='unassigned'||unsaved;
  $('layer-cellular-plan').hidden=!layerInventory||layerInventory.state==='unassigned';
  $('layer-from-cellular-plan').disabled=disabled||!!layerJob||unsaved||!cellularLayerSource();
+ $('layer-from-mesh-plan').disabled=disabled||!!layerJob||unsaved||!meshLayerSource();
  $('layer-unsaved-hint').hidden=!layerInventory||!unsaved;
  const first=layerInventory?.state==='unassigned';
  $('layer-first-device').hidden=!first;
@@ -5124,6 +5182,7 @@ $('promotion-confirm').onchange=layerControls;
 $('promotion-copy').onclick=()=>work(copyPromotion);
 $('layer-from-device').onclick=()=>work(async()=>editDeviceLayer());
 $('layer-from-cellular-plan').onclick=()=>work(async()=>transferCellularDetection());
+$('layer-from-mesh-plan').onclick=()=>work(async()=>transferMeshRoute());
 $('layer-first-plan').addEventListener('click',()=>{
  if(layerInventory?.state==='unassigned' && !opened && !$('plan').value.trim() &&
     $('target-kind').value==='device' && !$('target-id').value.trim()){

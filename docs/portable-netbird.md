@@ -91,6 +91,16 @@ requires the operator to supply the address. Switching to direct only or
 fixed VLESS removes both reserve fields. Remove the reserve before
 removing the mobile network checks.
 
+To stage only the route for an assigned device, save the personal plan
+against its current revision and hash. Use the NetBird transfer in the
+publication view. It requires a single device layer with complete
+`/graph`, `/network` and `/adaptive` entries and no local override.
+The detector, peer identity, exit definitions and all other graph fields
+must match. The transfer increments only this layer's revision, preserves
+the approval deadline and opens an unsaved proposal. Review, save,
+preview and publication remain separate operations. For inherited or
+partial settings, review the affected layers in the layer editor.
+
 The Android runtime may pause an enrolled peer before it selects a path.
 Only the local process can supply the pause flag and identity evidence.
 The server rejects `hold_for_path` and `hold_identity_evidence` as keys,
