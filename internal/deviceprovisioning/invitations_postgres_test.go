@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -133,6 +135,29 @@ func (f *fixture) retryAfterDroppedInvitationReply(t *testing.T, api *enrollment
 	return data
 }
 
+// Include the whole synthetic account, grants, binding, publication and session
+// rows, but keep their contents in PostgreSQL. Fresh DPoP replay markers and
+// the trusted clock are intentionally outside the comparison.
+func invitationAuthoritySnapshot(t *testing.T, wantDevices, wantSessions int) string {
+	t.Helper()
+	var devices, sessions int
+	var digest string
+	err := fixtureOwner.QueryRowContext(t.Context(), `SELECT
+ (SELECT count(*) FROM identity_devices), (SELECT count(*) FROM identity_sessions),
+ encode(sha256(convert_to(jsonb_build_array(
+  (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.owner) FROM identity_accounts a),
+  (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.actor,c.action,c.target_kind,c.target_id) FROM catalog_acl c),
+  (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.owner) FROM chat_admins c),
+  (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM managed_invitations i),
+  (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM identity_devices d),
+  (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM identity_sessions s)
+ )::text,'UTF8')),'hex')`).Scan(&devices, &sessions, &digest)
+	if err != nil || devices != wantDevices || sessions != wantSessions || digest == "" {
+		t.Fatal("unexpected invitation device or session count", devices, sessions, err)
+	}
+	return digest
+}
+
 func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 	f := newFixture(t)
 	bridge, g, api := f.bridge(t)
@@ -142,6 +167,40 @@ func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 	if origin != deviceAPI.Origin {
 		t.Fatal("signed invitation and server origin differ")
 	}
+	claimWithoutChange := func(key *ecdsa.PrivateKey, payload []byte, wantStatus int, wantBody []byte, count int) {
+		t.Helper()
+		before := invitationAuthoritySnapshot(t, count, count)
+		url := origin + "/v1/invitations/claim"
+		request := httptest.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+		request.RemoteAddr = "127.0.0.1:12345"
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("DPoP", signed(t, key, url, "", "", payload, f.now))
+		response := httptest.NewRecorder()
+		deviceAPI.ServeHTTP(response, request)
+		headers := response.Header()
+		if response.Code != wantStatus || !bytes.Equal(bytes.TrimSpace(response.Body.Bytes()), bytes.TrimSpace(wantBody)) ||
+			headers.Get("Content-Type") != "application/json" || headers.Get("Cache-Control") != "no-store" ||
+			headers.Get("Set-Cookie") != "" || headers.Get("Authorization") != "" || headers.Get("Location") != "" {
+			t.Fatal("unexpected invitation claim response or credentials", response.Code)
+		}
+		if invitationAuthoritySnapshot(t, count, count) != before {
+			t.Fatal("claim changed invitation, account rights, device binding or session")
+		}
+	}
+	var original invitation.Claim
+	if err := identity.Decode(claim, &original, true); err != nil {
+		t.Fatal("decode the synthetic claim", err)
+	}
+	// Sign the extra field with the correct key before anyone reserves the
+	// invitation. A prior claim or a mismatched proof cannot explain this denial.
+	forged, err := json.Marshal(struct {
+		invitation.Claim
+		Role string `json:"role"`
+	}{original, "admin"})
+	if err != nil {
+		t.Fatal("encode the forged role", err)
+	}
+	claimWithoutChange(f.phone, forged, http.StatusForbidden, []byte(`{"code":"access_denied"}`), 0)
 	claimReply := f.retryAfterDroppedInvitationReply(t, deviceAPI, "/v1/invitations/claim", "", claim)
 	var state invitation.ClaimState
 	if json.Unmarshal(claimReply, &state) != nil || state.State != "pending_approval" || state.Version != 2 {
@@ -191,13 +250,43 @@ func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 		t.Fatal("lost completion reply changed session", code)
 	}
 	binding, e := api.Lookup(ctx, value.AccessToken, false)
-	if e != nil || binding.Device != value.DeviceID || binding.Owner != enrollment.Owner(g.Issuer, g.Subject) {
+	thumbprint, err := original.Key.Thumbprint()
+	if e != nil || err != nil || !binding.Active || binding.Jkt != thumbprint || binding.Device != value.DeviceID || binding.Owner != enrollment.Owner(g.Issuer, g.Subject) {
 		t.Fatal("session did not converge on ordinary API", e)
 	}
 	statusID, _ := random()
 	status, code := f.deviceCall(t, api, "/v1/invitations/status", state, statusID)
-	if code != 200 || !bytes.Contains(status, []byte(`"state":"completed"`)) {
+	var final invitation.ClaimState
+	if code != 200 || identity.Decode(status, &final, true) != nil || final.State != "completed" ||
+		final.ID != state.ID || final.DeviceID != binding.Device || final.OwnerTag != completed.OwnerTag {
 		t.Fatal("completion readback", code)
+	}
+	// Reusing a consumed code with a new, internally consistent key and proof
+	// must fail even though the account still has room for another device.
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal("create independent claimant key", err)
+	}
+	other := original
+	other.Key = identity.PublicJWK(&otherKey.PublicKey)
+	freshClaimID, err := random()
+	if err != nil {
+		t.Fatal("create independent claim request", err)
+	}
+	// Isolate the key change before trying a new operation ID as well.
+	for _, requestID := range []string{original.RequestID, freshClaimID} {
+		other.RequestID = requestID
+		reused, err := json.Marshal(other)
+		if err != nil {
+			t.Fatal("encode independent claim", err)
+		}
+		claimWithoutChange(otherKey, reused, http.StatusConflict, []byte(`{"code":"idempotency_conflict"}`), 1)
+	}
+	claimWithoutChange(f.phone, forged, http.StatusForbidden, []byte(`{"code":"access_denied"}`), 1)
+	// The original claimant can still recover the completed status only.
+	claimWithoutChange(f.phone, claim, http.StatusOK, status, 1)
+	if live, err := api.Lookup(ctx, value.AccessToken, false); err != nil || live != binding {
+		t.Fatal("the original session or its owner changed after claim retries", err)
 	}
 	otherID, _ := random()
 	if _, code = f.deviceCall(t, api, "/v1/invitations/complete", state, otherID); code != 409 {
