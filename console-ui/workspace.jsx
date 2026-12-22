@@ -442,13 +442,17 @@ function Devices() {
             <p>Запрос создан. Для отправки архива нужно подтверждение на устройстве.</p>
             <p>Срок до <time id="device-support-archive-expires-at"></time></p>
           </section>
-          <div id="device-support-archive-download-fields" className="diagnostic-window-actions" hidden>
+          <div className="diagnostic-window-actions device-support-status-command-actions">
             <div>
               <label htmlFor="device-support-archive-download-command">ID запроса архива</label>
               <TextInput id="device-support-archive-download-command" spellCheck={false} autoComplete="off" maxLength={43} isDisabled />
             </div>
-            <Button id="device-support-archive-download" variant="secondary" isDisabled>Скачать архив</Button>
+            <Button id="device-support-archive-get" variant="secondary" aria-controls="device-support-archive-state" isDisabled hidden>Обновить состояние</Button>
+            <div id="device-support-archive-download-fields" hidden>
+              <Button id="device-support-archive-download" variant="secondary" isDisabled>Скачать архив</Button>
+            </div>
           </div>
+          <p id="device-support-archive-state" role="status" aria-atomic="true"></p>
         </details>
         <details id="device-support-reconnect" hidden>
           <summary>Предложить переподключение</summary>

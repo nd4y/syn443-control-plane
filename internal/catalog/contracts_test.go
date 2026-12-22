@@ -48,6 +48,35 @@ func TestControlArchiveSchemaIsClosedAndNamed(t *testing.T) {
 	}
 }
 
+func TestControlArchiveGetSchemaRequiresOneExactCommand(t *testing.T) {
+	schema, err := loadControlSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(command string, mutate func(map[string]any), want bool) {
+		t.Helper()
+		payload := map[string]any{"commandId": command, "targetDevice": "synthetic-device"}
+		if mutate != nil {
+			mutate(payload)
+		}
+		envelope := map[string]any{"version": float64(1), "action": "support.archive.get",
+			"requestId": "synthetic-archive-get-001", "payload": payload}
+		if (schema.Validate(envelope) == nil) != want {
+			t.Fatal("unexpected archive status validation")
+		}
+	}
+	const valid = "A23456789abcdEFGHijklmnopqrsTUVwxYZ1234567A"
+	verify(valid, nil, true)
+	for _, command := range []string{"", valid[:42], valid + "A", valid[:42] + "B"} {
+		verify(command, nil, false)
+	}
+	for _, key := range []string{"commandId", "targetDevice"} {
+		verify(valid, func(payload map[string]any) { delete(payload, key) }, false)
+	}
+	verify(valid, func(payload map[string]any) { payload["targetDevice"] = "*" }, false)
+	verify(valid, func(payload map[string]any) { payload["ttlSeconds"] = float64(60) }, false)
+}
+
 func TestControlWireRequiresExplicitMutableFields(t *testing.T) {
 	schema, e := loadControlSchema()
 	if e != nil {

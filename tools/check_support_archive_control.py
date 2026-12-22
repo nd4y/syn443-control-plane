@@ -8,6 +8,7 @@ from check_support_archive_authorization import pairs
 
 PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/deviceprovisioning'
 SOURCE = 'internal/deviceprovisioning/support_archive_control_postgres_test.go'
+GET_SOURCE = 'internal/deviceprovisioning/support_archive_get_postgres_test.go'
 REQUIRED = frozenset((
     'TestSupportArchiveControlJoinsHTTPRestrictedAdmissionAndRealProducers',
     'TestSupportArchiveControlPreservesExactRetryAndRejectsConflict',
@@ -18,11 +19,16 @@ REQUIRED = frozenset((
     'TestSupportArchiveControlAuditAndCallerRollbackAreAtomic',
     'TestSupportArchiveControlFencesEpochBeforeAndAfterCommit',
     'TestSupportArchiveControlPrivateCutoffWithholdsLateCommit',
+    'TestSupportArchiveGetReadsOnlyCurrentRequestWithFreshProof',
+    'TestSupportArchiveGetPreservesStoredStateAcrossCommandExpiry',
+    'TestSupportArchiveGetRejectsForeignOrReplacedAuthority',
+    'TestSupportArchiveGetWithholdsStateWithoutDurableAudit',
 ))
 
 
 def verify_source(root):
-    names = re.findall(r'^func (Test\w+)\(t \*testing\.T\)', (root / SOURCE).read_text(encoding='utf-8'), re.M)
+    names = [name for path in (SOURCE, GET_SOURCE)
+             for name in re.findall(r'^func (Test\w+)\(t \*testing\.T\)', (root / path).read_text(encoding='utf-8'), re.M)]
     assert len(names) == len(REQUIRED) and set(names) == REQUIRED, 'Archive Control test inventory drift'
 
 

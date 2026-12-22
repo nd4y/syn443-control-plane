@@ -14,6 +14,32 @@ import (
 
 const syntheticArchiveAction = `{"action":"support.archive.request","payload":{"action":"diagnostic.archive.upload.v1","schemaVersion":1,"targetDevice":"synthetic-device","ttlSeconds":300},"requestId":"synthetic-archive-request-1","version":1}`
 
+const syntheticArchiveGet = `{"action":"support.archive.get","payload":{"commandId":"A23456789abcdEFGHijklmnopqrsTUVwxYZ1234567A","targetDevice":"synthetic-device"},"requestId":"synthetic-archive-get-001","version":1}`
+
+func TestConsoleArchiveGetRejectsOtherActionsAndObjects(t *testing.T) {
+	on := consoleActionCapabilities{archive: true}
+	if !validConsoleAction([]byte(syntheticArchiveGet), false, on) ||
+		validConsoleAction([]byte(syntheticArchiveGet), true, on) ||
+		validConsoleAction([]byte(syntheticArchiveGet), false, consoleActionCapabilities{status: true}) {
+		t.Fatal("archive get must be available only to an archive console")
+	}
+	for _, pair := range [][2]string{
+		{`{"action"`, `{ "action"`},
+		{"support.archive.get", "support.archive.request"},
+		{"support.archive.get", "support.archive.download"},
+		{"support.archive.get", "support.status.get"},
+		{"A2345", "X"},
+		{"synthetic-archive-get-001", "tiny"},
+		{"synthetic-device", "*"},
+		{`"targetDevice":`, `"other":false,"targetDevice":`},
+		{`"commandId":`, `"commandId":"other","commandId":`},
+	} {
+		if validConsoleAction([]byte(strings.Replace(syntheticArchiveGet, pair[0], pair[1], 1)), false, on) {
+			t.Fatal("archive state admitted an ambiguous or unbound request")
+		}
+	}
+}
+
 func TestConsoleArchiveActionUsesOnlyCanonicalClosedRequests(t *testing.T) {
 	on := consoleActionCapabilities{archive: true}
 	for _, flags := range []consoleActionCapabilities{{}, {status: true, reconnect: true}} {
@@ -42,6 +68,7 @@ func TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsol
 	s, cookie, _ := reauthenticationFixture(t)
 	underlying := s.client.Transport
 	forwarded := 0
+	expected := syntheticArchiveAction
 	const challenge = `{"code":"catalog_reauthentication_required"}`
 	s.client.Transport = consoleTransportFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path != "/v1/control/action" {
@@ -50,7 +77,7 @@ func TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsol
 		forwarded++
 		body, err := io.ReadAll(r.Body)
 		auth := r.Header.Get("Authorization")
-		if err != nil || string(body) != syntheticArchiveAction || !strings.HasPrefix(auth, "DPoP ") {
+		if err != nil || string(body) != expected || !strings.HasPrefix(auth, "DPoP ") {
 			t.Fatal("upstream did not receive the exact archive envelope")
 		}
 		if _, err := identity.VerifyProof(r.Header.Get("DPoP"), identity.ProofContext{
@@ -77,6 +104,11 @@ func TestConsoleArchiveCapabilityAndExactForwardingRequireTheAuthenticatedConsol
 	if w := webCall(s, "/control/action", syntheticArchiveAction, cookie); w.Code != 403 ||
 		strings.TrimSpace(w.Body.String()) != challenge || forwarded != 1 {
 		t.Fatal("ordinary Control route lost the fresh assurance challenge")
+	}
+	expected = syntheticArchiveGet
+	if w := webCall(s, "/control/action", expected, cookie); w.Code != 403 ||
+		strings.TrimSpace(w.Body.String()) != challenge || forwarded != 2 {
+		t.Fatal("archive status lost the fresh assurance challenge")
 	}
 	config := s.config
 	config.ControlConsole, config.ReauthenticationACR = false, ""

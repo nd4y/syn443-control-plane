@@ -28,7 +28,7 @@ let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnostic
 let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
 let supportStatusActions=false,supportStatusRequest=null,supportStatusRetry=null,supportStatusTerminal='';
 let supportReconnectActions=false,supportReconnectRequest=null,supportReconnectRetry=null;
-let supportArchiveActions=false,supportArchiveDownloads=false,supportArchiveRequest=null,supportArchiveRetry=null,supportArchiveDownload=null;
+let supportArchiveActions=false,supportArchiveDownloads=false,supportArchiveRequest=null,supportArchiveRetry=null,supportArchiveDownload=null,supportArchiveGet=null;
 let assignedRouteActions=false,assignedRouteRead=null,assignedRouteSubmit=null,assignedRouteView=null;
 let assignedRouteRetry=null,assignedRouteUnknown=false,assignedRouteTimer;
 let assignedRouteResults=false,assignedRouteReceipt=null,assignedRouteResultRequest=null,assignedRouteResultReauth=null;
@@ -1311,6 +1311,7 @@ function sessionCapabilities(value){
  supportArchiveActions=value.supportArchiveActions===true;
  supportArchiveDownloads=value.supportArchiveDownloads===true;
  if(!supportArchiveActions&&!supportArchiveDownloads)clearSupportArchive();
+ else if(!supportArchiveActions)clearSupportArchiveState();
  assignedRouteActions=value.supportRouteDiagnosticActions===true;
  assignedRouteResults=value.supportRouteDiagnosticResults===true;
  if(!assignedRouteActions&&!assignedRouteResults)clearAssignedRoute();
@@ -2619,16 +2620,20 @@ async function submitAssignedRoute(retry){
 const archiveField=field=>$('device-support-archive-'+field);
 const archivePurpose='diagnostic.archive.upload.v1';
 const archiveDurations=new Set([60,300,900]);
-const archiveDownloadID=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const archiveCommandID=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const archiveStates={pending:'Сервер ожидает архив от устройства.',stored:'Архив сохранён на сервере.',expired:'Срок запроса архива истёк.'};
 function supportArchiveControls(){
  const selected=foregroundSupportDevice(supportArchiveActions||supportArchiveDownloads);
- const blocked=!selected||busy||!!pending||!!supportArchiveRequest||!!supportArchiveDownload||reauthenticationNeeded;
+ const blocked=!selected||busy||!!pending||!!supportArchiveRequest||!!supportArchiveDownload||!!supportArchiveGet||reauthenticationNeeded;
  const command=archiveField('download-command');
  archiveField('request-fields').hidden=!supportArchiveActions;
  archiveField('download-fields').hidden=!supportArchiveDownloads;
- command.disabled=blocked||!supportArchiveDownloads;
- archiveField('download').disabled=command.disabled||!archiveDownloadID.test(command.value);
+ command.disabled=blocked;
+ const addressed=archiveCommandID.test(command.value);
+ archiveField('download').disabled=blocked||!supportArchiveDownloads||!addressed;
  const retry=!!supportArchiveRetry;
+ archiveField('get').hidden=!supportArchiveActions;
+ archiveField('get').disabled=blocked||!supportArchiveActions||!addressed||retry;
  $('device-support-archive').hidden=!selected;
  archiveField('device').textContent=selected?.device??'';
  archiveField('duration').disabled=blocked||retry||!supportArchiveActions;
@@ -2638,12 +2643,21 @@ function supportArchiveControls(){
  archiveField('retry').hidden=!retry;
  archiveField('retry').disabled=blocked||!retry;
 }
+function clearSupportArchiveState(){
+ const prior=supportArchiveGet;
+ supportArchiveGet=null;
+ prior?.controller.abort();
+ archiveField('state').textContent='';
+ if(prior)archiveField('notice').textContent='';
+}
 function resetSupportArchiveRead(){
  const prior=supportArchiveRequest;
+ clearSupportArchiveState();
  supportArchiveDownload?.controller.abort();
  supportArchiveDownload=null;
  supportArchiveRequest=null;
  prior?.controller.abort();
+ if(!supportArchiveRetry)archiveField('notice').textContent='';
  archiveField('metadata').hidden=true;
  const time=archiveField('expires-at');
  time.textContent='';
@@ -2671,7 +2685,7 @@ function showSupportArchiveReply(value,operation){
  time.dateTime=inventoryDate(value.expiresAtMs);
  time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'short',timeStyle:'medium'}).format(value.expiresAtMs);
  archiveField('metadata').hidden=false;
- if(supportArchiveDownloads)archiveField('download-command').value=value.commandId;
+ archiveField('download-command').value=value.commandId;
 }
 async function supportArchiveRun(retry){
  if(archiveField(retry?'retry':'request').disabled||!$('device-support-archive').open||document.hidden)return;
@@ -2721,11 +2735,51 @@ async function supportArchiveRun(retry){
   }
  }
 }
+async function readSupportArchiveState(){
+ const panel=$('device-support-archive');
+ if(!supportArchiveActions||archiveField('get').disabled||!panel.open||document.hidden)return;
+ const selected=foregroundSupportDevice(supportArchiveActions),commandId=archiveField('download-command').value;
+ if(!selected||!archiveCommandID.test(commandId))return;
+ const targetDevice=selected.device;
+ const owner={epoch:inventoryEpoch,session:sessionEpoch,revision:selected.revision,controller:new AbortController()};
+ resetSupportArchiveRead();
+ supportArchiveGet=owner;
+ supportArchiveControls();
+ const notice=archiveField('notice');
+ notice.textContent='Проверяем состояние запроса…';
+ const current=()=>supportArchiveGet===owner&&foregroundSupportDevice(supportArchiveActions)===selected&&
+  inventoryEpoch===owner.epoch&&sessionEpoch===owner.session&&selected.revision===owner.revision&&
+  selected.device===targetDevice&&archiveField('download-command').value===commandId&&panel.open&&!document.hidden;
+ try{
+  const body=JSON.stringify({action:'support.archive.get',payload:{commandId,targetDevice},requestId:crypto.randomUUID(),version:1});
+  const value=await request('/control/action',body,owner.controller.signal);
+  if(!current())return;
+  const keys=['commandId','state','targetDevice'];
+  if(!closedObject(value,keys)||Object.keys(value).length!==keys.length||value.commandId!==commandId||
+   value.targetDevice!==targetDevice||typeof value.state!=='string'||!Object.hasOwn(archiveStates,value.state))throw Error('invalid_reply');
+  archiveField('state').textContent=archiveStates[value.state];
+  notice.textContent='';
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){status('Вход завершён или доступ к запросу закрыт.','danger');controls();}
+   return;
+  }
+  notice.textContent=error.message==='reauth'?'Подтвердите вход и нажмите «Обновить состояние» ещё раз.':
+   'Не удалось подтвердить состояние запроса архива.';
+ }finally{
+  if(supportArchiveGet===owner){
+   if(!current())notice.textContent='';
+   supportArchiveGet=null;
+   controls();
+   if(reauthenticationFocus){reauthenticationFocus=false;$('reauthentication-title').focus();}
+  }
+ }
+}
 async function downloadSupportArchive(){
  const panel=$('device-support-archive');
  if(!supportArchiveDownloads||archiveField('download').disabled||!panel.open||document.hidden)return;
  const selected=foregroundSupportDevice(supportArchiveDownloads),command=archiveField('download-command').value;
- if(!selected||!archiveDownloadID.test(command))return;
+ if(!selected||!archiveCommandID.test(command))return;
  const owner={selected,command,epoch:inventoryEpoch,session:sessionEpoch,controller:new AbortController()};
  supportArchiveDownload=owner;supportArchiveControls();
  const notice=archiveField('notice');
@@ -2964,7 +3018,11 @@ reconnectField('retry').onclick=()=>void supportReconnectRun(true);
 archiveField('duration').onchange=()=>{archiveField('confirm').checked=false;supportArchiveControls();};
 archiveField('confirm').onchange=supportArchiveControls;
 archiveField('request').onclick=()=>void supportArchiveRun(false);
-archiveField('download-command').oninput=supportArchiveControls;
+archiveField('download-command').oninput=()=>{
+ if(!supportArchiveRequest&&!supportArchiveDownload)resetSupportArchiveRead();
+ supportArchiveControls();
+};
+archiveField('get').onclick=()=>void readSupportArchiveState();
 archiveField('download').onclick=()=>void downloadSupportArchive();
 archiveField('retry').onclick=()=>void supportArchiveRun(true);
 $('device-support-archive').ontoggle=event=>{if(!event.currentTarget.open)clearSupportArchive();};
@@ -2997,6 +3055,10 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',clearSupportReconnect);
 window.addEventListener('pagehide',clearSupportArchive);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)clearSupportArchiveState();
+ supportArchiveControls();
+});
 document.addEventListener('visibilitychange',expireDiagnosticWindow);
 document.addEventListener('visibilitychange',expireDiagnosticResult);
 window.addEventListener('pageshow',expireDiagnosticWindow);

@@ -3,6 +3,7 @@ import {expect,test} from '@playwright/test';
 
 const origin='http://127.0.0.1:17851';
 const action='support.archive.request';
+const getAction='support.archive.get';
 const purpose='diagnostic.archive.upload.v1';
 const commandId='I'.repeat(42)+'A';
 const field=(page,name)=>page.locator('#device-support-archive'+(name?'-'+name:''));
@@ -11,9 +12,10 @@ function pending(device,requestedAtMs,ttl){
  return {schemaVersion:1,action:purpose,targetDevice:device,commandId,state:'pending',
   requestedAtMs,expiresAtMs:requestedAtMs+ttl*1000};
 }
-async function intercept(page,handler){
+async function intercept(page,handler,read){
  await page.route('**/control/action',route=>{
   const body=route.request().postDataJSON();
+  if(read&&body?.action===getAction)return read(route,body);
   return body?.action===action?handler(route,body):route.continue();
  });
 }
@@ -43,6 +45,8 @@ test('archive request stays hidden without the authenticated capability',async({
  await expect(page.locator('#device-support-status')).toBeVisible();
  await expect(field(page)).toBeHidden();
  await expect(field(page,'request')).toBeDisabled();
+ await expect(field(page,'get')).toBeHidden();
+ await expect(field(page,'get')).toBeDisabled();
  expect(seen).toEqual([]);
 });
 
@@ -126,6 +130,154 @@ test('archive request discards late responses and substituted content',async({pa
  await expect(field(page,'download')).toBeDisabled();
  await expect(field(page)).not.toContainText('synthetic forbidden content');
  expect(seen).toEqual(['device-a','device-b']);
+});
+
+test('archive state reads the exact selected command without download authority',async({page,request})=>{
+ const seen=[],requests=[],downloads=[];
+ const results=[
+  ['pending','Сервер ожидает архив от устройства.'],
+  ['stored','Архив сохранён на сервере.'],
+  ['expired','Срок запроса архива истёк.'],
+ ];
+ await intercept(page,(route,body)=>{
+  requests.push(body);
+  return route.fulfill({json:pending(body.payload.targetDevice,Date.now()-1000,body.payload.ttlSeconds)});
+ },route=>{
+  const state=results[seen.length]?.[0];
+  seen.push(route.request().postData());
+  return route.fulfill({json:{commandId,state,targetDevice:'device-a'}});
+ });
+ await page.route('**/control/archive/download',route=>{downloads.push(true);return route.abort();});
+ await open(page,request);
+ const refresh=field(page,'get');
+ await expect(refresh).toHaveAccessibleName('Обновить состояние');
+ await expect(refresh).toBeDisabled();
+ await field(page,'download-command').fill('X'.repeat(43));
+ await expect(refresh).toBeDisabled();
+ await requestArchive(page);
+ await expect(field(page,'download-command')).toHaveValue(commandId);
+ await expect(refresh).toBeEnabled();
+ expect(seen).toEqual([]);
+ for(const [,label] of results){
+  await refresh.click();
+  await expect(field(page,'state')).toHaveText(label);
+  await expect(field(page,'metadata')).toBeHidden();
+  await expect(field(page,'download')).toBeHidden();
+  await expect(field(page,'download')).toBeDisabled();
+ }
+ expect(seen).toHaveLength(3);
+ expect(requests).toHaveLength(1);
+ expect(downloads).toEqual([]);
+ const ids=new Set();
+ for(const raw of seen){
+  const {requestId}=JSON.parse(raw);
+  expect(requestId).toMatch(/^[A-Za-z0-9_-]{24,128}$/);
+  expect(raw).toBe(JSON.stringify({action:getAction,payload:{commandId,targetDevice:'device-a'},requestId,version:1}));
+  ids.add(requestId);
+ }
+ expect(ids.size).toBe(3);
+ expect(await field(page).evaluate(element=>element.scrollWidth<=element.clientWidth+1)).toBe(true);
+});
+
+test('archive state rejects unbound or malformed replies and clears previous results',async({page,request})=>{
+ const valid={commandId,state:'stored',targetDevice:'device-a'};
+ const other='J'.repeat(42)+'A';
+ let reply;
+ await intercept(page,(route,body)=>route.fulfill({json:pending(body.payload.targetDevice,Date.now()-1000,300)}),
+  route=>route.fulfill(reply));
+ await open(page,request,true,false,true);
+ const id=field(page,'download-command'),state=field(page,'state');
+ await id.fill(commandId);
+ async function success(){
+  reply={json:valid};
+  await field(page,'get').click();
+  await expect(state).toHaveText('Архив сохранён на сервере.');
+ }
+ for(const bad of [
+  {json:{...valid,commandId:other}},{json:{...valid,targetDevice:'device-b'}},
+  {json:{...valid,state:'ready'}},{json:{...valid,state:['stored']}},{json:{...valid,state:'__proto__'}},
+  {json:{commandId,state:'stored'}},{json:{...valid,download:'synthetic forbidden content'}},{status:503,json:{}},
+ ]){
+  await success();
+  reply=bad;
+  await field(page,'get').click();
+  await expect(field(page,'notice')).toHaveText('Не удалось подтвердить состояние запроса архива.');
+  await expect(state).toBeEmpty();
+  await expect(id).toHaveValue(commandId);
+  await expect(field(page)).not.toContainText('synthetic forbidden content');
+ }
+ await success();
+ await id.fill(other);
+ await expect(state).toBeEmpty();
+ await id.fill(commandId);
+ await success();
+ await requestArchive(page);
+ await expect(field(page,'metadata')).toBeVisible();
+ await expect(state).toBeEmpty();
+});
+
+test('archive state ignores late replies after a card reload or a device change',async({page,request})=>{
+ let hold;
+ await intercept(page,route=>route.abort(),(route,body)=>hold(route,body));
+ await open(page,request);
+ for(const device of ['device-a','device-b']){
+  let enter,release,finish;
+  const entered=new Promise(resolve=>{enter=resolve;});
+  const held=new Promise(resolve=>{release=resolve;});
+  const finished=new Promise(resolve=>{finish=resolve;});
+  hold=async(route,body)=>{
+   enter();
+   try{
+    await held;
+    await route.fulfill({json:{...body.payload,state:'stored'}}).catch(()=>{});
+   }finally{finish();}
+  };
+  await field(page,'download-command').fill(commandId);
+  await field(page,'get').click();
+  await entered;
+  try{
+   await expect(field(page,'get')).toBeDisabled();
+   await expect(field(page,'download-command')).toBeDisabled();
+   if(device==='device-a'){
+    await page.locator('#load-inventory').click();
+    await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
+   }else await select(page,device);
+   await field(page).locator('summary').click();
+   await expect(field(page,'device')).toHaveText(device);
+   await expect(field(page,'download-command')).toHaveValue('');
+   await field(page,'download-command').fill(commandId);
+  }finally{release();}
+  await finished;
+  await expect(field(page,'get')).toBeEnabled();
+  await expect(field(page,'state')).toBeEmpty();
+  await expect(field(page,'notice')).toBeEmpty();
+ }
+});
+
+test('archive state requires a fresh click after MFA without repeating the request',async({page,request})=>{
+ const seen=[],requests=[];
+ await intercept(page,(route,body)=>{requests.push(body);return route.abort();},(route,body)=>{
+  seen.push(body);
+  if(seen.length===1)return route.fulfill({status:403,json:{code:'catalog_reauthentication_required'}});
+  return route.fulfill({json:{commandId,state:'stored',targetDevice:'device-a'}});
+ });
+ await open(page,request,true,true);
+ await field(page,'download-command').fill(commandId);
+ await field(page,'get').click();
+ await expect(field(page,'notice')).toHaveText('Подтвердите вход и нажмите «Обновить состояние» ещё раз.');
+ await expect(field(page,'get')).toBeDisabled();
+ await expect(field(page,'state')).toBeEmpty();
+ await request.post(origin+'/fixture/reauth-complete',{data:{}});
+ await page.locator('#reauthentication-check').click();
+ await expect(field(page,'get')).toBeEnabled();
+ await expect(field(page,'download-command')).toHaveValue(commandId);
+ expect(seen).toHaveLength(1);
+ await field(page,'get').click();
+ await expect(field(page,'state')).toHaveText('Архив сохранён на сервере.');
+ expect(seen).toHaveLength(2);
+ expect(seen[1].payload).toEqual(seen[0].payload);
+ expect(seen[1].requestId).not.toBe(seen[0].requestId);
+ expect(requests).toEqual([]);
 });
 
 const archiveZIP=Buffer.from('504b030473796e7468657469632d617263686976652d7061796c6f6164','hex');
@@ -240,6 +392,8 @@ test('archive download discards a late ZIP after the selected device changes',as
   }finally{finish();}
  });
  await open(page,request,false,false,true);
+ await expect(field(page,'get')).toBeHidden();
+ await expect(field(page,'get')).toBeDisabled();
  await field(page,'download-command').fill(commandId);
  await field(page,'download').click();
  await entered;
