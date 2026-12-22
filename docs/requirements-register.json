@@ -3754,7 +3754,7 @@
         "internal/configuration/rebase_test.go#TestThreeWayRebasePreservesIndependentChangesAndReportsTriples",
         "cmd/layer-fixture/main_test.go#TestLayerProjectionRebaseChosenLayersAreExplicitAndCurrentRestrictionsStillApply"
       ],
-      "implementationScope": "The SQL-backed HTTP test rejects a stale native publication after a web edit or subscription snapshot change and preserves the draft and current head. Three-way rebase tests preserve independent changes, expose conflicting base, local and server values and enforce current permissions."
+      "implementationScope": "The SQL-backed HTTP test rejects a stale native publication after a web edit, a subscription snapshot change, or both between preview and commit. It preserves the draft and current head. Three-way rebase tests preserve independent changes, expose conflicting base, local and server values and enforce current permissions."
     },
     {
       "id": "AC28",
