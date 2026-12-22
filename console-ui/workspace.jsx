@@ -100,8 +100,7 @@ function Devices() {
         Устройства
       </Title>
       <p id="inventory-help">
-        Откройте доступное устройство или введите его ID из приложения.
-        Проверить отзыв доступа по ID можно и без карточки.
+        Выберите устройство или введите ID из приложения.
       </p>
       <details id="devices-disclosure" open>
       <summary>Доступные устройства</summary>
@@ -200,8 +199,8 @@ function Devices() {
             isRequired
           />
         </div>
-        <Button id="load-inventory" variant="primary" type="submit" isDisabled>
-          Открыть карточку
+        <Button id="load-inventory" variant="primary" type="submit" aria-label="Открыть карточку" isDisabled>
+          <span>Открыть<span className="inventory-action-subject"> карточку</span></span>
         </Button>
         <Button id="device-revocation-read" variant="secondary" type="button" isDisabled
           aria-describedby="inventory-help" aria-controls="device-revocation-view">

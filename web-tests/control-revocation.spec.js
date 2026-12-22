@@ -20,7 +20,7 @@ async function cleared(page){
 
 test('mobile revocation lookup works without an active device card',async({page,request})=>{
  const id='retired-'+'D'.repeat(56),reads=[],cards=[];
- await page.setViewportSize({width:360,height:800});
+ await page.setViewportSize({width:320,height:800});
  await page.route('**/control/action',route=>{
   const body=route.request().postDataJSON();
   if(body.action==='configuration.inventory.get'){cards.push(body.payload.id);return route.fulfill({status:404,json:{}});}
@@ -30,6 +30,12 @@ test('mobile revocation lookup works without an active device card',async({page,
  });
  await open(page,request);
  const input=page.locator('#inventory-device'),read=page.getByRole('button',{name:'Проверить отзыв',exact:true});
+ const primary=page.getByRole('button',{name:'Открыть карточку',exact:true});
+ const a=await primary.boundingBox(),b=await read.boundingBox();
+ expect(a.y).toBe(b.y);
+ expect(a.x+a.width).toBeLessThanOrEqual(b.x);
+ expect(b.x+b.width).toBeLessThanOrEqual(320);
+ expect(Math.min(a.height,b.height)).toBeGreaterThanOrEqual(44);
  await input.fill('invalid id');await read.click();
  await expect(field(page,'notice')).toContainText('Введите ID устройства');
  await input.fill(id);await page.locator('#load-inventory').click();
