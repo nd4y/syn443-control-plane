@@ -58,7 +58,7 @@ func (s *Store) readDeviceFetchSource(ctx context.Context, tx *sql.Tx, id string
 	}
 	raw, err := s.open(sealed, aad("source", id, revision))
 	var modes []string
-	if err != nil || json.Unmarshal(raw, &source) != nil || source.ID != id || source.Mode != "device" ||
+	if err != nil || decodeSourceRecord(raw, &source) != nil || source.ID != id || source.Mode != "device" ||
 		source.Owner != scope.Owner || source.FetchDeviceID != scope.Device || source.Revision != revision ||
 		source.Enabled != enabled || source.ValidUntil != validUntil || json.Unmarshal(encodedModes, &modes) != nil || !slices.Equal(modes, source.NetworkModes) {
 		return Source{}, ErrUnavailable

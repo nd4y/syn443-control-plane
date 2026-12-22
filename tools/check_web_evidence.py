@@ -184,6 +184,8 @@ expected.update({
     'manual route preview sends only on request and shows DNS and proxy dial order on a phone',
     'manual route preview explains identical DNS conflicts and keeps the draft editable',
     'manual route preview discards late results and distinguishes missing facts from default',
+    'source provider types distinguish all fetch modes without entering writes',
+    'inconsistent source provider types reject list detail and save responses',
     'mobile source review compares both versions and retries the identical approved candidate',
     'changed subscription review requires a fresh comparison before rejecting its successor',
     'mobile provider usage preserves exact counters and the original provider timestamp',

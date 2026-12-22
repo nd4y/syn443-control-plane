@@ -59,6 +59,8 @@ const rolloutColumns={
  differentNetwork:'Другая сеть',unknownRuntime:'Состояние неизвестно'
 };
 const sourceFields=['source-id','source-owner','source-name','source-mode','source-device','source-format','source-resource','source-external','source-until','source-refresh','source-stale','source-modes','source-enabled','source-secret-operation','source-secret'];
+const sourceProviderTypes={server:'subscription.url',device:'subscription.url',manual:'subscription.manual',resource:'panel.remnawave'};
+const sourceProviderLabels={'subscription.url':'Подписка по ссылке','subscription.manual':'Импорт из файла','panel.remnawave':'Панель Remnawave'};
 const formFields=['draft-id','target-kind','target-id','base-revision','base-hash','plan'];
 function status(message,tone='info'){
  const banner=$('status');
@@ -920,7 +922,9 @@ function controls(){
  for(const id of ['load-sources','load-inventory','open-draft','save-draft','new-draft','new-source','save-source'])$(id).disabled=busy||!authenticated||!!pending;
  telemetryModeControls();
  for(const id of sourceFields)$(id).disabled=busy||!authenticated||!!pending||sourceIdentity&&['source-id','source-owner','source-mode','source-resource','source-external'].includes(id);
- const deviceSource=$('source-mode').value==='device';
+ const sourceMode=$('source-mode').value,deviceSource=sourceMode==='device';
+ $('source-provider-kind').textContent=sourceProviderLabels[sourceProviderTypes[sourceMode]];
+ $('source-server-agent').hidden=sourceMode!=='server'||!sourceIdentity?.providerType;
  $('source-device-settings').hidden=!deviceSource;
  $('source-device').disabled=$('source-device').disabled||!deviceSource||!!sourceIdentity?.fetchDeviceId;
  $('source-device').required=deviceSource;
@@ -3324,7 +3328,8 @@ async function sources(more=false){
  if(!more)$('sources').replaceChildren();
  listedOwner=owner;next=page.next;
  for(const source of page.sources){
-  const li=textItem($('sources'),`${source.name} (${source.id}) · ${sourceStateLabel(source.state)} · v${source.revision}`);
+  const kind=sourceProviderLabels[sourceProviderTypes[source.mode]];
+  const li=textItem($('sources'),`${source.name} (${source.id}) · ${kind} · ${sourceStateLabel(source.state)} · v${source.revision}`);
   const button=actionButton();button.textContent='Показать профили';button.onclick=()=>work(async()=>{
    clearSourceSnapshot();const selection=sourceSnapshotEpoch;
    const view=await action('source.snapshot',{id:source.id,snapshot:source.activeSnapshot||''});
@@ -3538,16 +3543,24 @@ async function decideSourceReview(approve){
 function validSourceBinding(s){
  if(!s||typeof s.id!=='string'||!/^[A-Za-z0-9_-]{1,48}$/.test(s.id)||
     typeof s.owner!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(s.owner))return false;
+ // Older servers omit this read-only field. A supplied type must match the immutable mode.
+ if(typeof s.mode!=='string'||!Object.hasOwn(sourceProviderTypes,s.mode)||
+    Object.hasOwn(s,'providerType')&&s.providerType!==sourceProviderTypes[s.mode])return false;
  if(s.mode==='resource')return typeof s.resourceId==='string'&&/^[A-Za-z0-9_-]{1,48}$/.test(s.resourceId)&&
     typeof s.externalUserId==='string'&&/^[1-9][0-9]{0,14}$/.test(s.externalUserId);
- return ['server','manual','device'].includes(s.mode)&&(s.resourceId??'')===''&&(s.externalUserId??'')==='';
+ return (s.resourceId??'')===''&&(s.externalUserId??'')==='';
 }
 function sameSourceBinding(source,expected){
  return source.id===expected.id&&source.owner===expected.owner&&source.mode===expected.mode&&
     (source.resourceId??'')===(expected.resourceId??'')&&(source.externalUserId??'')===(expected.externalUserId??'')&&
     (!expected.fetchDeviceId||expected.fetchDeviceId===source.fetchDeviceId);
 }
-function showSource(s,expected){if(!validSourceBinding(s)||!sameSourceBinding(s,expected)||!Number.isSafeInteger(s.revision)||s.revision<1||!Array.isArray(s.networkModes))throw Error('invalid');resetSourceReview(hasReviewCandidate(s));sourceIdentity={id:s.id,owner:s.owner,mode:s.mode,resourceId:s.resourceId||'',externalUserId:s.externalUserId||'',fetchDeviceId:s.fetchDeviceId||''};sourceRevision=s.revision;showSourceDependencies(s.routeDependencies,true);sourceJob='';clearSourceHistory();clearSourceShares();$('source-import-file').value='';$('source-id').value=s.id;$('source-owner').value=s.owner;$('source-name').value=s.name;$('source-mode').value=s.mode;$('source-device').value=sourceIdentity.fetchDeviceId;$('source-format').value=s.format;$('source-resource').value=s.resourceId||'';$('source-external').value=s.externalUserId||'';$('source-until').value=localDate(s.validUntil);$('source-refresh').value=String(s.refreshSeconds);$('source-stale').value=String(s.maxStaleSeconds);$('source-enabled').checked=s.enabled;for(const option of $('source-modes').options)option.selected=s.networkModes.includes(option.value);$('source-secret-operation').value='keep';$('source-secret').value='';$('source-version').textContent=`Версия источника: ${s.revision} · ${sourceStateDetail(s)}`;$('job-status').replaceChildren();}
+function showSource(s,expected){
+ if(!validSourceBinding(s)||!sameSourceBinding(s,expected)||!Number.isSafeInteger(s.revision)||s.revision<1||!Array.isArray(s.networkModes))throw Error('invalid');
+ resetSourceReview(hasReviewCandidate(s));
+ sourceIdentity={id:s.id,owner:s.owner,mode:s.mode,providerType:s.providerType,resourceId:s.resourceId||'',externalUserId:s.externalUserId||'',fetchDeviceId:s.fetchDeviceId||''};
+ sourceRevision=s.revision;showSourceDependencies(s.routeDependencies,true);sourceJob='';clearSourceHistory();clearSourceShares();$('source-import-file').value='';$('source-id').value=s.id;$('source-owner').value=s.owner;$('source-name').value=s.name;$('source-mode').value=s.mode;$('source-device').value=sourceIdentity.fetchDeviceId;$('source-format').value=s.format;$('source-resource').value=s.resourceId||'';$('source-external').value=s.externalUserId||'';$('source-until').value=localDate(s.validUntil);$('source-refresh').value=String(s.refreshSeconds);$('source-stale').value=String(s.maxStaleSeconds);$('source-enabled').checked=s.enabled;for(const option of $('source-modes').options)option.selected=s.networkModes.includes(option.value);$('source-secret-operation').value='keep';$('source-secret').value='';$('source-version').textContent=`Версия источника: ${s.revision} · ${sourceStateDetail(s)}`;$('job-status').replaceChildren();
+}
 async function importSource(){
  const field=$('source-import-file'),file=field.files[0];
  if(pending||sourceIdentity?.mode!=='manual'||!file||file.size<1)throw Error('invalid');

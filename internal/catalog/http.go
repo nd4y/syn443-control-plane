@@ -395,7 +395,18 @@ func (a *API) dispatch(ctx context.Context, actor Actor, action Action, now time
 		if decode(&r) != nil {
 			return nil, ErrInvalid
 		}
-		return a.Store.ListSources(ctx, actor, r.Owner, r.After, now)
+		page, err := a.Store.ListSources(ctx, actor, r.Owner, r.After, now)
+		if err != nil {
+			return nil, err
+		}
+		records := make([]sourceRecord, len(page.Sources))
+		for i, source := range page.Sources {
+			records[i] = sourceWithProvider(source)
+		}
+		return struct {
+			Sources []sourceRecord `json:"sources"`
+			Next    string         `json:"next"`
+		}{records, page.Next}, nil
 	case "source.snapshot":
 		var r struct {
 			ID       string `json:"id"`
@@ -441,7 +452,11 @@ func (a *API) dispatch(ctx context.Context, actor Actor, action Action, now time
 		if decode(&r) != nil {
 			return nil, ErrInvalid
 		}
-		return a.Store.PutSource(ctx, actor, r.Source, r.Secret, action.RequestID, now)
+		source, err := a.Store.PutSource(ctx, actor, r.Source, r.Secret, action.RequestID, now)
+		if err != nil {
+			return nil, err
+		}
+		return sourceWithProvider(source), nil
 	case "source.sync":
 		var r struct {
 			ID       string `json:"id"`

@@ -13,6 +13,52 @@ import (
 // database failure. Other readers still receive the same opaque error.
 var errStoredSource = errors.New("catalog_source_unreadable")
 
+// The provider is part of the encrypted source record and read responses.
+// It is never client input: keep Source and the hash of source.put unchanged.
+type sourceRecord struct {
+	Source
+	ProviderType string `json:"providerType"`
+}
+
+func sourceWithProvider(s Source) sourceRecord {
+	var provider string
+	switch s.Mode {
+	case "manual":
+		provider = "subscription.manual"
+	case "server", "device":
+		provider = "subscription.url"
+	case "resource":
+		// PutSource checks the locked resource kind before writing this record.
+		if s.ResourceID == "" || s.ExternalUserID == "" {
+			return sourceRecord{}
+		}
+		provider = "panel.remnawave"
+	}
+	if s.Mode != "resource" && (s.ResourceID != "" || s.ExternalUserID != "") {
+		return sourceRecord{}
+	}
+	return sourceRecord{Source: s, ProviderType: provider}
+}
+
+// A legacy spec lacks providerType. Only that absence is accepted: null,
+// an empty value and an inconsistent type all reject the encrypted record.
+func decodeSourceRecord(raw []byte, out *Source) error {
+	var spec struct {
+		Source
+		ProviderType json.RawMessage `json:"providerType"`
+	}
+	if json.Unmarshal(raw, &spec) != nil {
+		return errStoredSource
+	}
+	want := sourceWithProvider(spec.Source).ProviderType
+	var stored string
+	if want == "" || spec.ProviderType != nil && (json.Unmarshal(spec.ProviderType, &stored) != nil || stored != want) {
+		return errStoredSource
+	}
+	*out = spec.Source
+	return nil
+}
+
 func (s *Store) readSource(ctx context.Context, tx *sql.Tx, id string, lock bool) (Source, error) {
 	source, err := s.readSourceRecord(ctx, tx, id, lock)
 	if err == errStoredSource {
@@ -41,7 +87,7 @@ func (s *Store) readSourceRecord(ctx context.Context, tx *sql.Tx, id string, loc
 		return source, ErrUnavailable
 	}
 	raw, e = s.open(raw, aad("source", id, revision))
-	if e != nil || json.Unmarshal(raw, &source) != nil || source.ID != id || source.Revision != revision || source.Owner != owner || source.Mode != mode || source.ResourceID != resource.String || source.Enabled != enabled || source.ValidUntil != valid || source.RefreshSeconds != refresh || source.MaxStaleSeconds != stale || source.FetchDeviceID != fetchDevice {
+	if e != nil || decodeSourceRecord(raw, &source) != nil || source.ID != id || source.Revision != revision || source.Owner != owner || source.Mode != mode || source.ResourceID != resource.String || source.Enabled != enabled || source.ValidUntil != valid || source.RefreshSeconds != refresh || source.MaxStaleSeconds != stale || source.FetchDeviceID != fetchDevice {
 		return Source{}, errStoredSource
 	}
 	source.ActiveSnapshot = active.String
@@ -56,7 +102,7 @@ func (s *Store) readSourceRecord(ctx context.Context, tx *sql.Tx, id string, loc
 
 // SourceDetail adds read-only dependency metadata to an ordinary source read.
 type SourceDetail struct {
-	Source
+	sourceRecord
 	RouteDependencies SourceReferencePreview `json:"routeDependencies"`
 }
 
@@ -85,7 +131,7 @@ func (s *Store) sourceDetail(ctx context.Context, actor Actor, id string, now ti
 	if e != nil {
 		return SourceDetail{}, e
 	}
-	return SourceDetail{Source: source, RouteDependencies: impact}, tx.Commit()
+	return SourceDetail{sourceRecord: sourceWithProvider(source), RouteDependencies: impact}, tx.Commit()
 }
 func sourceStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time) (Source, error) {
 	var e error
@@ -253,7 +299,7 @@ func (s *Store) PutSource(ctx context.Context, actor Actor, source Source, secre
 	if !source.Enabled {
 		source.State = "disabled"
 	}
-	raw, _ := json.Marshal(source)
+	raw, _ := json.Marshal(sourceWithProvider(source))
 	protected, e := s.seal(raw, aad("source", source.ID, source.Revision))
 	if e != nil {
 		return Source{}, e

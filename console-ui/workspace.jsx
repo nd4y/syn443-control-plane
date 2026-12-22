@@ -576,12 +576,16 @@ function Sources() {
           isRequired
         />
         <label htmlFor="source-mode">Получение профилей</label>
-        <Select id="source-mode">
+        <Select id="source-mode" aria-describedby="source-provider-info">
           <option value="server">{'HTTPS на сервере'}</option>
           <option value="device">{'HTTPS на устройстве по Wi-Fi'}</option>
           <option value="manual">{'Ручной импорт'}</option>
           <option value="resource">{'Remnawave API'}</option>
         </Select>
+        <p id="source-provider-info">
+          <strong id="source-provider-kind"></strong>
+          <span id="source-server-agent" hidden> Сервер передаёт <code>User-Agent</code> <code>SYN443-Server/1</code>.</span>
+        </p>
         <div id="source-device-settings" hidden>
           <label htmlFor="source-device">ID устройства для загрузки</label>
           <TextInput id="source-device" autoComplete="off" maxLength={128} />

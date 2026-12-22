@@ -122,6 +122,83 @@ async function sourceEditorPage(page,request){
  await page.locator('#load-sources').click();
  return page.getByRole('button',{name:'Настроить источник'}).first();
 }
+test('source provider types distinguish all fetch modes without entering writes',async({page,request})=>{
+ const {resourceId,externalUserId,...base}=boundSource;
+ const rows=[
+  {...base,id:'server-feed',mode:'server',providerType:'subscription.url'},
+  {...base,id:'device-feed',mode:'device',fetchDeviceId:'device-a',providerType:'subscription.url'},
+  {...base,id:'file-feed',mode:'manual',providerType:'subscription.manual'},
+  {...base,resourceId,externalUserId,providerType:'panel.remnawave'},
+  {...base,id:'legacy-feed',mode:'server'}
+ ];
+ const labels=['Подписка по ссылке','Подписка по ссылке','Импорт из файла','Панель Remnawave','Подписка по ссылке'];
+ const writes=[];
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action==='source.list')return route.fulfill({json:{sources:rows,next:''}});
+  if(action==='source.get')return route.fulfill({json:rows.find(s=>s.id===payload.id)});
+  if(action==='source.put'){
+   writes.push(payload.source);
+   const saved=rows.find(s=>s.id===payload.source.id);
+   return route.fulfill({json:{...saved,revision:8,name:payload.source.name}});
+  }
+  return route.fallback();
+ });
+ await sourceEditorPage(page,request);
+ for(const [index,source] of rows.entries()){
+  const item=page.locator('#sources li').nth(index);
+  await expect(item).toContainText(labels[index]);
+  await item.getByRole('button',{name:'Настроить источник'}).click();
+  await expect(page.locator('#source-id')).toHaveValue(source.id);
+  await expect(page.locator('#source-provider-kind')).toHaveText(labels[index]);
+  const agent=page.locator('#source-server-agent');
+  if(source.mode==='server'&&source.providerType){
+   await expect(agent).toBeVisible();await expect(agent).toContainText('SYN443-Server/1');
+  }else await expect(agent).toBeHidden();
+  await page.locator('#source-name').fill('Edited '+source.id);
+  await page.locator('#save-source').click();
+  await expect(page.locator('#source-version')).toContainText('Версия источника: 8');
+  await expect(page.locator('#source-provider-kind')).toHaveText(labels[index]);
+  expect(writes[index]).toMatchObject({id:source.id,mode:source.mode,revision:7});
+  expect(writes[index]).not.toHaveProperty('providerType');
+ }
+ expect(writes).toHaveLength(rows.length);
+});
+test('inconsistent source provider types reject list detail and save responses',async({page,request})=>{
+ const valid={...boundSource,providerType:'panel.remnawave'};
+ const attempts=[];
+ let listed={...valid,providerType:'subscription.url'},detail={...valid,providerType:null};
+ await page.route('**/control/action',async route=>{
+  const {action}=route.request().postDataJSON();
+  if(action==='source.list')return route.fulfill({json:{sources:[listed],next:''}});
+  if(action==='source.get')return route.fulfill({json:detail});
+  if(action==='source.put'){
+   attempts.push(route.request().postData());
+   return route.fulfill({json:{...valid,revision:8,providerType:attempts.length===1?'subscription.manual':valid.providerType}});
+  }
+  return route.fallback();
+ });
+ const edit=await sourceEditorPage(page,request);
+ await expect(page.locator('#status')).toContainText('Проверьте');
+ await expect(page.locator('#sources li')).toHaveCount(0);
+ listed=valid;
+ await page.locator('#load-sources').click();
+ await edit.click();
+ await expect(page.locator('#status')).toContainText('Проверьте');
+ await expect(page.locator('#source-id')).toHaveValue('');
+ detail=valid;
+ await edit.click();
+ await expect(page.locator('#source-version')).toContainText('Версия источника: 7');
+ await page.locator('#save-source').click();
+ await expect(page.locator('#pending')).toBeVisible();
+ await expect(page.locator('#source-version')).toContainText('Версия источника: 7');
+ await page.locator('#retry-save').click();
+ await expect(page.locator('#pending')).toBeHidden();
+ await expect(page.locator('#source-version')).toContainText('Версия источника: 8');
+ expect(attempts).toHaveLength(2);
+ expect(attempts[1]).toBe(attempts[0]);
+ expect(JSON.parse(attempts[0]).payload.source).not.toHaveProperty('providerType');
+});
 test('source editor binds selection and retry to the owner and external pair',async({page,request})=>{
  let detail=boundSource;
  const attempts=[];
