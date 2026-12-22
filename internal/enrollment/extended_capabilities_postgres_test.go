@@ -199,6 +199,50 @@ func TestExtendedCapabilitiesBatchRetainsApprovedEighteen(t *testing.T) {
 	c.checkExtendedHistory(t, head)
 }
 
+func TestExtendedBatchFromLegacyRetainsBothReaderGenerations(t *testing.T) {
+	names := append(makeLegacyCapabilityFixture(), policy.RouteXHTTPXMux, policy.CellularDetectionCapability,
+		policy.RouteHTTPSBody, "netbird.direct", "netbird.vless", policy.NetBirdRestricted)
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{
+		{"legacy-16", 16},
+		{"xmux-17", 17},
+		{"xmux-detector-18", 18},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := extendedEnrollment(t, names[:tc.count:tc.count])
+			original := c.extendedHead(t)
+			if original.Version != 0 || len(original.Capabilities) != tc.count {
+				t.Fatal("unexpected original enrollment")
+			}
+			head := c.extendHead(t, original, names[tc.count:]...)
+			if head.Version != 1 || len(head.Capabilities) != 22 {
+				t.Fatal("expected a single batch approval to 22 names")
+			}
+			// No intermediate version exists. Both readers must receive the
+			// original, including an already approved detector on a pre-body APK.
+			for _, oidc := range []bool{false, true} {
+				requireSameAvailability(t, c.readGeneration(t, oidc, http.StatusOK), original)
+				requireSameAvailability(t, c.readGeneration(t, oidc, http.StatusOK, "1"), original)
+			}
+			c.checkExtendedHistory(t, head)
+		})
+	}
+}
+
+func TestExtendedIntermediateNetBirdApprovalPreservesDetectorReader(t *testing.T) {
+	initial := append(makeLegacyCapabilityFixture(), policy.RouteXHTTPXMux, policy.CellularDetectionCapability)
+	c := extendedEnrollment(t, initial)
+	before := c.extendedHead(t)
+	head := c.extendHead(t, before, "netbird.direct")
+	for _, oidc := range []bool{false, true} {
+		requireSameAvailability(t, c.readGeneration(t, oidc, http.StatusOK), before)
+		requireSameAvailability(t, c.readGeneration(t, oidc, http.StatusOK, "1"), before)
+	}
+	c.checkExtendedHistory(t, head)
+}
+
 func TestExtendedCapabilitiesNeverInventBodyReaderPredecessor(t *testing.T) {
 	// The original enrollment already included direct. Removing it would
 	// create a plausible but never approved 19-name declaration.

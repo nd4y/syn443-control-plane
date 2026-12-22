@@ -18,10 +18,11 @@ the inventory and history revision. On the two capability endpoints,
 sending both the HTTPS body header and
 `X-SYN443-Accept-Extended-Capabilities: 1` exactly once selects `22/19`.
 The OIDC endpoint negotiates the same inventory without a schema header.
-Older clients reading a head with more than 19 names receive a verified
-predecessor from the original enrollment or the immutable approval chain.
-There must be an exact match before the NetBird additions, optionally
-preceding the detector as well. A missing compatible predecessor returns 409.
+Older clients reading an expanded inventory, including a 19-name
+intermediate NetBird upgrade, receive an exact predecessor from the
+original enrollment or the immutable approval chain. One batch can add
+the NetBird features together with XMux, HTTPS body checks or the
+detector. A missing compatible predecessor returns 409.
 The policy endpoint retains its independent representation checks.
 
 Migrate all services before approving the larger inventory. Migration
@@ -65,8 +66,8 @@ and roles before starting the updated binaries; runtime never self-migrates.
 
 Pending requests are limited to4 and retained request receipts to64 per device.
 Expired queued requests are rejected and credentials erased; terminal metadata
-is cleaned after24hours in bounded batches. Strict capability additions imply at
-most 16 approved versions. Historical availability is non-secret and immutable.
+is cleaned after 24 hours in bounded batches. Strict capability additions imply at
+most 19 approved versions. Historical availability is non-secret and immutable.
 Current head/version/hash/canonical-body corruption fails closed. Original
 enrollment evidence, local device keys, sessions and native VPN intent are not
 rewritten by an upgrade. Ordinary renewal and actual configuration previews use

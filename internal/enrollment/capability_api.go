@@ -71,7 +71,9 @@ func (s *Store) queueCapability(ctx context.Context, tx *sql.Tx, a account, devi
 		return nil, e
 	}
 	if len(raw) == 0 {
-		if !receipt.extended && len(state.Capabilities) > previousInventoryLimit {
+		expanded := len(state.Capabilities) > previousInventoryLimit ||
+			len(state.Capabilities) == previousInventoryLimit && hasNetBirdInventory(state.Capabilities)
+		if !receipt.extended && expanded {
 			state, e = beforeExtendedInventory(ctx, tx, device, state, request.Capabilities)
 			if e != nil {
 				return nil, e
@@ -82,6 +84,9 @@ func (s *Store) queueCapability(ctx context.Context, tx *sql.Tx, a account, devi
 			if e != nil {
 				return nil, e
 			}
+		}
+		if receipt.legacyRead && (len(state.Capabilities) > 18 || state.Version > 15) {
+			return nil, errClientCapabilityRequired
 		}
 		return CapabilitySnapshot{CapabilityState: state, AuthorityHash: identity.Hash([]byte(device + "/" + a.Owner + "/" + jkt + "/" + a.Grant))}, nil
 	}

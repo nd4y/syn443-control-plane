@@ -115,33 +115,65 @@ func verifiedInventoryAncestor(ctx context.Context, query CapabilityQuery, devic
 	return CapabilityState{Capabilities: caps, Version: version, Hash: identity.Hash(raw)}, nil
 }
 
-// An older APK may have upgraded from its full HTTPS-body inventory,
-// with the detector already approved or approved in the same transaction.
-// An absent predecessor is not a smaller grant. Writes still target the head.
+// Walk actual approvals in reverse. A single batch may jump from the
+// original 16-name enrollment directly to the full inventory. Reads never
+// assume an order for the independently approved optional features.
 func beforeExtendedInventory(ctx context.Context, query CapabilityQuery, device string, approved CapabilityState, original []string) (CapabilityState, error) {
-	candidate := approved.Capabilities
-	for _, marker := range []string{"netbird.direct", "netbird.vless", policy.NetBirdRestricted} {
-		if prior := withoutLegacyOptionalCapability(candidate, marker); prior != nil {
-			candidate = prior
+	current := approved
+	for remaining := len(optionalInventoryMarkers); current.Version > 0 && remaining > 0; remaining-- {
+		var previous string
+		var raw []byte
+		err := query.QueryRowContext(ctx, `SELECT h.previous_hash,v.capabilities
+			FROM identity_capability_versions h LEFT JOIN identity_capability_versions v
+			ON v.device=h.device AND v.revision=h.revision-1 AND v.body_hash=h.previous_hash
+			WHERE h.device=$1 AND h.revision=$2 AND h.body_hash=$3`,
+			device, current.Version, current.Hash).Scan(&previous, &raw)
+		if err != nil {
+			return CapabilityState{}, ErrUnavailable
 		}
-	}
-	for len(candidate) >= 16 {
-		if len(candidate) <= previousInventoryLimit {
-			caps, raw, err := canonicalCapabilities(candidate)
-			if err != nil {
+		rev := current.Version - 1
+		values := original
+		if rev > 0 {
+			values = nil
+			if identity.Decode(raw, &values, true) != nil {
 				return CapabilityState{}, ErrUnavailable
 			}
-			version, ok, err := legacyCapabilityRevision(ctx, query, device, approved, caps, raw)
-			if err != nil {
-				return CapabilityState{}, err
-			}
-			if ok {
-				return verifiedInventoryAncestor(ctx, query, device, original, caps, raw, version)
+		}
+		caps, canonical, err := canonicalCapabilities(values)
+		if err != nil || len(caps) >= len(current.Capabilities) || len(caps) < len(original)+int(rev) ||
+			identity.Hash(canonical) != previous || rev > 0 && !slices.Equal(raw, canonical) {
+			return CapabilityState{}, ErrUnavailable
+		}
+		for _, name := range caps {
+			if !slices.Contains(current.Capabilities, name) {
+				return CapabilityState{}, ErrUnavailable
 			}
 		}
-		candidate = withoutLegacyOptionalCapability(candidate, policy.CellularDetectionCapability)
+		for _, name := range original {
+			if !slices.Contains(caps, name) {
+				return CapabilityState{}, ErrUnavailable
+			}
+		}
+		for _, name := range current.Capabilities {
+			if !slices.Contains(caps, name) && !slices.Contains(optionalInventoryMarkers, name) {
+				return CapabilityState{}, errClientCapabilityRequired
+			}
+		}
+		current = CapabilityState{Version: rev, Hash: previous, Capabilities: caps}
+		if len(caps) < 16 {
+			break
+		}
+		if len(caps) <= previousInventoryLimit && !hasNetBirdInventory(caps) {
+			return current, nil
+		}
 	}
 	return CapabilityState{}, errClientCapabilityRequired
+}
+
+var optionalInventoryMarkers = []string{policy.RouteHTTPSBody, policy.CellularDetectionCapability, policy.RouteXHTTPXMux, "netbird.direct", "netbird.vless", policy.NetBirdRestricted}
+
+func hasNetBirdInventory(caps []string) bool {
+	return slices.Contains(caps, "netbird.direct") || slices.Contains(caps, "netbird.vless") || slices.Contains(caps, policy.NetBirdRestricted)
 }
 
 // A legacy client reads availability before attempting same-key enrollment.
@@ -182,9 +214,9 @@ func legacyCapabilityRevision(ctx context.Context, query CapabilityQuery, device
 	}
 	// Optional approvals can arrive in any order or together.
 	// Their projections alone are not proof that an older build was approved.
-	markers := []string{policy.RouteHTTPSBody, policy.CellularDetectionCapability, policy.RouteXHTTPXMux}
-	if len(approved.Capabilities) > previousInventoryLimit {
-		markers = append(markers, "netbird.direct", "netbird.vless", policy.NetBirdRestricted)
+	markers := optionalInventoryMarkers[:3]
+	if len(approved.Capabilities) >= previousInventoryLimit {
+		markers = optionalInventoryMarkers
 	}
 	generations := make(map[string]int)
 	var collect func([]string)
