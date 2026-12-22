@@ -11,6 +11,7 @@ let freshAssurance=false,assuranceRequests=[],authenticationStarts=0;
 let chatCalls=[];
 let runtimeSamples=new Map(),runtimeClockOffset=0;
 const runtimeNow=()=>Date.now()+runtimeClockOffset;
+let chatContext=crypto.randomBytes(32).toString('base64url');
 const server=http.createServer(async(req,res)=>{
  const send=(status,data)=>{const headers={'Content-Type':'application/json','Cache-Control':'no-store'};if(req.url.startsWith('/fixture/'))headers.Connection='close';res.writeHead(status,headers);res.end(JSON.stringify(data));};
  const asset=/^\/ui\/(?:console\.(?:js|css)|asset-[A-Z0-9]{8}\.(?:woff2|svg))$/.test(req.url);
@@ -28,7 +29,8 @@ const server=http.createServer(async(req,res)=>{
  const limit=req.url==='/chat/uploads/part'?352*1024:importing?14*1024*1024+65536:278528;
  let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>limit){send(413,{});return;}}
  let body;try{body=JSON.parse(raw||'{}');}catch{send(400,{});return;}
- if(req.url==='/fixture/reset'){auth=true;denied=false;failSave=!!body.failSave;drafts=new Map();operations=new Map();calls=[];chatCalls=[];freshAssurance=false;assuranceRequests=[];authenticationStarts=0;runtimeSamples=new Map();runtimeClockOffset=0;const source=originalSource();if(body.manualSource)source.mode='manual';sources=new Map([['source-a',source]]);jobs=new Map();shares=new Map();resourceEdits.clear();layerDrafts=new Map();discardedDrafts=new Set();configurationJobs=new Map();options={...body};send(200,{});return;}
+ if(req.url==='/fixture/rotate-chat-context'){chatContext=crypto.randomBytes(32).toString('base64url');send(200,{});return;}
+ if(req.url==='/fixture/reset'){chatContext=crypto.randomBytes(32).toString('base64url');auth=true;denied=false;failSave=!!body.failSave;drafts=new Map();operations=new Map();calls=[];chatCalls=[];freshAssurance=false;assuranceRequests=[];authenticationStarts=0;runtimeSamples=new Map();runtimeClockOffset=0;const source=originalSource();if(body.manualSource)source.mode='manual';sources=new Map([['source-a',source]]);jobs=new Map();shares=new Map();resourceEdits.clear();layerDrafts=new Map();discardedDrafts=new Set();configurationJobs=new Map();options={...body};send(200,{});return;}
  if(req.url==='/fixture/runtime-clock'){
   if(!Number.isSafeInteger(body.advanceMs)||body.advanceMs<0||body.advanceMs>3600000){send(400,{});return;}
   runtimeClockOffset+=body.advanceMs;send(200,{});return;
@@ -48,8 +50,9 @@ const server=http.createServer(async(req,res)=>{
  if(req.url==='/fixture/advance'){options.remoteChanged=true;send(200,{});return;}
  if(req.headers['x-syn443-csrf']!=='1'||req.headers.origin!=='http://127.0.0.1:17851'){send(403,{});return;}
  if(!auth){send(401,{});return;}
+ if(req.url.startsWith('/chat/')&&req.headers['x-syn443-chat-context']!==chatContext){send(401,{});return;}
  if(req.url==='/session'){
-  send(200,{authenticated:true,
+  send(200,{chatContext,authenticated:true,
    ...(options.reauthentication?{reauthenticationAvailable:true,reauthenticationFresh:freshAssurance,reauthenticationIssuer:'http://127.0.0.1:17851/fixture/id'}:{}),
    ...(options.supportStatusActions===true?{supportStatusActions:true}:{}),
    ...(options.supportReconnectActions===true?{supportReconnectActions:true}:{}),
@@ -73,7 +76,12 @@ const server=http.createServer(async(req,res)=>{
   if(options.chatDenied){send(403,{});return;}
   if(options.chatUnavailable){send(503,{});return;}
   if(options.chatEmpty&&req.url==='/chat/inbox'){send(200,[]);return;}
-  const response=await fetch('http://127.0.0.1:17850'+req.url,{method:'POST',headers:{'Content-Type':'application/json','X-Syn443-CSRF':'1',Origin:'http://127.0.0.1:17850'},body:raw,signal:AbortSignal.timeout(20000)});
+  // The synthetic backing service has a separate session from the console.
+  const headers={'Content-Type':'application/json','X-Syn443-CSRF':'1',Origin:'http://127.0.0.1:17850'};
+  const backend=await fetch('http://127.0.0.1:17850/session',{method:'POST',headers,body:'{}',signal:AbortSignal.timeout(20000)});
+  if(!backend.ok){send(backend.status,await backend.json());return;}
+  headers['X-Syn443-Chat-Context']=(await backend.json()).chatContext;
+  const response=await fetch('http://127.0.0.1:17850'+req.url,{method:'POST',headers,body:raw,signal:AbortSignal.timeout(20000)});
   send(response.status,await response.json());return;
  }
  if((!importing&&req.url!=='/control/action')||body.version!==1){send(404,{});return;}

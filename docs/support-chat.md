@@ -189,6 +189,17 @@ Cookies use HttpOnly, Secure, host-only scope and SameSite=Lax. State/cookie and
 PKCE bind the callback; all browser mutations require the exact Origin and CSRF
 header. CSP prevents inline scripts, frames and external connections.
 
+Both support surfaces obtain an opaque `chatContext` from `POST /session`.
+The controller keeps it in page memory and sends it only on `/chat/*` as
+`X-Syn443-Chat-Context`. This value is independent of the login cookie. It
+cannot authorize a request. Refreshing an access token preserves the value.
+A fresh browser login replaces it, even for the same operator. If another
+tab changes the login, the next stale chat request returns 401 before the
+server reads or forwards the body. The old tab clears its draft and pending
+files. The operator must reopen the conversation and choose any files again.
+Already submitted messages retain their original author. Incomplete uploads
+remain subject to the SQL expiration policy.
+
 Configuration and signed-token tests cover both the default and explicit web
 issuer, fixture-only HTTP, unsafe/partial/duplicate fields, foreign signatures,
 issuer/client/audience rejection and bounded discovery. A PostgreSQL HTTP case

@@ -48,6 +48,9 @@ func (s *Server) sessionGate(w http.ResponseWriter, r *http.Request, id string, 
 func (s *Server) sessionStatus(w http.ResponseWriter, r *http.Request, id string, v *session) {
 	s.sessionGate(w, r, id, v, func() {
 		result := map[string]any{"authenticated": true}
+		if !s.config.ControlConsole || s.config.ChatAPIOrigin != "" {
+			result["chatContext"] = v.chatContext
+		}
 		if s.config.ControlConsole && s.config.ControlSupportStatus {
 			result["supportStatusActions"] = true
 		}

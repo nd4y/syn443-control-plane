@@ -119,6 +119,7 @@ type session struct {
 	principal              identity.Principal
 	access, refresh, nonce string
 	chatNonce              string
+	chatContext            string // Immutable browser correlation value, independent of the cookie and tokens.
 	accessUntil, expires   time.Time
 	ctx                    context.Context
 	cancel                 context.CancelFunc
@@ -310,6 +311,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !control && (s.config.ControlConsole && s.config.ChatAPIOrigin == "" || !strings.HasPrefix(r.URL.Path, "/chat/") || !allowed[action]) {
 		fail(w, 404)
 		return
+	}
+	// A new login can replace the host cookie under a tab with an open draft.
+	// Reject every stale chat action before reading the payload or starting a relay.
+	if !control {
+		values := r.Header.Values("X-Syn443-Chat-Context")
+		if len(values) != 1 || v.chatContext == "" || values[0] != v.chatContext {
+			fail(w, http.StatusUnauthorized)
+			return
+		}
 	}
 	if routeResult {
 		s.relayRetainedRouteResult(w, r, cookie.Value, v)
@@ -698,7 +708,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	s.cookie(w, true, "", -1)
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	v := &session{gate: make(chan struct{}, 1), key: p.key, expires: s.clock().Add(time.Hour)}
+	v := &session{gate: make(chan struct{}, 1), key: p.key, chatContext: random(), expires: s.clock().Add(time.Hour)}
 	if s.token(ctx, v, url.Values{"grant_type": {"authorization_code"}, "code": {q.Get("code")}, "code_verifier": {p.verifier}, "client_id": {s.config.ClientID}, "redirect_uri": {s.config.Origin + "/callback"}}) != nil {
 		s.callbackFailure(w, r, 401)
 		return

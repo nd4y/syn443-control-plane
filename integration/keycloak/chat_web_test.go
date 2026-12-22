@@ -54,10 +54,14 @@ func TestSupportWebBFFWithActualKeycloakPKCEAndDPoP(t *testing.T) {
 	t.Cleanup(api.Close)
 	startWebFrontend(t, ui, chatweb.Config{Origin: origin, APIOrigin: api.URL, Issuer: f.issuer, ClientID: clientID, Audience: audience, FixtureHTTP: true})
 	browser := browser()
+	var chatContext string
 	post := func(path string) *http.Response {
 		req, _ := http.NewRequest("POST", origin+path, strings.NewReader(`{}`))
 		req.Header.Set("Origin", origin)
 		req.Header.Set("X-Syn443-CSRF", "1")
+		if strings.HasPrefix(path, "/chat/") && chatContext != "" {
+			req.Header.Set("X-Syn443-Chat-Context", chatContext)
+		}
 		req.Header.Set("Content-Type", "application/json")
 		res, err := browser.Do(req)
 		if err != nil {
@@ -94,6 +98,18 @@ func TestSupportWebBFFWithActualKeycloakPKCEAndDPoP(t *testing.T) {
 	}
 	done := f.request(browser, "GET", callback, "", nil, false)
 	requireStatus(t, done, 303)
+	res = post("/chat/self")
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatal("unbound tab")
+	}
+	res = post("/session")
+	raw, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	chatContext, _ = object(t, raw)["chatContext"].(string)
+	if res.StatusCode != http.StatusOK || len(chatContext) != 43 {
+		t.Fatal("missing chat context")
+	}
 	res = post("/chat/self")
 	raw, _ = io.ReadAll(res.Body)
 	res.Body.Close()
