@@ -286,16 +286,21 @@ func (s *Store) claimBroker(ctx context.Context, now time.Time) (*brokerJob, err
 		}
 		return nil, tx.Commit()
 	}
-	j.lease = random()
 	state := j.state
 	dispatch := j.dispatched
+	var leaseUntil int64
 	if state == "queued" && (j.retire || j.withdraw || j.deadline <= now.UnixMilli()) {
 		state = "cleared"
 		if j.retire {
 			state = "retired"
 		}
+		// This transition is final under the row lock. No provider worker
+		// will receive this job, so there is no lease for it to release.
+	} else {
+		j.lease = random()
+		leaseUntil = now.Add(45 * time.Second).UnixMilli()
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE identity_overlay_broker SET lease=$4,lease_until_ms=$5,state=$6,dispatched_ms=$7,attempts=LEAST(10000,attempts+1) WHERE device=$1 AND reference=$2 AND version=$3`, j.device, j.ref, j.version, j.lease, now.Add(45*time.Second).UnixMilli(), state, dispatch)
+	_, e = tx.ExecContext(ctx, `UPDATE identity_overlay_broker SET lease=$4,lease_until_ms=$5,state=$6,dispatched_ms=$7,attempts=LEAST(10000,attempts+1) WHERE device=$1 AND reference=$2 AND version=$3`, j.device, j.ref, j.version, j.lease, leaseUntil, state, dispatch)
 	if e != nil {
 		return nil, e
 	}
