@@ -80,7 +80,33 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	if e != nil {
 		return e
 	}
-	provider, e := identity.NewProvider(ctx, c.Issuer, c.Audience, c.ClientID, nil, c.FixtureHTTP)
+	var invited *invitation.DeviceService
+	if path := os.Getenv("SYN443_INVITATION_CONFIG"); path != "" {
+		ic, err := invitation.ReadConfig(path, time.Now())
+		if err != nil || ic.IdentityOrigin != c.Origin || ic.Issuer != c.Issuer {
+			return identity.ErrInvalid
+		}
+		is, err := invitation.NewStore(store.DB, ic.Key())
+		if err != nil {
+			return err
+		}
+		check, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err = is.RuntimeRole(check, "syn443_identity_api")
+		cancel()
+		if err != nil {
+			return err
+		}
+		d, _, err := bootstrap.VerifyDescriptor(ic.Descriptor, ic.Anchor, bootstrap.Floor{}, time.Now())
+		if err != nil {
+			return err
+		}
+		if c.OverlayServiceID != "" && c.OverlayServiceID != d.ServiceID {
+			return identity.ErrInvalid
+		}
+		store.Reservations = is.Reservations
+		invited = &invitation.DeviceService{Store: is, Identity: store, Origin: c.Origin, ServiceID: d.ServiceID}
+	}
+	provider, web, e := c.APIProviders(ctx, nil, invited != nil)
 	if e != nil {
 		return e
 	}
@@ -108,30 +134,8 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 		return e
 	}
 	api.EnableSessionRefreshTrace(ctx, os.Stderr)
-	if path := os.Getenv("SYN443_INVITATION_CONFIG"); path != "" {
-		ic, err := invitation.ReadConfig(path, time.Now())
-		if err != nil || ic.IdentityOrigin != c.Origin || ic.Issuer != c.Issuer {
-			return identity.ErrInvalid
-		}
-		is, err := invitation.NewStore(store.DB, ic.Key())
-		if err != nil {
-			return err
-		}
-		check, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err = is.RuntimeRole(check, "syn443_identity_api")
-		cancel()
-		if err != nil {
-			return err
-		}
-		d, _, err := bootstrap.VerifyDescriptor(ic.Descriptor, ic.Anchor, bootstrap.Floor{}, time.Now())
-		if err != nil {
-			return err
-		}
-		if c.OverlayServiceID != "" && c.OverlayServiceID != d.ServiceID {
-			return identity.ErrInvalid
-		}
-		store.Reservations = is.Reservations
-		api.Invitations = &invitation.DeviceService{Store: is, Identity: store, Origin: c.Origin, ServiceID: d.ServiceID}
+	if invited != nil {
+		api.Invitations = invited
 	}
 	api.OverlayServiceID = c.OverlayServiceID
 	if c.ControlPanelDiscovery {
@@ -184,10 +188,7 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	}
 	api.ChatEnabled = c.ChatEnabled
 	api.ChatWebOrigin = c.ChatWebOrigin
-	api.ChatVerifier, e = c.ChatProvider(ctx, nil)
-	if e != nil {
-		return e
-	}
+	api.ChatVerifier = web
 	server := &http.Server{Addr: c.Listen, Handler: health.Wrap(ctx, discovery.Wrap(api), store.DB.PingContext), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16384}
 	go func() {
 		<-ctx.Done()
