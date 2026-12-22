@@ -4098,7 +4098,7 @@
     {
       "id": "AC60",
       "specRow": " Redirect/captcha/changed body и отказ probe target | Результат не принят за здоровый путь автоматически; endpoint failure отделён от proxy failure |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "internal/routecheck/https_body_test.go",
         "internal/configuration/https_body_test.go",
@@ -4106,7 +4106,10 @@
         "web-tests/control.spec.js",
         "internal/configuration/status_selection_test.go",
         "internal/routecheck/status_selection_test.go",
-        "docs/route-check-profiles-v2.md"
+        "docs/route-check-profiles-v2.md",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/routecheck/status_selection_test.go#TestStatusProofFollowsTheMandatoryStages",
+        "internal/configuration/status_selection_test.go#TestInternalSelectorIssuedStatusRejectsWeakenedSelectorOrMember"
       ],
       "implementationScope": "The editor and signed policy bind an exact HTTPS 200 body digest to each check. Unapproved readers cannot receive the marked policy. Endpoint classification and device acceptance require client evidence."
     },
@@ -4488,7 +4491,7 @@
     },
     {
       "id": "AC96",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
@@ -4497,13 +4500,15 @@
         "docs/implementation-status.md",
         "internal/chatweb/chat_origin_test.go",
         "web-tests/control-chat.spec.js",
-        "integration/keycloak/chat_web_test.go"
+        "integration/keycloak/chat_web_test.go",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/enrollment/chat_postgres_test.go#TestChatCompletedUploadRechecksRevokedAdminBeforeSend"
       ],
       "specRow": " Logout/смена аккаунта/отзыв административного права во время загрузки | Поздние callbacks не отправляют старую очередь, права проверяются сервером, чужая учётная запись не получает staged media |"
     },
     {
       "id": "AC97",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
@@ -4514,7 +4519,10 @@
         "internal/chatweb/server_test.go",
         "internal/supportchat/model_test.go",
         "web-tests/control-chat.spec.js",
-        "tools/check_chat_evidence.py"
+        "tools/check_chat_evidence.py",
+        "docs/implementation-status.md#verified-requirements-and-acceptance-boundaries",
+        "internal/enrollment/chat_postgres_test.go#TestChatLinkedAttachmentRechecksDownloadAuthorityForEveryPart",
+        "internal/enrollment/chat_privacy_postgres_test.go#TestChatCredentialsStayOutOfSQLResponsesAndStandardLogs"
       ],
       "specRow": " HTML/SVG/имена с путями, XSS-текст, обход download по ID | Текст экранирован, файлы не исполняются, attachment/nosniff и ownership сохранены; SQL/логи не раскрывают credentials |"
     },
@@ -4544,7 +4552,7 @@
     "date": "2026-12-22",
     "inventory": "docs/implementation-status.md",
     "androidSource": "2a000c2e09147610fc01b0ec4ac20f8a3ab03362",
-    "controlPlaneSource": "3a6f5cc6db320912b2ccf90e5a91045c20e82b97",
-    "scope": "Android main run 50870408963 verifies v227 on three Android API levels. Control Plane PR run 50992193807 covers effective group probes, the SQL and Keycloak checks and 332 UI tests. The acceptance snapshot also identifies earlier paired evidence. Deployment is separate."
+    "controlPlaneSource": "9f498caaf404060a0fa110f604b10faff3b2e704",
+    "scope": "Control Plane main run 51056369276 passed all eight jobs, including PostgreSQL, browser, capability and signed delivery checks. Android remains pinned to the previous accepted inventory at run 50870408963. The register records component scope separately from device and deployment checks."
   }
 }
