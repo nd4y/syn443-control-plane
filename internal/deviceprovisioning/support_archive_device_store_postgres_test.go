@@ -59,7 +59,11 @@ func archiveDeviceStoreHash(raw []byte) string {
 
 func (f *archiveDeviceStoreFixture) upload(t *testing.T, alternate bool) ([]byte, supportarchive.UploadParts) {
 	t.Helper()
-	health := []byte(`{"schemaVersion":1,"phase":"Off","reason":"user_stop"}`)
+	return f.uploadHealth(t, alternate, []byte(`{"schemaVersion":1,"phase":"Off","reason":"user_stop"}`))
+}
+
+func (f *archiveDeviceStoreFixture) uploadHealth(t *testing.T, alternate bool, health []byte) ([]byte, supportarchive.UploadParts) {
+	t.Helper()
 	var rows []map[string]any
 	for _, name := range []string{"versions.json", "capabilities.json", "effective-config.json", "health.json", "events.jsonl", "checks.json", "overlay.json", "crashes.json", "native-stacks.json"} {
 		row := map[string]any{"name": name, "state": "missing", "reason": "unavailable", "bytes": 0, "sha256": nil}
@@ -197,6 +201,62 @@ func TestSupportArchiveDeviceStoreJoinsRealSignersDPoPAndCiphertext(t *testing.T
 	empty := f.call(t, "/v1/device/support-archive/offer", []byte("{}"))
 	if empty.Code != http.StatusNoContent || empty.Body.Len() != 0 || empty.Header().Get("Date") == "" {
 		t.Fatal("stored offer not empty", empty.Code)
+	}
+}
+
+func TestSupportArchiveDeviceStoreRejectsHiddenSecretBeforePersistence(t *testing.T) {
+	const path = "/v1/device/support-archive/upload"
+	const marker = "synthetic-private-diagnostic-canary"
+	f := newArchiveDeviceStoreFixture(t, nil)
+	link := map[string]any{"transport": "WIFI", "note": marker}
+	prepare := func() ([]byte, supportarchive.UploadParts) {
+		t.Helper()
+		health, err := json.Marshal(map[string]any{"schemaVersion": 1, "phase": "Online", "reason": "required_https_ok",
+			"desiredOn": true, "physicalLink": link})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.uploadHealth(t, false, health)
+	}
+
+	// Bind each device confirmation to its exact ZIP and manifest. Only the
+	// undeclared nested field differs between the two health projections.
+	hidden, parts := prepare()
+	delete(link, "note")
+	clean, allowed := prepare()
+	if _, err := supportarchive.VerifyFrame(parts.Archive, parts.Confirmation.ZIPSHA256, parts.Manifest); err != nil ||
+		!bytes.Contains(parts.Archive, []byte(marker)) || bytes.Contains(allowed.Archive, []byte(marker)) {
+		t.Fatal("expected a well-formed archive containing the nested marker", err)
+	}
+	if _, err := supportarchive.VerifyRemoteFrame(parts.Archive, parts.Confirmation.ZIPSHA256, parts.Manifest); !errors.Is(err, supportarchive.ErrInvalid) {
+		t.Fatal("remote projection admitted an undeclared nested field", err)
+	}
+	if _, err := supportarchive.VerifyRemoteFrame(allowed.Archive, allowed.Confirmation.ZIPSHA256, allowed.Manifest); err != nil {
+		t.Fatal("clean projection rejected", err)
+	}
+
+	wrongProof := httptest.NewRecorder()
+	f.api.ServeHTTP(wrongProof, f.httpRequest(t, path, hidden, clean))
+	if wrongProof.Code != http.StatusUnauthorized {
+		t.Fatal("proof for the clean frame authorized different bytes", wrongProof.Code)
+	}
+	denied := f.call(t, path, hidden)
+	if denied.Code != http.StatusForbidden || !bytes.Equal(bytes.TrimSpace(denied.Body.Bytes()), []byte(`{"code":"access_denied"}`)) {
+		t.Fatal("signed upload with hidden content was not rejected safely", denied.Code)
+	}
+	f.rows(t, 0)
+
+	accepted := f.call(t, path, clean)
+	receipt, err := supportarchive.DecodeUploadReceipt(accepted.Body.Bytes())
+	if accepted.Code != http.StatusOK || err != nil || receipt.CommandID != f.id || receipt.UploadHash != identity.Hash(clean) {
+		t.Fatal("clean upload under the same permit failed", accepted.Code, err)
+	}
+	f.rows(t, 1)
+	wire, ciphertext, binding, manifest := f.stored(t)
+	plain, err := f.codec.OpenStored(ciphertext, manifest, binding, f.at)
+	defer clear(plain)
+	if err != nil || !bytes.Equal(wire, accepted.Body.Bytes()) || !bytes.Equal(plain, allowed.Archive) {
+		t.Fatal("stored receipt and archive must match only the clean upload", err)
 	}
 }
 

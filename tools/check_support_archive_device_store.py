@@ -10,6 +10,7 @@ PACKAGE = 'github.com/nd4y/syn443-control-plane/internal/deviceprovisioning'
 SOURCE = 'internal/deviceprovisioning/support_archive_device_store_postgres_test.go'
 REQUIRED = frozenset((
     'TestSupportArchiveDeviceStoreJoinsRealSignersDPoPAndCiphertext',
+    'TestSupportArchiveDeviceStoreRejectsHiddenSecretBeforePersistence',
     'TestSupportArchiveDeviceStorePreservesExactRetryAndRejectsSubstitution',
     'TestSupportArchiveDeviceStoreRollsBackAuditAndCiphertextMutation',
     'TestSupportArchiveDeviceStoreRejectsRevokedRegrantedAndExpiredAuthority',
