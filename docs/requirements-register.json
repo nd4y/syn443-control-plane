@@ -135,17 +135,17 @@
     {
       "id": "MOD-07",
       "text": "В первой версии новые бинарные версии модулей доставляются обновлением подписанного APK; приложение и панель показывают состав и версии движков. Provisioning может выбирать уже встроенный движок/режим, но не исполняет код по URL из конфигурации. Независимая загрузка исполняемых модулей без обновления APK не входит в 1.0.",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
         "docs/implementation-status.md#embedded-engine-build-identification-mod-07",
+        "docs/worker-and-release-acceptance.md",
         "console-ui/android-engine-build.json",
         "tools/android_engine_build.py",
         "web-tests/control.spec.js",
         "web-tests/control-runtime.spec.js",
         "tools/test_android_engine_build.py"
       ],
-      "implementationScope": "Android diagnostics and the authenticated Control Plane workspace display the sing-box and NetBird revisions for the reviewed APK. The console inventory is checked against the exact Android source pin, original Gradle metadata and native engine lock.",
-      "remainingScope": "Device-reported inventory, the complete module compatibility and update matrix, and live console acceptance."
+      "implementationScope": "The console and Android diagnostics identify the reviewed APK and both embedded engine revisions. A device shortcut requires a fresh matching report. New binaries require a signed APK. Provisioning cannot supply executable locations. AC38 covers the separate upgrade matrix."
     },
     {
       "id": "MOD-08",

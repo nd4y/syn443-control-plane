@@ -340,10 +340,18 @@ The [Android main verification](https://github.com/nd4y/syn443-android/actions/r
 passed 1,105 instrumentation cases on each of API 29, 35 and 37.0.
 The diagnostic screen test reads the packaged revisions before collection
 and checks the displayed values. The diagnostic archive includes both full
-hashes. The [Control Plane suite](https://github.com/nd4y/syn443-control-plane/actions/runs/50946511938)
-checked the two shortcut states with the previous catalogue. The current
-catalogue needs the same checks. A recent device report does not attest
-to the contents of an installed package.
+hashes. The [Control Plane suite](https://github.com/nd4y/syn443-control-plane/actions/runs/50961942630)
+checked the v227 catalogue and both shortcut states. A fresh matching report
+opens the catalogue. An unknown build, an expired report or an absent report
+leaves the shortcut hidden. Devices with reporting disabled can still receive
+policies. Their last observation keeps its original timestamp.
+
+Provisioning can select a packaged engine. The Android JVM suite rejected
+links containing a module location or executable and enrollment with an
+unknown module. A new binary requires a signed application update.
+See [release admission](worker-and-release-acceptance.md) for the separate
+upgrade and compatibility checks. Build labels alone cannot attest to the
+contents of the installed APK.
 
 ## Personal policies (AC01)
 
