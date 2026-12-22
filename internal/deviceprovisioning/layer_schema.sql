@@ -255,6 +255,10 @@ CREATE TABLE IF NOT EXISTS managed_diagnostic_windows(
  CHECK((canceled_at_ms IS NULL)=(cancel_request IS NULL)),
  CHECK(canceled_at_ms IS NULL OR (canceled_at_ms>=requested_at_ms AND canceled_at_ms<expires_at_ms))
 );
+-- Legacy rows retain their historical timestamp order. New requests get an
+-- ordinal under the device advisory lock. It never contributes to expiry.
+ALTER TABLE managed_diagnostic_windows ADD COLUMN IF NOT EXISTS request_order bigint NOT NULL DEFAULT 0
+ CHECK(request_order>=0);
 CREATE INDEX IF NOT EXISTS managed_diagnostic_windows_device_time ON managed_diagnostic_windows(device,requested_at_ms DESC);
 
 CREATE TABLE IF NOT EXISTS managed_diagnostic_window_admissions(

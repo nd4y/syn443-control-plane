@@ -156,7 +156,7 @@ func (c *ConfigurationControl) diagnosticWindow(ctx context.Context, actor strin
 	case diagnosticWindowGet:
 		result, _, err = scanDiagnosticWindow(tx.QueryRowContext(ctx, `SELECT id,requested_at_ms,expires_at_ms,canceled_at_ms,ttl_seconds
 		  FROM managed_diagnostic_windows WHERE device=$1 AND binding_hash=$2
-		  ORDER BY requested_at_ms DESC,canceled_at_ms NULLS FIRST,id LIMIT 1`, input.ID, binding.hash), input.ID, at)
+		  ORDER BY request_order DESC,requested_at_ms DESC,canceled_at_ms NULLS FIRST,id LIMIT 1`, input.ID, binding.hash), input.ID, at)
 		if err == sql.ErrNoRows {
 			result, err = DiagnosticWindow{Device: input.ID, State: "none"}, nil
 		} else if err != nil {
@@ -222,9 +222,14 @@ func createDiagnosticWindow(ctx context.Context, tx *sql.Tx, actor, device strin
 		device, at-diagnosticWindowRetry.Milliseconds()); err != nil {
 		return DiagnosticWindow{}, "", enrollment.ErrUnavailable
 	}
+	// A request can arrive before an older transaction finishes and then
+	// wait on the same device lock. Its wall clock may precede a canceled
+	// predecessor. Order the retained set inside the lock, independently
+	// of timestamps, without extending any deadline or reordering retries.
 	var active, retained int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE binding_hash=$2 AND canceled_at_ms IS NULL AND expires_at_ms>$3),count(*)
-	  FROM managed_diagnostic_windows WHERE device=$1`, device, binding.hash, at).Scan(&active, &retained); err != nil {
+	var requestOrder int64
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE binding_hash=$2 AND canceled_at_ms IS NULL AND expires_at_ms>$3),count(*),COALESCE(MAX(request_order),0)+1
+	  FROM managed_diagnostic_windows WHERE device=$1`, device, binding.hash, at).Scan(&active, &retained, &requestOrder); err != nil {
 		return DiagnosticWindow{}, "", enrollment.ErrUnavailable
 	}
 	if active != 0 || retained >= diagnosticWindowLimit {
@@ -234,8 +239,8 @@ func createDiagnosticWindow(ctx context.Context, tx *sql.Tx, actor, device strin
 	if expires <= at {
 		return DiagnosticWindow{}, "", enrollment.ErrDenied
 	}
-	effect, err := tx.ExecContext(ctx, `INSERT INTO managed_diagnostic_windows(id,device,binding_hash,requested_by,ttl_seconds,requested_at_ms,expires_at_ms)
-	  VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`, id, device, binding.hash, actor, ttl, at, expires)
+	effect, err := tx.ExecContext(ctx, `INSERT INTO managed_diagnostic_windows(id,device,binding_hash,requested_by,ttl_seconds,requested_at_ms,expires_at_ms,request_order)
+	  VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`, id, device, binding.hash, actor, ttl, at, expires, requestOrder)
 	if err != nil {
 		return DiagnosticWindow{}, "", enrollment.ErrUnavailable
 	}
