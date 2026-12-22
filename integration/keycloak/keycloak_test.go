@@ -160,6 +160,19 @@ func (f *fixture) authorize(client, redirect string, extra url.Values) (reply, s
 	}
 	return f.request(browser(), "GET", f.issuer+"/protocol/openid-connect/auth?"+fields.Encode(), "", nil, false), state, nonce
 }
+func (f *fixture) freshMobileKey() string {
+	f.t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		f.t.Fatal("mobile proof key generation")
+	}
+	thumb, err := identity.PublicJWK(&key.PublicKey).Thumbprint()
+	if err != nil {
+		f.t.Fatal("mobile proof thumbprint")
+	}
+	f.mobileKey, f.mobileNonce = key, ""
+	return thumb
+}
 func (f *fixture) login(client, redirect string) (code, verifier, nonce string) {
 	f.t.Helper()
 	verifier = random()
@@ -168,10 +181,7 @@ func (f *fixture) login(client, redirect string) (code, verifier, nonce string) 
 	nonce = random()
 	fields := url.Values{"client_id": {client}, "redirect_uri": {redirect}, "response_type": {"code"}, "scope": {"openid"}, "state": {state}, "nonce": {nonce}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
 	if client == "syn443-android" {
-		f.mobileKey, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		f.mobileNonce = ""
-		thumb, _ := identity.PublicJWK(&f.mobileKey.PublicKey).Thumbprint()
-		fields.Set("dpop_jkt", thumb)
+		fields.Set("dpop_jkt", f.freshMobileKey())
 	}
 	c := browser()
 	r := f.request(c, "GET", f.issuer+"/protocol/openid-connect/auth?"+fields.Encode(), "", nil, false)
@@ -421,6 +431,78 @@ func TestIsolatedRealm(t *testing.T) {
 		if object(t, r.body)["error"] != "invalid_grant" {
 			t.Fatal("refresh replay accepted")
 		}
+	})
+	const mobileClient, mobileCallback = "syn443-android", "syn443://oauth/callback"
+	for _, name := range []string{"mobile-missing-pkce", "mobile-plain-pkce", "mobile-foreign-redirect", "mobile-redirect-suffix"} {
+		t.Run(name, func(t *testing.T) {
+			f.t = t
+			callback, verifier := mobileCallback, random()
+			fields := url.Values{"dpop_jkt": {f.freshMobileKey()}, "code_challenge": {identity.Hash([]byte(verifier))}, "code_challenge_method": {"S256"}}
+			switch name {
+			case "mobile-missing-pkce":
+				fields.Del("code_challenge")
+				fields.Del("code_challenge_method")
+			case "mobile-plain-pkce":
+				fields.Set("code_challenge", verifier)
+				fields.Set("code_challenge_method", "plain")
+			case "mobile-foreign-redirect":
+				callback = redirect // Valid only for the web client.
+			case "mobile-redirect-suffix":
+				callback += "/other"
+			}
+			// authorize sends only to the loopback issuer. browser never follows Location.
+			r, state, _ := f.authorize(mobileClient, callback, fields)
+			if callback != mobileCallback {
+				requireStatus(t, r, http.StatusBadRequest)
+				if len(r.headers.Values("Location")) != 0 {
+					t.Fatal("redirect offered for an unregistered mobile callback")
+				}
+				return
+			}
+			if (r.status != http.StatusFound && r.status != http.StatusSeeOther) || len(r.headers.Values("Location")) != 1 {
+				t.Fatalf("expected mobile PKCE error callback, got HTTP %d", r.status)
+			}
+			location := r.headers.Get("Location")
+			target, query, ok := strings.Cut(location, "?")
+			q, err := url.ParseQuery(query)
+			if !ok || target != mobileCallback || strings.Contains(location, "#") || err != nil ||
+				len(q["state"]) != 1 || q.Get("state") != state || len(q["error"]) != 1 || q.Get("error") != "invalid_request" ||
+				q.Has("code") || q.Has("access_token") || q.Has("refresh_token") || q.Has("id_token") {
+				t.Fatal("invalid mobile PKCE rejection")
+			}
+		})
+	}
+	requireMobileError := func(t *testing.T, r reply, want string) {
+		t.Helper()
+		requireStatus(t, r, http.StatusBadRequest)
+		response := object(t, r.body)
+		if response["error"] != want || len(r.headers.Values("Location")) != 0 {
+			t.Fatal("unexpected mobile grant rejection")
+		}
+		for _, key := range []string{"access_token", "refresh_token", "id_token", "code"} {
+			if _, present := response[key]; present {
+				t.Fatal("mobile grant rejection included credentials")
+			}
+		}
+	}
+	t.Run("mobile-wrong-verifier", func(t *testing.T) {
+		f.t = t
+		code, verifier, _ := f.login(mobileClient, mobileCallback)
+		// Keep the code-bound DPoP key and change only a valid verifier character.
+		wrong := "A" + verifier[1:] // random() returns lowercase hexadecimal.
+		requireMobileError(t, f.redeem(mobileClient, mobileCallback, code, wrong), "invalid_grant")
+	})
+	t.Run("mobile-password-grant-disabled", func(t *testing.T) {
+		f.t = t
+		// First establish that the same account and DPoP key work for the code flow.
+		code, verifier, _ := f.login(mobileClient, mobileCallback)
+		r := f.redeem(mobileClient, mobileCallback, code, verifier)
+		requireStatus(t, r, http.StatusOK)
+		if object(t, r.body)["token_type"] != "DPoP" {
+			t.Fatal("mobile proof baseline failed")
+		}
+		r = f.token(url.Values{"grant_type": {"password"}, "client_id": {mobileClient}, "username": {f.username}, "password": {f.password}})
+		requireMobileError(t, r, "unauthorized_client")
 	})
 	t.Run("mobile-proof-required-and-code-key-bound", func(t *testing.T) {
 		f.t = t

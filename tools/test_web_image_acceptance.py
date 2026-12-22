@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from check_web_image_acceptance import OTP_CLONE_ROOT, PACKAGE, REQUIRED, report
+from check_web_image_acceptance import MOBILE_OIDC, OTP_CLONE_ROOT, PACKAGE, REQUIRED, report
 
 
 def event(action, name=None, package=PACKAGE):
@@ -24,6 +24,17 @@ class WebImageAcceptanceTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 report(change(self.lines))
 
+
+    def test_each_mobile_code_and_negative_outcome_is_mandatory(self):
+        self.assertEqual(len(set(MOBILE_OIDC)), 10)
+        for name in MOBILE_OIDC:
+            for action in ("run", "pass"):
+                without = [line for line in self.lines if line != event(action, name)]
+                for replacement in ([], [event(action, name + "-unrelated")], [event("skip", name)]):
+                    with self.subTest(name=name, action=action), self.assertRaises(ValueError):
+                        report(without + replacement)
+            with self.subTest(duplicate=name), self.assertRaises(ValueError):
+                report(self.lines + [event("pass", name)])
 
     def test_each_new_otp_clone_outcome_and_packaged_case_is_mandatory(self):
         names = [name for name in REQUIRED if name.startswith(OTP_CLONE_ROOT)]
