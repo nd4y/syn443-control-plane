@@ -22,9 +22,23 @@ catalog actions. Unknown/missing/case-variant members, URL queries, cross-origin
 browser requests, replayed proofs and stale revisions are rejected. Lost replies
 retry the same operation ID and body with a new proof. Inventory exposes IDs,
 names, types, quota/expiry and state, never outbound credentials. Source import
-has a separate10MiB decoded budget; ordinary identity/admin DTO limits stay small.
+has a separate 10 MiB decoded budget. Ordinary identity and admin payloads retain their smaller limits.
 
-The source worker has40 seconds per claimed job inside its60-second lease,
+Source inventory, details and save responses include a read-only
+`providerType`. A URL feed uses `subscription.url` whether downloaded by
+the server or by a device. Manual imports use `subscription.manual`. Only
+a resource binding validated against a Remnawave instance uses
+`panel.remnawave`. The type does not identify an individual panel or grant
+access to a feed. Recipient permissions remain independent.
+
+The encrypted source specification records the type. For older records
+the server derives it from the immutable mode and resource binding without
+writing on read. The next approved edit writes the type. An explicit
+incompatible value makes the stored record unreadable. The field is absent
+from the accepted source draft and the idempotency input, including retries
+of operations recorded before this change.
+
+The source worker has 40 seconds per claimed job inside its 60-second lease,
 bounded HTTP time/size/redirect/DNS egress and no provider writes. Resource/source
 revision, active head, lease and cancellation are rechecked at commit. HTTP
 authentication failures preserve only the existing bounded valid snapshot;
@@ -70,6 +84,19 @@ promotion of a fresh snapshot restores `allowed`.
 Conditional HTTP validators are encrypted for the active snapshot and source
 revision. A quarantined candidate cannot attach its validators to the previous
 working snapshot. Manual promotion and legacy validators force one full fetch.
+
+Server downloads identify the worker with `User-Agent: SYN443-Server/1` on
+every request, including redirects. A custom `User-Agent` in a stored credential
+applies only to device downloads. If a provider varies its format by user agent,
+check that the server response matches the selected import format. For a feed
+bound to the device or its IP, configure a device source. The worker cannot
+take over a missed device download.
+
+Credential validation rejects hardware identity headers such as `X-HWID`.
+The worker sends configured credentials only to the original HTTPS origin.
+After a redirect to another approved origin, it drops those headers for the
+rest of that request chain, even if the chain returns to the original origin.
+Cache validators apply only to the initial URL.
 
 The optional version 2 device endpoints carry the active validators in a lease.
 The device signs a bounded binary result containing status, allowed metadata and

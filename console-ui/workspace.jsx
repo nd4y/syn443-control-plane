@@ -576,12 +576,16 @@ function Sources() {
           isRequired
         />
         <label htmlFor="source-mode">Получение профилей</label>
-        <Select id="source-mode">
+        <Select id="source-mode" aria-describedby="source-provider-info">
           <option value="server">{'HTTPS на сервере'}</option>
           <option value="device">{'HTTPS на устройстве по Wi-Fi'}</option>
           <option value="manual">{'Ручной импорт'}</option>
           <option value="resource">{'Remnawave API'}</option>
         </Select>
+        <p id="source-provider-info">
+          <strong id="source-provider-kind"></strong>
+          <span id="source-server-agent" hidden> Сервер передаёт <code>User-Agent</code> <code>SYN443-Server/1</code>.</span>
+        </p>
         <div id="source-device-settings" hidden>
           <label htmlFor="source-device">ID устройства для загрузки</label>
           <TextInput id="source-device" autoComplete="off" maxLength={128} />
@@ -921,9 +925,10 @@ function Drafts() {
           <legend>Подключение NetBird</legend>
           <p>Выбор прокси задаёт путь до NetBird. Соединение с пиром может быть прямым или через Relay.</p>
           <label htmlFor="mesh-mode">Путь до NetBird</label>
-          <Select id="mesh-mode">
+          <Select id="mesh-mode" aria-describedby="mesh-reserve-note">
             <option value="direct">Напрямую</option>
-            <option value="vless">Через VLESS</option>
+            <option value="restricted">Напрямую с резервом через VLESS</option>
+            <option value="vless">Всегда через VLESS</option>
           </Select>
           <div id="mesh-direct">
             <label htmlFor="mesh-ice">Ожидание прямого соединения с пиром, с</label>
@@ -934,6 +939,12 @@ function Drafts() {
             <label htmlFor="mesh-detour">Выход для VLESS</label>
             <Select id="mesh-detour" aria-describedby="mesh-detour-note" />
             <p id="mesh-detour-note">Выберите профиль, цепочку или балансер. Сервер проверит поддержку VLESS и TCP перед публикацией.</p>
+          </div>
+          <div id="mesh-reserve" hidden>
+            <p id="mesh-reserve-note">Для уже подключённого устройства. При ограничениях в мобильной сети NetBird перейдёт на выбранный выход. Сначала настройте проверку мобильной сети и подтвердите поддержку резерва на телефоне.</p>
+            <label htmlFor="mesh-return">Публичный IPv4 сервера управления NetBird</label>
+            <TextInput id="mesh-return" type="text" autoComplete="off" maxLength={15} aria-describedby="mesh-return-note" />
+            <p id="mesh-return-note">Разрешает проверку прямого HTTPS-соединения с этим адресом на порту 443. Укажите адрес, который соответствует DNS-имени сервера управления.</p>
           </div>
           <Button id="mesh-apply" type="button" variant="secondary">Записать путь NetBird в черновик</Button>
           <div id="mesh-feedback" role="status" aria-live="polite"></div>
@@ -1315,6 +1326,12 @@ function Publication() {
         </Button>
         <p id="layer-cellular-plan-help">
           Сохраните план с проверками для выбранного устройства и его текущей исходной версией. Для переноса нужен собственный слой устройства.
+        </p>
+        <Button id="layer-from-mesh-plan" variant="secondary" isDisabled aria-describedby="layer-mesh-plan-help">
+          Перенести только путь NetBird
+        </Button>
+        <p id="layer-mesh-plan-help">
+          Сохраните план для текущей версии устройства. В его слое должны совпадать сеть, проверки мобильной сети, правила выбора, профили и привязка NetBird. Кнопка меняет только путь в редакторе слоя.
         </p>
       </div>
       <p id="layer-unsaved-hint" hidden>

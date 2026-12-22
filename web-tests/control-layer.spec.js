@@ -466,6 +466,140 @@ async function startDetectorBridge(page,request,options={remoteChanged:true}){
  await savePersonalDetectorPlan(page,options.remoteChanged?8:7,(options.remoteChanged?'d':'a').repeat(64));
  return page.locator('#layer-from-cellular-plan');
 }
+async function meshSection(page,name){
+ const menu=page.locator('#console-nav-toggle');
+ const mobile=await menu.isVisible();
+ if(mobile){
+  await expect(menu).toHaveAttribute('aria-expanded','false');
+  await menu.click({timeout:5000});
+  await expect(menu).toHaveAttribute('aria-expanded','true');
+ }
+ const link=page.locator('#console-nav').getByRole('link',{name,exact:true});
+ await expect(link).toBeVisible();
+ await link.click({timeout:5000});
+ // A disabled button can still match while its section is hidden. Wait
+ // for hashchange to switch pages and close the previous mobile menu.
+ await expect(page.locator('#section-context')).toHaveText(name);
+ if(mobile)await expect(menu).toHaveAttribute('aria-expanded','false');
+}
+async function startMeshBridge(page,request,restore=false){
+ page.setDefaultTimeout(8000);
+ const direct={tag:'mesh',overlayId:'team',resourceId:'provider-a',networkId:'team-a',identityEpoch:5,
+  managementUrl:'https://overlay.example.invalid',hostname:'desk',mode:'direct'};
+ const reserve={...direct,restrictedDetour:'proxy',directReturnIPv4:'1.1.1.1',directIceTimeoutSeconds:20};
+ const plan={schemaVersion:1,
+  graph:{profiles:{proxy:{sourceId:'source-a',profileId:'profile-vless'}},chains:{},balancers:{},final:'proxy',
+   netbird:restore?direct:reserve},
+  network:{schemaVersion:1,requiredNetworks:['tcp'],dnsFinal:'system',dnsStrategy:'prefer_ipv4',cellularDetection:detectorGrant},
+  adaptive:{metadataB64:'synthetic',bindingsB64:'synthetic',groups:{work:'adaptive-work'}},
+  activation:{timeoutSeconds:60,allowDegraded:false,checks:[{id:'internet',type:'https_204',target:'https://health.example.invalid/generate_204',required:true}]}};
+ const own={id:'device-a',kind:'device',priority:0,revision:1,permissions:[{path:'/network/dnsStrategy',mode:'locked'}],
+  changes:['graph','network','adaptive'].map(key=>({path:'/'+key,operation:'set',value:structuredClone(plan[key])}))};
+ own.changes[0].value.netbird=restore?reserve:direct;
+ // The assigned document and the personal draft may have different object key order.
+ own.changes[1].value=Object.fromEntries(Object.entries(own.changes[1].value).reverse());
+ let alter=()=>{};
+ await page.route('**/control/action',async route=>{
+  if(route.request().postDataJSON()?.action!=='configuration.inventory.get')return route.continue();
+  const response=await route.fetch(),view=await response.json();
+  const active=view.layers.find(layer=>layer.kind==='device');
+  Object.assign(active,structuredClone(own),{id:view.device});
+  alter(active);
+  await route.fulfill({response,json:view});
+ });
+ await request.post(origin+'/fixture/reset',{data:{remoteChanged:true,runtimeSecondDevice:true}});
+ await page.setViewportSize({width:390,height:844});await page.goto(origin);
+ await expect(page.locator('#load-inventory')).toBeEnabled();
+ async function load(id){
+  await page.locator('#inventory-device').fill(id);await page.locator('#load-inventory').click();
+  await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
+ }
+ await load('device-a');await meshSection(page,'Черновики');
+ await page.locator('#draft-id').fill('mesh-plan-a');await page.locator('#target-id').fill('device-a');
+ await page.locator('#base-revision').fill('8');await page.locator('#base-hash').fill('d'.repeat(64));
+ await page.locator('#plan').fill(JSON.stringify(plan));
+ await page.locator('#save-draft').click();await expect(page.locator('#draft-version')).toHaveText('Версия черновика: 1');
+ await meshSection(page,'Публикация');
+ const bridge=page.locator('#layer-from-mesh-plan'),editor=page.locator('#layer-proposal');
+ await expect(bridge).toBeEnabled();
+ async function reload(change,id='device-a'){
+  alter=change;await meshSection(page,'Устройства');await load(id);await meshSection(page,'Публикация');
+  await expect(page.locator('#layer-from-device')).toBeEnabled();
+ }
+ async function refused(){
+  const before=await editor.inputValue(),id=await page.locator('#layer-id').inputValue();
+  await expect(bridge).toBeDisabled();
+  await bridge.evaluate(button=>button.onclick());
+  await expect(editor).toHaveValue(before);await expect(page.locator('#layer-id')).toHaveValue(id);
+ }
+ async function onlyPersonalSave(){
+  const result=await state(request);
+  expect(result.operations).toBe(1);expect(result.layerDrafts).toEqual([]);
+  expect(result.drafts).toHaveLength(1);expect(result.drafts[0]).toMatchObject({id:'mesh-plan-a',targetKind:'device',targetId:'device-a',revision:1});
+  expect(result.drafts[0].plan).toEqual(plan);
+  expect(result.calls.filter(op=>op==='configuration.draft.put')).toHaveLength(1);
+  for(const op of ['configuration.layers.draft.put','configuration.preview.request','configuration.publish'])
+   expect(result.calls).not.toContain(op);
+ }
+ async function stage(){
+  await expect(editor).toHaveValue('');await bridge.click();
+  const draftId=await page.locator('#layer-id').inputValue(),expected=structuredClone(own);
+  expect(draftId).not.toBe('');expect(draftId).not.toBe('mesh-plan-a');
+  expected.revision++;expected.changes[0].value.netbird=plan.graph.netbird;
+  expect(JSON.parse(await editor.inputValue())).toEqual({draftId,draftRevision:1,targetKind:'device',targetId:'device-a',
+   mode:'wifi',approvalUntilMs:1800003600000,bundles:[{device:'device-a',baseRevision:8,baseHash:'d'.repeat(64),layers:[
+    {id:'template-a',kind:'template',priority:0,revision:2,changes:[],permissions:null},expected,
+   ]}]});
+  await expect(page.locator('#layer-save')).toBeEnabled();await expect(page.locator('#layer-preview')).toBeDisabled();
+  await expect(page.locator('#layer-publish')).toBeDisabled();await expect(bridge).toBeDisabled();
+  await onlyPersonalSave();
+ }
+ return {bridge,editor,stage,reload,refused,onlyPersonalSave};
+}
+test('phone stages only the saved NetBird reserve in the existing device layer',async({page,request})=>{
+ const {stage}=await startMeshBridge(page,request);
+ await stage();
+});
+test('phone restores direct NetBird in the existing device layer without saving it',async({page,request})=>{
+ const {stage}=await startMeshBridge(page,request,true);
+ await stage();
+});
+test('phone refuses NetBird layer transfer across changed identity exits or detector',async({page,request})=>{
+ const {bridge,reload,refused,onlyPersonalSave}=await startMeshBridge(page,request);
+ for(const change of [
+  own=>own.changes[0].value.netbird.identityEpoch++,
+  own=>own.changes[0].value.netbird.networkId='another-network',
+  own=>own.changes[0].value.profiles.proxy.profileId='another-profile',
+  own=>own.changes[1].value.cellularDetection.control.address='8.8.4.4',
+  own=>delete own.changes[1].value.cellularDetection,
+  own=>own.changes[2].value.bindingsB64='different',
+  own=>own.changes.splice(2,1),
+  own=>own.changes[0].operation='delete',
+  own=>own.changes.push({path:'/graph/netbird',operation:'delete'}),
+  own=>Object.assign(own.changes[0].value.netbird,{restrictedDetour:'proxy',directReturnIPv4:'1.1.1.1',directIceTimeoutSeconds:20}),
+ ]){
+  await reload(change);await refused();
+ }
+ await reload(()=>{},'device-b');await refused();
+ await reload(()=>{});await expect(bridge).toBeEnabled();
+ await onlyPersonalSave();
+});
+test('phone protects unsaved plans and layers during NetBird transfer',async({page,request})=>{
+ const {bridge,editor,refused,onlyPersonalSave}=await startMeshBridge(page,request);
+ for(const [selector,replacement] of [['#plan',null],['#base-revision','7'],['#base-hash','b'.repeat(64)],['#draft-id','another-plan']]){
+  await meshSection(page,'Черновики');
+  const field=page.locator(selector),saved=await field.inputValue();
+  await field.fill(replacement??saved+' ');await meshSection(page,'Публикация');await refused();
+  await meshSection(page,'Черновики');await field.fill(saved);await meshSection(page,'Публикация');
+  await expect(bridge).toBeEnabled();
+ }
+ await page.locator('#layer-from-device').click();
+ const other=JSON.parse(await editor.inputValue());
+ other.bundles[0].layers.find(layer=>layer.kind==='device').changes[1].value.dnsStrategy='ipv4_only';
+ await editor.fill(JSON.stringify(other,null,2));await refused();
+ expect(JSON.parse(await editor.inputValue())).toEqual(other);
+ await onlyPersonalSave();
+});
 for(const whole of [false,true]){
  test(`saved cellular plan stages only the exact device layer ${whole?'with a whole network change':'with separate fields'}`,async({page,request})=>{
   const existingNetwork={schemaVersion:1,dnsStrategy:'prefer_ipv4',modeSelection:{preferredMode:'WIFI',userModes:[],maxOverrideMinutes:0}};

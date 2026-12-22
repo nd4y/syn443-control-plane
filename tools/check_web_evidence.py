@@ -8,6 +8,12 @@ root = ET.parse(Path(__file__).resolve().parent.parent / 'web-tests/results.xml'
 cases = list(root.iter('testcase'))
 expected = {
     'phone edits a NetBird path without changing identity or publishing',
+    'phone stages only the saved NetBird reserve in the existing device layer',
+    'phone restores direct NetBird in the existing device layer without saving it',
+    'phone refuses NetBird layer transfer across changed identity exits or detector',
+    'phone protects unsaved plans and layers during NetBird transfer',
+    'phone saves and reopens a direct NetBird reserve before returning to direct or fixed VLESS',
+    'phone rejects unsafe NetBird reserves and drops unapplied inputs on draft replacement',
     'phone validates direct NetBird ICE timeout before preparing a personal plan',
     'phone prepares a personal NetBird plan through the selected VLESS profile',
     'phone resets NetBird transport and ICE when the recipient or template changes',
@@ -184,6 +190,8 @@ expected.update({
     'manual route preview sends only on request and shows DNS and proxy dial order on a phone',
     'manual route preview explains identical DNS conflicts and keeps the draft editable',
     'manual route preview discards late results and distinguishes missing facts from default',
+    'source provider types distinguish all fetch modes without entering writes',
+    'inconsistent source provider types reject list detail and save responses',
     'mobile source review compares both versions and retries the identical approved candidate',
     'changed subscription review requires a fresh comparison before rejecting its successor',
     'mobile provider usage preserves exact counters and the original provider timestamp',

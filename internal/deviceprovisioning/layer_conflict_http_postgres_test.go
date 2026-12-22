@@ -101,7 +101,7 @@ func conflictPublishedState(t *testing.T, device string) string {
 }
 
 func TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot(t *testing.T) {
-	for _, scenario := range []string{"web-head-advanced", "source-snapshot-advanced"} {
+	for _, scenario := range []string{"web-head-advanced", "source-snapshot-advanced", "both-advanced"} {
 		t.Run(scenario, func(t *testing.T) {
 			n, control, initial, publisher := layerPublisherFixture(t)
 			oidc := newConfigurationAdminOIDCFixture(t)
@@ -208,10 +208,11 @@ func TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot(t *testing
 			call(native, "configuration.layers.draft.put", "save native draft", map[string]any{"draft": ConfigurationDraft{ID: phoneEdit.DraftID, Proposal: phoneEdit}}, &saved, http.StatusOK, false)
 			old := preview(native, saved.Proposal, "native captured", false)
 			wantRevision, wantStrategy := base.Revision, "prefer_ipv4"
-			if scenario == "web-head-advanced" {
+			if scenario == "web-head-advanced" || scenario == "both-advanced" {
 				commit(web, preview(web, edit("web-conflict-draft", "prefer_ipv6"), "web competitor", true), "web competitor")
 				wantRevision, wantStrategy = base.Revision+1, "prefer_ipv6"
-			} else {
+			}
+			if scenario == "source-snapshot-advanced" || scenario == "both-advanced" {
 				n.f.now = n.f.now.Add(2 * time.Second)
 				conflictSourceRefresh(t, n, clock)
 			}

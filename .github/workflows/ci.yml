@@ -205,13 +205,13 @@ jobs:
           ' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/resources" and .Test == "TestRegistryAndNamespaces/mixed_contracts_one_active_panel" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestVersionedDeviceProviderExplicitHTMLResponse" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
-          for scenario in TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody/{empty,whitespace,no-content,html-type,html-body,duplicate,malformed,no-expiry,unauthorized,interrupted,interrupted-html}; do
+          for scenario in TestServerFetchKeepsItsIdentityAcrossRedirects TestServerFetchRejectsHardwareHeadersBeforeNetwork TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody/{empty,whitespace,no-content,html-type,html-body,duplicate,malformed,no-expiry,unauthorized,interrupted,interrupted-html}; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/subscriptions" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
           for scenario in TestUntrustedFullConfigImportsProfilesOnly/{singbox,xray,mihomo} TestProfileControlsRejectTheWholeSubscription TestDecodedURIFieldsMustRemainUTF8/{uri,base64} TestMihomoPortMustBeIntegerBeforeConversion TestXrayUserFieldBoundary/{vless-email,vless-empty,vless-level,vless-object,http-level,socks-level} TestInlineTrustMaterialRejectsReferencesAndPreservesBytes/{private_key,certificate}; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/subscriptions" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
-          for scenario in TestGraphLongChainNamesPreserveIssuedHopOrder TestGraphLongChainNamesKeepSelectorIndicesAndSharedPrefixesDistinct TestGraphRejectsOversizedAndReservedChainAliases TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughReachableSOCKS4Exit TestAdaptiveIssuedRouteRejectsUnrepresentableIPVersionAndInvert TestAdaptiveCompilerEnforcesGroupIPv6WithoutLiteralTargets TestAdaptiveIssuerEnforcesGroupIPv6WithoutLiteralTargets; do
+          for scenario in TestThreeWayRebasePreservesIndependentChangesAndReportsTriples TestGraphLongChainNamesPreserveIssuedHopOrder TestGraphLongChainNamesKeepSelectorIndicesAndSharedPrefixesDistinct TestGraphRejectsOversizedAndReservedChainAliases TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughReachableSOCKS4Exit TestAdaptiveIssuedRouteRejectsUnrepresentableIPVersionAndInvert TestAdaptiveCompilerEnforcesGroupIPv6WithoutLiteralTargets TestAdaptiveIssuerEnforcesGroupIPv6WithoutLiteralTargets; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/policy" and .Test == "TestConsoleSettingsCannotEraseAnUnrepresentableDetour" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
@@ -1093,6 +1093,16 @@ jobs:
             map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")) as $events
             | all([
                 "TestControlHTTPNetworkDraftRejectsNonPortableProbesWithoutChangingReceipt",
+                "TestSQLSourceProviderTypeBindsEncryptedSpecAndHTTPReplay",
+                "TestSQLSourceProviderTypeRejectsWritesAndUnauthorizedReads",
+                "TestSQLSourceProviderTypeUpgradesLegacySpecOnlyOnEdit",
+                "TestSQLSourceProviderTypeRejectsIncompatibleStoredMetadata",
+                "TestSQLScopedSharesCASAndDeviceSourceIsolation",
+                "TestSQLSnapshotViewPreservesProviderCounterPrecisionAndObservation",
+                "TestSQLSourceProviderTypeBindsEncryptedSpecAndHTTPReplay/manual",
+                "TestSQLSourceProviderTypeBindsEncryptedSpecAndHTTPReplay/server",
+                "TestSQLSourceProviderTypeBindsEncryptedSpecAndHTTPReplay/device",
+                "TestSQLSourceProviderTypeBindsEncryptedSpecAndHTTPReplay/resource",
                 "TestSQLWorkerProcessExitDuringOutboxRecoversOneJob",
                 "TestSQLWorkerConnectionLossAtOutboxReplaysSameJobExactlyOnce",
                 "TestSQLCancellationAtOutboxCommitRollsBackSnapshotAndHead",
@@ -1109,6 +1119,7 @@ jobs:
                 "TestSQLWorkerActualHTTPSRevalidationAndCredentialFailure",
                 "TestSQLWorkerRemnawaveCredentialFailureIsNotUserRevocation",
                 "TestSQLReferenceRemovalAndConfirmedExpiry",
+                "TestSQLDeviceFetchLeaseUploadAndSelectionStayBoundToOneDevice",
                 "TestSQLWorkingSnapshotAndQuarantinePreserveLastGood",
                 ("TestSQLProviderCountersCannotExtendConfirmedExpiry" + ("", "/full", "/full-zero", "/conditional", "/conditional-zero")),
                 ("TestSQLReviewUsesFreshCandidateAfterNaturalExpiry" + ("", "/fresh", "/candidate_expired", "/source_expired")),
@@ -1289,7 +1300,7 @@ jobs:
           for scenario in TestSQLNetworkAuthorityPublishesOnlyNegotiatedHTTPSBody; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
-          for scenario in TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice; do
+          for scenario in TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice TestSQLRestrictedNetBirdDeviceLayerChangesReserveWithoutRotatingIdentity; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
           python3 tools/check_support_archive_enrollment_startup.py exit-country-postgres-tests.jsonl --stage postgres
@@ -1297,7 +1308,9 @@ jobs:
           python3 tools/check_local_trial_config.py exit-country-postgres-tests.jsonl --stage postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and (.Test // "" | startswith("TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline")) and .Action == "pass") | .Test] == ["TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline/exact","TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline/registry-replaced-after-capture","TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline/signed-first-retry-and-registry-withdrawal","TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline/independent-policy-and-support-bounds","TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline"]' exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and (.Test // "" | startswith("TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor")) and .Action == "pass") | .Test] == ["TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor/natural-floor-mismatch","TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor/fixture-aligned-then-floor-advanced","TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor/fixture-aligned-then-epoch-advanced","TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor"]' exit-country-postgres-tests.jsonl
-          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and (.Test // "" | startswith("TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot")) and .Action == "pass") | .Test] == ["TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot/web-head-advanced","TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot/source-snapshot-advanced","TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot"]' exit-country-postgres-tests.jsonl
+          for scenario in TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot TestConfigurationHTTPRejectsCompetingHeadAndSubscriptionSnapshot/{web-head-advanced,source-snapshot-advanced,both-advanced}; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
+          done
           python3 tools/check_local_trial_signing.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_trust_boundaries.py postgres exit-country-postgres-tests.jsonl
           python3 tools/check_local_trial_retention.py exit-country-postgres-tests.jsonl --stage postgres
@@ -1539,6 +1552,7 @@ jobs:
       - name: Package the scanned services for the SQL fixture
         run: |
           bash -n tools/test_enrollment.sh
+          bash -n tools/test_chat_restart.sh
           bash -n tools/package_runtime_image.sh
           bash -n tools/package_overlay_worker.sh
           bash tools/package_overlay_worker.sh "$RUNNER_TEMP/control-plane-release" "$RUNNER_TEMP/overlay-worker-image"
@@ -1561,6 +1575,10 @@ jobs:
           python3 tools/check_support_status_policy_evidence.py session-boundary-postgres-tests.jsonl --coverage enrollment-coverage.out
           for scenario in \
             TestChatTwoDevicesConcurrentReplayConflictAndSQLRestore \
+            TestChatResumedUploadRejectsWrongWholeFileDigestBeforePublication \
+            TestChatTwentyFiveMiBResumeCommitAndPrivateDownload \
+            TestChatUploadLimitsExpiryQuotaAndMediaSignature \
+            TestSQLRestoreResumesFullSizeChatAttachment \
             TestChatSharedUploadByteLimitSerializesLastReservation \
             TestChatSharedUploadCountLimitSerializesLastReservation \
             TestChatSenderUploadLimitsDistinguishPendingAndPublishedBytes \
@@ -1651,6 +1669,15 @@ jobs:
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Action == "pass")) | map(.Test) | contains(["TestOperatorPolicyTimingBoundsAndLegacyGrantHash","TestSQLGrantTimingFencesPublisherAndSchedulesSignedRenewal"])' session-boundary-postgres-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Action == "pass")) | map(.Test) | contains(["TestTelemetryWorkerRecoversRetainedGapsAndWrapsAfterBusyHour","TestTelemetryAggregateWorkerProcessCommitsStopsAndResumes"])' session-boundary-postgres-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Action == "pass")) | map(.Test) | contains(["TestTelemetryAnalysisProcessRequiresVerifiedPostgresTLS/trusted_name","TestTelemetryAnalysisProcessRequiresVerifiedPostgresTLS/wrong_name","TestTelemetryAnalysisProcessRequiresVerifiedPostgresTLS/unknown_ca"])' session-boundary-postgres-tests.jsonl
+      - name: Verify message order across a database and API restart
+        env:
+          SYN443_TEST_RELEASE_DIR: ${{ runner.temp }}/control-plane-release
+        run: |
+          set -euo pipefail
+          bash tools/test_chat_restart.sh | tee chat-restart-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestChatReplayAfterPostgresAndAPIProcessRestart" and .Action != "output") | .Action] == ["run","pass"]' chat-restart-tests.jsonl
+          python3 tools/check_public_data.py chat-restart-tests.jsonl
+          bash tools/scan_secrets.sh chat-restart-tests.jsonl
       - name: Bind accepted processes to the scanned release
         id: enrollment-release-scan
         env:
@@ -1729,6 +1756,7 @@ jobs:
           name: enrollment-test-evidence
           path: |
             enrollment-coverage.out
+            chat-restart-tests.jsonl
             session-boundary-postgres-tests.jsonl
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

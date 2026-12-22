@@ -59,6 +59,8 @@ const rolloutColumns={
  differentNetwork:'Другая сеть',unknownRuntime:'Состояние неизвестно'
 };
 const sourceFields=['source-id','source-owner','source-name','source-mode','source-device','source-format','source-resource','source-external','source-until','source-refresh','source-stale','source-modes','source-enabled','source-secret-operation','source-secret'];
+const sourceProviderTypes={server:'subscription.url',device:'subscription.url',manual:'subscription.manual',resource:'panel.remnawave'};
+const sourceProviderLabels={'subscription.url':'Подписка по ссылке','subscription.manual':'Импорт из файла','panel.remnawave':'Панель Remnawave'};
 const formFields=['draft-id','target-kind','target-id','base-revision','base-hash','plan'];
 function status(message,tone='info'){
  const banner=$('status');
@@ -279,12 +281,36 @@ function meshExits(graph){
  }
  return [...exits].sort();
 }
+function publicMeshAddress(value){
+ if(!value||value.includes(':')||numericCellularAddress(value)!==value||privateHomeAddress(value))return false;
+ // Mirror the control plane's public IPv4 ranges. Signing validates the
+ // destination again, independently of this local form.
+ const [a,b,c]=value.split('.').map(Number);
+ return a>0&&a<224&&a!==127&&!(a===100&&b>=64&&b<=127)&&!(a===169&&b===254)&&
+  !(a===192&&b===0&&(c===0||c===2))&&!(a===198&&(b===18||b===19||b===51&&c===100))&&
+  !(a===203&&b===0&&c===113);
+}
+function meshReturnOrigin(value){
+ if(typeof value!=='string'||!value.startsWith('https://'))return false;
+ const host=value.slice(8);
+ return certificateDNSName(host)&&/^[a-z]/.test(host.split('.').at(-1));
+}
+function meshHasDetection(state){
+ const grant=state.network.cellularDetection;
+ const object=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
+ return !!state.value.adaptive&&!state.network.routeFailover&&object(grant)&&object(grant.control)&&
+  Array.isArray(grant.comparisons)&&grant.comparisons.length===2&&grant.comparisons.every(object);
+}
 function toggleMeshMode(){
- const direct=$('mesh-mode').value==='direct';
- $('mesh-direct').hidden=!direct;
- $('mesh-emergency').hidden=direct;
- $('mesh-ice').disabled=!direct;
- $('mesh-detour').disabled=direct;
+ const mode=$('mesh-mode').value, fixed=mode==='vless', reserve=mode==='restricted';
+ $('mesh-direct').hidden=fixed;
+ $('mesh-emergency').hidden=mode==='direct';
+ $('mesh-ice').disabled=fixed;
+ $('mesh-detour').disabled=mode==='direct';
+ $('mesh-reserve').hidden=!reserve;
+ $('mesh-return').disabled=!reserve;
+ if(reserve)$('mesh-mode').setAttribute('aria-describedby','mesh-reserve-note');
+ else $('mesh-mode').removeAttribute('aria-describedby');
  $('mesh-feedback').textContent='';
 }
 function showMeshPath(state,changed){
@@ -296,8 +322,10 @@ function showMeshPath(state,changed){
  const exit=$('mesh-detour');
  exit.replaceChildren(new Option('Выберите выход',''));
  if(enabled)for(const tag of meshExits(graph))exit.add(new Option(tag,tag));
- exit.value=enabled&&node.mode==='vless'?node.detour||'':'';
- $('mesh-mode').value=enabled?node.mode:'direct';
+ const reserve=enabled&&node.mode==='direct'&&Object.hasOwn(node,'restrictedDetour');
+ exit.value=reserve?node.restrictedDetour||'':enabled&&node.mode==='vless'?node.detour||'':'';
+ $('mesh-mode').value=reserve?'restricted':enabled?node.mode:'direct';
+ $('mesh-return').value=reserve&&typeof node.directReturnIPv4==='string'?node.directReturnIPv4:'';
  $('mesh-ice').value=enabled&&node.mode==='direct'&&Number.isInteger(node.directIceTimeoutSeconds)?String(node.directIceTimeoutSeconds):'';
  toggleMeshMode();
 }
@@ -307,24 +335,43 @@ $('mesh-apply').onclick=()=>{
  const state=routeDraft(), node=state.value.graph.netbird;
  const mode=$('mesh-mode').value, seconds=$('mesh-ice').value, exit=$('mesh-detour').value;
  const notice=$('mesh-feedback');
- if(!node||!['direct','vless'].includes(mode))return;
- if(mode==='direct'){
-  if(seconds!==''&&!validIceTimeout(seconds)){
-   notice.textContent='Введите целое число секунд от 2 до 30 или оставьте поле пустым.';
-   $('mesh-ice').focus();return;
-  }
-  delete node.detour;
-  if(seconds==='')delete node.directIceTimeoutSeconds;
-  else node.directIceTimeoutSeconds=Number(seconds);
- }else{
-  if(!meshExits(state.value.graph).includes(exit)){
-   notice.textContent='Укажите выход для VLESS в этом черновике.';
-   $('mesh-detour').focus();return;
-  }
-  delete node.directIceTimeoutSeconds;
-  node.detour=exit;
+ if(!node||!['direct','restricted','vless'].includes(mode))return;
+ if(mode==='restricted'&&!meshHasDetection(state)){
+  notice.textContent='Сначала настройте проверку мобильной сети для адаптивного выбора маршрута.';return;
  }
- node.mode=mode;
+ if(mode!=='vless'&&seconds!==''&&!validIceTimeout(seconds)){
+  notice.textContent='Введите целое число секунд от 2 до 30 или оставьте поле пустым.';
+  $('mesh-ice').focus();return;
+ }
+ if(mode!=='direct'&&!meshExits(state.value.graph).includes(exit)){
+  notice.textContent='Укажите выход для VLESS в этом черновике.';
+  $('mesh-detour').focus();return;
+ }
+ const address=$('mesh-return').value;
+ if(mode==='restricted'){
+  if(!meshReturnOrigin(node.managementUrl)){
+   notice.textContent='Для возврата нужен HTTPS-адрес управления NetBird с DNS-именем без порта и пути.';return;
+  }
+  if(!publicMeshAddress(address)){
+   notice.textContent='Введите публичный IPv4-адрес сервера управления NetBird.';
+   $('mesh-return').focus();return;
+  }
+ }
+ // A reserve is a property of a direct node, never a third wire mode.
+ // Keep exactly one detour type without touching the managed identity.
+ delete node.detour;
+ delete node.restrictedDetour;
+ delete node.directReturnIPv4;
+ delete node.directIceTimeoutSeconds;
+ node.mode=mode==='vless'?'vless':'direct';
+ if(mode==='vless')node.detour=exit;
+ else{
+  if(seconds!=='')node.directIceTimeoutSeconds=Number(seconds);
+  if(mode==='restricted'){
+   node.restrictedDetour=exit;
+   node.directReturnIPv4=address;
+  }
+ }
  const next=JSON.stringify(state.value,null,2);
  if(new TextEncoder().encode(next).length>262144){notice.textContent='План превышает допустимый размер.';return;}
  $('plan').value=next;
@@ -475,6 +522,9 @@ function updateCellularDetection(remove) {
  const form=$('cellular-detection');
  if(form.hidden||form.disabled)return;
  const state=routeDraft(),notice=$('cellular-feedback');
+ if(remove&&state.value.graph.netbird?.restrictedDetour){
+  notice.textContent='Сначала отключите резерв через VLESS в настройках NetBird.';return;
+ }
  if(remove)delete state.network.cellularDetection;
  else{
   const addresses=new Set(),hostnames=new Set(),endpoints=[];
@@ -920,7 +970,9 @@ function controls(){
  for(const id of ['load-sources','load-inventory','open-draft','save-draft','new-draft','new-source','save-source'])$(id).disabled=busy||!authenticated||!!pending;
  telemetryModeControls();
  for(const id of sourceFields)$(id).disabled=busy||!authenticated||!!pending||sourceIdentity&&['source-id','source-owner','source-mode','source-resource','source-external'].includes(id);
- const deviceSource=$('source-mode').value==='device';
+ const sourceMode=$('source-mode').value,deviceSource=sourceMode==='device';
+ $('source-provider-kind').textContent=sourceProviderLabels[sourceProviderTypes[sourceMode]];
+ $('source-server-agent').hidden=sourceMode!=='server'||!sourceIdentity?.providerType;
  $('source-device-settings').hidden=!deviceSource;
  $('source-device').disabled=$('source-device').disabled||!deviceSource||!!sourceIdentity?.fetchDeviceId;
  $('source-device').required=deviceSource;
@@ -3260,6 +3312,8 @@ function openLinkedDevice(){
 function showDraft(draft){
  if(!Number.isSafeInteger(draft.revision)||draft.revision<1)throw Error('invalid');
  const text=JSON.stringify(draft.plan,null,2);
+ // Reopening the same version must drop edits not applied to the JSON.
+ networkDocument=undefined;
  referenceRecipient=null;opened={id:draft.id,kind:draft.targetKind,target:draft.targetId,baseRevision:draft.baseRevision,
   baseHash:draft.baseHash,text,cellularDetection:draft.plan?.adaptive?draft.plan.network?.cellularDetection:null};revision=draft.revision;
  selectProbeEntry(null,'',null);
@@ -3324,7 +3378,8 @@ async function sources(more=false){
  if(!more)$('sources').replaceChildren();
  listedOwner=owner;next=page.next;
  for(const source of page.sources){
-  const li=textItem($('sources'),`${source.name} (${source.id}) · ${sourceStateLabel(source.state)} · v${source.revision}`);
+  const kind=sourceProviderLabels[sourceProviderTypes[source.mode]];
+  const li=textItem($('sources'),`${source.name} (${source.id}) · ${kind} · ${sourceStateLabel(source.state)} · v${source.revision}`);
   const button=actionButton();button.textContent='Показать профили';button.onclick=()=>work(async()=>{
    clearSourceSnapshot();const selection=sourceSnapshotEpoch;
    const view=await action('source.snapshot',{id:source.id,snapshot:source.activeSnapshot||''});
@@ -3538,16 +3593,24 @@ async function decideSourceReview(approve){
 function validSourceBinding(s){
  if(!s||typeof s.id!=='string'||!/^[A-Za-z0-9_-]{1,48}$/.test(s.id)||
     typeof s.owner!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(s.owner))return false;
+ // Older servers omit this read-only field. A supplied type must match the immutable mode.
+ if(typeof s.mode!=='string'||!Object.hasOwn(sourceProviderTypes,s.mode)||
+    Object.hasOwn(s,'providerType')&&s.providerType!==sourceProviderTypes[s.mode])return false;
  if(s.mode==='resource')return typeof s.resourceId==='string'&&/^[A-Za-z0-9_-]{1,48}$/.test(s.resourceId)&&
     typeof s.externalUserId==='string'&&/^[1-9][0-9]{0,14}$/.test(s.externalUserId);
- return ['server','manual','device'].includes(s.mode)&&(s.resourceId??'')===''&&(s.externalUserId??'')==='';
+ return (s.resourceId??'')===''&&(s.externalUserId??'')==='';
 }
 function sameSourceBinding(source,expected){
  return source.id===expected.id&&source.owner===expected.owner&&source.mode===expected.mode&&
     (source.resourceId??'')===(expected.resourceId??'')&&(source.externalUserId??'')===(expected.externalUserId??'')&&
     (!expected.fetchDeviceId||expected.fetchDeviceId===source.fetchDeviceId);
 }
-function showSource(s,expected){if(!validSourceBinding(s)||!sameSourceBinding(s,expected)||!Number.isSafeInteger(s.revision)||s.revision<1||!Array.isArray(s.networkModes))throw Error('invalid');resetSourceReview(hasReviewCandidate(s));sourceIdentity={id:s.id,owner:s.owner,mode:s.mode,resourceId:s.resourceId||'',externalUserId:s.externalUserId||'',fetchDeviceId:s.fetchDeviceId||''};sourceRevision=s.revision;showSourceDependencies(s.routeDependencies,true);sourceJob='';clearSourceHistory();clearSourceShares();$('source-import-file').value='';$('source-id').value=s.id;$('source-owner').value=s.owner;$('source-name').value=s.name;$('source-mode').value=s.mode;$('source-device').value=sourceIdentity.fetchDeviceId;$('source-format').value=s.format;$('source-resource').value=s.resourceId||'';$('source-external').value=s.externalUserId||'';$('source-until').value=localDate(s.validUntil);$('source-refresh').value=String(s.refreshSeconds);$('source-stale').value=String(s.maxStaleSeconds);$('source-enabled').checked=s.enabled;for(const option of $('source-modes').options)option.selected=s.networkModes.includes(option.value);$('source-secret-operation').value='keep';$('source-secret').value='';$('source-version').textContent=`Версия источника: ${s.revision} · ${sourceStateDetail(s)}`;$('job-status').replaceChildren();}
+function showSource(s,expected){
+ if(!validSourceBinding(s)||!sameSourceBinding(s,expected)||!Number.isSafeInteger(s.revision)||s.revision<1||!Array.isArray(s.networkModes))throw Error('invalid');
+ resetSourceReview(hasReviewCandidate(s));
+ sourceIdentity={id:s.id,owner:s.owner,mode:s.mode,providerType:s.providerType,resourceId:s.resourceId||'',externalUserId:s.externalUserId||'',fetchDeviceId:s.fetchDeviceId||''};
+ sourceRevision=s.revision;showSourceDependencies(s.routeDependencies,true);sourceJob='';clearSourceHistory();clearSourceShares();$('source-import-file').value='';$('source-id').value=s.id;$('source-owner').value=s.owner;$('source-name').value=s.name;$('source-mode').value=s.mode;$('source-device').value=sourceIdentity.fetchDeviceId;$('source-format').value=s.format;$('source-resource').value=s.resourceId||'';$('source-external').value=s.externalUserId||'';$('source-until').value=localDate(s.validUntil);$('source-refresh').value=String(s.refreshSeconds);$('source-stale').value=String(s.maxStaleSeconds);$('source-enabled').checked=s.enabled;for(const option of $('source-modes').options)option.selected=s.networkModes.includes(option.value);$('source-secret-operation').value='keep';$('source-secret').value='';$('source-version').textContent=`Версия источника: ${s.revision} · ${sourceStateDetail(s)}`;$('job-status').replaceChildren();
+}
 async function importSource(){
  const field=$('source-import-file'),file=field.files[0];
  if(pending||sourceIdentity?.mode!=='manual'||!file||file.size<1)throw Error('invalid');
@@ -4359,6 +4422,63 @@ function cellularLayerSource(){
  if(network&&(network.operation!=='set'||!network.value||typeof network.value!=='object'||Array.isArray(network.value)))return null;
  return opened.cellularDetection;
 }
+const meshRouteKeys=['mode','detour','directIceTimeoutSeconds','restrictedDetour','directReturnIPv4'];
+function sameLayerValue(a,b,depth=0){
+ // Response key order is irrelevant. List order, scalar types and all
+ // unrecognized fields are part of the comparison.
+ if(depth>48)return false;
+ if(typeof a==='number'&&!Number.isSafeInteger(a))return false;
+ if(a===b)return true;
+ if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+ const keys=Object.keys(a);
+ return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameLayerValue(a[k],b[k],depth+1));
+}
+function meshRoute(node,graph){
+ if(!node||typeof node!=='object'||Array.isArray(node)||!['direct','vless'].includes(node.mode))return null;
+ const fixed=node.mode==='vless',reserve=Object.hasOwn(node,'restrictedDetour');
+ if(fixed!==Object.hasOwn(node,'detour')||reserve!==Object.hasOwn(node,'directReturnIPv4')||fixed&&reserve)return null;
+ if(Object.hasOwn(node,'directIceTimeoutSeconds')&&(fixed||!Number.isInteger(node.directIceTimeoutSeconds)||!validIceTimeout(String(node.directIceTimeoutSeconds))))return null;
+ if(reserve&&(!meshReturnOrigin(node.managementUrl)||!publicMeshAddress(node.directReturnIPv4)))return null;
+ if((fixed||reserve)&&!meshExits(graph).includes(fixed?node.detour:node.restrictedDetour))return null;
+ return Object.fromEntries(meshRouteKeys.filter(k=>Object.hasOwn(node,k)).map(k=>[k,node[k]]));
+}
+function meshLayerSource(){
+ try{
+  // Reuse the saved plan's recipient, base hash, revision and exact text
+  // fence. Never infer a peer or its graph from the public status summary.
+  const device=layerInventory;
+  if(!cellularLayerSource()||device.historical||$('inventory-device').value.trim()!==device.device||
+     device.layers.filter(l=>l.kind==='template').length!==1||device.layers.filter(l=>l.kind==='device').length!==1||device.layers.some(l=>l.kind==='local'))return null;
+  const plan=routeDraft();
+  if(!meshHasDetection(plan))return null;
+  const layer=ownDeviceLayer(device);
+  function whole(path){
+   const selected=layer.changes.filter(c=>c.path===path||c.path.startsWith(path+'/'));
+   if(selected.length!==1||selected[0].path!==path||selected[0].operation!=='set')return null;
+   return selected[0].value;
+  }
+  const graph=whole('/graph'),target=plan.value.graph;
+  if(!Number.isSafeInteger(layer.revision)||layer.revision<1||!graph?.netbird||!target.netbird||!sameLayerValue(whole('/network'),plan.network)||
+     !sameLayerValue(whole('/adaptive'),plan.value.adaptive))return null;
+  const next=meshRoute(target.netbird,target);
+  if(!next)return null;
+  const proposed={...graph.netbird};
+  for(const k of meshRouteKeys)delete proposed[k];
+  Object.assign(proposed,next);
+  if(sameLayerValue(proposed,graph.netbird)||!sameLayerValue({...graph,netbird:proposed},target))return null;
+  return proposed;
+ }catch{return null;}
+}
+function transferMeshRoute(){
+ if(!authenticated||pending||layerJob||hasUnsavedLayerProposal())throw Error('invalid');
+ const node=meshLayerSource();
+ if(!node)throw Error('invalid');
+ const device=structuredClone(layerInventory),own=ownDeviceLayer(device);
+ own.changes.find(c=>c.path==='/graph').value.netbird=node;
+ own.revision++;
+ setNewLayerDraft(device,device.mode,device.layers,device.approvalUntilMs);
+ status('Путь NetBird перенесён в черновик слоя устройства. Сохраните и проверьте изменения перед публикацией.');
+}
 function assignmentTemplate(view,device,now){
  if(!view||view.historical||view.device!==device||view.state!=='assigned'||
    !Number.isSafeInteger(view.revision)||view.revision<1||typeof view.hash!=='string'||!/^[0-9a-f]{64}$/.test(view.hash)||
@@ -4636,6 +4756,7 @@ function layerControls(){
  $('layer-from-device').disabled=disabled||!!layerJob||!layerInventory||layerInventory.state==='unassigned'||unsaved;
  $('layer-cellular-plan').hidden=!layerInventory||layerInventory.state==='unassigned';
  $('layer-from-cellular-plan').disabled=disabled||!!layerJob||unsaved||!cellularLayerSource();
+ $('layer-from-mesh-plan').disabled=disabled||!!layerJob||unsaved||!meshLayerSource();
  $('layer-unsaved-hint').hidden=!layerInventory||!unsaved;
  const first=layerInventory?.state==='unassigned';
  $('layer-first-device').hidden=!first;
@@ -5061,6 +5182,7 @@ $('promotion-confirm').onchange=layerControls;
 $('promotion-copy').onclick=()=>work(copyPromotion);
 $('layer-from-device').onclick=()=>work(async()=>editDeviceLayer());
 $('layer-from-cellular-plan').onclick=()=>work(async()=>transferCellularDetection());
+$('layer-from-mesh-plan').onclick=()=>work(async()=>transferMeshRoute());
 $('layer-first-plan').addEventListener('click',()=>{
  if(layerInventory?.state==='unassigned' && !opened && !$('plan').value.trim() &&
     $('target-kind').value==='device' && !$('target-id').value.trim()){
