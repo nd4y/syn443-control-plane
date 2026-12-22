@@ -191,6 +191,62 @@ func TestChatSenderUploadLimitsDistinguishPendingAndPublishedBytes(t *testing.T)
 	rejectOne() // Four pending reservations would fit both byte limits.
 }
 
+func TestChatUploadLimitsReductionPreservesReservationsAndLifetime(t *testing.T) {
+	f, client := chatSetup(t)
+	thread := chatSelf(t, f, client)
+	data := bytes.Repeat([]byte{42}, supportchat.ChunkBytes+1)
+	part := data[:supportchat.ChunkBytes]
+	request := chatReservation(thread, "a", data)
+	id := chatBegin(t, f, client, thread, request.ClientID, data, request.MIME, request.Kind)
+	chatCall(t, f, client, "uploads/part", map[string]any{
+		"upload": id, "part": 0, "data": part, "sha256": supportchat.Hash(part),
+	}, http.StatusOK)
+	checkStored := func() {
+		t.Helper()
+		var created, expires int64
+		var stored []byte
+		var hash string
+		err := fixtureOwner.QueryRowContext(t.Context(), `SELECT u.created_at,u.expires_at,c.data,c.sha256
+			FROM chat_uploads u JOIN chat_chunks c ON c.upload=u.id
+			WHERE u.id=$1 AND u.sender=$2 AND u.client_id=$3 AND u.size=$4
+			AND u.message_id IS NULL AND NOT u.complete AND c.part=0`,
+			id, client.owner, request.ClientID, request.Size).Scan(&created, &expires, &stored, &hash)
+		if err != nil || created != f.now.Unix() || expires != f.now.Add(24*time.Hour).Unix() ||
+			!bytes.Equal(stored, part) || hash != supportchat.Hash(part) {
+			t.Fatal("original upload lifetime or stored part changed", err)
+		}
+	}
+	checkStored()
+	// The new pending allowance is below the reservation. Neither the total
+	// nor the shared capacity or counts would reject another one-byte file.
+	installChatUploadLimits(t, supportchat.UploadLimits{
+		PendingCount: 2, PendingBytes: request.Size - 1, TotalBytes: request.Size + 1,
+		SharedCount: 2, SharedBytes: request.Size + 1, LifetimeHours: 1,
+	})
+	if n, err := supportchat.PruneExpiredUploads(t.Context(), fixtureOwner, f.now.Add(time.Hour)); err != nil || n != 0 {
+		t.Fatal("shorter lifetime pruned a prior reservation", err)
+	}
+	requireChatQuota(t, chatCall(t, f, client, "uploads/begin", chatReservation(thread, "b", []byte("x")), http.StatusRequestEntityTooLarge))
+	replay := chatCall(t, f, client, "uploads/begin", request, http.StatusOK)
+	var status struct {
+		Attachment supportchat.Attachment
+		Complete   bool
+		Parts      []int
+	}
+	if json.Unmarshal(replay.Body.Bytes(), &status) != nil || status.Attachment.ID != id || status.Complete ||
+		len(status.Parts) != 1 || status.Parts[0] != 0 {
+		t.Fatal("retry did not return the original partially uploaded file")
+	}
+	checkStored()
+	chatCall(t, f, client, "uploads/cancel", map[string]string{"upload": id}, http.StatusOK)
+	next := chatBegin(t, f, client, thread, chatID("b"), []byte("x"), request.MIME, request.Kind)
+	var expires int64
+	if err := fixtureOwner.QueryRowContext(t.Context(), `SELECT expires_at FROM chat_uploads WHERE id=$1`, next).Scan(&expires); err != nil ||
+		expires != f.now.Add(time.Hour).Unix() {
+		t.Fatal("new reservation did not use the reduced lifetime", err)
+	}
+}
+
 func TestChatUploadLifetimeKeepsExpiredForeignBytesUntilPruned(t *testing.T) {
 	f, a := chatSetup(t)
 	b := chatOther(t, f, "synthetic-upload-after-expiry")

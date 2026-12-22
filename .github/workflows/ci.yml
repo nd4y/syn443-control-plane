@@ -1536,6 +1536,7 @@ jobs:
             TestChatSenderUploadLimitsDistinguishPendingAndPublishedBytes \
             TestChatUploadLifetimeKeepsExpiredForeignBytesUntilPruned \
             TestChatUploadLimitsOwnerOnlyCASAuditAndMigration \
+            TestChatUploadLimitsReductionPreservesReservationsAndLifetime \
             TestChatLinkedAttachmentRechecksDownloadAuthorityForEveryPart \
             TestChatPeerReadSeparatesOwnerDevicesOperatorsAndForeignUsers \
             TestChatPeerReadInOwnConversationSurvivesAdminRoleChanges \
