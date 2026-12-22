@@ -1172,8 +1172,8 @@ jobs:
   support-web:
     needs: public-data
     runs-on: ubuntu-24.04
-    # Browser installation can consume eight minutes on hosted runners.
-    timeout-minutes: 15
+    # Allow slow browser installation plus the full suite and evidence scan.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -1557,6 +1557,14 @@ jobs:
             TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead/missing-user-groups \
             TestSQLBrokerPolicyRejectsForeignResourceGroupsCapabilityAndCompetingHead/owner \
             TestSQLBrokerPolicyRejectsMalformedAndAmbiguousNativeDocumentsBeforeReserving \
+            TestSQLRestrictedNetBirdDeliveryRequiresIndependentOptInsAndRetainsIdentity \
+            TestSQLRestrictedNetBirdDeliveryRequiresIndependentOptInsAndRetainsIdentity/missing \
+            TestSQLRestrictedNetBirdDeliveryRequiresIndependentOptInsAndRetainsIdentity/empty \
+            TestSQLRestrictedNetBirdDeliveryRequiresIndependentOptInsAndRetainsIdentity/disabled \
+            TestSQLRestrictedNetBirdDeliveryRequiresIndependentOptInsAndRetainsIdentity/unsupported \
+            TestSQLRestrictedNetBirdDeliveryRequiresIndependentOptInsAndRetainsIdentity/duplicate \
+            TestSQLRestrictedNetBirdDeliveryRequiresIndependentOptInsAndRetainsIdentity/combined \
+            TestSQLRestrictedNetBirdDeliveryRequiresIndependentOptInsAndRetainsIdentity/padded \
             TestOverlayRejectsMalformedSignedReferences/valid-legacy-control \
             TestOverlayRejectsMalformedSignedReferences/duplicate-identity \
             TestOverlayRejectsMalformedSignedReferences/second-network \
