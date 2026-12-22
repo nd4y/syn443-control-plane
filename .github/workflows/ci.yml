@@ -1493,6 +1493,7 @@ jobs:
                 "TestSQLInvitationReservesOneKeyAndNeedsSeparateApprovalBeforeSessions",
                 "TestSQLInvitationWrongKeyExpiryMFAAndRevocation",
                 "TestSQLCompetingClaimCannotChangeKeyDuringApproval",
+                "TestSQLCompromisedInvitationRevokedBeforeIndependentReplacement",
                 "TestSQLInvitationPairCodeVisibleOnlyToClaimant",
                 "TestSQLInvitationPairCodeLockoutIsIdempotentAndReleasesOnlyItsSeat",
                 "TestSQLInvitationPairCodeValidFreshRequestWorksBeforeLockout",
