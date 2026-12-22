@@ -136,6 +136,68 @@ func TestDiagnosticWindowHTTPRequiresExactDeviceActionAndFreshAssurance(t *testi
 	}
 }
 
+func TestDiagnosticWindowOrderSurvivesClockReversalAndReplay(t *testing.T) {
+	n, c, _, _ := layerPublisherFixture(t)
+	device, baseline := n.target.Device, n.f.now
+	for _, action := range []string{diagnosticWindowCreate, diagnosticWindowGet, diagnosticWindowCancel} {
+		requireWindowGrant(t, n, action, device, baseline.Add(time.Hour))
+	}
+	call := func(action, request string, payload any) DiagnosticWindow {
+		t.Helper()
+		raw, token, proof := configurationCall(t, n, c, action, identity.Hash([]byte(request)), payload)
+		value, err := c.Dispatch(context.Background(), token, proof, raw, n.f.now)
+		got, ok := value.(DiagnosticWindow)
+		if err != nil || !ok || got.Device != device {
+			t.Fatal("diagnostic window action", action, err)
+		}
+		return got
+	}
+	create := map[string]any{"id": device, "ttlSeconds": 60}
+	read := map[string]any{"id": device}
+	cancel := func(id, operation string) DiagnosticWindow {
+		return call(diagnosticWindowCancel, operation, map[string]any{"id": device, "windowId": id})
+	}
+	// Force the predecessor to have a later timestamp than both successors.
+	// No sleeps or scheduling assumptions. Each request is still authorized.
+	n.f.now = baseline.Add(20 * time.Second)
+	first := call(diagnosticWindowCreate, "first", create)
+	if cancel(first.WindowID, "cancel first").State != "canceled" {
+		t.Fatal("predecessor not canceled")
+	}
+	n.f.now = baseline.Add(10 * time.Second)
+	second := call(diagnosticWindowCreate, "second", create)
+	if second.RequestedAtMs >= first.RequestedAtMs || second.ExpiresAtMs-second.RequestedAtMs != 60_000 {
+		t.Fatal("a timestamp was clamped or a deadline changed")
+	}
+	if got := call(diagnosticWindowGet, "read second", read); got != second || got.State != "requested" {
+		t.Fatal("predecessor hid a live replacement")
+	}
+	closed := cancel(second.WindowID, "cancel second")
+	if closed.State != "canceled" || call(diagnosticWindowGet, "read canceled", read) != closed {
+		t.Fatal("most recent cancellation lost")
+	}
+	n.f.now = baseline
+	third := call(diagnosticWindowCreate, "third", create)
+	if third.RequestedAtMs >= second.RequestedAtMs || third.State != "requested" || third.ExpiresAtMs-third.RequestedAtMs != 60_000 {
+		t.Fatal("invalid second replacement")
+	}
+	if got := call(diagnosticWindowCreate, "second", create); got != closed {
+		t.Fatal("exact replay changed a canceled window")
+	}
+	if got := call(diagnosticWindowGet, "read third", read); got != third {
+		t.Fatal("replay promoted a predecessor")
+	}
+	n.f.now = baseline.Add(68 * time.Second)
+	if got := call(diagnosticWindowGet, "elapsed", read); got.State != "expired" || got.WindowID != third.WindowID {
+		t.Fatal("predecessor hid an expired replacement")
+	}
+	var rows, maxOrder int
+	if err := fixtureOwner.QueryRow("SELECT COUNT(*),MAX(request_order) FROM managed_diagnostic_windows WHERE device=$1", device).
+		Scan(&rows, &maxOrder); err != nil || rows != 3 || maxOrder != 3 {
+		t.Fatal("replay changed creation order", err)
+	}
+}
+
 func TestDiagnosticWindowConcurrentCreateCommitsAtMostOneRequest(t *testing.T) {
 	n, c, _, _ := layerPublisherFixture(t)
 	requireWindowGrant(t, n, diagnosticWindowCreate, n.target.Device, n.f.now.Add(30*time.Second))

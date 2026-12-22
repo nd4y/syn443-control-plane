@@ -34,7 +34,7 @@ GRANT UPDATE(indexed_profile_revision,profile_retry_after_ms) ON managed_configu
 
 REVOKE ALL ON managed_diagnostic_windows FROM PUBLIC;
 GRANT SELECT,DELETE ON managed_diagnostic_windows TO syn443_control_api;
-GRANT INSERT(id,device,binding_hash,requested_by,ttl_seconds,requested_at_ms,expires_at_ms) ON managed_diagnostic_windows TO syn443_control_api;
+GRANT INSERT(id,device,binding_hash,requested_by,ttl_seconds,requested_at_ms,expires_at_ms,request_order) ON managed_diagnostic_windows TO syn443_control_api;
 GRANT UPDATE(canceled_at_ms,cancel_request) ON managed_diagnostic_windows TO syn443_control_api;
 
 REVOKE ALL ON managed_diagnostic_window_admissions,managed_diagnostic_window_approvals FROM PUBLIC;
