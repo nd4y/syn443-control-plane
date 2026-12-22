@@ -80,6 +80,7 @@ expected = {
     'archive request uses exact canonical bytes for the confirmed device',
     'archive request waits for fresh login and retries exactly once by choice',
     'archive request discards late responses and substituted content',
+    'archive request clears the previous download ID while a same-device replacement is pending or failed',
     'archive download follows explicit selection with the exact device and attachment',
     'archive download requires another click after fresh Keycloak assurance',
     'archive download discards a late ZIP after the selected device changes',
