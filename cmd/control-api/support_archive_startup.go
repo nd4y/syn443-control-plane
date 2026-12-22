@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
@@ -17,7 +18,9 @@ func installControlSupportArchive(ctx context.Context, control *deviceprovisioni
 		control.Store.DB == nil || control.SupportArchive != nil {
 		return identity.ErrInvalid
 	}
-	if !controlSupportSchemaAvailable(ctx, control.Store.DB, []string{
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if !controlSupportSchemaAvailable(check, control.Store.DB, []string{
 		"public.managed_support_archive_control_admit(text,text,text,text,text,integer,bigint,bigint,bytea,bytea,bigint,bigint)",
 		"public.managed_support_archive_control_revalidate(text,text,text,text,text,integer,bigint,bigint,bigint,bigint)",
 	}, []string{
@@ -30,6 +33,24 @@ func installControlSupportArchive(ctx context.Context, control *deviceprovisioni
 		"public.managed_support_archive_ciphertexts",
 		"public.managed_support_archive_upload_receipts",
 	}) {
+		return identity.ErrInvalid
+	}
+	// The read and device-session projections arrived after the original archive
+	// schema. Require a restricted owner-installed function, not PUBLIC EXECUTE.
+	var allowed bool
+	err := control.Store.DB.QueryRowContext(check, `SELECT current_user='syn443_control_api' AND session_user='syn443_control_api'
+ AND NOT COALESCE(pg_catalog.has_function_privilege(pg_catalog.to_regprocedure(
+  'public.managed_support_archive_device_authority(text,text,text,text,bigint,bigint,bigint)'),'EXECUTE'),true)
+ AND EXISTS (
+  SELECT 1 FROM pg_catalog.pg_proc p
+  WHERE p.oid=pg_catalog.to_regprocedure('public.managed_support_archive_control_get(text,text,text,text,text,bigint,bigint,bigint,bigint)')
+   AND p.prokind='f' AND p.prosecdef AND p.proretset AND p.prorettype='record'::regtype
+   AND p.proowner=(SELECT relowner FROM pg_catalog.pg_class WHERE oid='public.managed_support_archive_commands'::regclass)
+   AND EXISTS (SELECT 1 FROM pg_catalog.unnest(p.proconfig) s(v) WHERE replace(v,' ','')='search_path=pg_catalog,pg_temp')
+   AND p.proacl IS NOT NULL AND pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE')
+   AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) g
+     WHERE g.grantee<>p.proowner AND (g.grantee<>'syn443_control_api'::regrole::oid OR g.is_grantable)))`).Scan(&allowed)
+	if err != nil || !allowed || check.Err() != nil {
 		return identity.ErrInvalid
 	}
 	backend, err := deviceprovisioning.NewSupportArchiveOperator(control.Store, head)
