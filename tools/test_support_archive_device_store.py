@@ -20,7 +20,8 @@ class ArchiveDeviceStoreEvidenceTest(unittest.TestCase):
         self.assertIn('TestSupportArchiveDeviceStoreReadsIndependentSessionAuthority', REQUIRED)
         self.assertIn('TestSupportArchiveDeviceStoreRejectsUnboundSessionAuthority', REQUIRED)
         self.assertIn('TestSupportArchiveDeviceStoreWithholdsObsoleteSessionAuthority', REQUIRED)
-        self.assertEqual(12, self.check(rows))
+        self.assertIn('TestSupportArchiveDeviceStoreRejectsUnconfirmedUploadsWithValidDPoP', REQUIRED)
+        self.assertEqual(13, self.check(rows))
         for index in range(len(rows)):
             with self.assertRaises(AssertionError):
                 self.check(rows[:index] + rows[index + 1:])

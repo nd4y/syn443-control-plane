@@ -11,6 +11,7 @@ SOURCE = 'internal/deviceprovisioning/support_archive_device_store_postgres_test
 REQUIRED = frozenset((
     'TestSupportArchiveDeviceStoreJoinsRealSignersDPoPAndCiphertext',
     'TestSupportArchiveDeviceStoreRejectsHiddenSecretBeforePersistence',
+    'TestSupportArchiveDeviceStoreRejectsUnconfirmedUploadsWithValidDPoP',
     'TestSupportArchiveDeviceStoreReadsIndependentSessionAuthority',
     'TestSupportArchiveDeviceStoreRejectsUnboundSessionAuthority',
     'TestSupportArchiveDeviceStoreWithholdsObsoleteSessionAuthority',
