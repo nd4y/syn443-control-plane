@@ -38,6 +38,10 @@ REQUIRED = (
     *('TestSQLBrokerTransientInspectionKeepsSameIssuedCredential/'+reason
       for reason in ('provider_unavailable', 'rate_limited')),
     'TestSQLBrokerPolicyRenewsOnlyConfirmedUnusedClearedKeyAndRetainsNamespace',
+    'TestSQLBrokerDeviceRetirementRetriesAfterAttemptCap',
+    'TestSQLBrokerSaturatedCounterOnlyPermitsCleanup',
+    *('TestSQLBrokerSaturatedCounterOnlyPermitsCleanup/'+scenario
+      for scenario in ('expired', 'withdrawn', 'queued', 'queued-retirement')),
     'TestSQLBrokerClearedRetirementHonorsLeaseAndPeerEvidence',
     *('TestSQLBrokerClearedRetirementHonorsLeaseAndPeerEvidence/'+scenario
       for scenario in ('attempt-cap', 'used', 'peer-receipt')),

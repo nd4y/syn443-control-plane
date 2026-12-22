@@ -299,6 +299,77 @@ func TestSQLBrokerPersistsPeerBeforeRemovingKeyAndRetiresAfterAuditRetention(t *
 		t.Fatal("retirement depended on expired audit retention")
 	}
 }
+
+func TestSQLBrokerDeviceRetirementRetriesAfterAttemptCap(t *testing.T) {
+	f, policies := issuedBrokerForCleanup(t)
+	f.checkCredentialStatus(t, false, 200)
+	f.provider.key.UsedTimes = 1
+	f.run(t) // Persist the verified peer before removing the one-off key.
+	f.run(t)
+	if f.state(t) != "established" || f.provider.remove != 1 || f.provider.removePeer != 0 {
+		t.Fatal("expected an established peer without an active setup key")
+	}
+	if err := policies.Schedule(t.Context(), f.clock); err != nil {
+		t.Fatal(err)
+	}
+	f.checkBrokerCopies(t, false, false, true)
+	f.now = f.clock
+	f.checkCredentialStatus(t, false, 409)
+	body, _ := json.Marshal(map[string]string{"requestId": random()})
+	expect(t, f.fixture.call(t, f.client, "POST", "/v1/device/revoke", f.session.AccessToken, f.session.Nonce, body), 204)
+	f.checkCredentialStatus(t, false, 403)
+
+	// Only fast-forward the counter. The device API must have requested
+	// withdrawal and retirement, and the worker must have saved the receipt.
+	var receipt []byte
+	err := fixtureOwner.QueryRowContext(t.Context(), `UPDATE identity_overlay_broker SET attempts=9999
+ WHERE device=$1 AND reference=$2 AND version=$3 AND state='established'
+ AND retire AND withdraw_key AND provider_used=1 AND secret IS NULL
+ RETURNING peer_evidence`, f.session.DeviceID, f.request.Reference, f.request.Version).Scan(&receipt)
+	if err != nil || len(receipt) == 0 {
+		t.Fatal("device revoke lost the peer or failed to queue its retirement", err)
+	}
+	check := func(state, code string, peerCalls, keyCalls int) int64 {
+		t.Helper()
+		var next int64
+		err := fixtureOwner.QueryRowContext(t.Context(), `SELECT b.next_ms
+ FROM identity_overlay_broker b JOIN identity_devices d ON d.id=b.device
+ WHERE b.device=$1 AND b.reference=$2 AND b.version=$3 AND b.peer_evidence=$4
+ AND b.state=$5 AND b.error_code=$6 AND b.attempts=10000 AND b.lease='' AND b.lease_until_ms=0
+ AND b.retire AND b.withdraw_key AND NOT d.active
+ AND NOT EXISTS (SELECT 1 FROM identity_sessions s WHERE s.device=d.id AND s.active)`,
+			f.session.DeviceID, f.request.Reference, f.request.Version, receipt, state, code).Scan(&next)
+		if err != nil || f.provider.removePeer != peerCalls || f.provider.remove != keyCalls ||
+			f.provider.create != 1 || f.provider.disable != 1 || f.provider.find != 0 {
+			t.Fatal("unexpected retirement state or provider calls", state, err, f.provider.removePeer, f.provider.remove)
+		}
+		f.checkBrokerCopies(t, false, false, true)
+		return next
+	}
+
+	f.provider.peerUnavailable = true // Only the stored receipt can authorize removal.
+	f.provider.errorAll = &netbirdapi.Error{Code: "transport_unavailable", OutcomeUnknown: true}
+	failedAt := f.clock
+	f.run(t)
+	f.provider.errorAll = nil
+	next := check("established", "provider_unavailable", 1, 1)
+	if next < failedAt.Add(time.Minute).UnixMilli() {
+		t.Fatal("exhausted retirement did not back off")
+	}
+	f.run(t) // Six seconds later, the ordinary retry interval has passed.
+	if check("established", "provider_unavailable", 1, 1) != next {
+		t.Fatal("early poll moved the retirement deadline")
+	}
+	f.clock = f.clock.Add(time.Minute)
+	f.run(t)
+	check("retired", "", 2, 2)
+	f.clock = f.clock.Add(time.Minute)
+	f.run(t)
+	check("retired", "", 2, 2)
+	f.now = f.clock
+	f.checkCredentialStatus(t, false, 403)
+}
+
 func TestSQLBrokerExpiryErasesOnlyEnrollmentValueAndLateCallbackCannotOverwriteLease(t *testing.T) {
 	f := newBrokerFixture(t)
 	f.reserve(t)
@@ -1227,6 +1298,51 @@ func TestSQLBrokerCleanupSkipsBusyGrantAndPreventsLateSecretRestore(t *testing.T
 		t.Fatal(err)
 	}
 	f.checkBrokerCopies(t, false, false, false)
+}
+
+func TestSQLBrokerSaturatedCounterOnlyPermitsCleanup(t *testing.T) {
+	for _, scenario := range []string{"expired", "withdrawn", "queued", "queued-retirement"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newBrokerFixture(t)
+			f.reserve(t)
+			queued := scenario == "queued" || scenario == "queued-retirement"
+			if !queued {
+				f.run(t)
+			}
+			if _, err := fixtureOwner.Exec(`UPDATE identity_overlay_broker SET attempts=10000 WHERE device=$1`, f.session.DeviceID); err != nil {
+				t.Fatal(err)
+			}
+			// Saturation alone must never authorize dispatch or inspection.
+			f.run(t)
+			want, creates := "issued", 1
+			if queued {
+				want, creates = "queued", 0
+			}
+			if f.state(t) != want || f.provider.create != creates || f.provider.inspect != 0 || f.provider.disable != 0 {
+				t.Fatal("attempt cap reopened normal work")
+			}
+			switch scenario {
+			case "withdrawn":
+				f.withdrawKey(t)
+			case "queued-retirement":
+				f.retire(t)
+			default:
+				f.clock = f.now.Add(6 * time.Minute)
+			}
+			f.run(t)
+			f.run(t)
+			want = "cleared"
+			if scenario == "queued-retirement" {
+				want = "retired"
+			}
+			var erased bool
+			err := fixtureOwner.QueryRow(`SELECT secret IS NULL AND attempts=10000 AND lease=''
+ FROM identity_overlay_broker WHERE device=$1`, f.session.DeviceID).Scan(&erased)
+			if err != nil || !erased || f.state(t) != want || f.provider.create != creates || f.provider.disable != creates || f.provider.remove != creates || f.provider.removePeer != 0 {
+				t.Fatal("saturated cleanup changed ownership, repeated a POST, or left an active key", err)
+			}
+		})
+	}
 }
 
 func TestSQLBrokerClearedRetirementHonorsLeaseAndPeerEvidence(t *testing.T) {
