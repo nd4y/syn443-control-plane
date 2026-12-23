@@ -4578,10 +4578,10 @@
     "verified": "All clauses and required acceptance proved for the declared scope."
   },
   "evidenceSnapshot": {
-    "date": "2026-12-22",
+    "date": "2026-12-23",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "3eee916552e9b65b18e492323309d7b5834b5ee2",
-    "controlPlaneSource": "6a62696e215397ef87bd13ec14d66f869069f4d3",
-    "scope": "Protected Android run 51053644939 and Control Plane run 51160781548 passed all eight jobs each. Separate PR and regression results are linked by scenario. A device run and a production rollout need separate evidence."
+    "androidSource": "2726c702c0d4dd18dd6ae5631511475ed4b9bff7",
+    "controlPlaneSource": "da61aeb9fce4a39d97b17bea9db1a7274ae8818c",
+    "scope": "Protected Android run 51252756329 on e07b93fb and Control Plane run 51235941405 on da61aeb9 passed all eight jobs each. The Android register revision adds the reviewed acceptance records to that build source. Physical tests and live deployments have separate evidence."
   }
 }

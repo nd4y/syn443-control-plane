@@ -1,7 +1,7 @@
 {
-  "androidRevision": "3eee916552e9b65b18e492323309d7b5834b5ee2",
-  "versionCode": 249,
-  "versionName": "0.9.221-overlay-exit",
+  "androidRevision": "2726c702c0d4dd18dd6ae5631511475ed4b9bff7",
+  "versionCode": 279,
+  "versionName": "0.9.251-dns-response",
   "engines": {
     "sing-box": "f4cd71253d9ce90126dcd78d58dd7428a6e622a0",
     "NetBird": "cf017119711184a0661062a0c8ac2043e4e8d411"
