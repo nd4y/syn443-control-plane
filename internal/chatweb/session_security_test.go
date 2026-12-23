@@ -185,7 +185,7 @@ func TestChatRelayCancellationPreservesLiveSession(t *testing.T) {
 	t.Run("relay-timeout", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			cfg := Config{Origin: "https://web.example.invalid", Issuer: "https://issuer.example.invalid", APIOrigin: "https://api.example.invalid", ClientID: "support-web"}
-			principal := identity.Principal{Issuer: cfg.Issuer, Subject: "test-admin"}
+			principal := identity.Principal{Issuer: cfg.Issuer, Subject: "test-admin", Expires: time.Now().Add(5 * time.Minute).Unix()}
 			s := newServer(cfg, verifyFunc(func(context.Context, string, time.Time) (identity.Principal, error) {
 				return principal, nil
 			}), consoleTransportFunc(func(r *http.Request) (*http.Response, error) {

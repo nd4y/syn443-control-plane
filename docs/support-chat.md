@@ -81,6 +81,12 @@ reading the request, before forwarding and before returning the response.
 A login replacement or expiry ends the old session. An interrupted request
 alone leaves the session available for retry.
 
+For both login and refresh, the relay limits access to the earlier of the
+verified JWT expiry and the provider's reported lifetime. Time spent verifying
+the token counts against this budget. An absent or expired signed deadline
+prevents the new credentials from being installed. A download buffered while
+the token was valid still needs valid access before the response is released.
+
 The visible web chat pauses requests after HTTP 429 for at least 60 seconds.
 Repeated failures increase this interval up to five minutes. A longer valid
 Retry-After in seconds takes precedence. Returning to the tab or using manual
