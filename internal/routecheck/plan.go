@@ -282,19 +282,31 @@ func (q *Quorum) UnmarshalJSON(raw []byte) error {
 }
 
 func (p Plan) Validate() error {
+	return p.validate(false)
+}
+
+func (p Plan) validate(forSelection bool) error {
 	if p.Outbound == "" || len(p.Outbound) > 256 || (p.Profile != nil) == (p.Checks != nil) {
 		return ErrInvalid
 	}
 	if p.Profile != nil {
-		return p.Profile.Validate()
-	}
-	if len(p.Checks) < 1 || len(p.Checks) > 4 {
-		return ErrInvalid
-	}
-	for _, c := range p.Checks {
-		if !ValidTarget(c) {
+		if err := p.Profile.Validate(); err != nil {
+			return err
+		}
+	} else {
+		if len(p.Checks) < 1 || len(p.Checks) > 4 {
 			return ErrInvalid
 		}
+		for _, c := range p.Checks {
+			if !ValidTarget(c) {
+				return ErrInvalid
+			}
+		}
+	}
+	// A required path or a selection candidate must independently establish
+	// application success. Optional diagnostics may report just the status.
+	if (p.Required || forSelection) && p.statusAloneCanPass() {
+		return ErrInvalid
 	}
 	return nil
 }
@@ -480,7 +492,7 @@ func (e Expr) satisfiedBy(passed map[string]bool) bool {
 }
 
 func (p Plan) ValidateIntent(intent string) error {
-	if p.Validate() != nil || p.statusAloneCanPass() || intent != "INTERNAL" && intent != "RU" && intent != "NON_RU" {
+	if p.validate(true) != nil || intent != "INTERNAL" && intent != "RU" && intent != "NON_RU" {
 		return ErrInvalid
 	}
 	matched := false
