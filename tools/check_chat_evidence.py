@@ -6,9 +6,11 @@ def require_chat_cases(cases):
     required_chat = {
         ('chat.spec.js', 'administrator sends text and hostile content remains text'),
         ('control-chat.spec.js', 'PatternFly console chat sends hostile text safely without leaving device administration'),
+        ('control-chat.spec.js', 'console 429 survives manual refresh, navigation and visibility changes until Retry-After'),
     }
     for surface in ('standalone', 'console'):
         for action in (
+            '429 holds an unconfirmed send for one minute and a network failure keeps the same IDs',
             'chat downloads hostile file content as inert bytes with a safe basename',
             'stale chat context rejects a prepared upload before publication',
             'stale chat context rejects a resumed upload before publication',

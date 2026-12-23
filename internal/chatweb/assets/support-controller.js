@@ -136,6 +136,19 @@ let authenticated=false,chatContext='',thread='',messages=[],inbox=[],pending=nu
 let composing=false,uploadOwner=null;
 let historyPage=null,olderEnd=false,newerEnd=false,inboxPage=null,moreInbox=false,inboxEnd=null;
 let workEpoch=null,authorityRequired=false,failures=0,manualAt=0,destroyed=false;
+// A manual refresh can advance a failed poll, but cannot shorten a server
+// limit. Keep this deadline across navigation, offline events and suspension.
+let rateUntil=0;
+const rateLimited=()=>performance.now()<rateUntil;
+const failureDelay=()=>Math.min(60000*2**failures,300000);
+function limitRequests(response){
+ const raw=response.headers.get('Retry-After');
+ const delay=/^\d+$/.test(raw)?Number(raw)*1000:0;
+ rateUntil=performance.now()+Math.max(failureDelay(),Number.isSafeInteger(delay)?delay:0);
+}
+function reportRate(){
+ status((pending?'Отправка не подтверждена. ':'')+'Слишком много запросов. Повторите позже.');
+}
 const requests=new Set();
 const networkAvailable=()=>navigator.onLine!==false;
 const id=()=>crypto.randomUUID().replaceAll('-','');
@@ -165,26 +178,27 @@ function canRemoveFiles(){
   (!busy||pending&&uploadOwner===pending&&workEpoch===epoch));
 }
 function controls(){
- const offline=!networkAvailable();
- $('incident-find').disabled=offline||!authenticated||busy||!refPattern.test($('incident-ref').value);
+ const offline=!networkAvailable(),blocked=offline||rateLimited();
+ $('incident-find').disabled=blocked||!authenticated||busy||!refPattern.test($('incident-ref').value);
 
- if(embedded)$('retry').disabled=offline||busy||Date.now()<manualAt;
+ if(embedded)$('retry').disabled=blocked||busy||Date.now()<manualAt;
  for(const name of ['text','file','send'])$(name).disabled=!authenticated||!thread||busy||!!pending&&name!=='send';
- $('send').disabled||=offline||composing||!pending&&!$('text').value.trim()&&!$('file').files.length;
+ $('send').disabled||=blocked||composing||!pending&&!$('text').value.trim()&&!$('file').files.length;
  const cancel=$('cancel-files');
  cancel.hidden=!$('file').files.length||!!pending?.dispatched;
  cancel.disabled=!canRemoveFiles();
  cancel.textContent=pending?'Отменить загрузку':'Убрать файлы';
  $('discard').disabled=busy||!pending;$('login').disabled=offline||authenticated||busy;$('logout').disabled=offline||!authenticated||busy;
- $('older').disabled=offline||busy||!messages.length||olderEnd;
+ $('older').disabled=blocked||busy||!messages.length||olderEnd;
  $('newer').hidden=$('latest').hidden=!historyPage;
- $('newer').disabled=offline||busy||!messages.length||newerEnd;$('latest').disabled=offline||busy;
- $('more').disabled=offline||!authenticated||busy||!moreInbox;
- $('inbox-first').hidden=!inboxPage;$('inbox-first').disabled=offline||busy;
+ $('newer').disabled=blocked||busy||!messages.length||newerEnd;$('latest').disabled=blocked||busy;
+ $('more').disabled=blocked||!authenticated||busy||!moreInbox;
+ $('inbox-first').hidden=!inboxPage;$('inbox-first').disabled=blocked||busy;
 }
 async function request(path,body={},timeout=25000){
  if(destroyed||workEpoch!==epoch||!visible())throw Error('stale');
  if(!networkAvailable())throw Error('offline');
+ if(rateLimited()&&path.startsWith('/chat/'))throw Error('rate');
  const current=epoch,controller=new AbortController();requests.add(controller);
  const timer=setTimeout(()=>controller.abort(),timeout);
  try{
@@ -197,7 +211,7 @@ async function request(path,body={},timeout=25000){
  if(current!==epoch)throw Error('stale');
  if(response.status===401){forget();controls();throw Error('auth');}
  if(response.status===403){forget();controls();throw Error('denied');}
- if(response.status===429){nextPoll=Date.now()+60000;throw Error('rate');}
+ if(response.status===429){limitRequests(response);throw Error('rate');}
  if(!response.ok)throw Error(response.status===403?'denied':'unavailable');
  const reader=response.body.getReader(),chunks=[];let count=0;
  try{while(true){const {done,value}=await reader.read();if(done)break;count+=value.byteLength;if(count>524288)throw Error('invalid');chunks.push(value);}}
@@ -208,16 +222,18 @@ async function request(path,body={},timeout=25000){
  }finally{clearTimeout(timer);requests.delete(controller);}
 }
 const api=(action,body,timeout)=>{if(!actions.has(action))throw Error('invalid');return request('/chat/'+action,body,timeout);};
-async function work(fn){
+async function work(fn,{account=false}={}){
  if(busy||destroyed||!visible())return;
  if(!networkAvailable()){reportOffline();controls();return;}
+ if(!account&&rateLimited()){reportRate();controls();return;}
  const started=epoch;busy=true;workEpoch=started;controls();
  try{await fn();if(started===epoch){failures=0;nextPoll=Date.now()+10000;}}
  catch(e){if(started!==epoch&&e.message!=='auth'&&e.message!=='denied')return;
   if(e.message==='auth'||e.message==='denied'){authorityRequired=true;nextPoll=Infinity;}
   else if(e.message==='offline'||!networkAvailable()){reportOffline();return;}
-  else{failures=Math.min(failures+1,4);nextPoll=Math.max(nextPoll,Date.now()+Math.min(60000*2**(failures-1),300000));}
-  status(e.message==='auth'?'Войдите снова.':e.message==='denied'?'Доступ к чату не разрешён.':e.message==='rate'?'Слишком много запросов. Повторите через минуту.':'Не удалось завершить операцию. Можно повторить.');
+  else{nextPoll=Math.max(nextPoll,Date.now()+failureDelay());failures=Math.min(failures+1,4);}
+  if(e.message==='rate'){reportRate();return;}
+  status(e.message==='auth'?'Войдите снова.':e.message==='denied'?'Доступ к чату не разрешён.':'Не удалось завершить операцию. Можно повторить.');
  }finally{busy=false;workEpoch=null;$('progress').hidden=true;if(started!==epoch&&!authenticated)forget();controls();}
 }
 async function openConversation(row){
@@ -341,11 +357,11 @@ async function boot(){
   forget();throw Error('denied');
  }
  chatContext=session.chatContext;
- authenticated=true;
  const own=await api('self');if(!own.admin){forget();throw Error('denied');}viewer=typeof own.conversation?.owner==='string'?own.conversation.owner:'';
+ authenticated=true;
  await loadInbox();status('Выберите диалог.');}
-$('login').onclick=()=>work(async()=>{const result=await request('/login');const url=new URL(result.url);if(url.protocol!=='https:'&&url.hostname!=='127.0.0.1')throw Error('invalid');location.assign(url.href);});
-$('logout').onclick=()=>work(async()=>{await request('/logout');forget();status('Сессия завершена.');});
+$('login').onclick=()=>work(async()=>{const result=await request('/login');const url=new URL(result.url);if(url.protocol!=='https:'&&url.hostname!=='127.0.0.1')throw Error('invalid');location.assign(url.href);},{account:true});
+$('logout').onclick=()=>work(async()=>{await request('/logout');forget();status('Сессия завершена.');},{account:true});
 for(const action of ['older','newer','latest'])$(action).onclick=()=>work(()=>refresh(action));
 $('more').onclick=()=>work(()=>loadInbox('more'));
 $('inbox-first').onclick=()=>work(()=>loadInbox('first'));
@@ -560,7 +576,9 @@ async function preview(file,trigger){
  }finally{image.close();}
 }
 function resume(){
- if(destroyed||!visible()||busy||authorityRequired||Date.now()<nextPoll)return;
+ if(destroyed||!visible())return;
+ controls();
+ if(busy||authorityRequired||rateLimited()||Date.now()<nextPoll)return;
  if(!networkAvailable()){reportOffline();return;}
  void work(async()=>{if(!authenticated)await boot();else await loadInbox();await refresh();status(pending?'Связь восстановлена. Повторите отправку.':thread?'На связи.':'Выберите диалог.');});
 }
@@ -572,11 +590,12 @@ function goOffline(){cancelRequests();releasePreview();reportOffline();controls(
 function goOnline(){
  controls();
  if(authorityRequired||!visible())return;
+ if(rateLimited()){reportRate();return;}
  status(pending?'Сеть доступна. Отправка не подтверждена.':'Сеть доступна. Чат проверяет связь.');
  resume();
 }
-if(embedded){$('retry').onclick=()=>{if(!networkAvailable()||Date.now()<manualAt||busy)return;manualAt=Date.now()+30000;authorityRequired=false;nextPoll=0;resume();};}
-const timer=setInterval(()=>{if(embedded)$('retry').disabled=!networkAvailable()||busy||Date.now()<manualAt;resume();},10000);
+if(embedded){$('retry').onclick=()=>{if(destroyed||!visible()||!networkAvailable()||rateLimited()||Date.now()<manualAt||busy)return;manualAt=Date.now()+30000;authorityRequired=false;nextPoll=0;resume();};}
+const timer=setInterval(resume,10000);
 document.addEventListener('visibilitychange',visibility);
 window.addEventListener('offline',goOffline);
 window.addEventListener('online',goOnline);
