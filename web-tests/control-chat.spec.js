@@ -624,6 +624,49 @@ test('console logout cancels a late chat response and never paints the previous 
  }finally{release();}
 });
 
+test('console 429 survives manual refresh, navigation and visibility changes until Retry-After',async({page})=>{
+ await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
+ await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
+ const paths=[];
+ await page.route('**/chat/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  paths.push(path);
+  if(paths.length===1)return route.fulfill({status:429,headers:{'Retry-After':'90'},json:{}});
+  await route.continue();
+ });
+ await page.goto(origin+'/#support-title');
+ const retry=page.locator('#support-retry');
+ const show=()=>page.getByRole('link',{name:'Чат поддержки',exact:true}).click();
+ const hide=()=>page.getByRole('link',{name:'Устройства',exact:true}).click();
+ await expect(page.locator('#support-status')).toContainText('Слишком много запросов');
+ await expect(retry).toBeDisabled();
+ expect(paths).toEqual(['/chat/self']);
+ // Exercise the handler independently of the browser's disabled button.
+ await retry.evaluate(button=>button.onclick());
+ await hide();
+ await page.clock.runFor(60_000);
+ await show();
+ await expect(retry).toBeDisabled();
+ await page.evaluate(()=>{
+  for(const hidden of [true,false]){
+   Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+   document.dispatchEvent(new Event('visibilitychange'));
+  }
+  delete document.hidden;
+  window.dispatchEvent(new Event('online'));
+ });
+ await page.clock.runFor(29_999);
+ await expect(retry).toBeDisabled();
+ await retry.evaluate(button=>button.onclick());
+ await hide();
+ await page.clock.runFor(1);
+ expect(paths).toEqual(['/chat/self']);
+ await show();
+ await expect(page.locator('#support-inbox').getByRole('button',{name:/Пользователь/})).toBeVisible();
+ await expect(retry).toBeEnabled();
+ expect(paths).toEqual(['/chat/self','/chat/self','/chat/inbox']);
+});
+
 test('console chat backs off failures and hidden navigation cannot bypass its admission',async({page,request})=>{
  await request.post(origin+'/fixture/reset',{data:{chatUnavailable:true}});await page.clock.install();await page.goto(origin+'/#support-title');
  await expect(page.locator('#support-status')).toContainText('повторить');
@@ -719,6 +762,60 @@ for(const surface of ['standalone','console']){
  }
  const file=name=>({name,mimeType:'text/plain',buffer:Buffer.from('Synthetic attachment')});
  const stored=async request=>(await request.post(chatOrigin+'/fixture/state',{data:{}})).json();
+
+ test(`429 holds an unconfirmed send for one minute and a network failure keeps the same IDs on ${surface}`,async({page,request})=>{
+  await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
+  await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
+  const paths=[],sends=[],uploads=[];
+  await page.route('**/chat/**',async route=>{
+   const req=route.request(),path=new URL(req.url()).pathname;
+   paths.push(path);
+   if(path==='/chat/uploads/begin')uploads.push(req.postData());
+   if(path==='/chat/send'){
+    sends.push(req.postData());
+    if(sends.length===1)return route.fulfill({status:429,headers:{'Retry-After':'1'},json:{}});
+    if(sends.length===2)return route.abort('failed');
+   }
+   await route.continue();
+  });
+  const el=await compose(page);
+  await el('file').setInputFiles(file('retry.txt'));
+  await el('send').click();
+  await expect(el('status')).toContainText('Отправка не подтверждена. Слишком много запросов');
+  await expect(el('send')).toBeDisabled();
+  await expect(el('discard')).toBeEnabled();
+  await expect(el('text')).toHaveValue('Keep this reply');
+  await expect(el('messages').locator('li')).toHaveCount(0);
+  const before=paths.length;
+  await el('inbox').getByRole('button',{name:/Пользователь/}).click();
+  if(surface==='console'){
+   await expect(el('retry')).toBeDisabled();
+   await el('retry').evaluate(button=>button.onclick());
+  }
+  await page.clock.runFor(59_999);
+  await expect(el('send')).toBeDisabled();
+  expect(paths).toHaveLength(before);
+  await page.clock.runFor(1);
+  await expect(el('status')).toContainText('Повторите отправку');
+  await expect(el('send')).toBeEnabled();
+  expect(sends).toHaveLength(1);
+  expect((await stored(request)).messages).toBe(0);
+  // An ordinary transport failure still permits immediate explicit retry.
+  await el('send').click();
+  await expect(el('status')).toContainText('Не удалось завершить операцию');
+  await expect(el('send')).toBeEnabled();
+  await expect(el('text')).toHaveValue('Keep this reply');
+  await el('send').evaluate(button=>{button.click();button.click();});
+  await expect(el('messages').locator('li')).toHaveCount(1);
+  await expect(el('text')).toHaveValue('');
+  await expect(el('text')).toBeEnabled();
+  await expect(el('send')).toBeDisabled();
+  expect(sends).toEqual([sends[0],sends[0],sends[0]]);
+  expect(uploads).toEqual([uploads[0],uploads[0],uploads[0]]);
+  const saved=await stored(request);
+  expect(saved.messages).toBe(1);
+  expect(saved.uploads).toBe(1);
+ });
 
  for(const stage of ['prepared','resumed']){
   test(`stale chat context rejects a ${stage} upload before publication on ${surface}`,async({page,request})=>{

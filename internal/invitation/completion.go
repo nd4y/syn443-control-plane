@@ -46,8 +46,8 @@ func (s *Store) Complete(ctx context.Context, sessionStore *enrollment.Store, or
 			return enrollment.Session{}, ErrConflict
 		}
 	} else {
-		if r.Expires <= now.Unix() {
-			return enrollment.Session{}, ErrExpired
+		if e = checkInvitationDeadline(ctx, tx, now, a.Until, r.Expires); e != nil {
+			return enrollment.Session{}, e
 		}
 		if r.State != "ready" {
 			return enrollment.Session{}, ErrPending
@@ -57,12 +57,32 @@ func (s *Store) Complete(ctx context.Context, sessionStore *enrollment.Store, or
 	if e != nil {
 		return enrollment.Session{}, e
 	}
-	if r.FinalSession != "" && r.FinalSession != sid {
-		return enrollment.Session{}, ErrConflict
-	}
-	if r.FinalSession == "" {
+	if r.FinalSession != "" {
+		if r.FinalSession != sid {
+			return enrollment.Session{}, ErrConflict
+		}
+		// A completed invitation can recover only its original cached reply.
+		// The device row may have blocked until that separate window closed.
+		var until int64
+		if e = tx.QueryRowContext(ctx, `SELECT expires FROM identity_requests
+			WHERE owner=$1 AND jkt=$2 AND kind='invite' AND request_id=$3 AND session=$4`,
+			owner, r.Thumbprint, request.RequestID, sid).Scan(&until); e != nil {
+			return enrollment.Session{}, ErrUnavailable
+		}
+		if e = checkInvitationDeadline(ctx, tx, now, a.Until, until); e != nil {
+			if e == ErrExpired {
+				return enrollment.Session{}, enrollment.ErrConflict
+			}
+			return enrollment.Session{}, e
+		}
+	} else {
 		if _, e = tx.ExecContext(ctx, `UPDATE managed_invitations SET final_request=$2,final_hash=$3,final_session=$4,finalized_at=$5,version=version+1 WHERE id=$1`, r.ID, request.RequestID, hash, sid, now.Unix()); e != nil {
 			return enrollment.Session{}, ErrUnavailable
+		}
+		// InvitedSession may have waited on the device lock. Roll back the
+		// session and cached reply together if the first completion is late.
+		if e = checkInvitationDeadline(ctx, tx, now, a.Until, r.Expires); e != nil {
+			return enrollment.Session{}, e
 		}
 	}
 	if e = tx.Commit(); e != nil {

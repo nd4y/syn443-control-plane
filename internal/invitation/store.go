@@ -106,6 +106,25 @@ func lockAccount(ctx context.Context, tx *sql.Tx, owner string) (account, error)
 	}
 	return result, nil
 }
+
+// Check after taking the invitation locks and again after any later waits
+// before commit. Keep the request time for the original signed receipts.
+func checkInvitationDeadline(ctx context.Context, tx *sql.Tx, now time.Time, accountUntil, expires int64) error {
+	var checkedAt int64
+	err := tx.QueryRowContext(ctx, `SELECT GREATEST($1::bigint,second,floor(extract(epoch FROM clock_timestamp()))::bigint)
+		FROM identity_clock WHERE id=true`, now.Unix()).Scan(&checkedAt)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if accountUntil <= checkedAt {
+		return ErrDenied
+	}
+	if expires <= checkedAt {
+		return ErrExpired
+	}
+	return nil
+}
+
 func authorize(ctx context.Context, tx *sql.Tx, actor, action, owner string, now int64) error {
 	var target string
 	if !opaque.MatchString(actor) {

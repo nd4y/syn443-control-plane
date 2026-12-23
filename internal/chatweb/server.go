@@ -33,6 +33,7 @@ import (
 //go:embed assets/*
 var assets embed.FS
 var invalid = errors.New("chat_web_invalid")
+var tokenUnavailable = errors.New("chat_web_token_unavailable")
 var consoleAsset = regexp.MustCompile("^[A-Z0-9]{8}$")
 
 // ControlAssetsReady reports whether the console entry points were bundled before embedding.
@@ -175,6 +176,10 @@ func random() string {
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }
+func (s *Server) secureCookies() bool {
+	// A loopback issuer or API fixture does not change the browser origin.
+	return !s.config.FixtureHTTP || !strings.HasPrefix(s.config.Origin, "http://127.0.0.1:")
+}
 func (s *Server) cookieName(login bool) string {
 	name := "syn443-admin"
 	if s.config.ControlConsole {
@@ -183,13 +188,13 @@ func (s *Server) cookieName(login bool) string {
 	if login {
 		name += "-login"
 	}
-	if !s.config.FixtureHTTP {
+	if s.secureCookies() {
 		name = "__Host-" + name
 	}
 	return name
 }
 func (s *Server) cookie(w http.ResponseWriter, login bool, value string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: s.cookieName(login), Value: value, Path: "/", MaxAge: age, Secure: !s.config.FixtureHTTP, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(login), Value: value, Path: "/", MaxAge: age, Secure: s.secureCookies(), HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 func (s *Server) prune(now time.Time) {
 	for id, p := range s.pending {
@@ -198,7 +203,7 @@ func (s *Server) prune(now time.Time) {
 		}
 	}
 	for id, v := range s.sessions {
-		if !now.Before(v.expires) {
+		if !now.Before(v.expires) || v.ctx.Err() != nil {
 			v.cancel()
 			delete(s.sessions, id)
 		}
@@ -404,19 +409,53 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	// Bound the call by the remaining session lifetime even when the request
+	// body took most of it. Convert the injected clock to a relative timeout.
+	ctx, cancel := context.WithTimeout(r.Context(), min(20*time.Second, v.expires.Sub(s.clock())))
 	defer cancel()
 	stop := context.AfterFunc(v.ctx, cancel)
 	defer stop()
-	if v.ctx.Err() != nil {
-		fail(w, 401)
+	// Logout or a replacement login can win while reading either body.
+	// Never hold the session map lock across transport or response writes.
+	admit := func(requireAccess bool) bool {
+		s.mu.Lock()
+		now := s.clock()
+		s.prune(now)
+		active := s.sessions[cookie.Value] == v && (!requireAccess || now.Before(v.accessUntil))
+		s.mu.Unlock()
+		if !active {
+			fail(w, http.StatusUnauthorized)
+			return false
+		}
+		if ctx.Err() != nil {
+			fail(w, http.StatusServiceUnavailable)
+			return false
+		}
+		return true
+	}
+	if !admit(false) {
 		return
 	}
 	if !s.clock().Add(30 * time.Second).Before(v.accessUntil) {
-		if planned || v.refresh == "" || s.token(ctx, v, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {v.refresh}, "client_id": {s.config.ClientID}}) != nil {
-			fail(w, 401)
+		if planned || v.refresh == "" {
+			fail(w, http.StatusUnauthorized)
 			return
 		}
+		err := s.token(ctx, v, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {v.refresh}, "client_id": {s.config.ClientID}})
+		if !admit(false) {
+			return
+		}
+		if err != nil {
+			if errors.Is(err, tokenUnavailable) {
+				fail(w, http.StatusServiceUnavailable)
+			} else {
+				fail(w, http.StatusUnauthorized)
+			}
+			return
+		}
+	}
+	if !admit(true) {
+		return
 	}
 	uri := s.config.APIOrigin + "/v1/admin/chat/" + action
 	nonce := &v.nonce
@@ -503,13 +542,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if forwardReview {
 			req.Header.Set(contracts.ConfigurationReviewHeader, "1")
 		}
+		if !admit(true) {
+			return
+		}
 		res, e := s.client.Do(req)
 		if e != nil {
-			fail(w, 503)
+			if admit(true) {
+				fail(w, 503)
+			}
 			return
 		}
 		data, e := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
 		res.Body.Close()
+		if !admit(true) {
+			return
+		}
 		if e != nil || int64(len(data)) > responseLimit {
 			fail(w, 502)
 			return
@@ -538,6 +585,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		media, _, mediaErr := mime.ParseMediaType(res.Header.Get("Content-Type"))
 		if mediaErr != nil || media != "application/json" || !json.Valid(data) {
 			fail(w, 502)
+			return
+		}
+		if !admit(true) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -718,10 +768,11 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := random()
-	v.ctx, v.cancel = context.WithCancel(context.Background())
+	v.ctx, v.cancel = context.WithTimeout(context.Background(), min(time.Hour, v.expires.Sub(s.clock())))
 	s.mu.Lock()
 	s.prune(s.clock())
-	if p.parentSession != "" && (!s.liveParentLocked(p.parentSession) || !s.clock().Before(p.expires)) {
+	if ctx.Err() != nil || v.ctx.Err() != nil || !s.clock().Before(p.expires) ||
+		p.parentSession != "" && !s.liveParentLocked(p.parentSession) {
 		s.mu.Unlock()
 		v.cancel()
 		s.callbackFailure(w, r, 401)
@@ -740,6 +791,17 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.sessions[id] = v
+	// Drop idle credentials at the absolute deadline, even without another
+	// browser request. Other termination paths remove the session under mu.
+	context.AfterFunc(v.ctx, func() {
+		if v.ctx.Err() == context.DeadlineExceeded {
+			s.mu.Lock()
+			if s.sessions[id] == v {
+				delete(s.sessions, id)
+			}
+			s.mu.Unlock()
+		}
+	})
 	s.mu.Unlock()
 	s.cookie(w, false, id, 3600)
 	location := "/"
@@ -750,6 +812,11 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) token(ctx context.Context, v *session, form url.Values) error {
 	endpoint := s.config.Issuer + "/protocol/openid-connect/token"
+	// Initial code exchange precedes session installation. Refresh and nonce
+	// retries must also respect the original absolute session deadline.
+	active := func() bool {
+		return ctx.Err() == nil && (v.ctx == nil || v.ctx.Err() == nil && s.clock().Before(v.expires))
+	}
 	nonce := ""
 	for attempt := 0; attempt < 2; attempt++ {
 		proof, e := sign(v.key, "POST", endpoint, "", nonce, nil, s.clock())
@@ -762,13 +829,19 @@ func (s *Server) token(ctx context.Context, v *session, form url.Values) error {
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("DPoP", proof)
+		if !active() {
+			return invalid
+		}
 		res, e := s.client.Do(req)
 		if e != nil {
-			return invalid
+			return tokenUnavailable
 		}
 		raw, e := io.ReadAll(io.LimitReader(res.Body, 65537))
 		res.Body.Close()
-		if e != nil || len(raw) > 65536 {
+		if e != nil || res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests {
+			return tokenUnavailable
+		}
+		if len(raw) > 65536 || !active() {
 			return invalid
 		}
 		if attempt == 0 && (res.StatusCode == 400 || res.StatusCode == 401) && safeNonce(res.Header.Get("DPoP-Nonce")) {
@@ -785,7 +858,7 @@ func (s *Server) token(ctx context.Context, v *session, form url.Values) error {
 			return invalid
 		}
 		p, e := s.verifier.Verify(ctx, token.Access, s.clock())
-		if e != nil {
+		if e != nil || !active() {
 			return invalid
 		}
 		thumb, _ := identity.PublicJWK(&v.key.PublicKey).Thumbprint()

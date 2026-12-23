@@ -326,7 +326,7 @@ func TestConsoleUsesSeparateCookieAudienceAndOnlyClosedControlActions(t *testing
 		return underlying.RoundTrip(r)
 	})
 	cookie := loginWeb(t, s)
-	if cookie.Name != "syn443-control" {
+	if cookie.Name != "__Host-syn443-control" || !cookie.Secure {
 		t.Fatal("support/control cookie collision")
 	}
 	body := `{"version":1,"action":"source.list","requestId":"synthetic-request-123","payload":{"owner":"synthetic-user","after":""}}`

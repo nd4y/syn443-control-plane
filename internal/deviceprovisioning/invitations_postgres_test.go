@@ -394,6 +394,97 @@ func TestSQLApprovedInvitationRetrievesBoundPolicyAfterColdStartWithIdP503(t *te
 	checkApprovedInvitationDuringIdPOutage(t, true)
 }
 
+func TestSQLApprovedInvitationPublishesAndRetrievesBoundPolicyWhenIdPFailsAfterApproval(t *testing.T) {
+	ctx := t.Context()
+	idp := newConfigurationAdminOIDCFixture(t)
+	f := newFixtureForIssuer(t, idp.deviceIssuer)
+	bridge, grant, store := f.bridge(t)
+	const controlClient = "syn443-control-mobile"
+	const controlAudience = "syn443-control-api"
+	config := enrollment.Config{Issuer: idp.deviceIssuer, Audience: "syn443-api", ClientID: "syn443-android"}
+	transport := idp.server.Client().Transport
+	warm := func(issuer, audience, client string) *identity.Provider {
+		t.Helper()
+		provider, err := identity.NewProvider(ctx, issuer, audience, client, transport, false)
+		if err != nil {
+			t.Fatal("load the pinned issuer and keys before approval", err)
+		}
+		return provider
+	}
+	// The control API and the already running worker each perform discovery
+	// and load their own keys. The worker also has a separate device verifier.
+	f.admin.Verifier = warm(config.Issuer, controlAudience, controlClient)
+	bridge.Verification.AdminVerifier = warm(config.Issuer, controlAudience, controlClient)
+	publisher := enrollment.Publisher{
+		Store: bridge.Identity, Verifier: warm(config.Issuer, config.Audience, config.ClientID),
+		Grants: bridge.Grants, Key: f.key, KeyID: "fixture-root",
+		Origin: "https://api.example.invalid", InvitationApproval: bridge,
+	}
+	foreign := bridge.Verification
+	foreign.AdminVerifier = warm(idp.adminIssuer, controlAudience, controlClient)
+
+	adminThumb, err := identity.PublicJWK(&f.key.PublicKey).Thumbprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := idp.token(t, config.Issuer, controlClient, f.v.p.Subject, adminThumb, f.now)
+	issued, err := f.adminCallWithToken(t, access, "invite.issue", invitation.IssueRequest{
+		Owner: f.owner, GrantHash: f.grant, Expires: f.now.Unix() + 600,
+		ServiceID: "service-a", BootstrapRevision: 1,
+	})
+	if err != nil {
+		t.Fatal("issue invitation with the authenticated admin", err)
+	}
+	state, _ := f.claim(t, issued.(invitation.Issued))
+	phoneThumb, err := identity.PublicJWK(&f.phone.PublicKey).Thumbprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	phoneToken := idp.signedToken(t, config.Issuer, config.Audience, config.ClientID, grant.Subject, phoneThumb, "openid", f.now)
+	if principal, err := publisher.Verifier.Verify(ctx, phoneToken, f.now); err != nil ||
+		principal.Thumbprint != phoneThumb || enrollment.Owner(principal.Issuer, principal.Subject) != f.owner {
+		t.Fatal("expected a valid device JWT before the outage", err)
+	}
+	if _, err = f.adminCallWithToken(t, access, "invite.approve", invitation.Approval{
+		ID: state.ID, Version: state.Version, Thumbprint: phoneThumb, PairCode: state.PairCode,
+	}); err != nil {
+		t.Fatal("approve the original phone key", err)
+	}
+	idp.unavailable.Store(true)
+	var pending bool
+	if err = fixtureOwner.QueryRowContext(ctx, `SELECT approval_receipt IS NOT NULL AND device IS NULL
+		FROM managed_invitations WHERE id=$1`, state.ID).Scan(&pending); err != nil || !pending {
+		t.Fatal("expected an approved invitation before device creation", err)
+	}
+	before := invitationAuthoritySnapshot(t, 0, 0)
+	// Restart only the enrollment API. Its first real discovery reaches the
+	// unavailable issuer before either publication step has run.
+	device, chat, err := config.APIProviders(ctx, transport, true)
+	if err != nil || device == nil || chat != nil || idp.unavailableRequests.Load() != 1 {
+		t.Fatal("cold enrollment API did not encounter the issuer outage", err)
+	}
+	api := f.invitationAPIWithVerifier(t, store, device)
+	// This other realm shares the signing key and kid. It must not validate
+	// the receipts or change the pending invitation during the outage.
+	if _, err = f.signer.Ready(ctx, state.ID, foreign, f.now); !errors.Is(err, invitation.ErrDenied) ||
+		invitationAuthoritySnapshot(t, 0, 0) != before {
+		t.Fatal("foreign issuer accepted the approval or changed its authority", err)
+	}
+	if err = bridge.Prepare(ctx, f.now); err != nil {
+		t.Fatal("prepare the authenticated invitation during the outage", err)
+	}
+	invitationAuthoritySnapshot(t, 1, 0)
+	if err = publisher.RunOnce(ctx, f.now); err != nil {
+		t.Fatal("publish the approved configuration during the outage", err)
+	}
+	published := invitationAuthoritySnapshot(t, 1, 0)
+	value := f.checkPublishedInvitationDuringIdPOutage(t, api, state, published, phoneToken, &idp.unavailableRequests, true)
+	if value.Operation != "configure" || value.EngineConfigB64 != grant.Template.EngineConfigB64 ||
+		value.ContentHash != grant.Template.ContentHash {
+		t.Fatal("the bound policy did not deliver the assigned configuration")
+	}
+}
+
 func checkApprovedInvitationDuringIdPOutage(t *testing.T, coldStart bool) {
 	t.Helper()
 	f := newFixture(t)
@@ -439,6 +530,12 @@ func checkApprovedInvitationDuringIdPOutage(t *testing.T, coldStart bool) {
 		verifier = unavailableInvitationVerifier{client: idpClient, url: identityProvider.URL + discovery}
 	}
 	api := f.invitationAPIWithVerifier(t, store, verifier)
+	f.checkPublishedInvitationDuringIdPOutage(t, api, state, before, token, &lookups, coldStart)
+}
+
+func (f *fixture) checkPublishedInvitationDuringIdPOutage(t *testing.T, api *enrollment.API, state invitation.ClaimState,
+	before, oidcToken string, lookups *atomic.Int32, coldStart bool) policy.Payload {
+	t.Helper()
 	server := httptest.NewTLSServer(api)
 	defer server.Close()
 	client := server.Client()
@@ -470,7 +567,7 @@ func checkApprovedInvitationDuringIdPOutage(t *testing.T, coldStart bool) {
 	if !coldStart && lookups.Load() != 0 {
 		t.Fatal("issuer requested before ordinary enrollment")
 	}
-	if got, _, _ := call(http.MethodPost, "/v1/devices/enroll", token, "", []byte(`{}`)); got != http.StatusUnauthorized || lookups.Load() != 1 {
+	if got, _, _ := call(http.MethodPost, "/v1/devices/enroll", oidcToken, "", []byte(`{}`)); got != http.StatusUnauthorized || lookups.Load() != 1 {
 		t.Fatal("ordinary enrollment did not exercise the unavailable IdP", got, lookups.Load())
 	}
 	if invitationAuthoritySnapshot(t, 1, 0) != before {
@@ -490,10 +587,12 @@ func checkApprovedInvitationDuringIdPOutage(t *testing.T, coldStart bool) {
 	}
 	thumb, _ := identity.PublicJWK(&f.phone.PublicKey).Thumbprint()
 	roots := map[string]*ecdsa.PublicKey{"fixture-root": &f.key.PublicKey}
-	if value, err := policy.VerifyBound(string(signedPolicy), roots, session.DeviceID, thumb, f.now.Add(3*time.Second)); err != nil || value.Revision != 1 {
+	value, err := policy.VerifyBound(string(signedPolicy), roots, session.DeviceID, thumb, f.now.Add(3*time.Second))
+	if err != nil || value.Revision != 1 {
 		t.Fatal("the returned policy did not verify for the original device key")
 	}
 	invitationAuthoritySnapshot(t, 1, 1)
+	return value
 }
 
 func TestSQLPublisherRechecksRevocationAndFailureBackoff(t *testing.T) {
