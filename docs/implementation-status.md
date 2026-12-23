@@ -1,5 +1,29 @@
 # Implementation and acceptance snapshot
 
+## Invitation, routing and support chat acceptance
+
+[Android main e07b93fb](https://github.com/nd4y/syn443-android/actions/runs/51252756329)
+and [Control Plane main da61aeb9](https://github.com/nd4y/syn443-control-plane/actions/runs/51235941405)
+passed all eight jobs in each repository. Each emulator on API 29, 35 and
+37.0 passed 1,357 distinct tests. The table identifies the checks behind
+the register entries. All workloads used controlled fixtures.
+
+| Case | Evidence and limits |
+| --- | --- |
+| AC34 | `BootstrapTrustTest` and `LoginControllerTest` reject link and account substitution. `TestSQLInvitationToPublisherToNormalSessionAndCancellation` covers role forgery, a first use exactly at expiry, replay, and an unchanged session owner. |
+| AC36 | Three SQL tests exercise a real HTTP 503 response from the issuer, both before publication and during retrieval. The publisher already has its verification keys. `InvitationControllerTest` distinguishes a network interruption from an unavailable enrollment service and retries with the original key. A cold publisher without keys is outside this result. |
+| AC47 | `PackagedSharedIngressTest` checks two groups through the native bridge, including NXDOMAIN from a local resolver. `ManagedFailoverTest` checks a failing shared target and independent paths. A DNS error category alone cannot identify a resolver. |
+| AC48 | `DecisionTest`, `AdaptiveRuntimeTest`, `ManagedAdaptiveRoutesTest` and `FailoverAdmissionTest` check hard filters, stability history, estimated energy, latency bands, confidence, tie breaking and attempts to substitute a direct route. Physical battery use has separate criteria. |
+| AC95 | `ChatStorageTest` checks rotated video and audio, cancellation after export starts and scratch-file cleanup. The composer tests cover cancellation with a blocked encoder and injected encoder and storage errors. Both [the PR](https://github.com/nd4y/syn443-android/actions/runs/51231332020) and main passed on all three APIs. Hardware codec coverage is separate. |
+| AC97 | Android tests exercise hostile text and opaque files. The SQL and web suites check ownership on every part, inert download headers, safe names and credential exclusion. Playwright covers both web entry points. |
+| AC98 | `enrolledChatRestoresMissingPartAcrossWifiLossWithoutRestartingVpn` verifies the interrupted queue across a background transition, Wi-Fi loss, a fresh tunnel exchange and foreground return. The first failed payload aborts the test. Separate SQL checks restore a message and attachment, resume a partial upload and replay after a database and API restart. |
+| CHAT-03 | Real Keycloak fixtures cover PKCE, signed claims and DPoP. SQL tests withdraw privileges during upload and verify download authority per part. `TestChatAccessExpiryBlocksBufferedDownload` checks the deadline at one nanosecond before expiry, at expiry and after it for both login and refresh. |
+
+The chat checks include all 15 required Playwright cases, each matched
+to its source suite. The network and recovery results above concern their
+specified fixtures. Carrier latency, provider access, battery life and
+physical device coverage are tracked independently.
+
 ## Invitation and routing evidence
 
 [Android 249](https://github.com/nd4y/syn443-android/actions/runs/51053644939)
@@ -31,13 +55,11 @@ enablement remain separate checks for AC74.
 Each row counts selected tests in the Android 249 run above on API 29,
 35 and 37.0. The [later run](https://github.com/nd4y/syn443-android/actions/runs/51128298106)
 repeated these cases. The AC47 tests supplied controlled failure reports.
-A live failure reaching the installed controller through the native bridge
-still needs its own evidence.
+The later Android 279 checks above exercise the packaged native bridge.
 
 [Android #545 on API 35](https://github.com/nd4y/syn443-android/actions/runs/51142482674/job/157976478967)
-exposed a native codec crash during cancellation. Earlier video successes
-remain historical evidence. AC95 is open pending repeatable cancellation
-with a real encoder on all supported APIs.
+exposed a native codec crash during cancellation. The later Android 279 runs repeated cancellation and
+cleanup on all three emulator APIs after that failure.
 
 ## Verified requirements and acceptance boundaries
 
