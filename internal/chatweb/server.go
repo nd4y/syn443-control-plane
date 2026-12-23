@@ -772,7 +772,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.prune(s.clock())
 	if ctx.Err() != nil || v.ctx.Err() != nil || !s.clock().Before(p.expires) ||
-		p.parentSession != "" && !s.liveParentLocked(p.parentSession) {
+		p.parentSession != "" && !s.liveParentLocked(p.parentSession) || !s.clock().Before(v.accessUntil) {
 		s.mu.Unlock()
 		v.cancel()
 		s.callbackFailure(w, r, 401)
@@ -832,6 +832,9 @@ func (s *Server) token(ctx context.Context, v *session, form url.Values) error {
 		if !active() {
 			return invalid
 		}
+		// Charge transport, body reads and verification to this attempt's
+		// expires_in budget, including when the issuer first requested a nonce.
+		requestedAt := s.clock()
 		res, e := s.client.Do(req)
 		if e != nil {
 			return tokenUnavailable
@@ -858,17 +861,28 @@ func (s *Server) token(ctx context.Context, v *session, form url.Values) error {
 			return invalid
 		}
 		p, e := s.verifier.Verify(ctx, token.Access, s.clock())
-		if e != nil || !active() {
+		if e != nil || p.Expires <= 0 {
 			return invalid
 		}
 		thumb, _ := identity.PublicJWK(&v.key.PublicKey).Thumbprint()
 		if p.Thumbprint != thumb || s.config.ControlConsole && !p.HasScope("syn443.control") || (v.principal.Subject != "" && (p.Issuer != v.principal.Issuer || p.Subject != v.principal.Subject || p.Thumbprint != v.principal.Thumbprint)) {
 			return invalid
 		}
+		until := requestedAt.Add(time.Duration(token.Expires) * time.Second)
+		if signed := time.Unix(p.Expires, 0); signed.Before(until) {
+			until = signed
+		}
+		// Serialize refresh with logout and session replacement. The callback
+		// checks the deadline again when installing the new browser session.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !active() || !s.clock().Before(until) {
+			return invalid
+		}
 		v.access = token.Access
 		v.refresh = token.Refresh
 		v.principal = p
-		v.accessUntil = s.clock().Add(time.Duration(token.Expires) * time.Second)
+		v.accessUntil = until
 		return nil
 	}
 	return invalid

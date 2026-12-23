@@ -23,7 +23,7 @@ func (f verifyFunc) Verify(c context.Context, t string, n time.Time) (identity.P
 }
 func webFixture(t *testing.T) (*Server, *httptest.Server, *identity.Principal) {
 	t.Helper()
-	p := &identity.Principal{Issuer: "https://id.example.invalid/realms/test", Subject: "test-admin"}
+	p := &identity.Principal{Issuer: "https://id.example.invalid/realms/test", Subject: "test-admin", Expires: time.Now().Add(5 * time.Minute).Unix()}
 	var issuer *httptest.Server
 	issuer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/protocol/openid-connect/token" {
