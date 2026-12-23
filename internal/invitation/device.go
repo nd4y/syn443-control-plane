@@ -99,11 +99,11 @@ func (s *Store) Claim(ctx context.Context, service, origin string, raw []byte, s
 	if e != nil {
 		return ClaimState{}, e
 	}
-	if r.ServiceID != service || !account.Enabled || account.Until <= now.Unix() || account.Grant != r.Grant || r.Revoked {
+	if r.ServiceID != service || !account.Enabled || account.Grant != r.Grant || r.Revoked {
 		return ClaimState{}, ErrDenied
 	}
-	if r.Expires <= now.Unix() {
-		return ClaimState{}, ErrExpired
+	if e = checkInvitationDeadline(ctx, tx, now, account.Until, r.Expires); e != nil {
+		return ClaimState{}, e
 	}
 	if e = replay(ctx, tx, proof, now.Unix()); e != nil {
 		return ClaimState{}, e
@@ -150,6 +150,9 @@ func (s *Store) Claim(ctx context.Context, service, origin string, raw []byte, s
 	_, e = tx.ExecContext(ctx, `UPDATE managed_invitations SET claim_jkt=$2,claim_request=$3,claim_hash=$4,claim_payload=$5,claim_receipt=$6,claim_nonce=$7,pair_code=$8,claimed_at=$9,version=version+1 WHERE id=$1`, id, thumb, request.RequestID, hash, payload, receipt, nonce, pairCode, now.Unix())
 	if e != nil {
 		return ClaimState{}, ErrUnavailable
+	}
+	if e = checkInvitationDeadline(ctx, tx, now, account.Until, r.Expires); e != nil {
+		return ClaimState{}, e
 	}
 	r.Thumbprint = thumb
 	r.ClaimRequest = request.RequestID
