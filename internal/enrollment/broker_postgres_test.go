@@ -593,6 +593,243 @@ func TestSQLBrokerDeviceRevokeAfterClaimPreventsDispatchBeforeSchedule(t *testin
 	}
 }
 
+// The worker advances its injected clock by elapsed time. Observe a blocked
+// dispatch before the boundary and release the row only after it has passed.
+func dispatchWithBrokerLock(t *testing.T, f *brokerFixture, boundary time.Duration, change func(*sql.Tx, string)) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	lock, err := fixtureOwner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, locked, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	resolver := brokerResolverFunc(func(ctx context.Context, _ BrokerScope) (BrokerProvider, func(), error) {
+		close(resolved)
+		select {
+		case <-locked:
+			return f.provider, nil, nil
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	})
+	var result error
+	before := time.Now()
+	go func() {
+		defer close(done)
+		result = f.worker.RunOverlayBrokerOnce(ctx, resolver, f.clock)
+	}()
+	defer func() {
+		cancel()
+		_ = lock.Rollback()
+		<-done
+	}()
+	select {
+	case <-resolved:
+	case <-done:
+		t.Fatal("worker stopped before resolving the claimed reservation", result)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	afterClaim := time.Now()
+	var pid int
+	var lease string
+	err = lock.QueryRowContext(ctx, `SELECT pg_backend_pid(),lease FROM identity_overlay_broker
+		WHERE device=$1 AND reference=$2 AND version=$3 AND state='queued' AND attempts=1
+		AND lease<>'' AND lease_until_ms>$4 AND dispatched_ms=0 AND NOT retire AND NOT withdraw_key FOR UPDATE`,
+		f.session.DeviceID, f.request.Reference, f.request.Version, f.clock.Add(12*time.Second).UnixMilli()).Scan(&pid, &lease)
+	if err != nil {
+		t.Fatal("expected the worker to own a live dispatch lease", err)
+	}
+	close(locked)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting bool
+		err = fixtureOwner.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity
+			WHERE usename='syn443_overlay_worker' AND $1::int=ANY(pg_blocking_pids(pid)))`, pid).Scan(&waiting)
+		if err != nil || boundary > 0 && time.Since(before) >= boundary {
+			t.Fatal("could not observe dispatch waiting before expiry", err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case <-done:
+			t.Fatal("worker ignored the locked reservation", result)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-ticker.C:
+		}
+	}
+	if change != nil {
+		change(lock, lease)
+	}
+	if boundary > 0 {
+		select {
+		case <-time.After(time.Until(afterClaim.Add(boundary))):
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if err = lock.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+		return result
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+		return ctx.Err()
+	}
+}
+
+func requireUndispatchedBroker(t *testing.T, f *brokerFixture, state, lease string, until int64) {
+	t.Helper()
+	var unchanged bool
+	err := fixtureOwner.QueryRowContext(t.Context(), `SELECT state=$2 AND lease=$3 AND lease_until_ms=$4
+		AND attempts=1 AND NOT retire AND NOT withdraw_key AND dispatched_ms=0 AND error_code=''
+		AND provider_id='' AND provider_expires_ms=0 AND provider_used=0 AND secret IS NULL AND peer_evidence IS NULL
+		AND NOT EXISTS(SELECT FROM identity_overlay_grants WHERE device=$1)
+		FROM identity_overlay_broker WHERE device=$1`, f.session.DeviceID, state, lease, until).Scan(&unchanged)
+	p := f.provider
+	if err != nil || !unchanged || p.create != 0 || p.find != 0 || p.inspect != 0 || p.disable != 0 || p.remove != 0 || p.removePeer != 0 {
+		t.Fatal("unexpected provider call, delivery or lease change", err)
+	}
+}
+
+func TestSQLBrokerDispatchCommitBoundaries(t *testing.T) {
+	for _, mode := range []string{"request-expired", "lease-expired", "before-expiry"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newBrokerFixture(t)
+			if mode != "lease-expired" {
+				f.scope.DeadlineMs = f.clock.Add(time.Second).UnixMilli()
+			}
+			f.reserve(t)
+			ctx := t.Context()
+			j, err := f.worker.claimBroker(ctx, f.clock)
+			if err != nil || j == nil {
+				t.Fatal("missing reservation", err)
+			}
+			var until int64
+			if err := fixtureOwner.QueryRowContext(ctx, `SELECT lease_until_ms
+				FROM identity_overlay_broker WHERE device=$1 AND lease=$2`, j.device, j.lease).Scan(&until); err != nil {
+				t.Fatal(err)
+			}
+			before := min(until, j.deadline) - 1
+			calls := 0
+			send, err := f.worker.dispatchBroker(ctx, j, func() time.Time {
+				calls++
+				if calls == 1 || mode == "before-expiry" {
+					return time.UnixMilli(before)
+				}
+				return time.UnixMilli(before + 1)
+			})
+			state, lease := "dispatched", j.lease
+			switch mode {
+			case "request-expired":
+				state, lease, until = "cleared", "", 0
+				if !send.IsZero() || err != nil {
+					t.Fatal("expired request not closed", err)
+				}
+			case "lease-expired":
+				if !send.IsZero() || !errors.Is(err, ErrConflict) {
+					t.Fatal("expired lease allowed a provider request", err)
+				}
+			default:
+				if err != nil || send.UnixMilli() != before {
+					t.Fatal("timely dispatch denied", err)
+				}
+			}
+			var ok bool
+			err = fixtureOwner.QueryRowContext(ctx, `SELECT state=$2 AND lease=$3 AND lease_until_ms=$4
+				AND dispatched_ms=$5 AND secret IS NULL AND provider_id=''
+				FROM identity_overlay_broker WHERE device=$1`, j.device, state, lease, until, before).Scan(&ok)
+			if err != nil || !ok || calls != 2 {
+				t.Fatal("unexpected durable dispatch state", err)
+			}
+		})
+	}
+}
+
+func TestSQLBrokerExpiryWhileWaitingForDispatchPreventsCreation(t *testing.T) {
+	f := newBrokerFixture(t)
+	const lifetime = 3 * time.Second
+	f.scope.DeadlineMs = f.clock.Add(lifetime).UnixMilli()
+	f.provider.scope = f.scope
+	f.reserve(t)
+	if err := dispatchWithBrokerLock(t, f, lifetime, nil); err != nil {
+		t.Fatal("expired reservation was not closed locally", err)
+	}
+	requireUndispatchedBroker(t, f, "cleared", "", 0)
+	f.clock = f.clock.Add(time.Minute)
+	f.run(t)
+	requireUndispatchedBroker(t, f, "cleared", "", 0)
+}
+
+func TestSQLBrokerLeaseExpiryWhileWaitingForDispatchPreventsCreation(t *testing.T) {
+	f := newBrokerFixture(t)
+	f.reserve(t)
+	const lifetime = 3 * time.Second
+	until := f.clock.Add(lifetime).UnixMilli()
+	var original string
+	err := dispatchWithBrokerLock(t, f, lifetime, func(tx *sql.Tx, lease string) {
+		original = lease
+		// Shorten this exact lease while the reservation is still valid.
+		if _, err := tx.ExecContext(t.Context(), `UPDATE identity_overlay_broker SET lease_until_ms=$3
+			WHERE device=$1 AND lease=$2`, f.session.DeviceID, lease, until); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatal("expired lease authorized dispatch", err)
+	}
+	requireUndispatchedBroker(t, f, "queued", original, until)
+	f.clock = time.UnixMilli(until)
+	f.run(t)
+	if f.provider.create != 1 || f.state(t) != "issued" {
+		t.Fatal("a fresh lease could not issue the still-valid reservation")
+	}
+}
+
+func TestSQLBrokerLostLeaseWhileWaitingForDispatchCannotOverwriteSuccessor(t *testing.T) {
+	f := newBrokerFixture(t)
+	f.reserve(t)
+	successor, until := random(), f.clock.Add(time.Minute).UnixMilli()
+	err := dispatchWithBrokerLock(t, f, 0, func(tx *sql.Tx, lease string) {
+		if _, err := tx.ExecContext(t.Context(), `UPDATE identity_overlay_broker SET lease=$3,lease_until_ms=$4
+			WHERE device=$1 AND lease=$2`, f.session.DeviceID, lease, successor, until); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatal("worker retained authority after losing its lease", err)
+	}
+	requireUndispatchedBroker(t, f, "queued", successor, until)
+}
+
+func TestSQLBrokerTimelyDispatchAfterWaitCreatesOnce(t *testing.T) {
+	f := newBrokerFixture(t)
+	f.reserve(t)
+	var committed bool
+	f.provider.beforeCreate = func() {
+		err := fixtureOwner.QueryRowContext(t.Context(), `SELECT state='dispatched' AND dispatched_ms>=created_ms
+			AND dispatched_ms<deadline_ms AND dispatched_ms<lease_until_ms
+			FROM identity_overlay_broker WHERE device=$1`, f.session.DeviceID).Scan(&committed)
+		if err != nil {
+			t.Error("could not inspect committed dispatch", err)
+		}
+	}
+	if err := dispatchWithBrokerLock(t, f, 0, nil); err != nil || !committed || f.provider.create != 1 || f.state(t) != "issued" {
+		t.Fatal("timely worker did not commit exactly one dispatch before provider creation", err)
+	}
+	f.clock = f.clock.Add(time.Minute)
+	f.run(t)
+	if f.provider.create != 1 || f.provider.inspect != 1 || f.state(t) != "issued" {
+		t.Fatal("next worker failed to reuse the issued key")
+	}
+}
+
 func TestSQLBrokerIndependentPublicationRejectsChangedGrantPolicyExpiryAndLateFence(t *testing.T) {
 	for _, scenario := range []string{"grant", "policy", "expiry", "fence"} {
 		t.Run(scenario, func(t *testing.T) {
