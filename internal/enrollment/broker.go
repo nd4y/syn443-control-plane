@@ -413,6 +413,61 @@ func (s *Store) brokerLostAuthority(ctx context.Context, j *brokerJob, code stri
 	return s.finishBroker(ctx, j, state, netbirdapi.SetupKey{}, nil, code, now)
 }
 
+// dispatchBroker returns the provider call time, or a zero time for a local
+// expiry. Sample the clock after acquiring the row, not before a lock wait.
+func (s *Store) dispatchBroker(ctx context.Context, j *brokerJob, current func() time.Time) (time.Time, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer tx.Rollback()
+	var until int64
+	err = tx.QueryRowContext(ctx, `SELECT lease_until_ms FROM identity_overlay_broker
+ WHERE device=$1 AND reference=$2 AND version=$3 AND lease=$4 AND lease<>''
+ AND state='queued' AND NOT retire AND NOT withdraw_key AND deadline_ms=$5
+ FOR UPDATE`, j.device, j.ref, j.version, j.lease, j.deadline).Scan(&until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, ErrConflict
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	at := current().UnixMilli()
+	if at >= until {
+		return time.Time{}, ErrConflict
+	}
+	// No other worker can acquire or withdraw this reservation until commit.
+	// As in claimBroker, a queued expiry has no external object to reconcile.
+	expired := at >= j.deadline
+	result, err := tx.ExecContext(ctx, `UPDATE identity_overlay_broker
+ SET state=CASE WHEN $5 THEN 'cleared' ELSE 'dispatched' END,
+ dispatched_ms=CASE WHEN $5 THEN 0 ELSE $6::bigint END,
+ lease=CASE WHEN $5 THEN '' ELSE lease END,
+ lease_until_ms=CASE WHEN $5 THEN 0 ELSE lease_until_ms END
+ WHERE device=$1 AND reference=$2 AND version=$3 AND lease=$4`,
+		j.device, j.ref, j.version, j.lease, expired, at)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return time.Time{}, ErrConflict
+	}
+	if err := tx.Commit(); err != nil || expired {
+		return time.Time{}, err
+	}
+	j.dispatched = at
+	// A slow commit can also consume the remaining lifetime. Never issue a
+	// POST on an expired lease or mutate a successor's durable dispatch.
+	send := current()
+	if send.UnixMilli() >= until {
+		return time.Time{}, ErrConflict
+	}
+	if send.UnixMilli() >= j.deadline {
+		return time.Time{}, s.finishBroker(ctx, j, "cleared", netbirdapi.SetupKey{}, nil, "", send)
+	}
+	return send, nil
+}
+
 // RunOverlayBrokerOnce handles one bounded job and requires a restricted worker
 // connection. It holds no SQL transaction during HTTP. An unknown POST is never
 // retried, including after a crash immediately following the dispatch commit.
@@ -479,20 +534,11 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 	if j.state == "queued" {
 		// Commit dispatch only after resolving the pinned resource. Authority
 		// withdrawal or expiry while resolving prevents the HTTP mutation.
-		at := current()
-		result, err := s.DB.ExecContext(ctx, `UPDATE identity_overlay_broker SET state='dispatched',dispatched_ms=$5 WHERE device=$1 AND reference=$2 AND version=$3 AND lease=$4 AND lease_until_ms>$5 AND state='queued' AND NOT retire AND NOT withdraw_key AND deadline_ms>$5`, j.device, j.ref, j.version, j.lease, at.UnixMilli())
-		if err != nil {
+		send, err := s.dispatchBroker(ctx, j, current)
+		if err != nil || send.IsZero() {
 			return err
 		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return ErrConflict
-		}
-		j.dispatched = at.UnixMilli()
-		key, err := provider.CreateOneOff(ctx, j.operation, j.scope.Groups, current())
+		key, err := provider.CreateOneOff(ctx, j.operation, j.scope.Groups, send)
 		if err != nil {
 			return s.finishBroker(ctx, j, "uncertain", netbirdapi.SetupKey{}, nil, providerCode(err), current())
 		}

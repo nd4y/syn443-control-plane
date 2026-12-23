@@ -1649,6 +1649,14 @@ jobs:
             TestSQLBrokerDeviceRevokeAfterClaimPreventsDispatchBeforeSchedule \
             TestSQLBrokerDeviceRevokeAfterClaimPreventsDispatchBeforeSchedule/device \
             TestSQLBrokerDeviceRevokeAfterClaimPreventsDispatchBeforeSchedule/owner-cleanup \
+            TestSQLBrokerExpiryWhileWaitingForDispatchPreventsCreation \
+            TestSQLBrokerLeaseExpiryWhileWaitingForDispatchPreventsCreation \
+            TestSQLBrokerLostLeaseWhileWaitingForDispatchCannotOverwriteSuccessor \
+            TestSQLBrokerTimelyDispatchAfterWaitCreatesOnce \
+            TestSQLBrokerDispatchCommitBoundaries \
+            TestSQLBrokerDispatchCommitBoundaries/request-expired \
+            TestSQLBrokerDispatchCommitBoundaries/lease-expired \
+            TestSQLBrokerDispatchCommitBoundaries/before-expiry \
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation \
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation/lost-reply \
             TestSQLBrokerLostCreationAndCrashBeforeHTTPOnlyReconcileTheOriginalOperation/after-commit-before-http \

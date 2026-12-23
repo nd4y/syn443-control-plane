@@ -83,8 +83,16 @@ read a provider secret, mark work complete or grant publication authority.
 
 The provider worker cannot read identity devices/sessions, insert requests, change
 scope/retirement intent or sign policy. It claims a 45-second SQL lease with
-`SKIP LOCKED`, resolves the pinned resource/account and commits `dispatched` before
-issuing exactly one POST. A resource outage before dispatch retains retry authority.
+`SKIP LOCKED` and resolves the pinned resource and account. The worker then locks
+the same reservation and checks withdrawal, the lease and the request deadline
+using the time after the lock wait. A request that expires under a live lease
+is cleared locally. A stale worker leaves the row for its successor.
+
+The worker commits `dispatched` before any provider POST and checks both time
+limits again after commit. If the request has just expired, the worker clears it
+without creating a key. If the lease has expired, the worker leaves the
+committed dispatch for reconciliation. No SQL lock spans a provider call.
+A resource outage before dispatch retains retry authority.
 A process crash or lost POST reply only permits exact-operation reconciliation;
 missing/multiple matches never mean create again. Unresolved creation becomes
 blocked after 26 hours. Late replies cannot overwrite an expired/replaced lease
