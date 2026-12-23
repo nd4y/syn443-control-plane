@@ -145,6 +145,14 @@ func (f *fixture) retryAfterDroppedInvitationReply(t *testing.T, api *enrollment
 // the trusted clock are intentionally outside the comparison.
 func invitationAuthoritySnapshot(t *testing.T, wantDevices, wantSessions int) string {
 	t.Helper()
+	return expectedInvitationAuthority(t, wantDevices, wantSessions, "")
+}
+
+// DeviceService runs the owner expiration routine before dispatch. Predict
+// just that transition in the before-image. The actual snapshot after the
+// request always includes every stored column without normalization.
+func expectedInvitationAuthority(t *testing.T, wantDevices, wantSessions int, retireID string) string {
+	t.Helper()
 	var devices, sessions int
 	var digest string
 	err := fixtureOwner.QueryRowContext(t.Context(), `SELECT
@@ -153,10 +161,12 @@ func invitationAuthoritySnapshot(t *testing.T, wantDevices, wantSessions int) st
   (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.owner) FROM identity_accounts a),
   (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.actor,c.action,c.target_kind,c.target_id) FROM catalog_acl c),
   (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.owner) FROM chat_admins c),
-  (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM managed_invitations i),
+  (SELECT jsonb_agg(CASE WHEN i.id=$1 THEN to_jsonb(i) ||
+     jsonb_build_object('revoked',true,'retired',true,'version',i.version+1)
+    ELSE to_jsonb(i) END ORDER BY i.id) FROM managed_invitations i),
   (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM identity_devices d),
   (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM identity_sessions s)
- )::text,'UTF8')),'hex')`).Scan(&devices, &sessions, &digest)
+ )::text,'UTF8')),'hex')`, retireID).Scan(&devices, &sessions, &digest)
 	if err != nil || devices != wantDevices || sessions != wantSessions || digest == "" {
 		t.Fatal("unexpected invitation device or session count", devices, sessions, err)
 	}
@@ -172,9 +182,9 @@ func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 	if origin != deviceAPI.Origin {
 		t.Fatal("signed invitation and server origin differ")
 	}
-	claimWithoutChange := func(key *ecdsa.PrivateKey, payload []byte, wantStatus int, wantBody []byte, count int) string {
+	checkClaim := func(key *ecdsa.PrivateKey, payload []byte, wantStatus int, wantBody []byte, count int, retireID string) string {
 		t.Helper()
-		before := invitationAuthoritySnapshot(t, count, count)
+		expected := expectedInvitationAuthority(t, count, count, retireID)
 		url := origin + "/v1/invitations/claim"
 		request := httptest.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
 		request.RemoteAddr = "127.0.0.1:12345"
@@ -195,10 +205,14 @@ func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 			headers.Get("Set-Cookie") != "" || headers.Get("Authorization") != "" || headers.Get("Location") != "" {
 			t.Fatal("unexpected invitation claim response or credentials", response.Code)
 		}
-		if invitationAuthoritySnapshot(t, count, count) != before {
-			t.Fatal("claim changed invitation, account rights, device binding or session")
+		if invitationAuthoritySnapshot(t, count, count) != expected {
+			t.Fatal("unexpected change to invitations, account rights, device bindings or sessions")
 		}
 		return headers.Get("Date")
+	}
+	claimWithoutChange := func(key *ecdsa.PrivateKey, payload []byte, wantStatus int, wantBody []byte, count int) {
+		t.Helper()
+		checkClaim(key, payload, wantStatus, wantBody, count, "")
 	}
 	var original invitation.Claim
 	if err := identity.Decode(claim, &original, true); err != nil {
@@ -315,10 +329,20 @@ func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 	if expiringOrigin != origin || issued.ID == state.ID || issued.Expires <= f.now.Unix() || issued.Expires >= binding.AccessUntil {
 		t.Fatal("expected a distinct invitation expiring before the active session")
 	}
+	var unused bool
+	err = fixtureOwner.QueryRowContext(t.Context(), `SELECT NOT retired AND NOT revoked AND
+ version=$2 AND expires=$3 AND claim_jkt IS NULL AND device IS NULL AND final_session IS NULL
+ FROM managed_invitations WHERE id=$1`, issued.ID, issued.Version, issued.Expires).Scan(&unused)
+	if err != nil || !unused {
+		t.Fatal("expected the unused invitation before its first claim", err)
+	}
 	f.now = time.Unix(issued.Expires, 0).UTC()
-	if date := claimWithoutChange(otherKey, firstClaim, http.StatusForbidden, []byte(`{"code":"access_denied"}`), 1); date != f.now.Format(http.TimeFormat) {
+	denied := []byte(`{"code":"access_denied"}`)
+	if date := checkClaim(otherKey, firstClaim, http.StatusForbidden, denied, 1, issued.ID); date != f.now.Format(http.TimeFormat) {
 		t.Fatal("first claim was not handled at the exact expiry boundary")
 	}
+	// A fresh proof for the same expired code cannot retire it twice.
+	claimWithoutChange(otherKey, firstClaim, http.StatusForbidden, denied, 1)
 	if live, err := api.Lookup(ctx, value.AccessToken, false); err != nil || live != binding {
 		t.Fatal("the original session or its owner changed after claim retries", err)
 	}
