@@ -322,7 +322,7 @@ jobs:
           python3 tools/check_route_diagnostic_startup.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_route_result_bff.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_download.py exit-country-core-tests.jsonl --stage ordinary
-          for scenario in TestConsoleArchiveDownloadRequiresFreshMFAAndExactScopedProof TestConsoleArchiveDownloadRejectsMalformedBinaryAndClosedSession; do
+          for scenario in TestConsoleArchiveDownloadRequiresFreshMFAAndExactScopedProof TestConsoleArchiveDownloadRejectsMalformedBinaryAndClosedSession TestHTTPSChatCookiesStaySecureWithFixtureIssuer TestChatSessionExpiresBeforeRelayOrRelease TestChatLogoutCancelsInFlightRelay TestChatRelayCancellationPreservesLiveSession; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-api" and .Test == "TestArchiveDownloadStartupRequiresSeparateClosedControlOIDC" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl

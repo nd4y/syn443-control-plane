@@ -73,6 +73,20 @@ with `enrollment-admin chat-admin` and an owner-only JSON grant file supplied in
 `SYN443_CHAT_ADMIN_GRANT` (`issuer`, `subject`, `enabled`). Never put that file in
 source control. Run existing schema migration before enabling chat.
 
+The web session and login cookies use Secure, HttpOnly, SameSite=Lax and the
+__Host- prefix for every HTTPS origin. Only a loopback HTTP browser fixture
+uses unprefixed cookies without Secure. A test issuer does not change the
+browser origin. The relay checks that the same session is still active after
+reading the request, before forwarding and before returning the response.
+A login replacement or expiry ends the old session. An interrupted request
+alone leaves the session available for retry.
+
+The visible web chat pauses requests after HTTP 429 for at least 60 seconds.
+Repeated failures increase this interval up to five minutes. A longer valid
+Retry-After in seconds takes precedence. Returning to the tab or using manual
+refresh does not shorten this delay. Retrying an unconfirmed send keeps the
+same message and upload identifiers.
+
 Enrollment config adds `chatEnabled`, `chatWebOrigin`, `chatWebClientId` and
 `chatWebAudience`, with an optional `chatWebIssuer`. Omit all web fields when
 only Android is enabled. The optional issuer pins a separate administrator realm;
