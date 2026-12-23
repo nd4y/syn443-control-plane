@@ -135,10 +135,16 @@ func TestPreparedAndSignedURLTestUDPRequiresUsableExit(t *testing.T) {
 		{"alias-to-vless", probe, alias, []string{"alias"}, true},
 		{"alias-to-http", probe, `{"tag":"alias","type":"direct","detour":"entry"}`, []string{"exit", "alias"}, false},
 		{"xhttp-h2-over-http", probe, xhttpPool, []string{"pool"}, true},
+		{"xhttp-string-alpn", probe, strings.Replace(xhttpPool, `["h2","h3"]`, `"h2"`, 1), []string{"pool"}, true},
+		{"xhttp-empty-alpn", probe, strings.Replace(xhttpPool, `["h2","h3"]`, `[]`, 1), []string{"pool"}, true},
+		{"xhttp-null-alpn", probe, strings.Replace(xhttpPool, `["h2","h3"]`, `null`, 1), []string{"pool"}, false},
+		{"xhttp-null-alpn-item", probe, strings.Replace(xhttpPool, `"h3"`, `null`, 1), []string{"pool"}, false},
 		{"xhttp-h3-over-http", probe, strings.Replace(xhttpPool, `"h2","h3"`, `"h3","h2"`, 1), []string{"pool"}, false},
 		// Change only ALPN, then only the download detour. Both controls
 		// must work so the failure isolates HTTP CONNECT's lack of UDP.
 		{"xhttp-h2-download-over-http", probe, split(`"auto"`, download), []string{"pool"}, true},
+		{"xhttp-null-download-alpn", probe, split(`"auto"`, strings.Replace(download, `["h2"]`, `null`, 1)), []string{"pool"}, false},
+		{"xhttp-null-download-item", probe, split(`"auto"`, strings.Replace(download, `["h2"]`, `["h2",null]`, 1)), []string{"pool"}, false},
 		{"xhttp-h3-download-over-http", probe, split(`"auto"`, h3), []string{"pool"}, false},
 		{"xhttp-h3-download-over-direct", probe, split(`"auto"`, strings.Replace(h3, `"entry"`, `"local"`, 1)), []string{"pool"}, true},
 		{"stream-up-with-download", probe, split(`"stream-up"`, download), []string{"pool"}, true},
