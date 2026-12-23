@@ -182,14 +182,25 @@ func (n udpNode) group(kind string, visit udpLookup) (udpPath, bool) {
 	return path, true
 }
 
-func (n udpNode) vlessCarrier(prefix udpPath, visit udpLookup, path *udpPath) bool {
+func (n udpNode) xhttpTransport() (udpNode, bool) {
 	var transport udpNode
 	var protocol string
 	if raw, ok := n["transport"]; ok && (json.Unmarshal(raw, &transport) != nil ||
 		!transport.canonical("type", "download") || !transport.text("type", &protocol)) {
-		return false
+		return nil, false
 	}
 	if protocol != "xhttp" {
+		return nil, true
+	}
+	return transport, true
+}
+
+func (n udpNode) vlessCarrier(prefix udpPath, visit udpLookup, path *udpPath) bool {
+	transport, ok := n.xhttpTransport()
+	if !ok {
+		return false
+	}
+	if transport == nil {
 		return prefix.tcp
 	}
 	mode, ok := transport.xhttpMode()
@@ -283,14 +294,15 @@ func (n udpNode) path(visit udpLookup) (udpPath, bool) {
 	return path, true
 }
 
-// ValidURLTestUDP checks the issued engine independently of graph compilation.
-// Callers have already checked the JSON for duplicate keys. Legacy engines
-// without an explicit UDP probe retain their original validation rules.
-func ValidURLTestUDP(outbounds []map[string]json.RawMessage) bool {
-	active := false
+// ValidOutboundCarriers checks the issued engine independently of compilation.
+// An empty or absent udp_url disables the DNS probe, not XHTTP's own carrier
+// requirements. Callers have already checked the JSON for duplicate keys.
+func ValidOutboundCarriers(outbounds []map[string]json.RawMessage) bool {
+	activeUDP := false
+	var xhttp []string
 	for _, raw := range outbounds {
 		node := udpNode(raw)
-		if !node.canonical("udp_url") {
+		if !node.canonical("udp_url", "transport") {
 			return false
 		}
 		if _, present := node["udp_url"]; present {
@@ -298,10 +310,19 @@ func ValidURLTestUDP(outbounds []map[string]json.RawMessage) bool {
 			if !node.text("udp_url", &target) || !node.text("type", &kind) || kind != "urltest" {
 				return false
 			}
-			active = active || target != ""
+			activeUDP = activeUDP || target != ""
+		}
+		if transport, ok := node.xhttpTransport(); !ok {
+			return false
+		} else if transport != nil {
+			var tag, kind string
+			if !node.text("tag", &tag) || tag == "" || !node.text("type", &kind) || kind != "vless" {
+				return false
+			}
+			xhttp = append(xhttp, tag)
 		}
 	}
-	if !active {
+	if !activeUDP && len(xhttp) == 0 {
 		return true
 	}
 	if len(outbounds) > 64 {
@@ -336,6 +357,16 @@ func ValidURLTestUDP(outbounds []map[string]json.RawMessage) bool {
 		}
 		paths[tag] = path
 		return path, true
+	}
+	// Without an active UDP probe only XHTTP and its reachable prefixes
+	// need this walk. Unrelated legacy paths keep their existing rules.
+	if !activeUDP {
+		for _, tag := range xhttp {
+			if _, ok := visit(tag); !ok {
+				return false
+			}
+		}
+		return true
 	}
 	for tag := range nodes {
 		if _, ok := visit(tag); !ok {
