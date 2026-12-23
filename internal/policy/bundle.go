@@ -138,7 +138,7 @@ func (p Payload) validate(now time.Time, signing bool) error {
 		return bad
 	}
 	outbounds, err := binding.OutboundsV1(extensions)
-	if err != nil || !routecheck.ValidURLTestUDP(outbounds) || !validRestrictedPlan(extensions, outbounds, caps) {
+	if err != nil || !routecheck.ValidOutboundCarriers(outbounds) || !validRestrictedPlan(extensions, outbounds, caps) {
 		return bad
 	}
 	// Old owner templates may still need the broker to materialize the

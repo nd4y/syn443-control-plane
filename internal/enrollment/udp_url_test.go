@@ -105,6 +105,47 @@ func checkPreparedAndSignedUDPProbe(t *testing.T, engine []byte, allowed bool) {
 	}
 }
 
+func TestPreparedAndSignedXHTTPCarriersWithoutUDPProbe(t *testing.T) {
+	const stream = `{"tag":"stream","type":"vless","server":"stream.example.invalid","server_port":443,
+        "uuid":"00000000-0000-0000-0000-000000000003","detour":"entry",
+        "tls":{"enabled":true,"server_name":"stream.example.invalid","alpn":["h2","h3"]},
+        "transport":{"type":"xhttp","mode":"stream-up"}}`
+	const socks = `{"tag":"relay","type":"socks","version":"5","server":"relay.example.invalid","server_port":1080}`
+	const mixed = `{"tag":"mixed","type":"selector","default":"relay","outbounds":["relay","entry"]}`
+	const download = `"download":{"server":"down.example.invalid","server_port":443,"tls":{"enabled":true,"alpn":"h3"}}`
+	h3 := strings.Replace(stream, `["h2","h3"]`, `["h3","h2"]`, 1)
+	split := strings.Replace(stream, `"mode":"stream-up"`, `"mode":"stream-up",`+download, 1)
+	for _, tc := range []struct {
+		name, exit string
+		allowed    bool
+	}{
+		{"h2-first-over-http", stream, true},
+		{"h3-first-over-http", h3, false},
+		{"h3-string-over-http", strings.Replace(h3, `["h3","h2"]`, `"h3"`, 1), false},
+		{"h3-over-socks5", strings.Replace(h3, `"entry"`, `"relay"`, 1), true},
+		{"h3-over-mixed-selector", strings.Replace(h3, `"entry"`, `"mixed"`, 1) + "," + mixed, false},
+		{"h3-without-detour", strings.Replace(h3, `"detour":"entry",`, "", 1), true},
+		{"download-inherits-http", split, false},
+		{"download-over-socks5", strings.Replace(split, `"download":{`, `"download":{"detour":"relay",`, 1), true},
+		{"invalid-second-alpn", strings.Replace(stream, `["h2","h3"]`, `["h2",null]`, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := socks + "," + tc.exit
+			t.Run("standalone", func(t *testing.T) {
+				engine := []byte(`{"outbounds":[{"tag":"entry","type":"http","server":"entry.example.invalid","server_port":8080},` +
+					nodes + `],"route":{"final":"stream"}}`)
+				checkPreparedAndSignedUDPProbe(t, engine, tc.allowed)
+			})
+			t.Run("absent", func(t *testing.T) {
+				checkPreparedAndSignedUDPProbe(t, issuedUDPProbeEngine(t, "", nodes, "exit", "stream"), tc.allowed)
+			})
+			t.Run("disabled", func(t *testing.T) {
+				checkPreparedAndSignedUDPProbe(t, issuedUDPProbeEngine(t, `"udp_url":""`, nodes, "exit", "stream"), tc.allowed)
+			})
+		})
+	}
+}
+
 func TestPreparedAndSignedURLTestUDPRequiresUsableExit(t *testing.T) {
 	const probe = `"udp_url":"udp://[2001:db8::53]:53?name=probe.example.invalid."`
 	const tcp = `{"tag":"tcp","type":"vless","server":"stream.example.invalid","server_port":443,"network":"tcp","uuid":"00000000-0000-0000-0000-000000000002"}`
