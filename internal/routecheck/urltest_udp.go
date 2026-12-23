@@ -115,12 +115,20 @@ func (n udpNode) carrier(prefix udpPath) bool {
 	if string(tls["enabled"]) == "true" && string(reality["enabled"]) != "true" {
 		var first string
 		if !tls.text("alpn", &first) {
-			var list []string
-			if json.Unmarshal(tls["alpn"], &list) != nil {
+			// Decoding straight into []string silently accepts null as
+			// an empty slice or element. Android checks the entire list.
+			var list []any
+			if json.Unmarshal(tls["alpn"], &list) != nil || list == nil {
 				return false
 			}
-			if len(list) > 0 {
-				first = list[0]
+			for i, value := range list {
+				token, ok := value.(string)
+				if !ok {
+					return false
+				}
+				if i == 0 {
+					first = token
+				}
 			}
 		}
 		if first == "h3" {
