@@ -1,5 +1,21 @@
 # Testing and release gates
 
+## UDP checks in issued URLTest groups
+
+An explicit `udp_url` requests a DNS A question through the selected path.
+The destination is a literal IPv4 or bracketed IPv6 resolver address with
+an optional port and an optional `name` question. An absent or empty field
+disables this probe. The group must always have a usable UDP member. Every
+member scheduled to receive the probe must support the destination family.
+HTTP CONNECT can carry a VLESS stream even though it cannot carry the DNS
+datagram as a standalone exit.
+
+The enrollment tests exercise issued configuration, preparation, signing
+and verification. Invalid inputs must leave the earlier assignment intact
+and must still fail signing with a recomputed content digest. IPv4-only
+overlay checks use a synthetic configuration. Actual DNS delivery through
+the native engine is tested in the Android repository.
+
 ## Provider and subscription acceptance
 
 The [pull request](https://github.com/nd4y/syn443-control-plane/actions/runs/50818532433)

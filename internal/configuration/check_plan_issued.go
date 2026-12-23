@@ -43,15 +43,17 @@ func validateAdaptiveCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 // while its value limits the family of targets that root may check.
 func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundCheckPlan, managedIPv6 map[string]bool) error {
 	type node struct {
-		Type    string   `json:"type"`
-		Tag     string   `json:"tag"`
-		Detour  string   `json:"detour"`
-		Network string   `json:"network"`
-		URL     string   `json:"url"`
-		Version string   `json:"version"`
-		Members []string `json:"outbounds"`
+		Type    string          `json:"type"`
+		Tag     string          `json:"tag"`
+		Detour  string          `json:"detour"`
+		Network string          `json:"network"`
+		URL     string          `json:"url"`
+		UDPURL  json.RawMessage `json:"udp_url"`
+		Version string          `json:"version"`
+		Members []string        `json:"outbounds"`
 	}
 	nodes := map[string]node{}
+	hasUDP := false
 	for _, raw := range outbounds {
 		var n node
 		if json.Unmarshal(raw, &n) != nil || n.Tag == "" {
@@ -61,6 +63,18 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 			return ErrInvalid
 		}
 		nodes[n.Tag] = n
+		hasUDP = hasUDP || n.UDPURL != nil
+	}
+	if hasUDP {
+		rawNodes := make([]map[string]json.RawMessage, len(outbounds))
+		for i, raw := range outbounds {
+			if json.Unmarshal(raw, &rawNodes[i]) != nil {
+				return ErrInvalid
+			}
+		}
+		if !routecheck.ValidURLTestUDP(rawNodes) {
+			return ErrInvalid
+		}
 	}
 	// Recompute the exit family for both compiled and independently issued
 	// engines. All alternatives must work. A proxy prefix dials the next hop
