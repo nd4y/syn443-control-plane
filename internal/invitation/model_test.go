@@ -78,7 +78,8 @@ func TestClaimBoundsAndProtectedDataDomains(t *testing.T) {
 		t.Fatal("invalid envelope key")
 	}
 	for _, value := range []any{store, base, Receipt{Token: "synthetic-secret"}, Issued{Link: "syn443://synthetic-secret"}, ClaimState{Nonce: "synthetic-secret"}, View{Thumbprint: "synthetic-secret"}} {
-		if strings.Contains(fmt.Sprintf("%v %#v", value, value), "synthetic-secret") {
+		rendered := fmt.Sprintf("%v %#v", value, value)
+		if strings.Contains(rendered, "synthetic-secret") || strings.Contains(rendered, base.Code) {
 			t.Fatal("secret formatter")
 		}
 	}
@@ -97,4 +98,54 @@ func TestClaimBoundsAndProtectedDataDomains(t *testing.T) {
 			t.Fatal("pairing comparison code", e)
 		}
 	}
+}
+
+func TestInvitationFormattingRedactsPrivateFieldsWithoutChangingWire(t *testing.T) {
+	const approvalJSON = `{"id":"invitation-a","version":2,"thumbprint":"synthetic-device","pairCode":"048531"}`
+	const envelopeJSON = `{"version":1,"action":"invite.approve","requestId":"synthetic-request","payload":` + approvalJSON + `}`
+	const keyJSON = `{"proof":"synthetic-proof","uri":"https://api.example.invalid/v1/invitations/claim","acceptedAt":1800000000}`
+	approval := Approval{ID: "invitation-a", Version: 2, Thumbprint: "synthetic-device", PairCode: "048531"}
+	envelope := Envelope{Version: 1, Action: "invite.approve", RequestID: "synthetic-request", Payload: json.RawMessage(approvalJSON)}
+	key := KeyReceipt{Proof: "synthetic-proof", URI: "https://api.example.invalid/v1/invitations/claim", AcceptedAt: 1800000000}
+	receipt := Receipt{Token: "synthetic-token", Proof: key.Proof, Body: []byte(envelopeJSON)}
+	claim := Claim{Code: "synthetic-invitation-code"}
+	issued := Issued{Link: "syn443://enroll/v1?code=" + claim.Code}
+	state := ClaimState{PairCode: approval.PairCode, Nonce: "synthetic-nonce"}
+	row := record{PairCode: state.PairCode, Nonce: state.Nonce, ApprovalReceipt: receipt.Body}
+	completed := Completion{}
+	completed.Session.AccessToken, completed.Session.RefreshToken = "synthetic-access", "synthetic-refresh"
+	publication := Publication{Enrollment: []byte("synthetic-enrollment")}
+	config := Config{EncryptionKey: "synthetic-key"}
+
+	check := func(label string, value, pointer any, wire string) {
+		t.Helper()
+		want := label + "([redacted])"
+		for _, input := range []any{value, pointer} {
+			for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
+				if fmt.Sprintf(format, input) != want {
+					t.Fatalf("unsafe invitation formatting for %T with %s", input, format)
+				}
+			}
+			if wire != "" {
+				if raw, err := json.Marshal(input); err != nil || string(raw) != wire {
+					t.Fatalf("changed invitation wire bytes for %T", input)
+				}
+			}
+		}
+	}
+	req := IssueRequest{Owner: "synthetic-owner", GrantHash: "synthetic-grant"}
+	check("InvitationIssueRequest", req, &req, "")
+	store := Store{}
+	check("InvitationStore", store, &store, "")
+	check("InvitationApproval", approval, &approval, approvalJSON)
+	check("InvitationEnvelope", envelope, &envelope, envelopeJSON)
+	check("InvitationKeyReceipt", key, &key, keyJSON)
+	check("InvitationAuthorityReceipt", receipt, &receipt, "")
+	check("InvitationClaim", claim, &claim, "")
+	check("IssuedInvitation", issued, &issued, "")
+	check("InvitationClaimState", state, &state, "")
+	check("InvitationView", row, &row, "")
+	check("InvitationCompletion", completed, &completed, "")
+	check("VerifiedInvitationPublication", publication, &publication, "")
+	check("InvitationRuntimeConfig", config, &config, "")
 }

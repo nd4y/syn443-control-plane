@@ -233,9 +233,10 @@ remains open.
 
 ## Status checks and automatic selection
 
-For **automatic route selection**, a status match alone cannot distinguish
-the expected service from a sign-in page or CAPTCHA. A selector or adaptive
-group that uses `https_status` must also require application evidence on
+A status match alone cannot distinguish the expected service from a sign-in
+page or CAPTCHA. This applies even when the expected response is 200 or an
+explicit redirect. A **required static route**, selector or adaptive group
+that uses `https_status` must also require application evidence on
 the same path. Use `https_body` for fixed content or `https_204` for an
 empty response. A validated exit address, exit country or SSH banner can
 also supply independent evidence where supported. TCP and TLS alone cannot.
@@ -244,6 +245,10 @@ In a named profile, every successful combination must include such a check.
 For example, `any(status, body)` is insufficient. Both `all(status, body)`
 and a two-of-three quorum over status, strict 204 and a banner qualify.
 A required gate also counts. A check on another outbound never counts.
-Standalone status diagnostics retain the requested method and status code.
-Existing automated plans relying on a status code alone must add the
-independent check before publication. No target or method is substituted.
+For a standalone status diagnostic, set `required` to `false` and keep the
+probe out of automatic selection. It retains its configured method and
+status code. Before updating the client, review existing required plans
+that rely only on a status code. Add the independent check on that same
+outbound, or explicitly make the check diagnostic if it need not gate
+readiness. The client rejects a weak required plan before starting the
+engine. The server and client never substitute a target or method.

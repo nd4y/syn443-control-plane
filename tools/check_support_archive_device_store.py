@@ -12,6 +12,7 @@ REQUIRED = frozenset((
     'TestSupportArchiveDeviceStoreJoinsRealSignersDPoPAndCiphertext',
     'TestSupportArchiveDeviceStoreRejectsHiddenSecretBeforePersistence',
     'TestSupportArchiveDeviceStoreRejectsUnconfirmedUploadsWithValidDPoP',
+    'TestSupportArchiveDeviceStoreRejectsUnknownVersions',
     'TestSupportArchiveDeviceStoreReadsIndependentSessionAuthority',
     'TestSupportArchiveDeviceStoreRejectsUnboundSessionAuthority',
     'TestSupportArchiveDeviceStoreWithholdsObsoleteSessionAuthority',

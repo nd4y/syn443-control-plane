@@ -68,8 +68,8 @@ func statusSelectorFixture(t *testing.T, checks []OutboundCheck) (CompiledGraph,
 func TestInternalSelectorStatusRequiresIndependentEvidence(t *testing.T) {
 	statusSelectionCases(t, func(t *testing.T, checks []OutboundCheck, accept bool) {
 		graph, settings := statusSelectorFixture(t, checks)
-		if _, err := routeChecks(graph, settings.RouteChecks); err != nil {
-			t.Fatal("valid diagnostic predicates failed before selection", err)
+		if _, err := routeChecks(graph, settings.RouteChecks); (err == nil) != accept {
+			t.Fatal("incorrect evidence decision for the required selector row", err)
 		}
 		if _, err := routeFailover(graph, settings); (err == nil) != accept {
 			t.Fatal("selector evidence decision differs from expected result", err)
@@ -118,7 +118,9 @@ func TestAdaptiveInternalStatusRequiresIndependentEvidenceAtCompilationAndIssuan
 	baseline := adaptiveIssuedFixture(t, 1, "INTERNAL")
 	verify := func(t *testing.T, row OutboundCheckPlan, accept bool) {
 		t.Helper()
-		if row.Validate() != nil {
+		diagnostic := row
+		diagnostic.Required = false
+		if diagnostic.Validate() != nil {
 			t.Fatal("invalid diagnostic fixture")
 		}
 		plan, profiles := adaptiveCompilerFixture(t, 1, "INTERNAL")
@@ -153,25 +155,59 @@ func TestAdaptiveInternalStatusRequiresIndependentEvidenceAtCompilationAndIssuan
 
 func TestStandaloneStatusChecksRemainAvailableOutsideAutomaticSelection(t *testing.T) {
 	statusPredicates(t, func(t *testing.T, status OutboundCheck) {
-		for _, required := range []bool{false, true} {
-			for _, plan := range []OutboundCheckPlan{
-				{Outbound: "entry", Required: required, Checks: []OutboundCheck{status}},
-				{Outbound: "entry", Required: required, Profile: v2Profile(status)},
-			} {
-				settings := networkBase()
-				settings.RouteChecks = []OutboundCheckPlan{plan}
-				raw, err := CompileNetwork(networkGraph(t), settings)
-				if err != nil || ValidateIssuedCheckPlans(raw) != nil {
-					t.Fatal("standalone diagnostic was restricted by the selection rule", err)
-				}
-				var issued struct {
-					Plans []OutboundCheckPlan `json:"route_checks"`
-				}
-				if json.Unmarshal(raw, &issued) != nil || len(issued.Plans) != 1 ||
-					issued.Plans[0].Required != required || !slices.Equal(issued.Plans[0].AllChecks(), []OutboundCheck{status}) {
-					t.Fatal("standalone diagnostic predicate changed")
-				}
+		for _, plan := range []OutboundCheckPlan{
+			{Outbound: "entry", Checks: []OutboundCheck{status}},
+			{Outbound: "entry", Profile: v2Profile(status)},
+		} {
+			settings := networkBase()
+			settings.RouteChecks = []OutboundCheckPlan{plan}
+			raw, err := CompileNetwork(networkGraph(t), settings)
+			if err != nil || ValidateIssuedCheckPlans(raw) != nil {
+				t.Fatal("standalone diagnostic was restricted by the selection rule", err)
+			}
+			var issued struct {
+				Plans []OutboundCheckPlan `json:"route_checks"`
+			}
+			if json.Unmarshal(raw, &issued) != nil || len(issued.Plans) != 1 ||
+				issued.Plans[0].Required || !slices.Equal(issued.Plans[0].AllChecks(), []OutboundCheck{status}) {
+				t.Fatal("standalone diagnostic predicate changed")
 			}
 		}
+	})
+}
+
+func TestRequiredStaticStatusRequiresIndependentEvidenceOnTheSamePath(t *testing.T) {
+	graph := networkGraph(t)
+	base, err := CompileNetwork(graph, networkBase())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(t *testing.T, row OutboundCheckPlan, accept bool) {
+		t.Helper()
+		settings := networkBase()
+		// A different outbound cannot supply the missing application check.
+		settings.RouteChecks = []OutboundCheckPlan{row, {Outbound: "socks", Required: true, Checks: []OutboundCheck{
+			{Method: "https_204", Target: "https://service.example.invalid/no-content"},
+		}}}
+		raw, err := CompileNetwork(graph, settings)
+		if (err == nil) != accept || accept && ValidateIssuedCheckPlans(raw) != nil {
+			t.Fatal("incorrect required static evidence at compilation", err)
+		}
+		root := adaptiveIssuedDecode(t, base)
+		root["route_checks"] = settings.RouteChecks
+		if (ValidateIssuedCheckPlans(adaptiveIssuedMarshal(t, root)) == nil) != accept {
+			t.Fatal("incorrect evidence in independently issued static engine")
+		}
+	}
+	statusSelectionCases(t, func(t *testing.T, checks []OutboundCheck, accept bool) {
+		verify(t, OutboundCheckPlan{Outbound: "entry", Required: true, Checks: checks}, accept)
+		verify(t, OutboundCheckPlan{Outbound: "entry", Required: true, Profile: v2Profile(checks...)}, accept)
+	})
+	t.Run("alternative", func(t *testing.T) {
+		statusPredicates(t, func(t *testing.T, status OutboundCheck) {
+			profile := v2Profile(status, OutboundCheck{Method: "https_204", Target: "https://service.example.invalid/no-content"})
+			profile.Stages = []OutboundCheckExpr{{Any: profile.Stages}}
+			verify(t, OutboundCheckPlan{Outbound: "entry", Required: true, Profile: profile}, false)
+		})
 	})
 }

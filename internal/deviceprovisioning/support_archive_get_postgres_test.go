@@ -191,6 +191,67 @@ func TestSupportArchiveGetPreservesStoredStateAcrossCommandExpiry(t *testing.T) 
 	d.upload.rows(t, 1)
 }
 
+func TestSupportArchiveGetAfterActualPurge(t *testing.T) {
+	d := newArchiveDownloadFixture(t)
+	if _, err := fixtureOwner.Exec(ArchiveGetSchema); err != nil {
+		t.Fatal(err)
+	}
+	f := archiveGetFixture{d.chain.archiveControlFixture}
+	f.f.api.Clock = d.now
+	f.allow(t)
+	wire, sealed, binding, _ := d.upload.stored(t)
+	receipt, err := supportarchive.DecodeUploadReceipt(wire)
+	if err != nil || receipt.CommandID != f.id || receipt.UploadHash != identity.Hash(d.frame) ||
+		binding.ExpiresAtMs <= d.upload.first.Command.ExpiresAtMs {
+		t.Fatal("expected an accepted upload with an independent retention window")
+	}
+	archiveID := identity.Hash([]byte("syn443/support-archive/receipt/v1\x00" + f.id))
+	var acceptanceID int64
+	err = fixtureOwner.QueryRowContext(t.Context(), `SELECT id FROM catalog_audit
+ WHERE action='support.archive.upload.accept' AND target=$1 AND request_id=$2 AND actor=$3
+ AND observed_at=$4 AND before_hash=$5 AND after_hash=$6 AND outcome='allowed'`,
+		archiveID, f.id, f.request.TargetDevice, receipt.AcceptedAtMs/1000,
+		identity.Hash([]byte(d.upload.first.Compact)), receipt.UploadHash).Scan(&acceptanceID)
+	if err != nil {
+		t.Fatal("missing original upload audit", err)
+	}
+
+	// Read while retained. Only the owner cleanup has an exact, fixed cutoff.
+	d.clock.Store(d.upload.first.Command.ExpiresAtMs)
+	d.refreshPrincipal()
+	f.expect(t, "before-purge", "stored")
+	d.clock.Store(binding.ExpiresAtMs - 1)
+	if n, err := supportarchive.PurgeExpired(t.Context(), fixtureOwner, d.now(), 1); err != nil || n != 0 {
+		t.Fatal("purged before the retention deadline", n, err)
+	}
+	d.upload.rows(t, 1)
+	d.clock.Store(binding.ExpiresAtMs)
+	d.refreshPrincipal()
+	for i, label := range []string{"after-purge", "after-repeated-purge"} {
+		if n, err := supportarchive.PurgeExpired(t.Context(), fixtureOwner, d.now(), 1); err != nil || n != 1-i {
+			t.Fatal("unexpected committed purge count", label, n, err)
+		}
+		f.expect(t, label, "expired")
+		d.deny(t, label)
+		var removed, accepted, purged bool
+		err := fixtureOwner.QueryRowContext(t.Context(), `SELECT
+ NOT EXISTS (SELECT 1 FROM managed_support_archive_receipts WHERE archive_id=$1 OR command_id=$2)
+ AND NOT EXISTS (SELECT 1 FROM managed_support_archive_ciphertexts WHERE archive_id=$1)
+ AND NOT EXISTS (SELECT 1 FROM managed_support_archive_upload_receipts WHERE archive_id=$1),
+ (SELECT count(*)=1 AND bool_and(id=$3 AND request_id=$2 AND outcome='allowed')
+  FROM catalog_audit WHERE action='support.archive.upload.accept' AND target=$1),
+ (SELECT count(*)=1 AND bool_and(actor='' AND request_id=$2 AND observed_at=$4
+  AND before_hash=$5 AND after_hash='' AND outcome='allowed')
+  FROM catalog_audit WHERE action='support.archive.purge' AND target=$1)`,
+			archiveID, f.id, acceptanceID, binding.ExpiresAtMs/1000, archiveDeviceStoreHash(sealed)).
+			Scan(&removed, &accepted, &purged)
+		if err != nil || !removed || !accepted || !purged || d.audits(t) != 0 {
+			t.Fatal("purge left stored data or changed the audit lineage", label, err)
+		}
+	}
+	f.checkAudits(t, 3)
+}
+
 func TestSupportArchiveGetRejectsForeignOrReplacedAuthority(t *testing.T) {
 	f := newArchiveGetFixture(t)
 	const read = "public.managed_support_archive_control_get(text,text,text,text,text,bigint,bigint,bigint,bigint)"

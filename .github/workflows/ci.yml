@@ -220,13 +220,13 @@ jobs:
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/policy" and .Test == "TestConsoleSettingsCannotEraseAnUnrepresentableDetour" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
-          for scenario in TestHTTPSBodyRequiresClosedDigestAndPortableTarget; do
+          for scenario in TestHTTPSBodyRequiresClosedDigestAndPortableTarget TestRequiredStatusProofFollowsEveryProfileBranch; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/routecheck" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
-          for scenario in TestHTTPSBodyDigestBindsProfileAndFailover TestHTTPSBodyEmbeddedContractMatchesRouteChecks; do
+          for scenario in TestHTTPSBodyDigestBindsProfileAndFailover TestHTTPSBodyEmbeddedContractMatchesRouteChecks TestRequiredStaticStatusRequiresIndependentEvidenceOnTheSamePath; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
-          for scenario in TestPreparedHTTPSBodyRequiresIndependentApproval; do
+          for scenario in TestPreparedHTTPSBodyRequiresIndependentApproval TestRequiredStatusOnlyCannotBypassPreparedOrSignedPolicy; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
           for scenario in TestAdaptiveNetworkRequiresHTTPSBodyCapability; do
@@ -1324,10 +1324,13 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
+          for test in TestInvitationFormattingRedactsPrivateFieldsWithoutChangingWire TestClaimBoundsAndProtectedDataDomains; do
+            jq -es --arg test "$test" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/invitation" and .Test == $test and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
+          done
           for test in TestDiagnosticWindowHTTPRequiresExactDeviceActionAndFreshAssurance TestDiagnosticWindowConcurrentCreateCommitsAtMostOneRequest TestDiagnosticWindowOrderSurvivesClockReversalAndReplay; do
             jq -es --arg test "$test" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $test and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
-          for scenario in TestSQLNetworkAuthorityPublishesOnlyNegotiatedHTTPSBody; do
+          for scenario in TestSQLNetworkAuthorityPublishesOnlyNegotiatedHTTPSBody TestSQLRequiredStatusOnlyCannotReplacePublishedPolicy; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
           for scenario in TestSQLInvitationLostRepliesReserveOneNetBirdKeyAndPeer TestRevocationStatusRequiresDeviceReadAndReturnsOnlyFiveFields TestRevocationStatusSummarizesEveryBrokerOperation TestRevocationStatusRejectsExpiredAuthorityAndUnsafeRole TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice TestSQLRestrictedNetBirdDeviceLayerChangesReserveWithoutRotatingIdentity; do

@@ -58,12 +58,14 @@ func archiveDeviceStoreHash(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+const archiveDeviceHealthV1 = `{"schemaVersion":1,"phase":"Off","reason":"user_stop"}`
+
 func (f *archiveDeviceStoreFixture) upload(t *testing.T, alternate bool) ([]byte, supportarchive.UploadParts) {
 	t.Helper()
-	return f.uploadHealth(t, alternate, []byte(`{"schemaVersion":1,"phase":"Off","reason":"user_stop"}`))
+	return f.uploadProjection(t, alternate, 1, []byte(archiveDeviceHealthV1))
 }
 
-func (f *archiveDeviceStoreFixture) uploadHealth(t *testing.T, alternate bool, health []byte) ([]byte, supportarchive.UploadParts) {
+func (f *archiveDeviceStoreFixture) uploadProjection(t *testing.T, alternate bool, manifestVersion int, health []byte) ([]byte, supportarchive.UploadParts) {
 	t.Helper()
 	var rows []map[string]any
 	for _, name := range []string{"versions.json", "capabilities.json", "effective-config.json", "health.json", "events.jsonl", "checks.json", "overlay.json", "crashes.json", "native-stacks.json"} {
@@ -73,7 +75,7 @@ func (f *archiveDeviceStoreFixture) uploadHealth(t *testing.T, alternate bool, h
 		}
 		rows = append(rows, row)
 	}
-	manifest, err := json.Marshal(map[string]any{"schemaVersion": 1, "product": "SYN443", "complete": false, "components": rows})
+	manifest, err := json.Marshal(map[string]any{"schemaVersion": manifestVersion, "product": "SYN443", "complete": false, "components": rows})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,12 +120,13 @@ func (f *archiveDeviceStoreFixture) uploadHealth(t *testing.T, alternate bool, h
 }
 
 const archiveSessionPath = "/v1/device/support-archive/authority"
+const archiveUploadMediaV1 = "application/vnd.syn443.support-archive.v1"
 
 func (f *archiveDeviceStoreFixture) httpRequest(t *testing.T, path string, raw, signedBody []byte) *http.Request {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
 	r.RemoteAddr = "127.0.0.1:49001"
-	r.Header.Set("Content-Type", "application/vnd.syn443.support-archive.v1")
+	r.Header.Set("Content-Type", archiveUploadMediaV1)
 	if path == "/v1/device/support-archive/offer" || path == archiveSessionPath {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -393,26 +396,78 @@ func TestSupportArchiveDeviceStoreJoinsRealSignersDPoPAndCiphertext(t *testing.T
 	}
 }
 
-func TestSupportArchiveDeviceStoreRejectsUnconfirmedUploadsWithValidDPoP(t *testing.T) {
+func (f *archiveDeviceStoreFixture) verifiedUpload(t *testing.T, seen map[string]bool, media string, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
 	const path = "/v1/device/support-archive/upload"
+	// Verify even when the media type will be rejected before proof validation.
+	req := f.httpRequest(t, path, body, body)
+	req.Header.Set("Content-Type", media)
+	proof, err := identity.VerifyProof(req.Header.Get("DPoP"), identity.ProofContext{
+		Method: http.MethodPost, URI: f.api.Origin + path, Token: f.session.AccessToken,
+		Nonce: f.session.Nonce, BodyHash: identity.Hash(body), Now: f.api.Clock(),
+	})
+	if err != nil || proof.Thumbprint != f.first.Command.KeyThumbprint || seen[proof.Claims.Jti] {
+		t.Fatal("expected a fresh device proof bound to the exact upload")
+	}
+	seen[proof.Claims.Jti] = true
+	reply := httptest.NewRecorder()
+	f.api.ServeHTTP(reply, req)
+	return reply
+}
+
+func TestSupportArchiveDeviceStoreRejectsUnknownVersions(t *testing.T) {
+	f := newArchiveDeviceStoreFixture(t, nil)
+	approved, parts := f.upload(t, false)
+	seen := make(map[string]bool)
+	reject := func(name string, media string, body []byte, status int, response string) {
+		t.Helper()
+		reply := f.verifiedUpload(t, seen, media, body)
+		if reply.Code != status || !bytes.Equal(bytes.TrimSpace(reply.Body.Bytes()), []byte(response)) {
+			t.Fatal("unexpected archive version response", name, reply.Code)
+		}
+		f.rows(t, 0)
+	}
+	const invalid = `{"code":"invalid_support_archive"}`
+	headerV2 := bytes.Clone(approved)
+	binary.BigEndian.PutUint16(headerV2[8:10], 2)
+	reject("binary header", archiveUploadMediaV1, headerV2, http.StatusBadRequest, invalid)
+
+	// WriteUpload refuses unknown confirmation versions. Replace just the
+	// equal-length canonical JSON segment, leaving every hash and length valid.
+	confirmation := parts.Confirmation
+	confirmation.SchemaVersion = 2
+	metadata, err := archiveCanonical(confirmation)
+	if err != nil || len(metadata) != len(parts.ConfirmationBytes) || bytes.Equal(metadata, parts.ConfirmationBytes) {
+		t.Fatal("failed to isolate the confirmation schema version")
+	}
+	confirmationV2 := bytes.Clone(approved)
+	copy(confirmationV2[supportarchive.UploadHeaderBytes:], metadata)
+	reject("confirmation", archiveUploadMediaV1, confirmationV2, http.StatusBadRequest, invalid)
+	reject("media type", "application/vnd.syn443.support-archive.v2", approved, http.StatusBadRequest, invalid)
+
+	// Rebuild both copies of the manifest, ZIP checksums and confirmation
+	// hashes so the upload passes framing and reaches remote content validation.
+	const denied = `{"code":"access_denied"}`
+	manifestV2, _ := f.uploadProjection(t, false, 2, []byte(archiveDeviceHealthV1))
+	reject("manifest", archiveUploadMediaV1, manifestV2, http.StatusForbidden, denied)
+	healthV2, _ := f.uploadProjection(t, false, 1, []byte(`{"schemaVersion":2,"phase":"Off","reason":"user_stop"}`))
+	reject("health", archiveUploadMediaV1, healthV2, http.StatusForbidden, denied)
+
+	accepted := f.verifiedUpload(t, seen, archiveUploadMediaV1, approved)
+	receipt, err := supportarchive.DecodeUploadReceipt(accepted.Body.Bytes())
+	if accepted.Code != http.StatusOK || err != nil || receipt.CommandID != f.id || receipt.UploadHash != identity.Hash(approved) {
+		t.Fatal("version one upload failed after rejecting incompatible versions", accepted.Code)
+	}
+	f.rows(t, 1)
+}
+
+func TestSupportArchiveDeviceStoreRejectsUnconfirmedUploadsWithValidDPoP(t *testing.T) {
 	f := newArchiveDeviceStoreFixture(t, nil)
 	approved, parts := f.upload(t, false)
 	seen := make(map[string]bool)
 	post := func(body []byte) *httptest.ResponseRecorder {
 		t.Helper()
-		// Prove this exact transmission independently of the decision inside it.
-		req := f.httpRequest(t, path, body, body)
-		proof, err := identity.VerifyProof(req.Header.Get("DPoP"), identity.ProofContext{
-			Method: http.MethodPost, URI: f.api.Origin + path, Token: f.session.AccessToken,
-			Nonce: f.session.Nonce, BodyHash: identity.Hash(body), Now: f.api.Clock(),
-		})
-		if err != nil || proof.Thumbprint != f.first.Command.KeyThumbprint || seen[proof.Claims.Jti] {
-			t.Fatal("expected a fresh device proof bound to the exact upload")
-		}
-		seen[proof.Claims.Jti] = true
-		reply := httptest.NewRecorder()
-		f.api.ServeHTTP(reply, req)
-		return reply
+		return f.verifiedUpload(t, seen, archiveUploadMediaV1, body)
 	}
 
 	// WriteUpload refuses invalid confirmations. Rebuild only the confirmation
@@ -482,7 +537,7 @@ func TestSupportArchiveDeviceStoreRejectsHiddenSecretBeforePersistence(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		return f.uploadHealth(t, false, health)
+		return f.uploadProjection(t, false, 1, health)
 	}
 
 	// Bind each device confirmation to its exact ZIP and manifest. Only the
