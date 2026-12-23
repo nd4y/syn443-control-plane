@@ -1330,7 +1330,7 @@ jobs:
           for test in TestDiagnosticWindowHTTPRequiresExactDeviceActionAndFreshAssurance TestDiagnosticWindowConcurrentCreateCommitsAtMostOneRequest TestDiagnosticWindowOrderSurvivesClockReversalAndReplay; do
             jq -es --arg test "$test" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $test and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
-          for scenario in TestSQLNetworkAuthorityPublishesOnlyNegotiatedHTTPSBody TestSQLRequiredStatusOnlyCannotReplacePublishedPolicy; do
+          for scenario in TestSQLNetworkAuthorityPublishesOnlyNegotiatedHTTPSBody TestSQLRequiredStatusOnlyCannotReplacePublishedPolicy TestSQLApprovedInvitationPublishesAndRetrievesBoundPolicyWhenIdPFailsAfterApproval; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
           for scenario in TestSQLInvitationLostRepliesReserveOneNetBirdKeyAndPeer TestRevocationStatusRequiresDeviceReadAndReturnsOnlyFiveFields TestRevocationStatusSummarizesEveryBrokerOperation TestRevocationStatusRejectsExpiredAuthorityAndUnsafeRole TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice TestSQLRestrictedNetBirdDeviceLayerChangesReserveWithoutRotatingIdentity; do

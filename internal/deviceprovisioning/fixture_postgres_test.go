@@ -107,6 +107,11 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureForIssuer(t, "https://identity.example.invalid/realms/test")
+}
+
+func newFixtureForIssuer(t *testing.T, issuer string) *fixture {
+	t.Helper()
 	// Bound shared setup as well as the operation under test. A stuck setup must
 	// identify its finite stage rather than consume the entire package deadline.
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -127,11 +132,11 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(e)
 	}
 	thumb, _ := identity.PublicJWK(&key.PublicKey).Thumbprint()
-	v := &verifier{identity.Principal{Issuer: "https://identity.example.invalid/realms/test", Subject: "synthetic-admin", Thumbprint: thumb, Expires: now.Unix() + 300, AuthTime: now.Unix(), ACR: "urn:syn443:loa:2", Methods: []string{"otp"}, Scope: "syn443.control"}}
+	v := &verifier{identity.Principal{Issuer: issuer, Subject: "synthetic-admin", Thumbprint: thumb, Expires: now.Unix() + 300, AuthTime: now.Unix(), ACR: "urn:syn443:loa:2", Methods: []string{"otp"}, Scope: "syn443.control"}}
 	owner := identity.Hash([]byte(v.p.Issuer + "\x00synthetic-user"))
 	grant := identity.Hash([]byte("synthetic-grant"))
 	actor := identity.Hash([]byte(v.p.Issuer + "\x00" + v.p.Subject))
-	if _, e = fixtureOwner.ExecContext(ctx, `INSERT INTO identity_accounts(owner,issuer,subject,enabled,device_limit,valid_until,grant_hash) VALUES($1,'https://identity.example.invalid/realms/test','synthetic-user',true,2,$2,$3)`, owner, now.Unix()+86400, grant); e != nil {
+	if _, e = fixtureOwner.ExecContext(ctx, `INSERT INTO identity_accounts(owner,issuer,subject,enabled,device_limit,valid_until,grant_hash) VALUES($1,$2,'synthetic-user',true,2,$3,$4)`, owner, issuer, now.Unix()+86400, grant); e != nil {
 		if ctx.Err() != nil {
 			t.Fatal("fixture_setup_account_insert_canceled")
 		}
@@ -208,11 +213,15 @@ func signedMethod(t *testing.T, key *ecdsa.PrivateKey, method, uri, token, nonce
 }
 func (f *fixture) adminCall(t *testing.T, action string, payload any) (any, error) {
 	t.Helper()
+	return f.adminCallWithToken(t, token, action, payload)
+}
+func (f *fixture) adminCallWithToken(t *testing.T, access, action string, payload any) (any, error) {
+	t.Helper()
 	id, _ := random()
 	body, _ := json.Marshal(payload)
 	raw, _ := json.Marshal(invitation.Envelope{1, action, id, body})
-	proof := signed(t, f.key, f.admin.ControlOrigin+"/v1/control/action", token, "", raw, f.now)
-	return f.admin.Dispatch(context.Background(), token, proof, raw, f.now)
+	proof := signed(t, f.key, f.admin.ControlOrigin+"/v1/control/action", access, "", raw, f.now)
+	return f.admin.Dispatch(context.Background(), access, proof, raw, f.now)
 }
 func (f *fixture) issue(t *testing.T) invitation.Issued {
 	t.Helper()

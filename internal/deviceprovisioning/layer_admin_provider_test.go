@@ -26,6 +26,8 @@ type configurationAdminOIDCFixture struct {
 	key                           *rsa.PrivateKey
 	adminIssuer, deviceIssuer     string
 	adminMetadata, deviceMetadata atomic.Int32
+	unavailable                   atomic.Bool
+	unavailableRequests           atomic.Int32
 }
 
 func newConfigurationAdminOIDCFixture(t *testing.T) *configurationAdminOIDCFixture {
@@ -59,6 +61,11 @@ func newConfigurationAdminOIDCFixture(t *testing.T) *configurationAdminOIDCFixtu
 			http.NotFound(w, r)
 			return
 		}
+		if f.unavailable.Load() {
+			f.unavailableRequests.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/realms/admin/.well-known/openid-configuration", "/realms/device/.well-known/openid-configuration":
@@ -77,11 +84,16 @@ func newConfigurationAdminOIDCFixture(t *testing.T) *configurationAdminOIDCFixtu
 
 func (f *configurationAdminOIDCFixture) token(t *testing.T, issuer, client, subject, thumbprint string, now time.Time) string {
 	t.Helper()
+	return f.signedToken(t, issuer, "syn443-control-api", client, subject, thumbprint, "openid syn443.control", now)
+}
+
+func (f *configurationAdminOIDCFixture) signedToken(t *testing.T, issuer, audience, client, subject, thumbprint, scope string, now time.Time) string {
+	t.Helper()
 	header, _ := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": "synthetic-oidc-key"})
 	claims, e := json.Marshal(map[string]any{
-		"iss": issuer, "sub": subject, "aud": "syn443-control-api", "azp": client,
+		"iss": issuer, "sub": subject, "aud": audience, "azp": client,
 		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "auth_time": now.Unix(),
-		"acr": "urn:syn443:loa:2", "amr": []string{"otp"}, "scope": "openid syn443.control",
+		"acr": "urn:syn443:loa:2", "amr": []string{"otp"}, "scope": scope,
 		"cnf": map[string]string{"jkt": thumbprint},
 	})
 	if e != nil {
