@@ -226,7 +226,9 @@ jobs:
           for scenario in TestHTTPSBodyDigestBindsProfileAndFailover TestHTTPSBodyEmbeddedContractMatchesRouteChecks TestRequiredStaticStatusRequiresIndependentEvidenceOnTheSamePath; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/configuration" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
-          for scenario in TestPreparedHTTPSBodyRequiresIndependentApproval TestRequiredStatusOnlyCannotBypassPreparedOrSignedPolicy; do
+          for scenario in TestPreparedHTTPSBodyRequiresIndependentApproval TestRequiredStatusOnlyCannotBypassPreparedOrSignedPolicy \
+            TestPreparedAndSignedURLTestUDPRequiresUsableExit TestPreparedAndSignedURLTestUDPValidatesLiteralAndQuestion \
+            TestIssuedURLTestUDPRequiresIPv6OnEveryScheduledBranch; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           done
           for scenario in TestAdaptiveNetworkRequiresHTTPSBodyCapability; do
