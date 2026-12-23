@@ -2572,8 +2572,9 @@
     },
     {
       "id": "CHAT-03",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
+        "docs/implementation-status.md#invitation-routing-and-support-chat-acceptance",
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
@@ -2587,7 +2588,8 @@
         "docs/implementation-status.md#evidence-index-and-register-semantics",
         "docs/chat-acceptance-20261115.md"
       ],
-      "text": "Сервер проверяет активную сессию, владельца и административное право при каждой операции чтения/записи/загрузки. Отзыв права или устройства прекращает дальнейший доступ; локальный кэш и роль из UI не являются разрешением. Веб-вход использует Keycloak OAuth 2.0 Authorization Code с PKCE, отдельный client/audience и подтверждение владения ключом DPoP. Отдельный frontend/BFF проверяет подписанный access token по pinned issuer/audience/client/key и хранит токены только в ограниченной по времени серверной сессии; браузеру выдаётся HttpOnly/Secure/SameSite cookie с проверкой Origin/CSRF. Непроверенный ID token не используется для идентификации. Device session не даёт административных прав сама по себе."
+      "text": "Сервер проверяет активную сессию, владельца и административное право при каждой операции чтения/записи/загрузки. Отзыв права или устройства прекращает дальнейший доступ; локальный кэш и роль из UI не являются разрешением. Веб-вход использует Keycloak OAuth 2.0 Authorization Code с PKCE, отдельный client/audience и подтверждение владения ключом DPoP. Отдельный frontend/BFF проверяет подписанный access token по pinned issuer/audience/client/key и хранит токены только в ограниченной по времени серверной сессии; браузеру выдаётся HttpOnly/Secure/SameSite cookie с проверкой Origin/CSRF. Непроверенный ID token не используется для идентификации. Device session не даёт административных прав сама по себе.",
+      "implementationScope": "The server enforces owner, active session and role for each operation. The web relay binds login to the browser and DPoP key, checks the signed access token, and enforces the earlier of its signed expiry and the issuer lifetime before releasing a response."
     },
     {
       "id": "CHAT-04",
@@ -3862,12 +3864,13 @@
     {
       "id": "AC34",
       "specRow": " Неподдерживаемая URI-схема, чужой origin, истёкшее/повторное приглашение, поддельная роль | Привязка отклонена без выдачи VPN/admin секретов и изменения действующего аккаунта |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
+        "docs/implementation-status.md#invitation-routing-and-support-chat-acceptance",
         "internal/invitation/store_postgres_test.go#TestSQLInvitationWrongKeyExpiryMFAAndRevocation",
         "internal/deviceprovisioning/invitations_postgres_test.go#TestSQLInvitationToPublisherToNormalSessionAndCancellation"
       ],
-      "implementationScope": "The HTTP fixture checks a signed forged role before and after enrollment and a second claimant with a fresh key. It compares the account, grants, device, invitation and session before and after denial. The original claimant can recover its status. Separate SQL fixtures cover expiry and attempted reassignment. Cross-client verification awaits protected results."
+      "implementationScope": "The Android parser rejects a substituted origin, an unsupported scheme and a forged role. An active account keeps its session, policy and keys. PostgreSQL checks a first claim at exact expiry, a repeated proof and a second claimant without a second session or a change of owner."
     },
     {
       "id": "AC35",
@@ -3884,12 +3887,13 @@
     {
       "id": "AC36",
       "specRow": " Keycloak недоступен, enrollment API доступен | Одобренное приглашение получает конфиг без IdP; недоступный enrollment объясняется как сеть, а не ошибка Keycloak |",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
+        "docs/implementation-status.md#invitation-routing-and-support-chat-acceptance",
         "docs/invitations.md",
         "internal/deviceprovisioning/invitations_postgres_test.go"
       ],
-      "remainingScope": "The approved, published invitation completed with the original key and fetched a verified policy during a real simulated HTTP 503 from the IdP. Android device UX when the enrollment API itself is unavailable and a publication still awaits IdP verification remain open."
+      "implementationScope": "An approved manual invitation retrieves the assigned policy while the issuer returns HTTP 503. Coverage includes publication after approval with a running publisher and restarted API access to an existing policy. Android distinguishes enrollment transport and service errors and retains the original key for retry."
     },
     {
       "id": "AC37",
@@ -3991,14 +3995,20 @@
     {
       "id": "AC47",
       "specRow": " Сбой общего entry, DNS или единственного check endpoint | Причина локализована; независимые exit/профили не дисквалифицированы без evidence |",
-      "status": "planned",
-      "evidence": []
+      "status": "verified",
+      "evidence": [
+        "docs/implementation-status.md#invitation-routing-and-support-chat-acceptance"
+      ],
+      "implementationScope": "A packaged native engine reports a shared first-hop refusal or DNS failure to two route groups. Android keeps independent paths eligible and requires a verified comparison for a shared check endpoint."
     },
     {
       "id": "AC48",
       "specRow": " Прямой путь и цепочки при разных history/energy/latency/confidence | Жёсткие фильтры и лексикографический порядок соблюдены, стоимость/квота не подменяют безопасность или exit |",
-      "status": "planned",
-      "evidence": []
+      "status": "verified",
+      "evidence": [
+        "docs/implementation-status.md#invitation-routing-and-support-chat-acceptance"
+      ],
+      "implementationScope": "Direct and chained candidates must meet entry, exit, capability and evidence constraints before ranking by stability history, estimated energy, latency band, confidence and stable identifier. Unsupported pricing and quota inputs cannot bypass admission."
     },
     {
       "id": "AC49",
@@ -4490,8 +4500,9 @@
     },
     {
       "id": "AC95",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
+        "docs/implementation-status.md#invitation-routing-and-support-chat-acceptance",
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
@@ -4501,7 +4512,7 @@
         "docs/implementation-status.md#invitation-and-routing-evidence"
       ],
       "specRow": " Видео с rotation/audio, encoder failure, отмена и нехватка места | MP4/H.264/AAC в лимите, прогресс/отмена и cleanup; нет отправки большого оригинала или зависшего UI |",
-      "remainingScope": "Recheck real encoder cancellation and cleanup on all emulator APIs after the native codec crash on API 35. Hardware codec coverage is separate."
+      "implementationScope": "Video export on Android API 29, 35 and 37.0 preserves rotation and audio within the MP4 H.264/AAC size limit. Tests cover progress, cancellation after export starts, blocked startup, cleanup and injected storage or encoder failures."
     },
     {
       "id": "AC96",
@@ -4524,6 +4535,7 @@
       "id": "AC97",
       "status": "verified",
       "evidence": [
+        "docs/implementation-status.md#invitation-routing-and-support-chat-acceptance",
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
         "internal/enrollment/chat_postgres_test.go",
@@ -4538,12 +4550,14 @@
         "internal/enrollment/chat_postgres_test.go#TestChatLinkedAttachmentRechecksDownloadAuthorityForEveryPart",
         "internal/enrollment/chat_privacy_postgres_test.go#TestChatCredentialsStayOutOfSQLResponsesAndStandardLogs"
       ],
-      "specRow": " HTML/SVG/имена с путями, XSS-текст, обход download по ID | Текст экранирован, файлы не исполняются, attachment/nosniff и ownership сохранены; SQL/логи не раскрывают credentials |"
+      "specRow": " HTML/SVG/имена с путями, XSS-текст, обход download по ID | Текст экранирован, файлы не исполняются, attachment/nosniff и ownership сохранены; SQL/логи не раскрывают credentials |",
+      "implementationScope": "Android and both browser surfaces treat hostile text and filenames as data. Each attachment part requires authorization. The API and web relay enforce inert downloads, and database and log checks exclude authentication material."
     },
     {
       "id": "AC98",
-      "status": "partial",
+      "status": "verified",
       "evidence": [
+        "docs/implementation-status.md#invitation-routing-and-support-chat-acceptance",
         "docs/implementation-status.md#wi-fi-handover-and-support-chat---2026-11-21",
         "docs/support-chat.md",
         "contracts/v1/chat-openapi.json",
@@ -4553,7 +4567,8 @@
         "web-tests/control-chat.spec.js",
         "docs/implementation-status.md"
       ],
-      "specRow": " Потеря Wi-Fi, возврат сети, фон/foreground, backup/restore SQL | Очередь и история согласованы; bounded polling/retry, VPN не перезапускается, сообщение и файл восстанавливаются из SQL вместе |"
+      "specRow": " Потеря Wi-Fi, возврат сети, фон/foreground, backup/restore SQL | Очередь и история согласованы; bounded polling/retry, VPN не перезапускается, сообщение и файл восстанавливаются из SQL вместе |",
+      "implementationScope": "An interrupted transfer resumes across backgrounding and Wi-Fi loss with bounded polling and retries. The assigned VPN keeps its owner and policy. PostgreSQL restores the message and its attachment together, including replay after restart."
     }
   ],
   "statusDefinitions": {
@@ -4563,10 +4578,10 @@
     "verified": "All clauses and required acceptance proved for the declared scope."
   },
   "evidenceSnapshot": {
-    "date": "2026-12-22",
+    "date": "2026-12-23",
     "inventory": "docs/implementation-status.md",
-    "androidSource": "3eee916552e9b65b18e492323309d7b5834b5ee2",
-    "controlPlaneSource": "6a62696e215397ef87bd13ec14d66f869069f4d3",
-    "scope": "Protected Android run 51053644939 and Control Plane run 51160781548 passed all eight jobs each. Separate PR and regression results are linked by scenario. A device run and a production rollout need separate evidence."
+    "androidSource": "2726c702c0d4dd18dd6ae5631511475ed4b9bff7",
+    "controlPlaneSource": "da61aeb9fce4a39d97b17bea9db1a7274ae8818c",
+    "scope": "Protected Android run 51252756329 on e07b93fb and Control Plane run 51235941405 on da61aeb9 passed all eight jobs each. The Android register revision adds the reviewed acceptance records to that build source. Physical tests and live deployments have separate evidence."
   }
 }
