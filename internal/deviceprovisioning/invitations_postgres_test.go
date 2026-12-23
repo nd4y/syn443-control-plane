@@ -172,7 +172,7 @@ func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 	if origin != deviceAPI.Origin {
 		t.Fatal("signed invitation and server origin differ")
 	}
-	claimWithoutChange := func(key *ecdsa.PrivateKey, payload []byte, wantStatus int, wantBody []byte, count int) {
+	claimWithoutChange := func(key *ecdsa.PrivateKey, payload []byte, wantStatus int, wantBody []byte, count int) string {
 		t.Helper()
 		before := invitationAuthoritySnapshot(t, count, count)
 		url := origin + "/v1/invitations/claim"
@@ -180,6 +180,13 @@ func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 		request.RemoteAddr = "127.0.0.1:12345"
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("DPoP", signed(t, key, url, "", "", payload, f.now))
+		proof, err := identity.VerifyProof(request.Header.Get("DPoP"), identity.ProofContext{
+			Method: http.MethodPost, URI: url, BodyHash: identity.Hash(payload), Now: f.now,
+		})
+		thumb, keyErr := identity.PublicJWK(&key.PublicKey).Thumbprint()
+		if err != nil || keyErr != nil || proof.Thumbprint != thumb || proof.Claims.Iat != f.now.Unix() {
+			t.Fatal("expected a fresh proof for the exact invitation claim")
+		}
 		response := httptest.NewRecorder()
 		deviceAPI.ServeHTTP(response, request)
 		headers := response.Header()
@@ -191,6 +198,7 @@ func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 		if invitationAuthoritySnapshot(t, count, count) != before {
 			t.Fatal("claim changed invitation, account rights, device binding or session")
 		}
+		return headers.Get("Date")
 	}
 	var original invitation.Claim
 	if err := identity.Decode(claim, &original, true); err != nil {
@@ -290,6 +298,27 @@ func TestSQLInvitationToPublisherToNormalSessionAndCancellation(t *testing.T) {
 	claimWithoutChange(f.phone, forged, http.StatusForbidden, []byte(`{"code":"access_denied"}`), 1)
 	// The original claimant can still recover the completed status only.
 	claimWithoutChange(f.phone, claim, http.StatusOK, status, 1)
+
+	// A second invitation expires while the first session is still live.
+	// Its first claimant has a free device slot and a separate, unbound key.
+	short, err := f.adminCall(t, "invite.issue", invitation.IssueRequest{
+		Owner: f.owner, GrantHash: f.grant, Expires: f.now.Add(time.Minute).Unix(),
+		ServiceID: "service-a", BootstrapRevision: 1,
+	})
+	if err != nil {
+		t.Fatal("issue short-lived invitation", err)
+	}
+	issued := short.(invitation.Issued)
+	claimant := *f
+	claimant.phone = otherKey
+	expiringOrigin, firstClaim := claimant.decodeClaim(t, issued)
+	if expiringOrigin != origin || issued.ID == state.ID || issued.Expires <= f.now.Unix() || issued.Expires >= binding.AccessUntil {
+		t.Fatal("expected a distinct invitation expiring before the active session")
+	}
+	f.now = time.Unix(issued.Expires, 0).UTC()
+	if date := claimWithoutChange(otherKey, firstClaim, http.StatusForbidden, []byte(`{"code":"access_denied"}`), 1); date != f.now.Format(http.TimeFormat) {
+		t.Fatal("first claim was not handled at the exact expiry boundary")
+	}
 	if live, err := api.Lookup(ctx, value.AccessToken, false); err != nil || live != binding {
 		t.Fatal("the original session or its owner changed after claim retries", err)
 	}
