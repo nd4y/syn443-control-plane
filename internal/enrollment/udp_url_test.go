@@ -147,6 +147,32 @@ func TestPreparedAndSignedXHTTPCarriersWithoutUDPProbe(t *testing.T) {
 	}
 }
 
+func TestPreparedAndSignedExplicitTCPProbeWithoutURLTest(t *testing.T) {
+	const relay = `{"tag":"relay","type":"socks","version":"5","server":"relay.example.invalid","server_port":1080,"network":"udp"}`
+	const pool = relay + `,
+        {"tag":"local","type":"direct"},
+        {"tag":"alias","type":"direct","detour":"relay"},
+        {"tag":"mixed","type":"selector","default":"local","outbounds":["local","alias"]}`
+	for _, tc := range []struct {
+		name, nodes, outbound string
+		required, allowed     bool
+	}{
+		{"udp-only", relay, "relay", true, false},
+		{"optional-udp-only", relay, "relay", false, false},
+		{"tcp-only", strings.Replace(relay, `"udp"`, `"tcp"`, 1), "relay", true, true},
+		{"default-network", strings.Replace(relay, `,"network":"udp"`, "", 1), "relay", true, true},
+		{"nested-udp-only", pool, "mixed", true, false},
+		{"unrelated-udp-only", pool, "local", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"outbounds":[%s],"route":{"final":%q},
+                "route_checks":[{"outbound":%q,"required":%t,"checks":[{"method":"tcp","target":"probe.example.invalid:443"}]}]}`,
+				tc.nodes, tc.outbound, tc.outbound, tc.required)
+			checkPreparedAndSignedUDPProbe(t, []byte(raw), tc.allowed)
+		})
+	}
+}
+
 func TestPreparedAndSignedURLTestMemberBounds(t *testing.T) {
 	// A static assignment can predate the graph compiler's 16-member
 	// limit. Count the group itself against the device's 64-node budget.

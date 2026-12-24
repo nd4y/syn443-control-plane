@@ -300,7 +300,7 @@ func (n udpNode) path(visit udpLookup, maxURLMembers int) (udpPath, bool) {
 // ValidOutboundCarriers checks the issued engine independently of compilation.
 // An empty or absent udp_url disables only the DNS probe. URLTest still
 // checks every member over TCP. Callers have already rejected duplicate keys.
-func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, hasCheckPlans bool) bool {
+func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, plans []Plan) bool {
 	activeUDP := false
 	var roots []string
 	for _, raw := range outbounds {
@@ -328,7 +328,7 @@ func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, hasCheckPlans
 			roots = append(roots, tag)
 		}
 	}
-	if len(roots) == 0 {
+	if len(roots) == 0 && len(plans) == 0 {
 		return true
 	}
 	if len(outbounds) > 64 {
@@ -337,7 +337,7 @@ func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, hasCheckPlans
 	// Legacy static URLTests without extra probes may select any other
 	// outbound. The device caps the entire graph at 64 distinct tags.
 	maxURLMembers := 16
-	if !activeUDP && !hasCheckPlans {
+	if !activeUDP && len(plans) == 0 {
 		maxURLMembers = len(outbounds) - 1
 	}
 	nodes := map[string]udpNode{}
@@ -370,8 +370,15 @@ func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, hasCheckPlans
 		paths[tag] = path
 		return path, true
 	}
-	// Without a DNS probe walk only URLTest groups, XHTTP transports and
-	// their dependencies. Unrelated legacy paths keep their existing rules.
+	// All supported route checks use TCP, including optional checks and
+	// profile leaves. A plan is an independent root even without URLTest.
+	for _, plan := range plans {
+		if path, ok := visit(plan.Outbound); !ok || !path.tcp {
+			return false
+		}
+	}
+	// Without a DNS probe only URLTest groups and XHTTP transports require
+	// additional walks. Unrelated legacy paths keep their existing rules.
 	if !activeUDP {
 		for _, tag := range roots {
 			if _, ok := visit(tag); !ok {

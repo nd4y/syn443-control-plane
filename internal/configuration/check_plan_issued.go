@@ -54,7 +54,7 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 		Members   []string        `json:"outbounds"`
 	}
 	nodes := map[string]node{}
-	checkCarriers := false
+	checkCarriers := len(plans) != 0
 	for _, raw := range outbounds {
 		var n node
 		if json.Unmarshal(raw, &n) != nil || n.Tag == "" {
@@ -73,7 +73,7 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 				return ErrInvalid
 			}
 		}
-		if !routecheck.ValidOutboundCarriers(rawNodes, len(plans) != 0) {
+		if !routecheck.ValidOutboundCarriers(rawNodes, plans) {
 			return ErrInvalid
 		}
 	}
