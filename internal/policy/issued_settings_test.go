@@ -113,7 +113,7 @@ func TestIssuedNetBirdProjectsOnlyExplicitTransportAndManagedNamespace(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, bad := range []string{"private-fixture", "example.invalid", "setupReference", "identityEpoch", "management_url", "setupVersion"} {
+		for _, bad := range []string{"private-fixture", "example.invalid", "setupReference", "identityEpoch", "management_url", "setupVersion", "restrictedDetour"} {
 			if strings.Contains(string(raw), bad) {
 				t.Fatal("unexpected field", bad)
 			}
@@ -137,5 +137,62 @@ func TestIssuedNetBirdProjectsOnlyExplicitTransportAndManagedNamespace(t *testin
 	}
 	if view := project("{" + authorized + `,"connection_mode":"direct"}`); view.NetBird == nil || view.NetBird.NetworkID != "" {
 		t.Fatal("unmanaged connection acquired a network")
+	}
+}
+
+func TestIssuedNetBirdProjectsOnlyVerifiedRestrictedDetour(t *testing.T) {
+	const member = `"outbounds":["exit"]`
+	const managed = `,"managed":{"overlayId":"overlay-a","resourceId":"resource-a","networkId":"network-a","identityEpoch":3,"setupReference":"synthetic-reference","setupVersion":1}`
+	pool := strings.Repeat("x", 64)
+	reserve := `"restricted_detour":"` + pool + `"`
+	engine := `{"outbounds":[
+		{"type":"http","tag":"entry","server":"entry.example.invalid","server_port":8080},
+		{"type":"vless","tag":"exit","detour":"entry","server":"exit.example.invalid","server_port":443,"uuid":"00000000-0000-4000-8000-000000000001"},
+		{"type":"selector","tag":"` + pool + `",` + member + `},
+		{"type":"netbird","tag":"mesh","connection_mode":"direct",` + reserve + `, "management_url":"https://mesh.example.invalid","direct_return_ipv4":"8.8.4.4"` + managed + `}],
+		"route":{"final":"mesh"}}`
+	project := func(raw string) *IssuedSettings {
+		t.Helper()
+		if !json.Valid([]byte(raw)) {
+			t.Fatal("malformed fixture")
+		}
+		p := Payload{Operation: "configure", EngineConfigB64: base64.RawURLEncoding.EncodeToString([]byte(raw))}
+		return p.ConsoleSettings()
+	}
+	view := project(engine)
+	if view == nil || view.NetBird == nil || view.NetBird.Transport != "direct" || view.NetBird.RestrictedDetour != pool ||
+		len(view.Outbounds) != 4 || view.Outbounds[3].Detour != "" || view.Outbounds[2].Tag != pool ||
+		!slices.Equal(view.Outbounds[2].Members, []string{"exit"}) || view.Outbounds[1].Detour != "entry" {
+		t.Fatal("fallback changed the primary transport or lost the selected branch")
+	}
+	raw, err := json.Marshal(view)
+	if err != nil || strings.Count(string(raw), `"restrictedDetour":"`+pool+`"`) != 1 {
+		t.Fatal("missing or repeated fallback tag in the public view")
+	}
+	for _, private := range []string{"example.invalid", "uuid", "setupReference", "synthetic-reference", "8.8.4.4", "direct_return_ipv4", "restricted_detour"} {
+		if strings.Contains(string(raw), private) {
+			t.Fatal("private fallback metadata in the public view")
+		}
+	}
+	for _, tc := range []struct{ name, old, replacement string }{
+		{"empty", reserve, `"restricted_detour":""`},
+		{"null", reserve, `"restricted_detour":null`},
+		{"wrong-type", reserve, `"restricted_detour":["exit"]`},
+		{"invalid-tag", reserve, `"restricted_detour":"exit.example.invalid"`},
+		{"over-limit", reserve, `"restricted_detour":"` + pool + `x"`},
+		{"self", reserve, `"restricted_detour":"mesh"`},
+		{"missing", reserve, `"restricted_detour":"missing"`},
+		{"unmanaged", managed, ""},
+		{"fixed-and-restricted", `"connection_mode":"direct"`, `"connection_mode":"vless","detour":"exit"`},
+		{"mixed", member, `"outbounds":["exit","entry"]`},
+		{"cycle", member, `"outbounds":["` + pool + `"]`},
+		{"udp-only", `"detour":"entry"`, `"detour":"entry","network":"udp"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := project(strings.Replace(engine, tc.old, tc.replacement, 1))
+			if bad == nil || bad.NetBird != nil {
+				t.Fatal("invalid reserve must hide the transport and preserve the rest of the inventory")
+			}
+		})
 	}
 }

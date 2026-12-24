@@ -73,6 +73,14 @@ evidence separately. Missing or circular references display an unknown order.
 The view reads the existing credential-free policy projection and clears when
 the operator changes devices or signs out.
 
+For a direct NetBird profile, `netbird.restrictedDetour` identifies the
+optional fallback in a restricted network. Read the primary path and the
+fallback separately. The fallback can itself have a chain or a dynamic
+choice. The card describes the issued paths. It cannot tell which path
+is carrying an existing connection. Older projections can omit the fallback
+even when the signed configuration includes one. A new publication refreshes
+the projection.
+
 ## Срок отчёта в списке устройств
 
 Панель запрашивает `includeReportExpiry: true` в `configuration.devices.list`. Сервер возвращает `reportExpiry: true` и `reportValidUntilMs` только для строк со статусом `reported`. В момент окончания срока выданной политики открытая строка становится архивной и выходит из фильтра проблем применения. Вкладка учитывает время ожидания ответа и проверяет срок при возвращении из фона. Для обновления состояния по новой политике администратор может обновить список.

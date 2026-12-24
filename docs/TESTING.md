@@ -1,5 +1,14 @@
 # Testing and release gates
 
+## NetBird fallback in the device card
+
+The policy tests use the signing path's TCP exit check and verify that
+the projection exposes only the fallback tag. The enrollment test binds
+that projection to the publication revision and envelope digest in
+PostgreSQL. Three required browser cases exercise the ordered fallback,
+selector choices and contradictory or incomplete graphs on a phone-sized
+screen. A configured fallback does not establish a running connection.
+
 ## UDP checks in issued URLTest groups
 
 An explicit `udp_url` requests a DNS A question through the selected path.

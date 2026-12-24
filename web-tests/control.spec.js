@@ -1621,11 +1621,84 @@ test('phone reads the issued NetBird network and distinguishes direct from emerg
  const steps=page.locator('#issued-path-steps li');
  await expect(steps).toHaveCount(1);await expect(steps.first()).toContainText('транспорт по политике: прямое соединение');
  await expect(steps.first()).toContainText('сеть: network-a · ресурс: provider-a · подключение: home');
+ await expect(steps.first()).not.toContainText(/резерв|активен|подключено/i);
  await page.unroute('**/control/action');await page.goto('about:blank');
  await openIssuedPaths(page,request,{routeFinal:'mesh',outbounds:[{tag:'mesh',type:'netbird',detour:'entry'},{tag:'entry',type:'vless'}],netbird:{...binding,transport:'vless'}});
  await expect(steps).toHaveCount(2);await expect(steps.first()).toContainText('entry · VLESS');
  await expect(steps.last()).toContainText('транспорт по политике: через VLESS (entry)');
  await expect(steps.last()).not.toContainText(/подключено|relay|P2P/i);
+});
+const issuedMesh={tag:'mesh',transport:'direct',overlayId:'home',resourceId:'provider-a',networkId:'network-a'};
+test('phone separates the assigned NetBird fallback, keeps dial order and omits unprojected fields',async({page,request})=>{
+ const exit='z'.repeat(64),netbird={...issuedMesh,restrictedDetour:exit};
+ const outbounds=[{tag:'mesh',type:'netbird'},{tag:exit,type:'vless',detour:'middle'},
+  {tag:'middle',type:'socks',detour:'entry'},{tag:'entry',type:'http'}];
+ const extra='synthetic-field-not-in-projection';
+ await openIssuedPaths(page,request,{routeFinal:'mesh',dnsFinal:'resolver',routeRuleCount:3,
+  outbounds:outbounds.map(row=>({...row,server:extra})),netbird:{...netbird,managementUrl:extra,peers:[extra],directReturnIPv4:extra},
+  activation:{timeoutSeconds:30,allowDegraded:false,checks:[{type:'https_204',required:true,target:extra}]}});
+ const section=page.locator('#inventory-issued-settings'),steps=page.locator('#issued-path-steps');
+ const reserve=page.getByRole('list',{name:'Резервный путь NetBird'});
+ await expect(steps).toContainText('основной путь напрямую, резерв при ограничениях через VLESS');
+ await expect(steps).toContainText('сеть: network-a · ресурс: provider-a · подключение: home');
+ await expect(steps).not.toContainText(/подключено|активен|используется|relay|P2P/i);
+ await expect(reserve.getByRole('listitem')).toHaveText(['entry · HTTP','middle · SOCKS',exit+' · VLESS','mesh · NetBird']);
+ await expect(section).not.toContainText(extra);
+ const projected=JSON.parse(await page.locator('#inventory-issued-config').textContent());
+ expect(projected.netbird).toEqual(netbird);expect(projected.outbounds).toEqual(outbounds);
+ expect(projected.dnsFinal).toBe('resolver');expect(projected.routeRuleCount).toBe(3);
+ expect(projected.activation).toEqual({timeoutSeconds:30,allowDegraded:false,checks:[{type:'https_204',required:true}]});
+ await expect.poll(()=>page.locator('#issued-path').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ const select=page.getByLabel('Выход для просмотра');
+ await select.selectOption(exit);await expect(reserve).toHaveCount(0);
+ await expect(steps.locator('li')).toHaveText(['entry · HTTP','middle · SOCKS',exit+' · VLESS']);
+ await select.selectOption('mesh');await expect(reserve).toBeVisible();
+ await page.locator('#logout').click();await expect(steps).toBeEmpty();
+ await expect(page.locator('#inventory-issued-config')).toBeEmpty();
+});
+test('phone leaves NetBird backup exit and entry selectors to the device',async({page,request})=>{
+ await openIssuedPaths(page,request,{routeFinal:'mesh',netbird:{...issuedMesh,restrictedDetour:'backup'},outbounds:[
+  {tag:'mesh',type:'netbird'},{tag:'backup',type:'selector',outbounds:['east','west'],default:'east'},
+  {tag:'east',type:'vless',detour:'entry'},{tag:'west',type:'vless'},
+  {tag:'entry',type:'selector',outbounds:['one','two'],default:'one'},
+  {tag:'one',type:'ssh'},{tag:'two',type:'socks'}]});
+ const reserve=page.getByRole('list',{name:'Резервный путь NetBird'});
+ await expect(page.locator('#issued-path-note')).toContainText('выбирает устройство');
+ await expect(reserve.getByRole('listitem')).toHaveText(['backup · Селектор · варианты: east, west','mesh · NetBird']);
+ await page.getByLabel('Выход для просмотра').selectOption('east');
+ await expect(page.locator('#issued-path-steps li')).toHaveText(['entry · Селектор · варианты: one, two','east · VLESS']);
+ await expect(reserve).toHaveCount(0);
+});
+test('phone never guesses a NetBird fallback from a broken graph or conflicting projection',async({page,request})=>{
+ const peer={tag:'mesh',type:'netbird'},exit={tag:'exit',type:'vless'},selector={tag:'pool',type:'selector'};
+ const issued={routeFinal:'mesh'};
+ const cases=[
+  [{restrictedDetour:'missing'},[peer,exit]],
+  [{restrictedDetour:'mesh'},[peer,exit]],
+  [{restrictedDetour:null},[peer,exit]],
+  [{restrictedDetour:'bad/value'},[peer,exit]],
+  [{restrictedDetour:'exit',transport:'vless'},[{...peer,detour:'exit'},exit]],
+  [{restrictedDetour:'exit'},[peer,{...exit,detour:'mesh'}]],
+  [{restrictedDetour:'exit'},[peer,{...exit,detour:'missing'}]],
+  [{restrictedDetour:'pool'},[peer,exit,{...selector,outbounds:['exit','pool']}]],
+  [{restrictedDetour:'pool'},[peer,exit,{...selector,outbounds:['exit','missing']}]],
+  [{restrictedDetour:'pool'},[peer,exit,{...selector,outbounds:['exit','other']},{tag:'other',type:'ssh'}]],
+  [{restrictedDetour:'exit'},[peer,{...exit,detour:'a'},{tag:'a',type:'ssh',detour:'b'},
+   {tag:'b',type:'socks',detour:'c'},{tag:'c',type:'http'}]],
+ ];
+ for(const [index,[fields,outbounds]] of cases.entries()){
+  Object.assign(issued,{outbounds,netbird:{...issuedMesh,...fields}});
+  if(index===0)await openIssuedPaths(page,request,issued);
+  else{
+   await page.locator('#load-inventory').click();
+   await page.getByText('Настройки выданной политики',{exact:true}).click();
+  }
+  const steps=page.locator('#issued-path-steps');
+  await expect(steps).toContainText('транспорт не указан в сохранённой сводке');
+  await expect(steps.locator('li')).toHaveCount(1);
+  await expect(steps).not.toContainText(/напрямую|прямое соединение|через VLESS|network-a/);
+  await expect(page.locator('#inventory-issued-config')).not.toContainText(/restrictedDetour|bad\/value|network-a/);
+ }
 });
 test('phone keeps a historical NetBird summary unknown and ignores another overlay tag',async({page,request})=>{
  const legacy={routeFinal:'mesh',outbounds:[{tag:'mesh',type:'netbird'}]};
@@ -1634,6 +1707,7 @@ test('phone keeps a historical NetBird summary unknown and ignores another overl
   const steps=page.locator('#issued-path-steps');
   await expect(steps).toContainText('транспорт не указан в сохранённой сводке');
   await expect(steps).not.toContainText(/прямое соединение|other-network/i);
+  await expect(page.locator('#inventory-issued-config')).not.toContainText('other-network');
   await page.unroute('**/control/action');await page.goto('about:blank');
  }
 });
