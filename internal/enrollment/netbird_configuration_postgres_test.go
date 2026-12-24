@@ -183,6 +183,14 @@ func TestSQLRestrictedNetBirdDeliveryRequiresIndependentOptInsAndRetainsIdentity
 	}
 	checkPeer(previous, "")
 	checkPeer(payload, "entry")
+	var saved []byte
+	var view policy.IssuedSettings
+	if err := fixtureOwner.QueryRow(`SELECT publication_view->'settings' FROM identity_devices
+		WHERE id=$1 AND revision=$2 AND publication_view->>'envelopeHash'=encode(sha256(publication),'hex')`, device, revision).Scan(&saved); err != nil ||
+		identity.DecodeConfiguration(saved, &view) != nil || view.Revision != revision || view.NetBird == nil ||
+		view.NetBird.Tag != "home" || view.NetBird.Transport != "direct" || view.NetBird.RestrictedDetour != "entry" {
+		t.Fatal("saved publication lost the restricted route or its envelope binding", err)
+	}
 	after := currentBrokerHead(t, brokers, f.request.Namespace)
 	var count int
 	if err := fixtureOwner.QueryRow(`SELECT count(*) FROM identity_overlay_broker WHERE device=$1`, device).Scan(&count); err != nil || count != 1 ||

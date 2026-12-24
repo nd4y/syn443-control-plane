@@ -8,6 +8,9 @@ root = ET.parse(Path(__file__).resolve().parent.parent / 'web-tests/results.xml'
 cases = list(root.iter('testcase'))
 expected = {
     'phone edits a NetBird path without changing identity or publishing',
+    'phone separates the assigned NetBird fallback, keeps dial order and omits unprojected fields',
+    'phone leaves NetBird backup exit and entry selectors to the device',
+    'phone never guesses a NetBird fallback from a broken graph or conflicting projection',
     'phone stages only the saved NetBird reserve in the existing device layer',
     'phone restores direct NetBird in the existing device layer without saving it',
     'phone refuses NetBird layer transfer across changed identity exits or detector',

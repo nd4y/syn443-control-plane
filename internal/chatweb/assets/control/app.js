@@ -1360,47 +1360,134 @@ async function checkReauthentication(){
 }
 function textItem(list,text){const item=document.createElement('li');item.textContent=text;list.append(item);return item;}
 function inventoryPair(list,name,value){const term=document.createElement('dt');term.textContent=name;const detail=document.createElement('dd');detail.textContent=value;list.append(term,detail);return detail;}
+// Check the projected graph, not the editor draft or the device's live path.
+// A selector may be a prefix or the exit. Every possible exit must be VLESS.
+function issuedReservePath(byTag,start,validTag){
+ const cache=new Map();
+ function visit(tag,depth){
+  if(depth>16||!byTag.has(tag))return null;
+  if(cache.has(tag))return cache.get(tag);
+  cache.set(tag,null);
+  const row=byTag.get(tag);
+  let height=1,hops=0,vless=row.type==='vless';
+  if(row.type==='selector'){
+   const members=row.outbounds;
+   if(row.detour||!Array.isArray(members)||!members.length||members.length>16||
+    new Set(members).size!==members.length||!members.every(validTag)||
+    row.default!==undefined&&!members.includes(row.default))return null;
+   vless=true;
+   for(const member of members){
+    const child=visit(member,depth+1);
+    if(!child)return null;
+    height=Math.max(height,1+child.height);hops=Math.max(hops,child.hops);vless=vless&&child.vless;
+   }
+  }else if(['http','socks','ssh','vless'].includes(row.type)){
+   hops=1;
+   if(row.detour){
+    const prefix=visit(row.detour,depth+1);
+    if(!prefix)return null;
+    height+=prefix.height;hops+=prefix.hops;
+   }
+  }else if(row.type!=='direct'||tag!=='direct'||row.detour)return null;
+  if(height>16||hops>3)return null;
+  const path={height,hops,vless};cache.set(tag,path);return path;
+ }
+ return byTag.size<=64&&validTag(start)&&start!=='direct'&&!start.startsWith('syn443_')&&visit(start,1)?.vless===true;
+}
+function issuedNetBird(issued,byTag,validTag){
+ const overlay=issued.netbird,peers=issued.outbounds.filter(row=>row.type==='netbird');
+ if(peers.length!==1||overlay?.tag!==peers[0].tag)return;
+ const {tag,transport}=overlay,peer=peers[0],view={tag,transport};
+ const bound=[overlay.overlayId,overlay.resourceId,overlay.networkId].every(validTag);
+ if(transport==='direct'&&!peer.detour){
+  if(Object.hasOwn(overlay,'restrictedDetour')){
+   if(!bound||tag==='direct'||tag.startsWith('syn443_')||!issuedReservePath(byTag,overlay.restrictedDetour,validTag))return;
+   view.restrictedDetour=overlay.restrictedDetour;
+  }
+ }else if(transport!=='vless'||!peer.detour||Object.hasOwn(overlay,'restrictedDetour'))return;
+ if(bound)Object.assign(view,{networkId:overlay.networkId,resourceId:overlay.resourceId,overlayId:overlay.overlayId});
+ return view;
+}
+// Project the same safe summary into the expandable JSON. Never echo extra
+// peer, credential, probe target or provider fields from a newer response.
+function issuedMeshSummary(issued,overlay,validTag){
+ const view={revision:issued.revision};
+ for(const key of ['algorithmRevision','routeFinal','dnsFinal'])if(validTag(issued[key]))view[key]=issued[key];
+ for(const key of ['decisionProgramRevision','offlineUntilMs','routeRuleCount'])if(Number.isSafeInteger(issued[key]))view[key]=issued[key];
+ view.outbounds=issued.outbounds.map(row=>{
+  const item={type:row.type,tag:row.tag};
+  for(const key of ['detour','default'])if(validTag(row[key]))item[key]=row[key];
+  if(Array.isArray(row.outbounds)&&row.outbounds.length<=256&&row.outbounds.every(validTag))item.outbounds=row.outbounds;
+  return item;
+ });
+ if(overlay)view.netbird=overlay;
+ const gate=issued.activation;
+ if(Number.isSafeInteger(gate?.timeoutSeconds)&&typeof gate.allowDegraded==='boolean'&&
+    Array.isArray(gate.checks)&&gate.checks.every(c=>validTag(c?.type)&&typeof c.required==='boolean')){
+  view.activation={timeoutSeconds:gate.timeoutSeconds,allowDegraded:gate.allowDegraded,
+   checks:gate.checks.map(({type,required})=>({type,required}))};
+ }
+ return view;
+}
 function showIssuedPaths(issued){
  const rows=issued.outbounds,byTag=new Map(),validTag=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(v);
+ const mesh=issued.netbird!==undefined||rows.some(row=>row?.type==='netbird'),raw=$('inventory-issued-config');
+ raw.textContent=mesh?'Сводка маршрутов недоступна.':JSON.stringify(issued,null,2);
  const labels={direct:'Прямое соединение',block:'Блокировка',http:'HTTP',socks:'SOCKS',ssh:'SSH',vless:'VLESS',
   netbird:'NetBird',selector:'Селектор',urltest:'Балансер',dns:'DNS','syn443-adaptive':'Адаптивный выбор'};
  if(rows.length>256)return;
  for(const row of rows){
-  if(!row||!validTag(row.tag)||!Object.hasOwn(labels,row.type)||byTag.has(row.tag)||
+  if(!row||!validTag(row.tag)||typeof row.type!=='string'||!Object.hasOwn(labels,row.type)||byTag.has(row.tag)||
     row.detour!==undefined&&!validTag(row.detour))return;
   byTag.set(row.tag,row);
  }
+ const overlay=mesh?issuedNetBird(issued,byTag,validTag):null;
+ if(mesh)raw.textContent=JSON.stringify(issuedMeshSummary(issued,overlay,validTag),null,2);
  const select=$('issued-path-select'),note=$('issued-path-note'),steps=$('issued-path-steps');
  for(const row of rows)select.add(new Option(row.tag===issued.routeFinal?row.tag+' (основной выход)':row.tag,row.tag));
  if(byTag.has(issued.routeFinal))select.value=issued.routeFinal;
- function draw(){
-  steps.replaceChildren();
-  const route=[],seen=new Set();let tag=select.value;
+ function chain(tag){
+  const route=[],seen=new Set();
   while(tag){
    const row=byTag.get(tag);
-   if(!row||seen.has(tag)){
-    note.textContent='Порядок соединения неизвестен: в описании нет звена или оно повторяется.';return;
-   }
-   seen.add(tag);route.push(row);tag=row.detour;
+   if(!row||seen.has(tag))return null;
+   seen.add(tag);route.push(row);
+   if(row.type==='netbird'&&issued.netbird?.tag===tag&&!overlay&&Object.hasOwn(issued.netbird,'restrictedDetour'))break;
+   tag=row.detour;
   }
-  const dynamic=route.some(row=>['selector','urltest','syn443-adaptive'].includes(row.type));
+  return route.reverse();
+ }
+ const dynamicHop=row=>['selector','urltest','syn443-adaptive'].includes(row.type);
+ function appendHop(list,row){
+  const item=textItem(list,row.tag+' · '+labels[row.type]);
+  if(dynamicHop(row)&&Array.isArray(row.outbounds)&&row.outbounds.length&&row.outbounds.length<=256&&row.outbounds.every(validTag)){
+   const choices=document.createElement('span');choices.textContent=' · варианты: '+row.outbounds.join(', ');item.append(choices);
+  }
+  return item;
+ }
+ function draw(){
+  steps.replaceChildren();
+  const route=chain(select.value);
+  if(!route){note.textContent='Порядок соединения неизвестен: в описании нет звена или оно повторяется.';return;}
+  const reserve=overlay?.restrictedDetour&&route.some(row=>row.tag===overlay.tag)?chain(overlay.restrictedDetour):null;
+  const dynamic=route.some(dynamicHop)||reserve?.some(dynamicHop);
   note.textContent=dynamic?'Конкретный маршрут выбирает устройство.':'Порядок соединения от устройства до выбранного выхода.';
-  for(const row of route.reverse()){
-   const item=document.createElement('li');item.textContent=row.tag+' · '+labels[row.type];
-   if(['selector','urltest','syn443-adaptive'].includes(row.type)&&Array.isArray(row.outbounds)&&row.outbounds.length&&row.outbounds.length<=256&&row.outbounds.every(validTag)){
-    const choices=document.createElement('span');choices.textContent=' · варианты: '+row.outbounds.join(', ');item.append(choices);
-   }
+  for(const row of route){
+   const item=appendHop(steps,row);
    if(row.type==='netbird'){
-    const overlay=issued.netbird,detail=document.createElement('span');
-    const matches=overlay?.tag===row.tag;
-    const transport=matches&&overlay.transport==='direct'&&!row.detour?'прямое соединение':
-      matches&&overlay.transport==='vless'&&row.detour?'через VLESS ('+row.detour+')':null;
+    const detail=document.createElement('span');
+    const transport=reserve?'основной путь напрямую, резерв при ограничениях через VLESS':
+      overlay?.transport==='direct'?'прямое соединение':overlay?.transport==='vless'?'через VLESS ('+row.detour+')':null;
     let text=transport?' · транспорт по политике: '+transport:' · транспорт не указан в сохранённой сводке';
-    if(transport&&[overlay.overlayId,overlay.resourceId,overlay.networkId].every(validTag))
+    if(overlay?.networkId)
      text+=' · сеть: '+overlay.networkId+' · ресурс: '+overlay.resourceId+' · подключение: '+overlay.overlayId;
     detail.textContent=text;item.append(detail);
+    if(reserve){
+     const list=document.createElement('ol');list.setAttribute('aria-label','Резервный путь NetBird');
+     for(const hop of reserve)appendHop(list,hop);
+     appendHop(list,row);item.append(list);
+    }
    }
-   steps.append(item);
   }
  }
  $('issued-path').hidden=false;select.onchange=draw;draw();
@@ -1657,7 +1744,6 @@ function showInventory(view,startMono,startWall,publication){
    algorithm.textContent='Алгоритм '+issued.algorithmRevision+issuedProgramSuffix(issued);
    algorithm.hidden=false;
   }
-  $('inventory-issued-config').textContent=JSON.stringify(issued,null,2);
   showIssuedPaths(issued);
   $('inventory-issued-settings').hidden=false;
  }

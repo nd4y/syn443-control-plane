@@ -24,20 +24,22 @@ type IssuedSettings struct {
 // IssuedOverlay describes only the transport and namespace in a signed policy.
 // Peer paths, connection state and provider credentials are not inventory data.
 type IssuedOverlay struct {
-	Tag        string `json:"tag"`
-	Transport  string `json:"transport"`
-	OverlayID  string `json:"overlayId,omitempty"`
-	ResourceID string `json:"resourceId,omitempty"`
-	NetworkID  string `json:"networkId,omitempty"`
+	Tag              string `json:"tag"`
+	Transport        string `json:"transport"`
+	RestrictedDetour string `json:"restrictedDetour,omitempty"`
+	OverlayID        string `json:"overlayId,omitempty"`
+	ResourceID       string `json:"resourceId,omitempty"`
+	NetworkID        string `json:"networkId,omitempty"`
 }
 
 type issuedEngineOutbound struct {
 	IssuedOutbound
-	ConnectionMode json.RawMessage `json:"connection_mode"`
-	Managed        json.RawMessage `json:"managed"`
+	ConnectionMode   json.RawMessage `json:"connection_mode"`
+	RestrictedDetour json.RawMessage `json:"restricted_detour"`
+	Managed          json.RawMessage `json:"managed"`
 }
 
-func (e issuedEngineOutbound) netBirdSettings() *IssuedOverlay {
+func (e issuedEngineOutbound) netBirdSettings(outbounds json.RawMessage) *IssuedOverlay {
 	var mode string
 	if json.Unmarshal(e.ConnectionMode, &mode) != nil || issuedTag(e.Tag) == "" {
 		return nil
@@ -55,6 +57,17 @@ func (e issuedEngineOutbound) netBirdSettings() *IssuedOverlay {
 		return nil
 	}
 	view := &IssuedOverlay{Tag: e.Tag, Transport: mode}
+	if e.RestrictedDetour != nil {
+		// The fallback is a policy choice, never the active detour. Keep
+		// only its tag after checking every selectable exit as for signing.
+		var tag string
+		if mode != "direct" || e.Managed == nil || !restrictedTag(e.Tag) ||
+			json.Unmarshal(e.RestrictedDetour, &tag) != nil || !restrictedTag(tag) || tag == e.Tag ||
+			!restrictedTCPExit(outbounds, tag) {
+			return nil
+		}
+		view.RestrictedDetour = tag
+	}
 	if len(e.Managed) > 0 {
 		var m struct {
 			OverlayID  string `json:"overlayId"`
@@ -100,7 +113,7 @@ func (p Payload) ConsoleSettings() *IssuedSettings {
 		return nil
 	}
 	var engine struct {
-		Outbounds []issuedEngineOutbound `json:"outbounds"`
+		Outbounds json.RawMessage `json:"outbounds"`
 		Route     struct {
 			Final string            `json:"final"`
 			Rules []json.RawMessage `json:"rules"`
@@ -109,24 +122,25 @@ func (p Payload) ConsoleSettings() *IssuedSettings {
 			Final string `json:"final"`
 		} `json:"dns"`
 	}
-	if json.Unmarshal(raw, &engine) != nil || len(engine.Outbounds) == 0 || len(engine.Outbounds) > 256 {
+	var nodes []issuedEngineOutbound
+	if json.Unmarshal(raw, &engine) != nil || json.Unmarshal(engine.Outbounds, &nodes) != nil || len(nodes) == 0 || len(nodes) > 256 {
 		return nil
 	}
 	view := &IssuedSettings{
 		Revision: p.Revision, AlgorithmRevision: p.AlgorithmRevision, OfflineUntilMs: p.OfflineUntilMs,
-		Outbounds:  make([]IssuedOutbound, 0, len(engine.Outbounds)),
+		Outbounds:  make([]IssuedOutbound, 0, len(nodes)),
 		RouteFinal: issuedTag(engine.Route.Final), RouteRuleCount: len(engine.Route.Rules),
 		DNSFinal:   issuedTag(engine.DNS.Final),
 		Activation: IssuedActivation{TimeoutSeconds: p.Activation.TimeoutSeconds, AllowDegraded: p.Activation.AllowDegraded},
 	}
 	seenOverlay := false
-	for _, node := range engine.Outbounds {
+	for _, node := range nodes {
 		outbound := node.IssuedOutbound
 		if outbound.Type == "netbird" {
 			if seenOverlay {
 				view.NetBird = nil
 			} else {
-				view.NetBird = node.netBirdSettings()
+				view.NetBird = node.netBirdSettings(engine.Outbounds)
 			}
 			seenOverlay = true
 		}
