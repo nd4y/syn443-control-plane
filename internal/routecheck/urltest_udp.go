@@ -140,11 +140,11 @@ func (n udpNode) carrier(prefix udpPath) bool {
 
 type udpLookup func(string) (udpPath, bool)
 
-func (n udpNode) group(kind string, visit udpLookup) (udpPath, bool) {
+func (n udpNode) group(kind string, visit udpLookup, maxMembers int) (udpPath, bool) {
 	path := udpPath{tcp: true, udp: true, ipv6: true}
 	var members []string
 	var fallback, target string
-	if json.Unmarshal(n["outbounds"], &members) != nil || len(members) == 0 || len(members) > 16 ||
+	if json.Unmarshal(n["outbounds"], &members) != nil || len(members) == 0 || len(members) > maxMembers ||
 		!n.text("default", &fallback) || !n.text("udp_url", &target) {
 		return udpPath{}, false
 	}
@@ -232,7 +232,7 @@ func (n udpNode) vlessCarrier(prefix udpPath, visit udpLookup, path *udpPath) bo
 	return download.carrier(prefix)
 }
 
-func (n udpNode) path(visit udpLookup) (udpPath, bool) {
+func (n udpNode) path(visit udpLookup, maxURLMembers int) (udpPath, bool) {
 	var kind, detour, network, version, server string
 	if !n.text("type", &kind) || !n.text("detour", &detour) || !n.text("network", &network) ||
 		!n.text("version", &version) || !n.text("server", &server) {
@@ -247,7 +247,10 @@ func (n udpNode) path(visit udpLookup) (udpPath, bool) {
 		if detour != "" {
 			return udpPath{}, false
 		}
-		return n.group(kind, visit)
+		if kind == "selector" {
+			return n.group(kind, visit, 16)
+		}
+		return n.group(kind, visit, maxURLMembers)
 	}
 	path := udpPath{tcp: true, udp: true, ipv6: true}
 	prefix := path
@@ -297,7 +300,7 @@ func (n udpNode) path(visit udpLookup) (udpPath, bool) {
 // ValidOutboundCarriers checks the issued engine independently of compilation.
 // An empty or absent udp_url disables only the DNS probe. URLTest still
 // checks every member over TCP. Callers have already rejected duplicate keys.
-func ValidOutboundCarriers(outbounds []map[string]json.RawMessage) bool {
+func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, hasCheckPlans bool) bool {
 	activeUDP := false
 	var roots []string
 	for _, raw := range outbounds {
@@ -331,6 +334,12 @@ func ValidOutboundCarriers(outbounds []map[string]json.RawMessage) bool {
 	if len(outbounds) > 64 {
 		return false
 	}
+	// Legacy static URLTests without extra probes may select any other
+	// outbound. The device caps the entire graph at 64 distinct tags.
+	maxURLMembers := 16
+	if !activeUDP && !hasCheckPlans {
+		maxURLMembers = len(outbounds) - 1
+	}
 	nodes := map[string]udpNode{}
 	for _, raw := range outbounds {
 		node := udpNode(raw)
@@ -354,7 +363,7 @@ func ValidOutboundCarriers(outbounds []map[string]json.RawMessage) bool {
 		}
 		// A second visit before memoization is a cycle.
 		delete(nodes, tag)
-		path, ok := n.path(visit)
+		path, ok := n.path(visit, maxURLMembers)
 		if !ok || path.hops > 4 || path.levels > 16 {
 			return udpPath{}, false
 		}

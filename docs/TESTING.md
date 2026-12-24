@@ -10,6 +10,10 @@ every member scheduled to receive it must support the destination family.
 URLTest always runs its HTTP check over TCP, including when `udp_url` is
 absent or empty. Every selectable exit must carry TCP, including SOCKS
 exits behind direct aliases or selectors. Unrelated UDP-only exits remain valid.
+An already assembled static URLTest without active DNS probes or explicit
+route checks can use up to 63 distinct members within Android's 64-node graph.
+The compiler, selectors, active DNS probes and explicit check plans retain
+their 16-member limit.
 HTTP CONNECT can carry a VLESS stream even though it cannot carry the DNS
 datagram as a standalone exit.
 

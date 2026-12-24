@@ -73,7 +73,7 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 				return ErrInvalid
 			}
 		}
-		if !routecheck.ValidOutboundCarriers(rawNodes) {
+		if !routecheck.ValidOutboundCarriers(rawNodes, len(plans) != 0) {
 			return ErrInvalid
 		}
 	}
@@ -95,7 +95,9 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 		n := nodes[tag]
 		switch n.Type {
 		case "selector", "urltest":
-			if len(n.Members) == 0 || len(n.Members) > 16 {
+			// The carrier walk above bounds every URLTest, even when
+			// route_checks is absent and the static group can be wider.
+			if len(n.Members) == 0 || n.Type == "selector" && len(n.Members) > 16 {
 				return false
 			}
 			for _, member := range n.Members {

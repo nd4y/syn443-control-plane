@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -142,6 +143,55 @@ func TestPreparedAndSignedXHTTPCarriersWithoutUDPProbe(t *testing.T) {
 			t.Run("disabled", func(t *testing.T) {
 				checkPreparedAndSignedUDPProbe(t, issuedUDPProbeEngine(t, `"udp_url":""`, nodes, "exit", "stream"), tc.allowed)
 			})
+		})
+	}
+}
+
+func TestPreparedAndSignedURLTestMemberBounds(t *testing.T) {
+	// A static assignment can predate the graph compiler's 16-member
+	// limit. Count the group itself against the device's 64-node budget.
+	engine := func(count int, fields, checks, lastNetwork string) []byte {
+		members := make([]string, count)
+		nodes := make([]string, count)
+		for i := range count {
+			members[i] = fmt.Sprintf(`"exit%d"`, i)
+			network := ""
+			if i == count-1 {
+				network = lastNetwork
+			}
+			nodes[i] = fmt.Sprintf(`{"tag":%s,"type":"vless","server":"exit%d.example.invalid","server_port":443,"uuid":"00000000-0000-0000-0000-000000000001"%s}`, members[i], i, network)
+		}
+		group := `{"tag":"auto","type":"urltest","url":"https://health.example.invalid/check","outbounds":[` + strings.Join(members, ",") + `]` + fields + `}`
+		return []byte(`{"outbounds":[` + strings.Join(nodes, ",") + `,` + group + `],"route":{"final":"auto"}` + checks + `}`)
+	}
+	const dns = `,"udp_url":"udp://192.0.2.53:53"`
+	const checks = `,"route_checks":[{"outbound":"auto","required":true,"checks":[{"method":"tcp","target":"probe.example.invalid:443"}]}]`
+	for _, tc := range []struct {
+		name                        string
+		count                       int
+		fields, checks, lastNetwork string
+		allowed                     bool
+	}{
+		{"static", 17, "", "", "", true},
+		{"disabled-dns", 17, `,"udp_url":""`, "", "", true},
+		{"full-graph", 63, "", "", "", true},
+		{"last-exit-udp-only", 63, "", "", `,"network":"udp"`, false},
+		{"graph-overflow", 64, "", "", "", false},
+		{"dns-limit", 16, dns, "", "", true},
+		{"dns-overflow", 17, dns, "", "", false},
+		{"plan-limit", 16, "", checks, "", true},
+		{"plan-overflow", 17, "", checks, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkPreparedAndSignedUDPProbe(t, engine(tc.count, tc.fields, tc.checks, tc.lastNetwork), tc.allowed)
+		})
+	}
+	for _, count := range []int{16, 17} {
+		t.Run(fmt.Sprintf("nested-selector-%d", count), func(t *testing.T) {
+			// Only the URLTest itself may exceed the static selector limit.
+			raw := bytes.Replace(engine(count, "", "", ""), []byte(`"outbounds":["exit0"`),
+				[]byte(`"outbounds":["pool"]},{"tag":"pool","type":"selector","outbounds":["exit0"`), 1)
+			checkPreparedAndSignedUDPProbe(t, raw, count == 16)
 		})
 	}
 }
