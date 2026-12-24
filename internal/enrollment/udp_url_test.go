@@ -163,6 +163,9 @@ func TestPreparedAndSignedExplicitTCPProbeWithoutURLTest(t *testing.T) {
 		{"default-network", strings.Replace(relay, `,"network":"udp"`, "", 1), "relay", true, true},
 		{"nested-udp-only", pool, "mixed", true, false},
 		{"unrelated-udp-only", pool, "local", true, true},
+		{"udp-only-missing-prefix", strings.Replace(relay, `"network"`, `"detour":"missing","network"`, 1), "relay", true, false},
+		{"udp-only-before-duplicate", relay + `,{"tag":"relay","type":"direct"}`, "relay", true, false},
+		{"udp-only-after-duplicate", `{"tag":"relay","type":"direct"},` + relay, "relay", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := fmt.Sprintf(`{"outbounds":[%s],"route":{"final":%q},

@@ -298,9 +298,68 @@ func (n udpNode) path(visit udpLookup, maxURLMembers int) (udpPath, bool) {
 }
 
 // ValidOutboundCarriers checks the issued engine independently of compilation.
+func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, plans []Plan) bool {
+	return validOutboundCarriers(outbounds, plans, false)
+}
+
+// ValidSignedCarriers preserves legacy envelopes that cannot be used for
+// diagnostics. A signature alone does not establish a concrete route.
+func ValidSignedCarriers(outbounds []map[string]json.RawMessage, plans []Plan) bool {
+	return validOutboundCarriers(outbounds, plans, true)
+}
+
+// With no URLTest or XHTTP every ordinary proxy link in a check uses TCP.
+// Reject an incompatible declaration even if another link is unresolved.
+// Preparation and diagnostic authorization separately require a complete,
+// unambiguous graph. Inspect every matching node so a duplicate cannot hide
+// an incompatible path. Each node is processed at most once.
+func compatibleSignedTCP(outbounds []map[string]json.RawMessage, plans []Plan) bool {
+	nodes := map[string][]udpNode{}
+	for _, raw := range outbounds {
+		n := udpNode(raw)
+		var tag string
+		if !n.canonical("type", "tag", "network", "outbounds", "detour") || !n.text("tag", &tag) {
+			return false
+		}
+		nodes[tag] = append(nodes[tag], n)
+	}
+	var pending []string
+	for _, p := range plans {
+		pending = append(pending, p.Outbound)
+	}
+	for len(pending) > 0 {
+		tag := pending[0]
+		pending = pending[1:]
+		for _, n := range nodes[tag] {
+			var kind, detour string
+			if !n.text("type", &kind) || !n.text("detour", &detour) {
+				return false
+			}
+			switch kind {
+			case "socks", "vless":
+				var network string
+				if _, present := n["network"]; present && (!n.text("network", &network) || network != "tcp") {
+					return false
+				}
+			case "selector":
+				var members []string
+				if json.Unmarshal(n["outbounds"], &members) != nil || len(members) > 16 {
+					return false
+				}
+				pending = append(pending, members...)
+			}
+			if detour != "" {
+				pending = append(pending, detour)
+			}
+		}
+		delete(nodes, tag)
+	}
+	return true
+}
+
 // An empty or absent udp_url disables only the DNS probe. URLTest still
 // checks every member over TCP. Callers have already rejected duplicate keys.
-func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, plans []Plan) bool {
+func validOutboundCarriers(outbounds []map[string]json.RawMessage, plans []Plan, signed bool) bool {
 	activeUDP := false
 	var roots []string
 	for _, raw := range outbounds {
@@ -333,6 +392,9 @@ func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, plans []Plan)
 	}
 	if len(outbounds) > 64 {
 		return false
+	}
+	if signed && len(roots) == 0 {
+		return compatibleSignedTCP(outbounds, plans)
 	}
 	// Legacy static URLTests without extra probes may select any other
 	// outbound. The device caps the entire graph at 64 distinct tags.

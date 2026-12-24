@@ -168,7 +168,7 @@ func (p Payload) validate(now time.Time, signing bool) error {
 	if raw, present := extensions["route_checks"]; present {
 		routePlans, configErr = routecheck.DecodePlans(raw)
 	}
-	if configErr != nil || !routecheck.ValidOutboundCarriers(outbounds, routePlans) {
+	if configErr != nil || !routecheck.ValidSignedCarriers(outbounds, routePlans) {
 		return bad
 	}
 	var hasExitCheck, hasExitCountry, hasProfile, hasHTTPSStatus, hasHTTPSBody bool
