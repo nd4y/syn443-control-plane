@@ -5,8 +5,11 @@
 An explicit `udp_url` requests a DNS A question through the selected path.
 The destination is a literal IPv4 or bracketed IPv6 resolver address with
 an optional port and an optional `name` question. An absent or empty field
-disables this probe. The group must always have a usable UDP member. Every
-member scheduled to receive the probe must support the destination family.
+disables this probe. When enabled, it requires a usable UDP member and
+every member scheduled to receive it must support the destination family.
+URLTest always runs its HTTP check over TCP, including when `udp_url` is
+absent or empty. Every selectable exit must carry TCP, including SOCKS
+exits behind direct aliases or selectors. Unrelated UDP-only exits remain valid.
 HTTP CONNECT can carry a VLESS stream even though it cannot carry the DNS
 datagram as a standalone exit.
 

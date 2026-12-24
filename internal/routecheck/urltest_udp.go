@@ -295,34 +295,37 @@ func (n udpNode) path(visit udpLookup) (udpPath, bool) {
 }
 
 // ValidOutboundCarriers checks the issued engine independently of compilation.
-// An empty or absent udp_url disables the DNS probe, not XHTTP's own carrier
-// requirements. Callers have already checked the JSON for duplicate keys.
+// An empty or absent udp_url disables only the DNS probe. URLTest still
+// checks every member over TCP. Callers have already rejected duplicate keys.
 func ValidOutboundCarriers(outbounds []map[string]json.RawMessage) bool {
 	activeUDP := false
-	var xhttp []string
+	var roots []string
 	for _, raw := range outbounds {
 		node := udpNode(raw)
-		if !node.canonical("udp_url", "transport") {
+		var kind string
+		if !node.canonical("udp_url", "transport") || !node.text("type", &kind) {
 			return false
 		}
 		if _, present := node["udp_url"]; present {
-			var target, kind string
-			if !node.text("udp_url", &target) || !node.text("type", &kind) || kind != "urltest" {
+			var target string
+			if !node.text("udp_url", &target) || kind != "urltest" {
 				return false
 			}
 			activeUDP = activeUDP || target != ""
 		}
-		if transport, ok := node.xhttpTransport(); !ok {
+		transport, ok := node.xhttpTransport()
+		if !ok || transport != nil && kind != "vless" {
 			return false
-		} else if transport != nil {
-			var tag, kind string
-			if !node.text("tag", &tag) || tag == "" || !node.text("type", &kind) || kind != "vless" {
+		}
+		if kind == "urltest" || transport != nil {
+			var tag string
+			if !node.text("tag", &tag) || tag == "" {
 				return false
 			}
-			xhttp = append(xhttp, tag)
+			roots = append(roots, tag)
 		}
 	}
-	if !activeUDP && len(xhttp) == 0 {
+	if len(roots) == 0 {
 		return true
 	}
 	if len(outbounds) > 64 {
@@ -358,10 +361,10 @@ func ValidOutboundCarriers(outbounds []map[string]json.RawMessage) bool {
 		paths[tag] = path
 		return path, true
 	}
-	// Without an active UDP probe only XHTTP and its reachable prefixes
-	// need this walk. Unrelated legacy paths keep their existing rules.
+	// Without a DNS probe walk only URLTest groups, XHTTP transports and
+	// their dependencies. Unrelated legacy paths keep their existing rules.
 	if !activeUDP {
-		for _, tag := range xhttp {
+		for _, tag := range roots {
 			if _, ok := visit(tag); !ok {
 				return false
 			}

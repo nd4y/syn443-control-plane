@@ -64,7 +64,7 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 			return ErrInvalid
 		}
 		nodes[n.Tag] = n
-		checkCarriers = checkCarriers || n.UDPURL != nil || n.Transport != nil
+		checkCarriers = checkCarriers || n.Type == "urltest" || n.UDPURL != nil || n.Transport != nil
 	}
 	if checkCarriers {
 		rawNodes := make([]map[string]json.RawMessage, len(outbounds))
@@ -103,8 +103,11 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 					return false
 				}
 			}
-		case "socks":
-			if ipv6 && !socksV5(n.Version) {
+		case "socks", "vless":
+			if n.Network != "" && n.Network != "tcp" {
+				return false
+			}
+			if n.Type == "socks" && ipv6 && !socksV5(n.Version) {
 				return false
 			}
 		case "direct":
@@ -117,10 +120,6 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 			}
 		case "netbird":
 			if ipv6 {
-				return false
-			}
-		case "vless":
-			if n.Network != "" && n.Network != "tcp" {
 				return false
 			}
 		case "http", "ssh":

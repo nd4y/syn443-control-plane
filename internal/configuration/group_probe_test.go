@@ -88,6 +88,8 @@ func TestIssuedProbesRequireTCPAndCompatibleURLBranches(t *testing.T) {
 		ok                  bool
 	}{
 		{"legacy udp", `{"type":"vless","tag":"exit","network":"udp"}`, "", false},
+		{"socks udp only", `{"type":"socks","tag":"exit","network":"udp"}`, "", false},
+		{"socks tcp only", `{"type":"socks","tag":"exit","network":"tcp"}`, "", true},
 		{"legacy wrapped", `{"type":"direct","tag":"exit","detour":"udp"}`, "", false},
 		{"legacy mixed", `{"type":"selector","tag":"exit","outbounds":["tcp","udp"]}`, "", false},
 		{"unrelated udp", `{"type":"selector","tag":"exit","outbounds":["tcp","socks"]}`, "", true},

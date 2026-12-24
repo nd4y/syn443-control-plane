@@ -150,6 +150,10 @@ func TestPreparedAndSignedURLTestUDPRequiresUsableExit(t *testing.T) {
 	const probe = `"udp_url":"udp://[2001:db8::53]:53?name=probe.example.invalid."`
 	const tcp = `{"tag":"tcp","type":"vless","server":"stream.example.invalid","server_port":443,"network":"tcp","uuid":"00000000-0000-0000-0000-000000000002"}`
 	const legacy = `{"tag":"legacy","type":"socks","version":"4a","server":"legacy.example.invalid","server_port":1080}`
+	const socksUDP = `{"tag":"relay","type":"socks","version":"5","server":"relay.example.invalid","server_port":1080,"network":"udp"}`
+	const mixed = socksUDP + `,
+        {"tag":"alias","type":"direct","detour":"relay"},
+        {"tag":"mixed","type":"selector","default":"exit","outbounds":["exit","alias"]}`
 	const alias = `{"tag":"alias","type":"direct","detour":"exit"}`
 	const xhttpPool = `{"tag":"stream","type":"vless","server":"stream.example.invalid","server_port":443,
         "uuid":"00000000-0000-0000-0000-000000000003","detour":"entry",
@@ -168,6 +172,13 @@ func TestPreparedAndSignedURLTestUDPRequiresUsableExit(t *testing.T) {
 	}{
 		{"absent", "", tcp, []string{"entry", "tcp"}, true},
 		{"disabled", `"udp_url":""`, tcp, []string{"entry", "tcp"}, true},
+		// The autonomous HTTP probe always visits every URLTest member.
+		{"socks-udp-only", "", socksUDP, []string{"exit", "relay"}, false},
+		{"socks-udp-only-disabled", `"udp_url":""`, socksUDP, []string{"exit", "relay"}, false},
+		{"socks-udp-only-nested", "", mixed, []string{"mixed"}, false},
+		{"socks-udp-only-unrelated", "", mixed, []string{"exit"}, true},
+		{"socks-tcp-only", "", strings.Replace(socksUDP, `"udp"`, `"tcp"`, 1), []string{"exit", "relay"}, true},
+		{"socks-default-disabled", `"udp_url":""`, strings.Replace(socksUDP, `,"network":"udp"`, "", 1), []string{"exit", "relay"}, true},
 		{"tcp-only", probe, tcp, []string{"entry", "tcp"}, false},
 		{"http-to-vless", probe, tcp, []string{"entry", "tcp", "exit"}, true},
 		{"missing-tcp", probe, strings.Replace(tcp, `"network":"tcp"`, `"network":"udp"`, 1), []string{"tcp", "exit"}, false},
