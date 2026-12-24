@@ -54,7 +54,7 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 		Members   []string        `json:"outbounds"`
 	}
 	nodes := map[string]node{}
-	checkCarriers := false
+	checkCarriers := len(plans) != 0
 	for _, raw := range outbounds {
 		var n node
 		if json.Unmarshal(raw, &n) != nil || n.Tag == "" {
@@ -64,7 +64,7 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 			return ErrInvalid
 		}
 		nodes[n.Tag] = n
-		checkCarriers = checkCarriers || n.UDPURL != nil || n.Transport != nil
+		checkCarriers = checkCarriers || n.Type == "urltest" || n.UDPURL != nil || n.Transport != nil
 	}
 	if checkCarriers {
 		rawNodes := make([]map[string]json.RawMessage, len(outbounds))
@@ -73,7 +73,7 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 				return ErrInvalid
 			}
 		}
-		if !routecheck.ValidOutboundCarriers(rawNodes) {
+		if !routecheck.ValidOutboundCarriers(rawNodes, plans) {
 			return ErrInvalid
 		}
 	}
@@ -95,7 +95,9 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 		n := nodes[tag]
 		switch n.Type {
 		case "selector", "urltest":
-			if len(n.Members) == 0 || len(n.Members) > 16 {
+			// The carrier walk above bounds every URLTest, even when
+			// route_checks is absent and the static group can be wider.
+			if len(n.Members) == 0 || n.Type == "selector" && len(n.Members) > 16 {
 				return false
 			}
 			for _, member := range n.Members {
@@ -103,8 +105,11 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 					return false
 				}
 			}
-		case "socks":
-			if ipv6 && !socksV5(n.Version) {
+		case "socks", "vless":
+			if n.Network != "" && n.Network != "tcp" {
+				return false
+			}
+			if n.Type == "socks" && ipv6 && !socksV5(n.Version) {
 				return false
 			}
 		case "direct":
@@ -117,10 +122,6 @@ func validateConcreteCheckPaths(outbounds []json.RawMessage, plans []OutboundChe
 			}
 		case "netbird":
 			if ipv6 {
-				return false
-			}
-		case "vless":
-			if n.Network != "" && n.Network != "tcp" {
 				return false
 			}
 		case "http", "ssh":

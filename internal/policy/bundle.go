@@ -138,7 +138,7 @@ func (p Payload) validate(now time.Time, signing bool) error {
 		return bad
 	}
 	outbounds, err := binding.OutboundsV1(extensions)
-	if err != nil || !routecheck.ValidOutboundCarriers(outbounds) || !validRestrictedPlan(extensions, outbounds, caps) {
+	if err != nil || !validRestrictedPlan(extensions, outbounds, caps) {
 		return bad
 	}
 	// Old owner templates may still need the broker to materialize the
@@ -168,7 +168,7 @@ func (p Payload) validate(now time.Time, signing bool) error {
 	if raw, present := extensions["route_checks"]; present {
 		routePlans, configErr = routecheck.DecodePlans(raw)
 	}
-	if configErr != nil {
+	if configErr != nil || !routecheck.ValidSignedCarriers(outbounds, routePlans) {
 		return bad
 	}
 	var hasExitCheck, hasExitCountry, hasProfile, hasHTTPSStatus, hasHTTPSBody bool

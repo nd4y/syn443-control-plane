@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -146,10 +147,92 @@ func TestPreparedAndSignedXHTTPCarriersWithoutUDPProbe(t *testing.T) {
 	}
 }
 
+func TestPreparedAndSignedExplicitTCPProbeWithoutURLTest(t *testing.T) {
+	const relay = `{"tag":"relay","type":"socks","version":"5","server":"relay.example.invalid","server_port":1080,"network":"udp"}`
+	const pool = relay + `,
+        {"tag":"local","type":"direct"},
+        {"tag":"alias","type":"direct","detour":"relay"},
+        {"tag":"mixed","type":"selector","default":"local","outbounds":["local","alias"]}`
+	for _, tc := range []struct {
+		name, nodes, outbound string
+		required, allowed     bool
+	}{
+		{"udp-only", relay, "relay", true, false},
+		{"optional-udp-only", relay, "relay", false, false},
+		{"tcp-only", strings.Replace(relay, `"udp"`, `"tcp"`, 1), "relay", true, true},
+		{"default-network", strings.Replace(relay, `,"network":"udp"`, "", 1), "relay", true, true},
+		{"nested-udp-only", pool, "mixed", true, false},
+		{"unrelated-udp-only", pool, "local", true, true},
+		{"udp-only-missing-prefix", strings.Replace(relay, `"network"`, `"detour":"missing","network"`, 1), "relay", true, false},
+		{"udp-only-before-duplicate", relay + `,{"tag":"relay","type":"direct"}`, "relay", true, false},
+		{"udp-only-after-duplicate", `{"tag":"relay","type":"direct"},` + relay, "relay", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"outbounds":[%s],"route":{"final":%q},
+                "route_checks":[{"outbound":%q,"required":%t,"checks":[{"method":"tcp","target":"probe.example.invalid:443"}]}]}`,
+				tc.nodes, tc.outbound, tc.outbound, tc.required)
+			checkPreparedAndSignedUDPProbe(t, []byte(raw), tc.allowed)
+		})
+	}
+}
+
+func TestPreparedAndSignedURLTestMemberBounds(t *testing.T) {
+	// A static assignment can predate the graph compiler's 16-member
+	// limit. Count the group itself against the device's 64-node budget.
+	engine := func(count int, fields, checks, lastNetwork string) []byte {
+		members := make([]string, count)
+		nodes := make([]string, count)
+		for i := range count {
+			members[i] = fmt.Sprintf(`"exit%d"`, i)
+			network := ""
+			if i == count-1 {
+				network = lastNetwork
+			}
+			nodes[i] = fmt.Sprintf(`{"tag":%s,"type":"vless","server":"exit%d.example.invalid","server_port":443,"uuid":"00000000-0000-0000-0000-000000000001"%s}`, members[i], i, network)
+		}
+		group := `{"tag":"auto","type":"urltest","url":"https://health.example.invalid/check","outbounds":[` + strings.Join(members, ",") + `]` + fields + `}`
+		return []byte(`{"outbounds":[` + strings.Join(nodes, ",") + `,` + group + `],"route":{"final":"auto"}` + checks + `}`)
+	}
+	const dns = `,"udp_url":"udp://192.0.2.53:53"`
+	const checks = `,"route_checks":[{"outbound":"auto","required":true,"checks":[{"method":"tcp","target":"probe.example.invalid:443"}]}]`
+	for _, tc := range []struct {
+		name                        string
+		count                       int
+		fields, checks, lastNetwork string
+		allowed                     bool
+	}{
+		{"static", 17, "", "", "", true},
+		{"disabled-dns", 17, `,"udp_url":""`, "", "", true},
+		{"full-graph", 63, "", "", "", true},
+		{"last-exit-udp-only", 63, "", "", `,"network":"udp"`, false},
+		{"graph-overflow", 64, "", "", "", false},
+		{"dns-limit", 16, dns, "", "", true},
+		{"dns-overflow", 17, dns, "", "", false},
+		{"plan-limit", 16, "", checks, "", true},
+		{"plan-overflow", 17, "", checks, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkPreparedAndSignedUDPProbe(t, engine(tc.count, tc.fields, tc.checks, tc.lastNetwork), tc.allowed)
+		})
+	}
+	for _, count := range []int{16, 17} {
+		t.Run(fmt.Sprintf("nested-selector-%d", count), func(t *testing.T) {
+			// Only the URLTest itself may exceed the static selector limit.
+			raw := bytes.Replace(engine(count, "", "", ""), []byte(`"outbounds":["exit0"`),
+				[]byte(`"outbounds":["pool"]},{"tag":"pool","type":"selector","outbounds":["exit0"`), 1)
+			checkPreparedAndSignedUDPProbe(t, raw, count == 16)
+		})
+	}
+}
+
 func TestPreparedAndSignedURLTestUDPRequiresUsableExit(t *testing.T) {
 	const probe = `"udp_url":"udp://[2001:db8::53]:53?name=probe.example.invalid."`
 	const tcp = `{"tag":"tcp","type":"vless","server":"stream.example.invalid","server_port":443,"network":"tcp","uuid":"00000000-0000-0000-0000-000000000002"}`
 	const legacy = `{"tag":"legacy","type":"socks","version":"4a","server":"legacy.example.invalid","server_port":1080}`
+	const socksUDP = `{"tag":"relay","type":"socks","version":"5","server":"relay.example.invalid","server_port":1080,"network":"udp"}`
+	const mixed = socksUDP + `,
+        {"tag":"alias","type":"direct","detour":"relay"},
+        {"tag":"mixed","type":"selector","default":"exit","outbounds":["exit","alias"]}`
 	const alias = `{"tag":"alias","type":"direct","detour":"exit"}`
 	const xhttpPool = `{"tag":"stream","type":"vless","server":"stream.example.invalid","server_port":443,
         "uuid":"00000000-0000-0000-0000-000000000003","detour":"entry",
@@ -168,6 +251,13 @@ func TestPreparedAndSignedURLTestUDPRequiresUsableExit(t *testing.T) {
 	}{
 		{"absent", "", tcp, []string{"entry", "tcp"}, true},
 		{"disabled", `"udp_url":""`, tcp, []string{"entry", "tcp"}, true},
+		// The autonomous HTTP probe always visits every URLTest member.
+		{"socks-udp-only", "", socksUDP, []string{"exit", "relay"}, false},
+		{"socks-udp-only-disabled", `"udp_url":""`, socksUDP, []string{"exit", "relay"}, false},
+		{"socks-udp-only-nested", "", mixed, []string{"mixed"}, false},
+		{"socks-udp-only-unrelated", "", mixed, []string{"exit"}, true},
+		{"socks-tcp-only", "", strings.Replace(socksUDP, `"udp"`, `"tcp"`, 1), []string{"exit", "relay"}, true},
+		{"socks-default-disabled", `"udp_url":""`, strings.Replace(socksUDP, `,"network":"udp"`, "", 1), []string{"exit", "relay"}, true},
 		{"tcp-only", probe, tcp, []string{"entry", "tcp"}, false},
 		{"http-to-vless", probe, tcp, []string{"entry", "tcp", "exit"}, true},
 		{"missing-tcp", probe, strings.Replace(tcp, `"network":"tcp"`, `"network":"udp"`, 1), []string{"tcp", "exit"}, false},

@@ -140,11 +140,11 @@ func (n udpNode) carrier(prefix udpPath) bool {
 
 type udpLookup func(string) (udpPath, bool)
 
-func (n udpNode) group(kind string, visit udpLookup) (udpPath, bool) {
+func (n udpNode) group(kind string, visit udpLookup, maxMembers int) (udpPath, bool) {
 	path := udpPath{tcp: true, udp: true, ipv6: true}
 	var members []string
 	var fallback, target string
-	if json.Unmarshal(n["outbounds"], &members) != nil || len(members) == 0 || len(members) > 16 ||
+	if json.Unmarshal(n["outbounds"], &members) != nil || len(members) == 0 || len(members) > maxMembers ||
 		!n.text("default", &fallback) || !n.text("udp_url", &target) {
 		return udpPath{}, false
 	}
@@ -232,7 +232,7 @@ func (n udpNode) vlessCarrier(prefix udpPath, visit udpLookup, path *udpPath) bo
 	return download.carrier(prefix)
 }
 
-func (n udpNode) path(visit udpLookup) (udpPath, bool) {
+func (n udpNode) path(visit udpLookup, maxURLMembers int) (udpPath, bool) {
 	var kind, detour, network, version, server string
 	if !n.text("type", &kind) || !n.text("detour", &detour) || !n.text("network", &network) ||
 		!n.text("version", &version) || !n.text("server", &server) {
@@ -247,7 +247,10 @@ func (n udpNode) path(visit udpLookup) (udpPath, bool) {
 		if detour != "" {
 			return udpPath{}, false
 		}
-		return n.group(kind, visit)
+		if kind == "selector" {
+			return n.group(kind, visit, 16)
+		}
+		return n.group(kind, visit, maxURLMembers)
 	}
 	path := udpPath{tcp: true, udp: true, ipv6: true}
 	prefix := path
@@ -295,38 +298,109 @@ func (n udpNode) path(visit udpLookup) (udpPath, bool) {
 }
 
 // ValidOutboundCarriers checks the issued engine independently of compilation.
-// An empty or absent udp_url disables the DNS probe, not XHTTP's own carrier
-// requirements. Callers have already checked the JSON for duplicate keys.
-func ValidOutboundCarriers(outbounds []map[string]json.RawMessage) bool {
+func ValidOutboundCarriers(outbounds []map[string]json.RawMessage, plans []Plan) bool {
+	return validOutboundCarriers(outbounds, plans, false)
+}
+
+// ValidSignedCarriers preserves legacy envelopes that cannot be used for
+// diagnostics. A signature alone does not establish a concrete route.
+func ValidSignedCarriers(outbounds []map[string]json.RawMessage, plans []Plan) bool {
+	return validOutboundCarriers(outbounds, plans, true)
+}
+
+// With no URLTest or XHTTP every ordinary proxy link in a check uses TCP.
+// Reject an incompatible declaration even if another link is unresolved.
+// Preparation and diagnostic authorization separately require a complete,
+// unambiguous graph. Inspect every matching node so a duplicate cannot hide
+// an incompatible path. Each node is processed at most once.
+func compatibleSignedTCP(outbounds []map[string]json.RawMessage, plans []Plan) bool {
+	nodes := map[string][]udpNode{}
+	for _, raw := range outbounds {
+		n := udpNode(raw)
+		var tag string
+		if !n.canonical("type", "tag", "network", "outbounds", "detour") || !n.text("tag", &tag) {
+			return false
+		}
+		nodes[tag] = append(nodes[tag], n)
+	}
+	var pending []string
+	for _, p := range plans {
+		pending = append(pending, p.Outbound)
+	}
+	for len(pending) > 0 {
+		tag := pending[0]
+		pending = pending[1:]
+		for _, n := range nodes[tag] {
+			var kind, detour string
+			if !n.text("type", &kind) || !n.text("detour", &detour) {
+				return false
+			}
+			switch kind {
+			case "socks", "vless":
+				var network string
+				if _, present := n["network"]; present && (!n.text("network", &network) || network != "tcp") {
+					return false
+				}
+			case "selector":
+				var members []string
+				if json.Unmarshal(n["outbounds"], &members) != nil || len(members) > 16 {
+					return false
+				}
+				pending = append(pending, members...)
+			}
+			if detour != "" {
+				pending = append(pending, detour)
+			}
+		}
+		delete(nodes, tag)
+	}
+	return true
+}
+
+// An empty or absent udp_url disables only the DNS probe. URLTest still
+// checks every member over TCP. Callers have already rejected duplicate keys.
+func validOutboundCarriers(outbounds []map[string]json.RawMessage, plans []Plan, signed bool) bool {
 	activeUDP := false
-	var xhttp []string
+	var roots []string
 	for _, raw := range outbounds {
 		node := udpNode(raw)
-		if !node.canonical("udp_url", "transport") {
+		var kind string
+		if !node.canonical("udp_url", "transport") || !node.text("type", &kind) {
 			return false
 		}
 		if _, present := node["udp_url"]; present {
-			var target, kind string
-			if !node.text("udp_url", &target) || !node.text("type", &kind) || kind != "urltest" {
+			var target string
+			if !node.text("udp_url", &target) || kind != "urltest" {
 				return false
 			}
 			activeUDP = activeUDP || target != ""
 		}
-		if transport, ok := node.xhttpTransport(); !ok {
+		transport, ok := node.xhttpTransport()
+		if !ok || transport != nil && kind != "vless" {
 			return false
-		} else if transport != nil {
-			var tag, kind string
-			if !node.text("tag", &tag) || tag == "" || !node.text("type", &kind) || kind != "vless" {
+		}
+		if kind == "urltest" || transport != nil {
+			var tag string
+			if !node.text("tag", &tag) || tag == "" {
 				return false
 			}
-			xhttp = append(xhttp, tag)
+			roots = append(roots, tag)
 		}
 	}
-	if !activeUDP && len(xhttp) == 0 {
+	if len(roots) == 0 && len(plans) == 0 {
 		return true
 	}
 	if len(outbounds) > 64 {
 		return false
+	}
+	if signed && len(roots) == 0 {
+		return compatibleSignedTCP(outbounds, plans)
+	}
+	// Legacy static URLTests without extra probes may select any other
+	// outbound. The device caps the entire graph at 64 distinct tags.
+	maxURLMembers := 16
+	if !activeUDP && len(plans) == 0 {
+		maxURLMembers = len(outbounds) - 1
 	}
 	nodes := map[string]udpNode{}
 	for _, raw := range outbounds {
@@ -351,17 +425,24 @@ func ValidOutboundCarriers(outbounds []map[string]json.RawMessage) bool {
 		}
 		// A second visit before memoization is a cycle.
 		delete(nodes, tag)
-		path, ok := n.path(visit)
+		path, ok := n.path(visit, maxURLMembers)
 		if !ok || path.hops > 4 || path.levels > 16 {
 			return udpPath{}, false
 		}
 		paths[tag] = path
 		return path, true
 	}
-	// Without an active UDP probe only XHTTP and its reachable prefixes
-	// need this walk. Unrelated legacy paths keep their existing rules.
+	// All supported route checks use TCP, including optional checks and
+	// profile leaves. A plan is an independent root even without URLTest.
+	for _, plan := range plans {
+		if path, ok := visit(plan.Outbound); !ok || !path.tcp {
+			return false
+		}
+	}
+	// Without a DNS probe only URLTest groups and XHTTP transports require
+	// additional walks. Unrelated legacy paths keep their existing rules.
 	if !activeUDP {
-		for _, tag := range xhttp {
+		for _, tag := range roots {
 			if _, ok := visit(tag); !ok {
 				return false
 			}

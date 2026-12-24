@@ -3,8 +3,26 @@ package configuration
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 )
+
+func TestCompiledURLTestMemberLimit(t *testing.T) {
+	g := graphBase()
+	g.Final = "auto"
+	members := make([]string, 17)
+	for i := range members {
+		members[i] = fmt.Sprintf("proxy%d", i)
+	}
+	resolve := addGraphVLESS(&g, members...)
+	for _, count := range []int{16, 17} {
+		g.Balancers["auto"] = Balancer{Type: "urltest", Members: members[:count], URL: "https://probe.example.invalid/", IntervalSeconds: 30}
+		out, err := CompileGraph(g, resolve)
+		if count == 16 && err != nil || count == 17 && (!errors.Is(err, ErrInvalid) || len(out.Outbounds) != 0) {
+			t.Fatal("unexpected compiled URLTest member limit", count, err)
+		}
+	}
+}
 
 func TestURLTestRejectsInvalidDialAuthorities(t *testing.T) {
 	for _, tc := range []struct {
@@ -88,6 +106,8 @@ func TestIssuedProbesRequireTCPAndCompatibleURLBranches(t *testing.T) {
 		ok                  bool
 	}{
 		{"legacy udp", `{"type":"vless","tag":"exit","network":"udp"}`, "", false},
+		{"socks udp only", `{"type":"socks","tag":"exit","network":"udp"}`, "", false},
+		{"socks tcp only", `{"type":"socks","tag":"exit","network":"tcp"}`, "", true},
 		{"legacy wrapped", `{"type":"direct","tag":"exit","detour":"udp"}`, "", false},
 		{"legacy mixed", `{"type":"selector","tag":"exit","outbounds":["tcp","udp"]}`, "", false},
 		{"unrelated udp", `{"type":"selector","tag":"exit","outbounds":["tcp","socks"]}`, "", true},
