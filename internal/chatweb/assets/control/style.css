@@ -396,7 +396,11 @@ pre:not(:empty) {
   }
   .console-shell:not(.mobile-nav-expanded) .console-navigation { display: none; }
   .console-perspective { display: none; }
-  .inventory-summary { grid-template-columns: minmax(0, 1fr); }
+  .inventory-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+    margin-block-start: 0.5rem;
+  }
   .workspace-page .pf-v6-c-button:not(.pf-m-inline), #pending .pf-v6-c-button,
   .workspace-page summary { min-block-size: 2.75rem; margin-inline-end: 0; }
   .workspace-page summary { padding-block: 0.625rem; }
