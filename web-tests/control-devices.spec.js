@@ -40,6 +40,58 @@ test('selected device moves keyboard focus out of the collapsed discovery list',
  await card.press('Tab');await expect(page.getByRole('link',{name:'Открыть публикацию',exact:true})).toBeFocused();
 });
 
+test('mobile card errors bring the retry into view without stealing focus after navigation',async({page,request})=>{
+ await page.clock.install();
+ await page.setViewportSize({width:360,height:800});
+ await reset(request,{devicePages:true});
+ let attempts=0,releaseTimeout,releaseLate;
+ const timeout=new Promise(resolve=>{releaseTimeout=resolve;});
+ const late=new Promise(resolve=>{releaseLate=resolve;});
+ await page.route('**/control/action',async route=>{
+  if(route.request().postDataJSON().action!=='configuration.inventory.get')return route.continue();
+  const attempt=++attempts;
+  if(attempt===2){
+   await timeout;
+   try{await route.abort();}catch{/* The browser cancelled this timed-out read. */}
+   return;
+  }
+  if(attempt===3)await late;
+  await route.fulfill({status:404,json:{}});
+ });
+ try{
+  await page.goto(origin);
+  const rows=page.locator('#device-rows tr');
+  await expect(rows).toHaveCount(32);
+  const first=rows.first().getByRole('button',{name:/Открыть устройство/});
+  const notice=page.locator('#inventory-status'),retry=page.locator('#load-inventory');
+  await expect(first).toBeEnabled();
+  await page.clock.pauseAt(new Date(Date.now()+1000));
+  for(const [index,text] of ['Карточка недоступна','Сервер не ответил вовремя'].entries()){
+   await first.click();
+   await expect.poll(()=>attempts).toBe(index+1);
+   if(index===1)await page.clock.runFor(15001);
+   await expect(notice).toContainText(text);
+   await expect(notice).toBeFocused();
+   await expect(notice).toBeInViewport();
+   await expect(retry).toBeEnabled();
+   await expect(retry).toBeInViewport();
+   await expect(page.locator('#status')).toBeEmpty();
+   await expect(page.locator('#inventory-view')).toBeHidden();
+  }
+  releaseTimeout();
+  await first.click();
+  await expect.poll(()=>attempts).toBe(3);
+  await page.locator('#console-nav-toggle').click();
+  await page.locator('#console-nav a[href="#telemetry-title"]').click();
+  await expect(page.locator('#telemetry-title')).toBeFocused();
+  releaseLate();
+  await expect(page.locator('#load-telemetry')).toBeEnabled();
+  await expect(page.locator('#telemetry-title')).toBeFocused();
+  await expect(page.locator('#status')).toBeEmpty();
+  expect(attempts).toBe(3);
+ }finally{releaseTimeout();releaseLate();}
+});
+
 test('issued algorithm metadata has its own line and cannot keep stale device data',async({page,request})=>{
  await reset(request);await page.goto(origin+'/#device=device-a');
  const issued=page.locator('#inventory-issued'),algorithm=page.locator('#inventory-issued-algorithm');
@@ -159,6 +211,7 @@ test('late authorized inventory response stays cleared after a concurrent sessio
   // The session fence may discard the reply before reading its body.
   releaseList();await expect.poll(()=>listReleased).toBe(true);
   await expect(page.locator('#login')).toBeEnabled();
+  await expect(page.locator('#status')).toHaveText('Сессия завершена. Войдите снова.');
   await expect(page.locator('#device-rows')).toBeEmpty();await expect(page.locator('#device-filters')).toBeHidden();
   await expect(page.locator('#devices-status')).toHaveText('');
  }finally{releaseRuntime();releaseList();}

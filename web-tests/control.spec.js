@@ -264,7 +264,14 @@ test('telemetry comparison never discloses the first hour when the second read l
   await load.click();await expect(rows.locator('table')).toHaveCount(1);
   deny=true;await load.click();await expect(rows).toBeEmpty();
   if(code===404){await expect(status).toContainText('Нет доступа');await expect(load).toBeEnabled();}
-  else{await expect(page.locator('#signin')).toBeVisible();await expect(load).toBeDisabled();}
+  else{
+   await expect(page.locator('#signin')).toBeVisible();
+   await expect(load).toBeDisabled();
+   await expect(status).toBeEmpty();
+   const banner=page.locator('#status');
+   await expect(banner).toBeVisible();
+   await expect(banner).toHaveText(code===401?'Сессия завершена. Войдите снова.':'Доступ отозван или недостаточно прав.');
+  }
   await expect(page.locator('#telemetry-rows')).toBeEmpty();
   await page.unroute('**/control/action',handler);
  }
@@ -285,6 +292,9 @@ test('hourly telemetry distinguishes data empty and mismatched reports and clear
  await expect(rows.locator('tr')).toHaveCount(1);
  await request.post(origin+'/fixture/expire',{data:{}});
  await button.click();await expect(button).toBeDisabled();await expect(rows).toHaveText('');
+ await expect(status).toBeEmpty();
+ await expect(page.locator('#status')).toHaveText('Сессия завершена. Войдите снова.');
+ await expect(page.locator('#login')).toBeEnabled();
  await expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
 });
 
@@ -1414,6 +1424,15 @@ test('phone uses the native dark surface, readable controls and a reversible des
    const box=await item.boundingBox();
    expect(Math.min(box.width,box.height)).toBeGreaterThanOrEqual(48);
    expect(await rgbContrast(item,'.masthead')).toBeGreaterThanOrEqual(4.5);
+  }
+  await expect(page.locator('.brand-mark path')).toHaveCSS('stroke','rgb(56, 30, 114)');
+  for(const button of [primary, page.locator('#logout'), page.locator('#device-revocation-read')]){
+   const offset=await button.evaluate(node=>{
+    const rect=node.getBoundingClientRect();
+    const label=node.querySelector('.pf-v6-c-button__text').getBoundingClientRect();
+    return Math.abs(rect.y+rect.height/2-label.y-label.height/2);
+   });
+   expect(offset).toBeLessThan(2);
   }
   await toggle.press('Enter');
   const current=page.locator('#console-nav a[aria-current="page"]');

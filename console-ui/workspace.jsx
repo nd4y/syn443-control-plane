@@ -207,7 +207,7 @@ function Devices() {
           Проверить отзыв
         </Button>
       </form>
-      <p id="inventory-status" role="status" aria-atomic="true"></p>
+      <p id="inventory-status" role="status" aria-atomic="true" tabIndex={-1}></p>
       <div id="device-revocation-notice" role="status" aria-atomic="true"></div>
       <section id="device-revocation-view" aria-labelledby="device-revocation-title" hidden>
         <Card isCompact>

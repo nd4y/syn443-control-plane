@@ -303,6 +303,8 @@ expected.update({
     'phone and desktop navigation reach each workspace without losing the active draft',
     'mobile menu dismissal, current section and breakpoint changes leave no blocked content',
     'phone selecting another device forgets the old link and returns to a usable list',
+    'mobile card errors bring the retry into view without stealing focus after navigation',
+    'a late history preflight cannot redirect a later visit or create a draft',
     'owner search, profile lookup and source settings move to the requested result',
 })
 assert len(cases) >= 79

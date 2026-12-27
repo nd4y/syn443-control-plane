@@ -1105,6 +1105,8 @@ test('mobile algorithm rollback stages a current-base draft with only historical
  await rollback.click();
  const editor=page.locator('#layer-proposal');
  await expect(editor).toBeVisible();
+ await expect(editor).toBeFocused();
+ await expect(editor).toBeInViewport();
  await expect(editor).not.toHaveValue('');
  const draft=JSON.parse(await editor.inputValue());
  expect(draft).toMatchObject({draftRevision:1,targetKind:'device',targetId:head.device,mode:head.mode,approvalUntilMs:until});
@@ -1123,6 +1125,35 @@ test('mobile algorithm rollback stages a current-base draft with only historical
  expect(saved.operations).toBe(0);
  expect(saved.calls).not.toContain('configuration.publish');
 });
+test('a late history preflight cannot redirect a later visit or create a draft',async({page,request})=>{
+ await openPublishedHistory(page,request);
+ const until=Date.now()+20*60*1000,head=decisionPublication(7,until),prior=decisionPublication(6,until-60000);
+ let release,started=false;
+ const held=new Promise(resolve=>{release=resolve;});
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action==='configuration.history.get')return route.fulfill({json:payload.revision===7?head:prior});
+  if(action!=='configuration.inventory.get')return route.continue();
+  started=true;await held;
+  return route.fulfill({json:{...head,historical:false}});
+ });
+ try{
+  await page.locator('#inventory-history-load').click();
+  await page.locator('#inventory-history-decision-rollback').click();
+  await expect.poll(()=>started).toBe(true);
+  await meshSection(page,'Телеметрия');
+  await meshSection(page,'Устройства');
+  await expect(page.locator('#inventory-title')).toBeFocused();
+  release();
+  await expect(page.locator('#load-inventory')).toBeEnabled();
+  await expect(page.locator('#inventory-title')).toBeFocused();
+  await expect(page.locator('#layer-proposal')).toHaveValue('');
+  await meshSection(page,'Публикация');
+  await expect(page.locator('#layer-title')).toBeFocused();
+  expect((await state(request)).operations).toBe(0);
+ }finally{release();}
+});
+
 test('algorithm rollback refuses a foreign predecessor and advanced head without replacing an unsaved draft',async({page,request})=>{
  await openPublishedHistory(page,request);
  const until=Date.now()+20*60*1000,head=decisionPublication(7,until),prior=decisionPublication(6,until);

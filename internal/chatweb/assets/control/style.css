@@ -383,7 +383,9 @@ pre:not(:empty) {
     min-block-size: var(--touch-target);
   }
   #console-root button { min-inline-size: var(--touch-target); }
-  #console-root button.pf-m-inline { display: inline-flex; align-items: center; }
+  #console-root button.pf-m-inline { display: inline-flex; }
+  /* A taller tap target must not leave the label aligned on the text baseline. */
+  #console-root .pf-v6-c-button { align-items: center; justify-content: center; padding-block: 0.5rem; }
   #console-root label:has(> input[type=checkbox]) {
     display: flex;
     align-items: center;
@@ -565,6 +567,8 @@ pre:not(:empty) {
     border-radius: 1.5rem;
     box-shadow: none;
   }
+  #console-root .brand-mark path { stroke: var(--action-text); }
+  #console-root .pf-v6-c-card::before { border-color: var(--border); }
   #console-root .workspace-page .pf-v6-c-card {
     background: var(--surface-inset);
     border-radius: 1rem;

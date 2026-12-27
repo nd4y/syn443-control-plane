@@ -22,6 +22,7 @@ const promotionField='/network/dnsStrategy',promotionValues=['prefer_ipv4','pref
 let promotionEditor=null,promotionSource=null,promotionReview=null,promotionTimer=null,promotionEpoch=0;
 let assignmentRequest=null,assignmentChoice=null,assignmentTimer=null,assignmentSourceChoices='';
 let inventoryEpoch=0,cardExpiries=[],cardReceiptTimer;
+let sectionVisit=0,historyEditorFocus=null;
 let revocationRead=null;
 let historyRequest=null,historyDecisionRollback=null,historyDeviceRestore=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
@@ -77,6 +78,13 @@ function setDesktopNavExpanded(expanded){
  $('desktop-nav-toggle').setAttribute('aria-expanded',String(expanded));
  $('console-shell').classList.toggle('desktop-nav-collapsed',!expanded);
 }
+// A response from a previous visit must not redirect or focus the new one,
+// even if the user has already navigated back to the same section.
+function inventoryVisit(){
+ const visit=sectionVisit,session=sessionEpoch,hash=location.hash;
+ return ()=>authenticated&&session===sessionEpoch&&visit===sectionVisit&&hash===location.hash&&
+  !document.hidden&&$('inventory-title').getClientRects().length>0&&!$('inventory-title').closest('[inert]');
+}
 function updateSectionNav(focus=false){
  const links=Array.from($('console-nav').querySelectorAll('a'));
  const current=links.find(link=>link.hash===location.hash)||links[0];
@@ -87,9 +95,17 @@ function updateSectionNav(focus=false){
   section.hidden=section.getAttribute('aria-labelledby')!==heading.id;
  }
  if(focus&&authenticated){
-  if(location.hash==='#workspace')$('workspace').focus({preventScroll:true});
-  else heading.focus({preventScroll:true});
-  window.scrollTo(0,0);
+  const intent=historyEditorFocus,editor=$('layer-proposal');
+  historyEditorFocus=null;
+  if(heading.id==='layer-title'&&intent&&intent.session===sessionEpoch&&intent.id===$('layer-id').value&&
+     !document.hidden&&!editor.disabled){
+   editor.focus({preventScroll:true});
+   editor.scrollIntoView({block:'center'});
+  }else{
+   if(location.hash==='#workspace')$('workspace').focus({preventScroll:true});
+   else heading.focus({preventScroll:true});
+   window.scrollTo(0,0);
+  }
  }
  syncRuntimeVisibility();
  if(heading.id!=='inventory-title'){clearBuildComparison();clearSupportStatus();clearSupportReconnect();clearSupportArchive();clearAssignedRoute();}
@@ -1051,6 +1067,7 @@ function clearInventory(){
 }
 function erase(){
  sessionEpoch++;
+ historyEditorFocus=null;
  window.dispatchEvent(new Event('syn443-console-session-ended'));
  reauthenticationAvailable=false;reauthenticationNeeded=false;reauthenticationIssuer='';reauthenticationFocus=false;
  supportStatusActions=false;
@@ -1289,8 +1306,11 @@ $('telemetry-form').onsubmit=event=>{
    }else if(data.size)showTelemetryHour(data,hour);
    else $('telemetry-status').textContent='За этот час нет готовой сводки.';
   }catch(error){
-   if(!current()&&!['login','denied'].includes(error.message))return;
-   $('telemetry-status').textContent=({not_found:'Нет доступа к сводкам или просмотр выключен.',denied:'Доступ к панели отозван или недостаточно прав.',login:'Сессия завершена. Войдите снова.',invalid:'Час недоступен. Выберите завершившийся час за последние 180 суток.'})[error.message]||'Не удалось загрузить сводку.';
+   // request() has already erased this workspace on a current session denial.
+   // Let work() announce it once in the visible sign-in banner.
+   if(['login','denied'].includes(error.message))throw error;
+   if(!current())return;
+   $('telemetry-status').textContent=({not_found:'Нет доступа к сводкам или просмотр выключен.',invalid:'Час недоступен. Выберите завершившийся час за последние 180 суток.'})[error.message]||'Не удалось загрузить сводку.';
   }
  });
 };
@@ -3230,7 +3250,8 @@ $('inventory-history-load').onclick=async()=>{
 };
 async function stageHistoryDraft(deviceRestore){
  const choice=deviceRestore?historyDeviceRestore:historyDecisionRollback;
- const selected=()=>authenticated&&choice===(deviceRestore?historyDeviceRestore:historyDecisionRollback)&&
+ const here=inventoryVisit();
+ const selected=()=>here()&&choice===(deviceRestore?historyDeviceRestore:historyDecisionRollback)&&
   choice.selected===layerInventory&&choice.epoch===inventoryEpoch;
  if(!choice||!selected()||pending||layerJob||historyRequest||hasUnsavedLayerProposal())throw Error('invalid');
  const clearChoice=()=>{
@@ -3259,15 +3280,17 @@ async function stageHistoryDraft(deviceRestore){
   }
   if(!layers||hasUnsavedLayerProposal()){clearChoice();throw Error('invalid');}
   setNewLayerDraft(current,current.mode,layers,current.approvalUntilMs);
-  location.hash='#layer-title';updateSectionNav();
-  $('layer-proposal').focus();
+  // The editor is still disabled by work(). Its hashchange runs after the
+  // current task releases the controls and must take precedence over the title.
+  historyEditorFocus={session:sessionEpoch,id:$('layer-id').value};
+  location.hash='#layer-title';
   const content=deviceRestore?'Настройки устройства':'Параметры алгоритма';
   status(content+' из версии '+prior.revision+' перенесены в черновик. Сохраните черновик, проверьте изменения и подтвердите публикацию.');
  }catch(error){
   const denied=error.message==='denied'||error.message==='login';
   if(deviceRestore&&selected()&&(denied||error.message==='not_found'||error.message==='stale_session'))clearChoice();
   // Ending the session cancels inventory reads. Keep the actual access error visible.
-  if(!controller.signal.aborted||(deviceRestore&&denied))throw error;
+  if(denied||error.message==='reauth'||(!controller.signal.aborted&&here()))throw error;
  }finally{
   if(historyRequest===controller)historyRequest=null;
  }
@@ -3358,6 +3381,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)clearDevice
 async function loadInventory(fromList=false){
  const device=$('inventory-device').value.trim();
  if(!deviceID.test(device))throw Error('invalid');
+ const here=inventoryVisit();
  clearInventory();
  const epoch=inventoryEpoch,receipt=layerPublishedEditor?.receipt;
  const publication=receipt?.device===device?receipt:null;
@@ -3381,8 +3405,10 @@ async function loadInventory(fromList=false){
   }
   showInventory(view,startMono,startWall,publication);
   $('devices-disclosure').open=false;
-  $('inventory-view').focus({preventScroll:true});
-  if(fromList&&$('inventory-view').getClientRects().length)window.scrollTo(0,0);
+  if(!fromList||here()){
+   $('inventory-view').focus({preventScroll:true});
+   if(fromList)window.scrollTo(0,0);
+  }
   layerInventory=structuredClone(view);
   $('inventory-history').hidden=view.revision<1;
   $('inventory-history-load').textContent=view.revision===1?'Сведения о публикации':'Сравнить опубликованные версии';
@@ -3392,12 +3418,14 @@ async function loadInventory(fromList=false){
  }catch(error){
   if(error.message==='stale_session'||epoch!==inventoryEpoch&&authenticated)return;
   clearInventory();
-  if(error.message==='timeout'&&authenticated){
-   $('inventory-status').textContent='Сервер не ответил вовремя. Откройте карточку ещё раз.';
-   return;
-  }
-  if(error.message==='not_found'&&authenticated){
-   $('inventory-status').textContent='Карточка недоступна. Проверить отзыв доступа по ID можно отдельно.';
+  if(authenticated&&['timeout','not_found'].includes(error.message)){
+   const feedback=$('inventory-status');
+   feedback.textContent=error.message==='timeout'?'Сервер не ответил вовремя. Откройте карточку ещё раз.':
+    'Карточка недоступна. Проверить отзыв доступа по ID можно отдельно.';
+   if(fromList&&here()){
+    feedback.focus({preventScroll:true});
+    feedback.scrollIntoView({block:'center'});
+   }
    return;
   }
   $('inventory-status').textContent=error.message==='invalid'?'Карточка не соответствует выбранному устройству.':
@@ -4079,7 +4107,10 @@ $('inventory-runtime-engines').onclick=()=>{
  catalogue.open=true;
  catalogue.querySelector('summary').focus();
 };
-document.addEventListener('visibilitychange',syncRuntimeVisibility);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){sectionVisit++;historyEditorFocus=null;}
+ syncRuntimeVisibility();
+});
 window.addEventListener('pageshow',syncRuntimeVisibility);
 document.addEventListener('visibilitychange',expireDeviceReports);
 document.addEventListener('visibilitychange',expireCardReceipt);
@@ -4133,6 +4164,7 @@ $('console-nav').addEventListener('click',event=>{
  }
 });
 addEventListener('hashchange',()=>{
+ sectionVisit++;
  if(location.hash!=='#sources-title')clearSourceSnapshot();
  if(location.hash!=='#sources-title')resetSourceReview(reviewAvailable);
  resetExplanation(true);
