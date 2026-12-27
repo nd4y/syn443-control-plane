@@ -102,7 +102,9 @@ func (p *Publisher) approveCapability(ctx context.Context, w capabilityWork, cur
 			}
 			return ErrUnavailable
 		}
-		if !principal.HasScope("syn443.enroll") || principal.Thumbprint != w.key || principal.Issuer != grant.Issuer || principal.Subject != grant.Subject || principal.Expires <= current().Unix() {
+		loginOwner, err := p.Store.PreviousDevice.loginOwner(principal, current().Unix())
+		if err != nil || loginOwner != w.owner || loginOwner != Owner(grant.Issuer, grant.Subject) ||
+			!principal.HasScope("syn443.enroll") || principal.Thumbprint != w.key || principal.Expires <= current().Unix() {
 			return ErrDenied
 		}
 		until = min(until, principal.Expires*1000)
@@ -124,6 +126,9 @@ func (p *Publisher) approveCapability(ctx context.Context, w capabilityWork, cur
 	}
 	if a.Grant != w.grant {
 		return ErrDenied
+	}
+	if err := p.Store.PreviousDevice.checkReplacementAccount(ctx, tx, a); err != nil {
+		return err
 	}
 	until = min(until, a.Until*1000)
 	var original []byte

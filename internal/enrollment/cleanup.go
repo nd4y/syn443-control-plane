@@ -48,7 +48,7 @@ func challenge(ctx context.Context, tx *sql.Tx, owner, jkt, present string, now 
 func (s *Store) Cleanup(ctx context.Context, principal identity.Principal, proof identity.Proof, raw []byte, now time.Time) error {
 	// A transition allows reauthentication only. Owner cleanup accepts a
 	// list of other keys; use the device-bound revoke endpoint instead.
-	if old := s.PreviousDevice; old != nil && (principal.Issuer == old.Issuer || principal.Thumbprint == old.Thumbprint) {
+	if s.PreviousDevice.reservedLogin(principal) {
 		return ErrDenied
 	}
 	var request Cleanup

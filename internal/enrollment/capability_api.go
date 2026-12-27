@@ -162,12 +162,19 @@ func (s *Store) CapabilityOIDC(ctx context.Context, principal identity.Principal
 		return nil, ErrUnavailable
 	}
 	defer tx.Rollback()
-	a, e := lockAccount(ctx, tx, Owner(principal.Issuer, principal.Subject), now.Unix())
+	loginOwner, e := s.PreviousDevice.loginOwner(principal, now.Unix())
 	if e != nil {
 		return nil, e
 	}
-	if e = s.lockPreviousEnrollment(ctx, tx, &a, principal, now.Unix()); e != nil {
+	a, e := lockAccount(ctx, tx, loginOwner, now.Unix())
+	if e != nil {
 		return nil, e
+	}
+	if e = s.lockPreviousEnrollment(ctx, tx, &a, principal, now.Add(time.Since(started)).Unix()); e != nil {
+		return nil, e
+	}
+	if now.Add(time.Since(started)).Unix() >= min(a.Until, principal.Expires) {
+		return nil, ErrDenied
 	}
 	if e = challenge(ctx, tx, a.Owner, proof.Thumbprint, proof.Claims.Nonce, now.Unix()); e != nil {
 		var nonce NonceRequired

@@ -7,10 +7,13 @@ import "time"
 // previous authority. Do not shorten a signed grant in place: the database
 // and worker compare a fingerprint over all its original fields.
 func (c Config) MatchesDeviceGrant(g Grant) bool {
+	old := c.PreviousDevice
+	if old.replacement() && g.Issuer == old.PrimaryIssuer && g.Subject == old.PrimarySubject {
+		return false
+	}
 	if g.Issuer == c.Issuer {
 		return g.Issuer != ""
 	}
-	old := c.PreviousDevice
 	return old != nil && g.Issuer == old.Issuer && g.Subject == old.Subject && g.DeviceLimit == 1 && g.Until <= old.Until
 }
 
@@ -22,7 +25,8 @@ func (old *PreviousDevice) allowedPublication(g Grant, owner, device, jkt string
 		return true
 	}
 	if g.Issuer != old.Issuer {
-		return device != old.DeviceID && jkt != old.Thumbprint && owner != Owner(old.Issuer, old.Subject)
+		return !old.overlaps(owner, device, jkt) &&
+			(!old.replacement() || g.Issuer == old.PrimaryIssuer && g.Subject != old.PrimarySubject)
 	}
 	return approved && device == old.DeviceID && jkt == old.Thumbprint && owner == Owner(old.Issuer, old.Subject) &&
 		g.Subject == old.Subject && g.DeviceLimit == 1 && now.Unix() < g.Until && g.Until <= old.Until

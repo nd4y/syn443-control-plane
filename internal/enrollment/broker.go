@@ -70,6 +70,9 @@ func (s *Store) ReserveOverlayBroker(ctx context.Context, tx *sql.Tx, b BrokerSc
 	if e != nil {
 		return e
 	}
+	if e = s.PreviousDevice.checkReplacementAccount(ctx, tx, a); e != nil {
+		return e
+	}
 	if a.Grant != b.GrantHash || a.Until*1000 < b.DeadlineMs {
 		return ErrDenied
 	}
@@ -676,6 +679,9 @@ func (s *Store) InstallReadyOverlayBroker(ctx context.Context, device, ref strin
 	defer tx.Rollback()
 	a, e := lockAccount(ctx, tx, owner, now.Unix())
 	if e != nil {
+		return e
+	}
+	if e = s.PreviousDevice.checkReplacementAccount(ctx, tx, a); e != nil {
 		return e
 	}
 	var deviceOwner, jkt, issuer, subject string
