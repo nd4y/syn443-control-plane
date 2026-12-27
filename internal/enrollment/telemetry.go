@@ -88,6 +88,7 @@ func OpenTelemetryStore(ctx context.Context, config Config) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	store.PreviousDevice = config.PreviousDevice
 	store.DB.SetMaxOpenConns(telemetryConnections)
 	if err = telemetry.CheckIngestionRole(ctx, store.DB); err != nil {
 		store.DB.Close()

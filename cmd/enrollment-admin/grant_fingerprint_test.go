@@ -329,3 +329,48 @@ func TestGrantFingerprintActualEarlyCommandNeedsNoConfigEnvironmentOrDatabase(t 
 		t.Fatal("invalid command arguments emitted metadata")
 	}
 }
+
+func TestPermanentFingerprintRequiresPinnedWorkerAndCannotAuthorize(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	g := fingerprintGrant(now, "original")
+	g.DeviceLimit = 1
+	g.Until = enrollment.PermanentDeviceUntil
+	var out bytes.Buffer
+	if err := fingerprintGrants(bytes.NewReader(fingerprintInput(t, g)), &out, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	var doc grantFingerprintDocument
+	if json.Unmarshal(out.Bytes(), &doc) != nil || len(doc.Grants) != 1 || doc.Grants[0].GrantHash != g.Hash() || doc.Grants[0].ValidUntil != g.Until {
+		t.Fatal("wrong offline metadata")
+	}
+	if g.Validate(now) == nil {
+		t.Fatal("ordinary authorization must remain bounded")
+	}
+	c := enrollment.Config{Issuer: "https://identity.example.invalid/realms/current"}
+	pin := enrollment.PreviousDevice{Issuer: g.Issuer, Subject: g.Subject, DeviceID: identity.Hash([]byte("device")), Thumbprint: identity.Hash([]byte("key")), PrimaryIssuer: c.Issuer, PrimarySubject: "member", Until: g.Until, Permanent: true}
+	if c.ValidatePublicationGrant(g, now) == nil {
+		t.Fatal("unbound publication accepted")
+	}
+	c.PreviousDevice = &pin
+	if err := c.ValidatePublicationGrant(g, now.Add(30*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for i, change := range []func(*enrollment.Grant){
+		func(x *enrollment.Grant) { x.Subject = "other" },
+		func(x *enrollment.Grant) { x.Issuer = c.Issuer },
+		func(x *enrollment.Grant) { x.DeviceLimit++ },
+		func(x *enrollment.Grant) { x.Until = now.Add(time.Hour).Unix() },
+		func(x *enrollment.Grant) { x.Until-- },
+	} {
+		other := g
+		change(&other)
+		if c.ValidatePublicationGrant(other, now) == nil {
+			t.Fatalf("accepted variant %d", i)
+		}
+	}
+	g.DeviceLimit = 2
+	requireFingerprintInvalid(t, fingerprintInput(t, g), now)
+	g.DeviceLimit = 1
+	g.Until--
+	requireFingerprintInvalid(t, fingerprintInput(t, g), now)
+}

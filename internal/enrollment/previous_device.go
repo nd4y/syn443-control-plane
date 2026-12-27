@@ -16,7 +16,11 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
 
-// PreviousDevice is a temporary allowance for one existing binding. The
+// PermanentDeviceUntil represents no scheduled expiry for one confirmed
+// replacement. It does not extend an access token or a signed policy lease.
+const PermanentDeviceUntil int64 = 253402300799
+
+// PreviousDevice is an allowance for one existing binding. The
 // device ID is checked against the stored registration, never read from a JWT.
 type PreviousDevice struct {
 	Issuer         string `json:"issuer"`
@@ -24,6 +28,7 @@ type PreviousDevice struct {
 	Thumbprint     string `json:"thumbprint"`
 	DeviceID       string `json:"deviceId"`
 	Until          int64  `json:"until"`
+	Permanent      bool   `json:"permanent,omitempty"`
 	PrimaryIssuer  string `json:"primaryIssuer,omitempty"`
 	PrimarySubject string `json:"primarySubject,omitempty"`
 }
@@ -38,6 +43,9 @@ func (old *PreviousDevice) UnmarshalJSON(raw []byte) error {
 	var value record
 	var fields map[string]json.RawMessage
 	if identity.Decode(raw, &value, true) != nil || json.Unmarshal(raw, &fields) != nil {
+		return identity.ErrInvalid
+	}
+	if string(fields["permanent"]) == "null" {
 		return identity.ErrInvalid
 	}
 	if (fields["primaryIssuer"] != nil || fields["primarySubject"] != nil) &&
@@ -88,6 +96,11 @@ func (old *PreviousDevice) replacement() bool {
 	return old != nil && old.PrimaryIssuer != "" && old.PrimarySubject != ""
 }
 
+func (old *PreviousDevice) permanent() bool {
+	return old.replacement() && old.Permanent && old.Until == PermanentDeviceUntil &&
+		old.Issuer != old.PrimaryIssuer && old.Subject != "" && old.DeviceID != "" && old.Thumbprint != ""
+}
+
 // matchesLogin checks a verified principal against the single active login.
 // The registered device and owner are checked separately under the SQL lock.
 func (old *PreviousDevice) matchesLogin(p identity.Principal, now int64) bool {
@@ -111,7 +124,8 @@ func (c Config) ValidatePreviousDevice() error {
 	if host == "" || host != realmHost(p.Issuer) || c.Issuer == p.Issuer ||
 		!validTransitionSubject(p.Subject) ||
 		!overlayDigest(p.Thumbprint) || !overlayDigest(p.DeviceID) ||
-		p.Until <= 0 || p.Until > time.Now().Add(7*24*time.Hour).Unix() {
+		p.Until <= 0 || p.Permanent != p.permanent() ||
+		(!p.Permanent && p.Until > time.Now().Add(7*24*time.Hour).Unix()) {
 		return identity.ErrInvalid
 	}
 	if (p.PrimaryIssuer != "" || p.PrimarySubject != "") &&
