@@ -20,6 +20,7 @@ func (s *Store) readSnapshot(ctx context.Context, tx *sql.Tx, source, id string)
 		return result, nil, ErrUnavailable
 	}
 	raw, e := s.open(protected, aad("snapshot", source+"/"+id, result.SourceRevision))
+	defer clear(raw)
 	if e != nil || s.hash(raw) != result.Hash {
 		return Snapshot{}, nil, ErrUnavailable
 	}
@@ -69,9 +70,35 @@ func (s *Store) activeFetchCache(protected []byte, source Source) (subscriptions
 	return cache, nil
 }
 
+// currentFetchCache is called with the source locked. The only reusable body
+// is the accepted, encrypted profile snapshot. A historical head is still
+// useful for comparing removals and enforcing quota, never as a cache hit.
+func (s *Store) currentFetchCache(ctx context.Context, tx *sql.Tx, source Source) (subscriptions.Cache, bool, error) {
+	if !source.Enabled || source.AccessState != "allowed" || source.ActiveSnapshot == "" {
+		return subscriptions.Cache{}, false, nil
+	}
+	var protected []byte
+	err := tx.QueryRowContext(ctx, `SELECT s.fetch_cache FROM catalog_sources s
+ JOIN catalog_snapshots a ON a.source_id=s.id AND a.id=s.active_snapshot AND a.source_revision=s.revision
+ WHERE s.id=$1 AND s.revision=$2 AND s.active_snapshot=$3 AND a.state='active'`,
+		source.ID, source.Revision, source.ActiveSnapshot).Scan(&protected)
+	if err == sql.ErrNoRows {
+		return subscriptions.Cache{}, false, nil
+	}
+	if err != nil {
+		return subscriptions.Cache{}, false, ErrUnavailable
+	}
+	cache, err := s.activeFetchCache(protected, source)
+	return cache, err == nil, err
+}
+
 // SyncCache exposes protected working data only to the isolated source worker.
 // It is not an inventory/export endpoint and does not extend its lease.
 func (s *Store) SyncCache(ctx context.Context, job Job, now time.Time) (subscriptions.Cache, Snapshot, []subscriptions.Profile, error) {
+	return s.syncCache(ctx, job, now, true)
+}
+
+func (s *Store) syncCache(ctx context.Context, job Job, now time.Time, withProfiles bool) (subscriptions.Cache, Snapshot, []subscriptions.Profile, error) {
 	var cache subscriptions.Cache
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
@@ -82,7 +109,7 @@ func (s *Store) SyncCache(ctx context.Context, job Job, now time.Time) (subscrip
 	if e != nil {
 		return cache, Snapshot{}, nil, e
 	}
-	if source.Revision != job.SourceRevision || source.ActiveSnapshot != job.BaseSnapshot {
+	if source.Revision != job.SourceRevision || source.ActiveSnapshot != job.BaseSnapshot || !source.Enabled || source.ValidUntil <= now.Unix() {
 		return cache, Snapshot{}, nil, ErrStale
 	}
 	if e = jobCurrent(ctx, tx, job, now.Unix()); e != nil {
@@ -91,46 +118,64 @@ func (s *Store) SyncCache(ctx context.Context, job Job, now time.Time) (subscrip
 	if e = resourceCurrent(ctx, tx, job, source); e != nil {
 		return cache, Snapshot{}, nil, e
 	}
-	var protected []byte
-	if e = tx.QueryRowContext(ctx, `SELECT fetch_cache FROM catalog_sources WHERE id=$1`, source.ID).Scan(&protected); e != nil {
-		return cache, Snapshot{}, nil, ErrUnavailable
-	}
-	if cache, e = s.activeFetchCache(protected, source); e != nil {
-		return cache, Snapshot{}, nil, e
+	cache, eligible, e := s.currentFetchCache(ctx, tx, source)
+	if e != nil {
+		return subscriptions.Cache{}, Snapshot{}, nil, e
 	}
 	var previous Snapshot
 	var profiles []subscriptions.Profile
-	if source.ActiveSnapshot != "" {
+	if withProfiles && eligible {
 		previous, profiles, e = s.readSnapshot(ctx, tx, source.ID, source.ActiveSnapshot)
 		if e != nil {
-			return cache, Snapshot{}, nil, e
+			return subscriptions.Cache{}, Snapshot{}, nil, e
 		}
 	}
-	return cache, previous, profiles, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return subscriptions.Cache{}, Snapshot{}, nil, ErrUnavailable
+	}
+	return cache, previous, profiles, nil
 }
 
-// Complete prepares encryption outside the final transaction, then repeats the
-// source/head/lease fence before publishing a snapshot and its outbox event.
+func (s *Store) sealProfiles(result *Snapshot, salt []byte, profiles []subscriptions.Profile) ([]byte, error) {
+	if err := verifyProfileIDs(result.SourceID, salt, profiles); err != nil {
+		return nil, err
+	}
+	raw, err := protectedProfiles(profiles)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(raw)
+	result.Count = len(profiles)
+	result.Hash = s.hash(raw)
+	return s.seal(raw, aad("snapshot", result.SourceID+"/"+result.ID, result.SourceRevision))
+}
+
+// Complete validates new input before taking the final source and job locks.
 func (s *Store) Complete(ctx context.Context, job Job, profiles []subscriptions.Profile, quota subscriptions.Quota, cache subscriptions.Cache, now time.Time) (Snapshot, error) {
+	return s.complete(ctx, job, profiles, quota, cache, nil, now)
+}
+
+// For a server 304, sent contains the validators of the original request.
+// The provider may return different validators for the next request.
+func (s *Store) complete(ctx context.Context, job Job, profiles []subscriptions.Profile, quota subscriptions.Quota, cache subscriptions.Cache, sent *subscriptions.Cache, now time.Time) (Snapshot, error) {
 	source, salt, _, _, e := s.JobInput(ctx, job, now)
 	if e != nil {
 		return Snapshot{}, e
 	}
-	if e = verifyProfileIDs(source.ID, salt, profiles); e != nil {
-		return Snapshot{}, e
-	}
-	raw, e := protectedProfiles(profiles)
-	if e != nil {
-		return Snapshot{}, e
+	if sent != nil && (source.Mode != "server" || job.Kind != "fetch" || len(profiles) != 0 || *sent == (subscriptions.Cache{})) {
+		return Snapshot{}, subscriptions.ErrInvalid
 	}
 	id, e := random()
 	if e != nil {
 		return Snapshot{}, e
 	}
-	result := Snapshot{ID: id, SourceID: source.ID, SourceRevision: source.Revision, Hash: s.hash(raw), ObservedAt: now.Unix(), Count: len(profiles), State: "candidate", Quota: quota, ResourceRevision: job.ResourceRevision}
-	protected, e := s.seal(raw, aad("snapshot", source.ID+"/"+id, source.Revision))
-	if e != nil {
-		return Snapshot{}, e
+	result := Snapshot{ID: id, SourceID: source.ID, SourceRevision: source.Revision, ObservedAt: now.Unix(), State: "candidate", Quota: quota, ResourceRevision: job.ResourceRevision}
+	var protected []byte
+	if sent == nil {
+		protected, e = s.sealProfiles(&result, salt, profiles)
+		if e != nil {
+			return Snapshot{}, e
+		}
 	}
 	cacheRaw, _ := json.Marshal(cache)
 	protectedCache, e := s.seal(cacheRaw, aad("active-fetch-cache", source.ID+"/"+result.ID, source.Revision))
@@ -156,6 +201,15 @@ func (s *Store) Complete(ctx context.Context, job Job, profiles []subscriptions.
 	if e = resourceCurrent(ctx, tx, job, current); e != nil {
 		return Snapshot{}, e
 	}
+	if sent != nil {
+		bound, eligible, err := s.currentFetchCache(ctx, tx, current)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if !eligible || bound != *sent {
+			return Snapshot{}, ErrStale
+		}
+	}
 	// A missing header may preserve a prior limit, never establish recovery
 	// from a more recent confirmed denial. Validate before inheriting metadata.
 	if current.AccessState == "quota_exhausted" && !quota.Known ||
@@ -169,6 +223,18 @@ func (s *Store) Complete(ctx context.Context, job Job, profiles []subscriptions.
 			return Snapshot{}, e
 		}
 		previous = values
+		if sent != nil {
+			// Recheck the cached profiles under the current parser and bind
+			// exactly this content to the new observation and quota.
+			profiles = values
+			protected, e = s.sealProfiles(&result, salt, profiles)
+			if e != nil {
+				return Snapshot{}, e
+			}
+			if result.Hash != old.Hash {
+				return Snapshot{}, ErrUnavailable
+			}
+		}
 		pending := current.CandidateSnapshot != "" && current.CandidateSnapshot != current.ActiveSnapshot
 		missingQuota := !quota.Known && old.Quota.Known
 		missingExpiry := quota.ExpiresAt == 0 && old.Quota.ExpiresAt > 0

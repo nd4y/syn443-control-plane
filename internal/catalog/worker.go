@@ -56,6 +56,7 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 	var profiles []subscriptions.Profile
 	var quota subscriptions.Quota
 	var cache subscriptions.Cache
+	var revalidated *subscriptions.Cache
 	if e == nil {
 		switch source.Mode {
 		case "manual":
@@ -113,9 +114,9 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 				profiles, e = subscriptions.Import(source.ID, salt, source.Format, raw)
 			}
 		case "server":
-			var previous Snapshot
-			var old []subscriptions.Profile
-			cache, previous, old, e = w.Store.SyncCache(work, job, now)
+			// A full response never needs the old profile bytes before the
+			// request. Resolve a 304 against the locked head at commit time.
+			cache, _, _, e = w.Store.syncCache(work, job, now, false)
 			if e == nil {
 				var c FetchCredential
 				c, e = ReadFetchCredential(secret)
@@ -127,16 +128,13 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 						result, e = subscriptions.Fetch(work, config, cache, now)
 						quota = result.Quota
 						if e == nil {
-							cache = result.Cache
 							if result.NotModified {
-								if previous.ID == "" {
-									e = subscriptions.ErrInvalid
-								} else {
-									profiles = old
-								}
+								sent := cache
+								revalidated = &sent
 							} else {
 								profiles, e = subscriptions.Import(source.ID, salt, source.Format, result.Raw)
 							}
+							cache = result.Cache
 						}
 					}
 				}
@@ -161,7 +159,7 @@ func (w *Worker) ProcessOne(ctx context.Context) (Job, error) {
 		e = restriction
 	}
 	if e == nil {
-		_, e = w.Store.Complete(ctx, job, profiles, quota, cache, finished)
+		_, e = w.Store.complete(ctx, job, profiles, quota, cache, revalidated, finished)
 	}
 	if e == nil {
 		job.Phase = "succeeded"

@@ -190,6 +190,21 @@ jobs:
                 ["subscriptions", "TestFetchAcceptsExactBodyLimit/identity"],
                 ["subscriptions", "TestFetchAcceptsExactBodyLimit/gzip"],
                 ["subscriptions", "TestFetchEnforcesCompressedLimitIndependently"],
+                ["subscriptions", "TestSubscriptionClientIdentityIsOptIn"],
+                ["subscriptions", "TestAddressOnlyUsesSubscriptionAgentAndRejectsRedirects"],
+                ["subscriptions", "TestSubscriptionClientRejectsInvalidIdentityBeforeNetwork"],
+                ["subscriptions", "TestSubscriptionClientDropsIdentityAcrossOrigins"],
+                ["subscriptions", "TestSubscriptionClientPreservesAccessAndQuotaGuards"],
+                ["subscriptions", "TestProjectAddressesExactWireFormat"],
+                ["subscriptions", "TestProjectAddressesOnlyServerMayChange"],
+                ["subscriptions", "TestProjectAddressesStrictEnvelope"],
+                ["subscriptions", "TestProjectAddressesPublicHosts"],
+                ["subscriptions", "TestProjectAddressesBounds"],
+                ["feedcache", "TestLimitedFeedSealAndScope"],
+                ["feedcache", "TestLimitedFeedRequiresBoundCapability"],
+                ["feedcache", "TestLimitedFeedCoalescesReadersAndRevalidates"],
+                ["feedcache", "TestLimitedFeedStopsAtQuotaAndRejectsCold304"],
+                ["feedcache", "TestLimitedFeedPreservesExpiryAndCancellation"],
                 ["egress", "TestVerifiedTCPPeerMatchesSelectedAddressAndPort"],
                 ["egress", "TestMismatchedTCPPeerIsClosedWithoutTryingAnotherAnswer"],
                 ["egress", "TestTCPDialFailureStillTriesNextApprovedAnswer"],
@@ -198,6 +213,9 @@ jobs:
                 ["egress", "TestExplicitNetworkGrantCountBoundary"],
                 ["egress", "TestTLSAndOriginBoundaries"],
                 ["catalog", "TestSourceRefreshAndRetryDelaysStayBounded"],
+                ["catalog", "TestFetchCredentialVirtualClientRoundTrip"],
+                ["catalog", "TestFetchCredentialVirtualClientRejectsAmbiguousValues"],
+                ["catalog", "TestFetchCredentialLegacyLeaseOmitsClientID"],
                 ["resources", "TestAssignmentReadContract"],
                 ["resources", "TestAssignmentFailureIsUnambiguous"],
                 ["remnawave", "TestReadAssignmentUsesScopedProtectedAPI"],
@@ -208,6 +226,7 @@ jobs:
               | [$events[] | select(.Package == ("github.com/nd4y/syn443-control-plane/internal/" + $case[0])
                   and .Test == $case[1]) | .Action] == ["run","pass"])
           ' exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/source-worker" and .Test == "TestAddressCacheOwnerFileAndTLS" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/resources" and .Test == "TestRegistryAndNamespaces/mixed_contracts_one_active_panel" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestVersionedDeviceProviderExplicitHTMLResponse" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           for scenario in TestServerFetchKeepsItsIdentityAcrossRedirects TestServerFetchRejectsHardwareHeadersBeforeNetwork TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody/{empty,whitespace,no-content,html-type,html-body,duplicate,malformed,no-expiry,unauthorized,interrupted,interrupted-html}; do
@@ -1147,6 +1166,8 @@ jobs:
                 "TestSQLQueueReplayRechecksReadGrantAndRejectsConflict",
                 "TestSQLLateWorkersCancelAndSourceChangesCannotCommit",
                 "TestSQLProtectedCacheAndSourceCredentialsRemainScoped",
+                "TestSQLServerResponseCacheSharedByReaders",
+                "TestSQLServerResponseCacheFences",
                 "TestSQLRetryKeepsEncryptedInputAndOldLeaseCannotEraseNewWork",
                 "TestSQLWorkerActualHTTPSRevalidationAndCredentialFailure",
                 "TestSQLWorkerRemnawaveCredentialFailureIsNotUserRevocation",

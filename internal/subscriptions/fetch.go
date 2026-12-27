@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -25,11 +26,20 @@ var ErrExhausted = errors.New("quota_exhausted")
 var ErrEmpty = errors.New("subscription_empty_response")
 var ErrSize = errors.New("subscription_size_limit")
 
+const subscriptionAgent = "SYN443-Subscription/1"
+
+var subscriptionClientID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
 type FetchConfig struct {
 	URL             string
 	Headers         map[string]string
 	RedirectOrigins []string
 	Network         egress.Options
+	// ClientID opts into a provider-authorized virtual SYN443 client.
+	// Never populate this from device identifiers or arbitrary headers.
+	ClientID string `json:"-"`
+	// Local address projections have a fixed service identity and never follow a redirect.
+	AddressOnly bool `json:"-"`
 }
 
 func (FetchConfig) String() string   { return "SubscriptionFetch([redacted])" }
@@ -147,6 +157,14 @@ func prepareFetch(config FetchConfig) (string, map[string]bool, http.Header, err
 		}
 		headers.Set(name, v)
 	}
+	if config.ClientID != "" {
+		agent := headers.Get("User-Agent")
+		if !subscriptionClientID.MatchString(config.ClientID) || agent != "" && agent != subscriptionAgent {
+			return "", nil, nil, ErrInvalid
+		}
+		// Keep the virtual identity in the same one-way scope as credentials.
+		headers.Set("X-HWID", config.ClientID)
+	}
 	return initial, allowed, headers, nil
 }
 
@@ -189,6 +207,17 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 		if e != nil || !allowed[o] {
 			return result, ErrAccess
 		}
+		if o != initial {
+			// A redirect back to the source cannot restore its credentials.
+			headers = nil
+		}
+		if headers == nil && config.ClientID != "" {
+			// Do not forward the client ID reflected into a redirect URL either.
+			target, err := url.PathUnescape(current)
+			if err != nil || strings.Contains(strings.ToLower(target), config.ClientID) {
+				return result, ErrAccess
+			}
+		}
 		transport, e := egress.NewTransport(current, config.Network)
 		if e != nil {
 			return result, ErrAccess
@@ -200,16 +229,18 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 			return result, ErrInvalid
 		}
 		req.Header.Set("Accept-Encoding", "gzip")
-		if o != initial {
-			// A redirect back to the source cannot restore its credentials.
-			headers = nil
-		}
 		for k, v := range headers {
 			req.Header[k] = append([]string(nil), v...)
 		}
-		// Device leases can carry a custom User-Agent. The worker always
-		// identifies itself as the server, including on every redirect.
-		req.Header.Set("User-Agent", "SYN443-Server/1")
+		if config.ClientID != "" || config.AddressOnly {
+			req.Header.Set("User-Agent", subscriptionAgent)
+			if req.Header.Get("Accept") == "" {
+				req.Header.Set("Accept", "*/*")
+			}
+		} else {
+			// A custom device User-Agent never changes the legacy worker identity.
+			req.Header.Set("User-Agent", "SYN443-Server/1")
+		}
 		if !redirected {
 			if cached.ETag != "" {
 				req.Header.Set("If-None-Match", cached.ETag)
@@ -232,7 +263,7 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 		if res.StatusCode == 301 || res.StatusCode == 302 || res.StatusCode == 303 || res.StatusCode == 307 || res.StatusCode == 308 {
 			location := res.Header.Get("Location")
 			res.Body.Close()
-			if redirects == 3 || location == "" || len(location) > 8192 {
+			if config.AddressOnly || redirects == 3 || location == "" || len(location) > 8192 {
 				return result, ErrAccess
 			}
 			u, e := url.Parse(location)

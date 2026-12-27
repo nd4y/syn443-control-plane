@@ -85,18 +85,35 @@ Conditional HTTP validators are encrypted for the active snapshot and source
 revision. A quarantined candidate cannot attach its validators to the previous
 working snapshot. Manual promotion and legacy validators force one full fetch.
 
-Server downloads identify the worker with `User-Agent: SYN443-Server/1` on
-every request, including redirects. A custom `User-Agent` in a stored credential
-applies only to device downloads. If a provider varies its format by user agent,
+By default, server downloads identify the worker with `User-Agent: SYN443-Server/1`
+on every request, including redirects. In this mode a custom `User-Agent` in a
+stored credential applies only to device downloads. If a provider varies its format by user agent,
 check that the server response matches the selected import format. For a feed
 bound to the device or its IP, configure a device source. The worker cannot
 take over a missed device download.
 
-Credential validation rejects hardware identity headers such as `X-HWID`.
-The worker sends configured credentials only to the original HTTPS origin.
-After a redirect to another approved origin, it drops those headers for the
-rest of that request chain, even if the chain returns to the original origin.
-Cache validators apply only to the initial URL.
+**Optional virtual subscription client.** Use this option only when the provider
+has authorized a shared SYN443 client for this source within its device quota.
+Register a separate virtual client with the provider. Never copy a phone's
+identifier or rotate identifiers to avoid limits. In the source editor choose
+`Заменить` and include `clientId` in the complete HTTPS credential JSON alongside
+`url`. Use the same canonical lowercase UUIDv4 for this source in either download
+mode. Omit the field for the default behavior. Empty strings and null are invalid.
+Keep this value inside the encrypted source secret. In device mode the assigned
+device receives it inside `DeviceSourceLease.credential`. Enable this option only
+after the assigned client can read the field.
+
+With `clientId`, both downloaders send `X-HWID` with that virtual ID and use
+`User-Agent: SYN443-Subscription/1`. Omit `User-Agent` from `headers` or supply
+that exact value. Credential validation always rejects explicit hardware headers,
+including `X-HWID`. Only `Authorization`, `X-API-Key`, `User-Agent` and `Accept`
+are supported in `headers`. The original HTTPS origin receives the configured
+credentials. After a redirect to another approved origin, the virtual client
+drops its ID and all source headers for the rest of the chain, even on a return
+to the original origin. It keeps the fixed subscription agent and `Accept: */*`.
+The default server worker also drops configured headers on origin changes.
+Cache validators apply only to the initial URL. Quota, expiry, access checks
+and review requirements apply to both modes.
 
 The optional version 2 device endpoints carry the active validators in a lease.
 The device signs a bounded binary result containing status, allowed metadata and
@@ -500,3 +517,52 @@ and retains no destination history. DNS is reported as unknown when the hostname
 is unavailable. The DNS step is inapplicable to a connection made to a literal
 IP. OWN-04 remains partial pending equivalent evidence across live packet
 classification and portable rule sets.
+
+## Address refresh for local plans
+
+This opt-in path is independent of enrollment and catalog publication. A local
+plan can follow server address changes for selected VLESS exits. No selector,
+credential, port, TLS option, transport option or rule changes. Both the worker
+and the Android client check the SHA-256 of each original ASCII URI with just the
+authority host replaced by one underscore. Order in the provider feed is
+irrelevant. A missing, duplicate or changed selected entry rejects the entire
+update for that source. Unselected entries are ignored. Direct mode must be
+chosen on the device. A panel failure never changes the selected mode.
+
+The source worker has no extra listener by default. To enable it, prepare a
+version 1 private document with a `sources` array of 1 to 32 entries. Each entry
+has `credential` (HTTPS URL, optional approved clientId and explicit single-host
+private network exceptions), `keys` (1 to 64 distinct lowercase hex fingerprints),
+`readers` (1 to 64 distinct lowercase hex SHA-256 digests of independent random
+32-byte capabilities) and `minutes` (60 through 10080). No user headers, custom
+root or redirect origins are permitted. Generate the virtual UUID only once
+per authorized source. It identifies the service. It must not be copied from
+a phone, used to circumvent quotas or retried with another identity.
+
+Supply the private document on stdin to `source-worker seal-local-feeds` with
+the owner-only worker configuration. Protect stdout as an owner-only file and
+mount it read-only at `SYN443_LOCAL_FEEDS_FILE`. The AES-GCM envelope is bound
+to the source encryption key with a distinct derivation context. Never place
+the input, capability values or sealed artifact in version control, shell
+arguments, access logs or CI. Configure a loopback socket with
+`SYN443_LOCAL_FEEDS_LISTEN` and TLS with `SYN443_LOCAL_FEEDS_CERT` and
+`SYN443_LOCAL_FEEDS_TLS_KEY`. At the HTTPS gateway forward only the exact
+`GET /v1/local/addresses` path to the TLS listener. Verify its certificate.
+Do not log request headers, enable CORS or permit caching by intermediaries.
+
+A reader uses the unpadded base64url capability as a Bearer token over HTTPS.
+It permits read access to one configured projection. The request has no query,
+origin, cookies or body. Invalid requests get 404 with no body. A successful
+response is version 1 JSON with `exits`, each containing only `key` and `server`.
+When unavailable the service returns an empty 503. A reader cannot select a
+URL, download a full subscription, publish, or obtain other platform rights.
+Remove its digest, reseal and restart the worker to revoke access. Rotate
+capabilities together with the local profile if the device is lost.
+
+The first authorized reader populates the in-memory address cache. Concurrent
+readers share one request. Revalidation after the interval uses the validated
+response metadata of that source. Proven expiry, exhaustion and denial stop
+distribution. A fresh worker must fetch again. There is no stale serving on
+failed validation. The app preserves its last validated local routing plan.
+Changing the template or credential requires explicit review and a new local
+import. Tests use synthetic responses and a loopback TLS listener.

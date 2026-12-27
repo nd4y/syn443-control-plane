@@ -1527,6 +1527,11 @@
             "type": "object", "additionalProperties": false, "required": ["url"],
             "properties": {
               "url": {"type": "string", "minLength": 1, "maxLength": 8192},
+              "clientId": {
+                "type": "string", "minLength": 36, "maxLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "description": "Optional provider-authorized virtual SYN443 client for this source. Send this UUID as X-HWID only on the original HTTPS origin until the first origin change. Use SYN443-Subscription/1 as User-Agent on every hop. Omit for legacy behavior. Never derive the value from a device."
+              },
               "headers": {"type": "object", "maxProperties": 4, "additionalProperties": {"type": "string", "maxLength": 4096}},
               "redirectOrigins": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 8192}},
               "allowedNetworks": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 50}},
