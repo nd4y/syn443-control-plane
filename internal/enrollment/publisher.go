@@ -207,7 +207,8 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 		return e
 	}
 	g, exists := p.Grants[s.Owner]
-	if !exists || !active || !enabled || until <= now.Unix() || g.Hash() != s.Grant || g.Validate(now) != nil {
+	if !exists || !active || !enabled || until <= now.Unix() || g.Hash() != s.Grant || g.Validate(now) != nil ||
+		!p.Store.PreviousDevice.allowedPublication(g, s.Owner, s.Device, s.Jkt, s.Approved, now) {
 		return ErrDenied
 	}
 	var request Request

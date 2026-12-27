@@ -419,7 +419,8 @@ func (m *BrokerPolicies) DeliverReady(ctx context.Context, p *Publisher, roots m
 	for _, h := range heads {
 		b, _, _, err := m.readHeadScope(ctx, h)
 		g, ok := p.Grants[h.owner]
-		if err != nil || !ok || g.Hash() != b.GrantHash || !sameGroups(g.OverlayGroups[b.Binding.Address.ResourceID], b.Groups) || m.metadata(b) != nil {
+		if err != nil || !ok || !m.store.PreviousDevice.allowedPublication(g, h.owner, h.device, h.jkt, true, now) ||
+			g.Hash() != b.GrantHash || !sameGroups(g.OverlayGroups[b.Binding.Address.ResourceID], b.Groups) || m.metadata(b) != nil {
 			failed = true
 			continue
 		}

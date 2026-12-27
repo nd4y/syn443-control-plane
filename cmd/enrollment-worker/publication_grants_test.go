@@ -38,7 +38,7 @@ func TestPublisherGrantsSkipExpiredWithoutChangingActiveAuthority(t *testing.T) 
 	expired := publicationGrant("expired", now.Add(-time.Hour))
 	boundary := publicationGrant("boundary", now)
 	current := publicationGrant("current", now.Add(time.Hour))
-	active, err := activePublicationGrants([]enrollment.Grant{expired, boundary, current}, publicationIssuer, now)
+	active, err := activePublicationGrants([]enrollment.Grant{expired, boundary, current}, enrollment.Config{Issuer: publicationIssuer}, now)
 	if err != nil || len(active) != 1 {
 		t.Fatalf("expected only the active entry: count=%d, error=%v", len(active), err)
 	}
@@ -50,7 +50,7 @@ func TestPublisherGrantsSkipExpiredWithoutChangingActiveAuthority(t *testing.T) 
 			t.Fatal("expired grant retained publication authority")
 		}
 	}
-	active, err = activePublicationGrants([]enrollment.Grant{expired, boundary}, publicationIssuer, now)
+	active, err = activePublicationGrants([]enrollment.Grant{expired, boundary}, enrollment.Config{Issuer: publicationIssuer}, now)
 	if err != nil || len(active) != 0 {
 		t.Fatalf("the worker must accept an empty active grant set: count=%d, error=%v", len(active), err)
 	}
@@ -78,10 +78,40 @@ func TestPublisherGrantsKeepIdentityAndActiveGrantValidation(t *testing.T) {
 		"active deadline beyond limit":   {tooLong},
 	} {
 		t.Run(name, func(t *testing.T) {
-			active, err := activePublicationGrants(grants, publicationIssuer, now)
+			active, err := activePublicationGrants(grants, enrollment.Config{Issuer: publicationIssuer}, now)
 			if active != nil || !errors.Is(err, identity.ErrInvalid) {
 				t.Fatal("an invalid grant set acquired publication authority")
 			}
 		})
+	}
+}
+
+func TestTransitionGrantsDoNotAuthorizeTheEntirePreviousRealm(t *testing.T) {
+	now := time.Now()
+	previous := &enrollment.PreviousDevice{Issuer: "https://identity.example.invalid/realms/previous", Subject: "member",
+		DeviceID: identity.Hash([]byte("fixture-device")), Thumbprint: identity.Hash([]byte("fixture-thumbprint")), Until: now.Add(time.Hour).Unix()}
+	config := enrollment.Config{Issuer: publicationIssuer, PreviousDevice: previous}
+	old := publicationGrant(previous.Subject, now.Add(time.Hour))
+	old.Issuer = previous.Issuer
+	old.DeviceLimit = 1
+	primary := publicationGrant(previous.Subject, now.Add(time.Hour))
+	active, err := activePublicationGrants([]enrollment.Grant{primary, old}, config, now)
+	if err != nil || len(active) != 2 || active[enrollment.Owner(old.Issuer, old.Subject)].Hash() != old.Hash() ||
+		active[enrollment.Owner(primary.Issuer, primary.Subject)].Hash() != primary.Hash() {
+		t.Fatal("identities merged or dropped")
+	}
+	for _, change := range []func(*enrollment.Grant){
+		func(g *enrollment.Grant) { g.Until++ }, func(g *enrollment.Grant) { g.Subject = "unlisted" }, func(g *enrollment.Grant) { g.DeviceLimit = 2 },
+		func(g *enrollment.Grant) { g.Issuer = "https://identity.example.invalid/realms/other" },
+	} {
+		bad := old
+		change(&bad)
+		if active, err := activePublicationGrants([]enrollment.Grant{primary, bad}, config, now); err == nil || active != nil {
+			t.Fatal("invalid transition accepted")
+		}
+	}
+	old.Until = now.Unix()
+	if active, err := activePublicationGrants([]enrollment.Grant{primary, old}, config, now); err != nil || len(active) != 1 {
+		t.Fatal("stale previous device blocked primary")
 	}
 }

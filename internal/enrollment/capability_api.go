@@ -166,6 +166,9 @@ func (s *Store) CapabilityOIDC(ctx context.Context, principal identity.Principal
 	if e != nil {
 		return nil, e
 	}
+	if e = s.lockPreviousEnrollment(ctx, tx, &a, principal, now.Unix()); e != nil {
+		return nil, e
+	}
 	if e = challenge(ctx, tx, a.Owner, proof.Thumbprint, proof.Claims.Nonce, now.Unix()); e != nil {
 		var nonce NonceRequired
 		if errors.As(e, &nonce) {
@@ -180,6 +183,9 @@ func (s *Store) CapabilityOIDC(ctx context.Context, principal identity.Principal
 	var active, approved bool
 	e = tx.QueryRowContext(ctx, `SELECT id,owner,request_body,active,approved FROM identity_devices WHERE jkt=$1 FOR UPDATE`, proof.Thumbprint).Scan(&device, &owner, &original, &active, &approved)
 	if e != nil || owner != a.Owner || !active || !approved {
+		return nil, ErrDenied
+	}
+	if old := s.PreviousDevice; old.overlaps(owner, device, proof.Thumbprint) && !old.permitsBinding(owner, device, proof.Thumbprint, now.Unix()) {
 		return nil, ErrDenied
 	}
 	if e = replay(ctx, tx, proof, now.Unix()); e != nil {

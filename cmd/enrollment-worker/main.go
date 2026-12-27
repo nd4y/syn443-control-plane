@@ -17,11 +17,14 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
 )
 
-func activePublicationGrants(configured []enrollment.Grant, issuer string, now time.Time) (map[string]enrollment.Grant, error) {
+func activePublicationGrants(configured []enrollment.Grant, c enrollment.Config, now time.Time) (map[string]enrollment.Grant, error) {
+	if err := c.ValidatePreviousDevice(); err != nil {
+		return nil, err
+	}
 	seen := make(map[string]struct{}, len(configured))
 	active := make(map[string]enrollment.Grant, len(configured))
 	for _, grant := range configured {
-		if grant.Issuer != issuer || grant.Subject == "" || grant.Until <= 0 {
+		if !c.MatchesDeviceGrant(grant) || grant.Subject == "" || grant.Until <= 0 {
 			return nil, identity.ErrInvalid
 		}
 		owner := enrollment.Owner(grant.Issuer, grant.Subject)
@@ -58,6 +61,7 @@ func run() error {
 		return e
 	}
 	defer store.DB.Close()
+	store.PreviousDevice = c.PreviousDevice
 	raw, e := enrollment.PrivateFile(os.Getenv("SYN443_ENROLLMENT_GRANTS"), 524288)
 	if e != nil {
 		return e
@@ -66,7 +70,7 @@ func run() error {
 	if identity.DecodeOperatorDocument(raw, &grants) != nil || len(grants) < 1 || len(grants) > 128 {
 		return identity.ErrInvalid
 	}
-	activeGrants, e := activePublicationGrants(grants, c.Issuer, time.Now())
+	activeGrants, e := activePublicationGrants(grants, c, time.Now())
 	if e != nil {
 		return e
 	}
@@ -102,7 +106,11 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	p := enrollment.Publisher{Store: store, Verifier: provider, Grants: activeGrants, Key: key, KeyID: os.Getenv("SYN443_POLICY_KEY_ID"), Origin: c.Origin}
+	deviceVerifier, e := c.DeviceVerifier(ctx, nil, provider)
+	if e != nil {
+		return e
+	}
+	p := enrollment.Publisher{Store: store, Verifier: deviceVerifier, Grants: activeGrants, Key: key, KeyID: os.Getenv("SYN443_POLICY_KEY_ID"), Origin: c.Origin}
 	var brokerRoots map[string]*ecdsa.PublicKey
 	if c.OverlayBrokerEnabled {
 		resources, err := enrollment.ReadBrokerPolicyResources(os.Getenv("SYN443_OVERLAY_POLICY_RESOURCES"))

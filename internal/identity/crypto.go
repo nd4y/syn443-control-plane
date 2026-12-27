@@ -243,6 +243,33 @@ func parts(raw string) ([]byte, []byte, []byte, string, error) {
 	return h, c, s, p[0] + "." + p[1], nil
 }
 
+// Reject case aliases as the signed OIDC decoder accepts case-insensitive
+// field names while the issuer selector uses exact JSON keys.
+func exactClaim(claims map[string]json.RawMessage, name string) json.RawMessage {
+	for key := range claims {
+		if key != name && strings.EqualFold(key, name) {
+			return nil
+		}
+	}
+	return claims[name]
+}
+
+// DeviceTokenHint reads untrusted routing hints only. It cannot authenticate
+// a device. The selected, statically configured provider must verify the JWT
+// and its signed identity must be checked against the configured binding.
+func DeviceTokenHint(raw string) (issuer, subject, thumbprint string, err error) {
+	header, data, signature, _, e := parts(raw)
+	var claims, cnf map[string]json.RawMessage
+	if e != nil || len(header) == 0 || len(signature) == 0 || Decode(data, &claims, false) != nil ||
+		json.Unmarshal(exactClaim(claims, "iss"), &issuer) != nil || issuer == "" ||
+		json.Unmarshal(exactClaim(claims, "sub"), &subject) != nil || subject == "" ||
+		json.Unmarshal(exactClaim(claims, "cnf"), &cnf) != nil ||
+		json.Unmarshal(exactClaim(cnf, "jkt"), &thumbprint) != nil || !digest.MatchString(thumbprint) {
+		return "", "", "", ErrInvalid
+	}
+	return issuer, subject, thumbprint, nil
+}
+
 type ProofClaims struct {
 	Jti         string `json:"jti"`
 	Htm         string `json:"htm"`

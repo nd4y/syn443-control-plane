@@ -87,7 +87,8 @@ func (p *Publisher) approveCapability(ctx context.Context, w capabilityWork, cur
 		return ErrDenied
 	}
 	grant, exists := p.Grants[w.owner]
-	if !exists || grant.Hash() != w.grant || grant.Validate(current()) != nil {
+	if !exists || grant.Hash() != w.grant || grant.Validate(current()) != nil ||
+		!p.Store.PreviousDevice.allowedPublication(grant, w.owner, w.device, w.key, true, current()) {
 		return ErrDenied
 	}
 	until := min(w.deadline, grant.Until*1000)
