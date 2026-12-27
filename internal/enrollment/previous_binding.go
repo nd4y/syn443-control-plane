@@ -31,10 +31,21 @@ func (old *PreviousDevice) loginOwner(p identity.Principal, now int64) (string, 
 	return Owner(p.Issuer, p.Subject), nil
 }
 
+// A permanent database deadline is never an ordinary account grant. Neither
+// dropping the pin nor deploying it ahead of the grant may switch this owner
+// to a different login path. Web-only accounts do not use device admission.
+func (old *PreviousDevice) matchesDeviceTerm(a account) bool {
+	pinned := old.permanent() && a.Owner == Owner(old.Issuer, old.Subject)
+	return pinned == (a.Until == PermanentDeviceUntil)
+}
+
 // Called with the original account locked, both on admission and in the
 // independent publisher. The replacement login must be dedicated to this
 // binding. Even a disabled or web-only account would be another authority.
 func (old *PreviousDevice) checkReplacementAccount(ctx context.Context, tx *sql.Tx, a account) error {
+	if !old.matchesDeviceTerm(a) {
+		return ErrDenied
+	}
 	if !old.replacement() {
 		return nil
 	}
@@ -100,6 +111,9 @@ func (old *PreviousDevice) permitsBinding(owner, device, jkt string, now int64) 
 // fall through to ordinary registration or pending-evidence replacement.
 func (s *Store) lockPreviousEnrollment(ctx context.Context, tx *sql.Tx, a *account, p identity.Principal, now int64) error {
 	old := s.PreviousDevice
+	if !old.matchesDeviceTerm(*a) {
+		return ErrDenied
+	}
 	if !old.reservedLogin(p) {
 		return nil
 	}

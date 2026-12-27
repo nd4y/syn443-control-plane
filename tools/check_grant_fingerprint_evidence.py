@@ -7,6 +7,7 @@ import sys
 PACKAGE = 'github.com/nd4y/syn443-control-plane/cmd/enrollment-admin'
 SOURCE = 'cmd/enrollment-admin/grant_fingerprint_test.go'
 REQUIRED = frozenset({
+    'TestGrantFingerprintPermanentRequiresPinnedWorkerAndCannotAuthorize',
     'TestGrantFingerprintMatchesNativeOwnerHashAndExactClosedMetadata',
     'TestGrantFingerprintRejectsUnknownDuplicateExpiredAndInvalidNativeTemplates',
     'TestGrantFingerprintBoundsFullStdinDocumentCountTrailingBytesAndPostReadClock',
@@ -21,7 +22,7 @@ def verify_source_names(root):
     assert re.search(r'^package main$', source, re.M), 'Substituted fingerprint source package'
     names = re.findall(r'^func (Test[A-Za-z0-9_]+)\(t \*testing\.T\) \{', source, re.M)
     assert len(names) == len(set(names)), 'Repeated fingerprint source root'
-    assert len(names) == 6 and set(names) == REQUIRED, 'Fingerprint source/evidence name mismatch'
+    assert len(names) == 7 and set(names) == REQUIRED, 'Fingerprint source/evidence name mismatch'
 
 
 def closed_pairs(pairs):

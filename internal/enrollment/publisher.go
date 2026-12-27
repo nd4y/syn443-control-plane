@@ -53,6 +53,16 @@ func (g Grant) setPolicyTimes(p *policy.Payload, now time.Time) error {
 
 func (g Grant) Hash() string { raw, _ := json.Marshal(g); return identity.Hash(raw) }
 func (g Grant) Validate(now time.Time) error {
+	return g.validate(now, false)
+}
+
+// ValidateFingerprint permits the offline tool to compute a candidate digest.
+// It grants no access. AuthorizeGrants always uses the bounded Validate path.
+func (g Grant) ValidateFingerprint(now time.Time) error {
+	return g.validate(now, true)
+}
+
+func (g Grant) validate(now time.Time, allowPermanent bool) error {
 	if len(g.OverlayGroups) > 16 {
 		return identity.ErrInvalid
 	}
@@ -82,7 +92,7 @@ func (g Grant) Validate(now time.Time) error {
 		hasCapability(g.Template.RequiredCapabilities, policy.NetworkModeSelection) || hasCapability(g.Template.RequiredCapabilities, policy.CellularDetectionCapability) {
 		return identity.ErrInvalid
 	}
-	if g.Issuer == "" || g.Subject == "" || g.DeviceLimit < 1 || g.DeviceLimit > 16 || g.Until <= now.Unix() || g.Until > now.Unix()+604800 {
+	if g.Issuer == "" || g.Subject == "" || g.DeviceLimit < 1 || g.DeviceLimit > 16 || g.Until <= now.Unix() || (g.Until > now.Unix()+604800 && !(allowPermanent && g.Until == PermanentDeviceUntil && g.DeviceLimit == 1)) {
 		return identity.ErrInvalid
 	}
 	p := g.Template
@@ -250,7 +260,7 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 		return e
 	}
 	g, exists := p.Grants[s.Owner]
-	if !exists || !active || !enabled || until <= now.Unix() || g.Hash() != s.Grant || g.Validate(now) != nil ||
+	if !exists || !active || !enabled || until <= now.Unix() || g.Hash() != s.Grant || !p.Store.PreviousDevice.validatesGrant(g, now) ||
 		!p.Store.PreviousDevice.allowedPublication(g, s.Owner, s.Device, s.Jkt, s.Approved, now) {
 		return ErrDenied
 	}

@@ -35,7 +35,7 @@ correlation require separate evidence.
 
 ## Separate publication authority
 
-`enrollment-api` loads no signing key and performs no DDL/assignment writes. An owner migration/authorization CLI and a separate `enrollment-worker` handle these tasks. A grant file supplies the exact issuer/subject, active-device limit, expiration (at most seven days) and policy template. The API sees its hash. The worker independently verifies the initial encrypted OIDC/DPoP receipt, including key and raw-body binding, against that immutable grant. It never accepts an API-submitted signing request or arbitrary template. Later renewals require an approved immutable identity, matching current grant hash and enabled account/device.
+`enrollment-api` loads no signing key and performs no DDL/assignment writes. An owner migration/authorization CLI and a separate `enrollment-worker` handle these tasks. A grant file supplies the exact issuer/subject, active-device limit, expiration (at most seven days for ordinary grants) and policy template. The API sees its hash. The worker independently verifies the initial encrypted OIDC/DPoP receipt, including key and raw-body binding, against that immutable grant. It never accepts an API-submitted signing request or arbitrary template. Later renewals require an approved immutable identity, matching current grant hash and enabled account/device.
 
 Only the publisher role can approve or update signed publications. Its transaction rechecks account, device, public-key thumbprint, source-body hash and revision before committing. Conflicting/stale work cannot overwrite a newer revision. Failed renewal preserves the preceding authorized publication and records a bounded retry. The worker polls durable desired state; it is not the planned general-purpose job/cohort system. Policy leases are at most one hour and never exceed the grant. Clients must verify the device-scoped ES256/JCS bundle using previously trusted roots and the existing transactional policy coordinator.
 
@@ -162,6 +162,23 @@ the new identity, a reverse move also needs a freshly signed handoff. Do not
 remove the mapping while the stable owner is still in use. The original
 deadline still applies. Any later extension requires a separately approved
 grant and configuration update.
+
+After a successful handoff, the operator can explicitly keep **one** approved
+replacement until revoked. Set `permanent` to `true` and `until` to
+`253402300799` (the last Unix second of year 9999) on that mapping only.
+Use the same deadline on the matching single-device grant. Stage these files
+together. Use `fingerprint-grants` offline to verify both digests. The ordinary
+`authorize` command deliberately rejects this term. Under a transaction lock,
+verify the old digest, the owner, enabled account, exact device and key, limit
+of one, approval and absence of administrative access. Update only the deadline
+and digest of that account. Recheck publication and fetch after switching.
+To reverse, restore the original pair under the same checks together with the
+matching config and grant. Do not revive a revoked or expired grant.
+
+The previous realm still cannot log in. A missing mapping cannot issue a new
+session for the permanent account. Neither a different key nor an invitation
+can register a second device. Session expiry, policy refresh, offline leases
+and revocation are independent of this setting.
 
 Before applying, back up the private configuration, grants and binaries.
 Check the new login and the existing device separately, including a policy

@@ -15,7 +15,7 @@ class GrantFingerprintEvidenceTest(unittest.TestCase):
         return verify([json.dumps(row) for row in rows])
 
     def test_all_six_native_roots_require_run_pass_and_one_complete_cli_package(self):
-        self.assertEqual(6, self.run_rows(self.rows()))
+        self.assertEqual(7, self.run_rows(self.rows()))
         for name in REQUIRED:
             for action in ('run', 'pass'):
                 event = dict(Action=action, Package=PACKAGE, Test=name)
@@ -57,7 +57,7 @@ class GrantFingerprintEvidenceTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.run_rows(self.rows()+[dict(Action='run', Package=PACKAGE, Test='TestGrantFingerprintUnregistered')])
         output = dict(Action='output', Package=PACKAGE, Output='synthetic public output')
-        self.assertEqual(6, self.run_rows([output]+self.rows()))
+        self.assertEqual(7, self.run_rows([output]+self.rows()))
 
     def test_invalid_duplicate_non_json_and_unbound_metadata_are_not_test_evidence(self):
         for raw in ('[]', 'null', '{}', 'not JSON',

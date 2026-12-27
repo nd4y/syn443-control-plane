@@ -36,7 +36,7 @@ func activePublicationGrants(configured []enrollment.Grant, c enrollment.Config,
 		if grant.Until < (now.UnixMilli()+30_000+999)/1000 {
 			continue
 		}
-		if err := grant.Validate(now); err != nil {
+		if err := c.ValidatePublicationGrant(grant, now); err != nil {
 			return nil, err
 		}
 		active[owner] = grant

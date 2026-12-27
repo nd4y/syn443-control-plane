@@ -47,7 +47,7 @@ func fingerprintGrants(input io.Reader, output io.Writer, clock func() time.Time
 	owners := make(map[string]bool, len(grants))
 	document := grantFingerprintDocument{Version: 1, Grants: make([]grantFingerprintRow, 0, len(grants))}
 	for _, grant := range grants {
-		if grant.Validate(now) != nil {
+		if grant.ValidateFingerprint(now) != nil {
 			return identity.ErrInvalid
 		}
 		owner := enrollment.Owner(grant.Issuer, grant.Subject)

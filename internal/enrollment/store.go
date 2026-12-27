@@ -404,6 +404,11 @@ func (s *Store) InvitedSession(ctx context.Context, tx *sql.Tx, owner, jkt, devi
 	if e != nil {
 		return Session{}, "", e
 	}
+	// Invitations cannot recreate an enduring binding even if its pin was
+	// left out of the service configuration.
+	if a.Until == PermanentDeviceUntil {
+		return Session{}, "", ErrDenied
+	}
 	var actualOwner, actualKey string
 	var active, approved bool
 	var offline int64
@@ -472,6 +477,11 @@ func (s *Store) lockSession(ctx context.Context, tx *sql.Tx, b Binding, proof id
 	var owner, jkt string
 	query := `SELECT owner,jkt,active FROM identity_devices WHERE id=$1 FOR UPDATE`
 	old := s.PreviousDevice
+	// The separate telemetry role only consumes existing access tokens and
+	// cannot load the device issuer configuration or rotate a session.
+	if (!s.telemetryOnly || refresh) && !old.matchesDeviceTerm(a) {
+		return a, b, ErrDenied
+	}
 	if old.overlaps(b.Owner, b.Device, b.Jkt) {
 		if !old.permitsBinding(b.Owner, b.Device, b.Jkt, now) {
 			return a, b, ErrDenied
