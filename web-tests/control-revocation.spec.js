@@ -35,7 +35,7 @@ test('mobile revocation lookup works without an active device card',async({page,
  expect(a.y).toBe(b.y);
  expect(a.x+a.width).toBeLessThanOrEqual(b.x);
  expect(b.x+b.width).toBeLessThanOrEqual(320);
- expect(Math.min(a.height,b.height)).toBeGreaterThanOrEqual(44);
+ expect(Math.min(a.height,b.height)).toBeGreaterThanOrEqual(48);
  await input.fill('invalid id');await read.click();
  await expect(field(page,'notice')).toContainText('Введите ID устройства');
  await input.fill(id);await page.locator('#load-inventory').click();

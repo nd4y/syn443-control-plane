@@ -1164,10 +1164,21 @@ test('invalid plan keeps edit available, revoked rights and logout clear private
  await reset(request);await page.reload();await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);await page.locator('#logout').click();await expect(page.locator('#plan')).toHaveValue('');await expect(page.locator('#target-id')).toHaveValue('');
  expect(await page.evaluate(()=>localStorage.length)).toBe(0);expect(await page.evaluate(()=>sessionStorage.length)).toBe(0);
 });
-test('phone layout stays light and within viewport; expired session hides old data',async({page,request})=>{
- await reset(request);await page.setViewportSize({width:360,height:800});await page.goto(origin+'/#draft-title');await expect(page.locator('#save-draft')).toBeEnabled();await draft(page);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme)).toBe('light');
- await request.post(origin+'/fixture/expire',{data:{}});await page.locator('#save-draft').click();await expect(page.locator('#status')).toContainText('Сессия завершена');await expect(page.locator('#plan')).toHaveValue('');
+test('phone stays dark and desktop light within the viewport; expiry clears both drafts',async({page,request})=>{
+ for(const [width,scheme] of [[360,'dark'],[769,'light']]){
+  await reset(request);
+  await page.setViewportSize({width,height:800});
+  await page.goto(origin+'/#draft-title');
+  await expect(page.locator('#save-draft')).toBeEnabled();
+  await draft(page);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await expect(page.locator('html')).toHaveCSS('color-scheme',scheme);
+  await request.post(origin+'/fixture/expire',{data:{}});
+  await page.locator('#save-draft').click();
+  await expect(page.locator('#status')).toContainText('Сессия завершена');
+  await expect(page.locator('#plan')).toHaveValue('');
+  await page.goto('about:blank');
+ }
 });
 
 async function newSource(page){await page.locator('#owner').fill('synthetic-user');await page.locator('#new-source').click();await page.locator('#source-name').fill('Provider subscription');await page.locator('#source-secret-operation').selectOption('replace');await page.locator('#source-secret').fill(JSON.stringify({url:'https://provider.example.invalid/subscription'}));}
@@ -1376,6 +1387,74 @@ async function rgbContrast(locator,background){
  },background);
 }
 
+test('phone uses the native dark surface, readable controls and a reversible desktop breakpoint',async({page,request})=>{
+ await reset(request);
+ await page.setViewportSize({width:320,height:840});
+ await page.emulateMedia({colorScheme:'light'});
+ await page.goto(origin+'/#inventory-title');
+ const field=page.locator('#inventory-device');
+ const primary=page.locator('#load-inventory');
+ const toggle=page.locator('#console-nav-toggle');
+ await expect(primary).toBeEnabled();
+ await field.fill('unsent-device');
+ for(const width of [320,390,768,769,390]){
+  await page.setViewportSize({width,height:840});
+  const phone=width<=768;
+  await expect(page.locator('html')).toHaveCSS('color-scheme',phone?'dark':'light');
+  await expect(page.locator('html')).toHaveCSS('font-family',phone?/Roboto/:/Red Hat/);
+  await expect(field).toHaveValue('unsent-device');
+  if(!phone){
+   await expect(page.locator('#desktop-nav-toggle')).toBeVisible();
+   await expect(toggle).toBeHidden();
+   continue;
+  }
+  await expect(page.locator('body')).toHaveCSS('background-color','rgb(20, 19, 24)');
+  await expect(primary).toHaveCSS('background-color','rgb(208, 188, 255)');
+  for(const item of [toggle, page.locator('#logout'), primary, page.locator('#device-revocation-read'), field]){
+   const box=await item.boundingBox();
+   expect(Math.min(box.width,box.height)).toBeGreaterThanOrEqual(48);
+   expect(await rgbContrast(item,'.masthead')).toBeGreaterThanOrEqual(4.5);
+  }
+  await toggle.press('Enter');
+  const current=page.locator('#console-nav a[aria-current="page"]');
+  await expect(current).toBeFocused();
+  await expect(current).toHaveCSS('outline-style','solid');
+  await expect(current).toHaveCSS('background-color','rgb(74, 68, 88)');
+  for(const link of await page.locator('#console-nav').getByRole('link').all()){
+   expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(48);
+   expect(await rgbContrast(link,'#console-navigation')).toBeGreaterThanOrEqual(4.5);
+  }
+  await page.keyboard.press('Escape');
+  await expect(toggle).toBeFocused();
+ }
+ await expect(field).toHaveValue('unsent-device');
+ expect((await (await request.post(origin+'/fixture/state',{data:{}})).json()).operations).toBe(0);
+});
+
+test('phone honors reduced motion and system colors without losing navigation or focus',async({page,request})=>{
+ await reset(request);
+ await page.setViewportSize({width:360,height:640});
+ await page.emulateMedia({reducedMotion:'reduce',colorScheme:'dark'});
+ await page.goto(origin+'/#inventory-title');
+ const toggle=page.locator('#console-nav-toggle');
+ const draft=page.locator('#console-nav a[href="#draft-title"]');
+ await expect(toggle).toBeVisible();
+ await expect(toggle).toHaveCSS('transition-duration','0s');
+ await expect(toggle).toHaveCSS('animation-name','none');
+ await page.emulateMedia({reducedMotion:'reduce',forcedColors:'active'});
+ await toggle.press('Enter');
+ await expect(draft).toHaveCSS('forced-color-adjust','auto');
+ await expect(page.locator('#console-nav a[aria-current="page"]')).toHaveCSS('border-inline-start-width','4px');
+ await draft.focus();
+ await expect(draft).toHaveCSS('outline-width','3px');
+ await draft.press('Enter');
+ await expect(page.locator('#draft-title')).toBeFocused();
+ await expect(page.locator('.console-content')).toHaveJSProperty('inert',false);
+ await expect(page.locator('#console-nav-backdrop')).toBeHidden();
+ await page.emulateMedia({reducedMotion:'reduce',forcedColors:'none'});
+ await expect(page.locator('html')).toHaveCSS('color-scheme','dark');
+});
+
 test('console shell keeps the active section and keyboard focus visible on desktop',async({page,request})=>{
  await reset(request);
  await page.setViewportSize({width:1440,height:960});
@@ -1455,7 +1534,7 @@ test('console shell fits a narrow screen and retains a keyboard scroll region',a
  const logout=await page.locator('#logout').boundingBox();
  const masthead=await page.locator('.masthead').boundingBox();
  expect(masthead.height).toBeLessThanOrEqual(72);
- expect(menu.width).toBeGreaterThanOrEqual(44);
+ expect(Math.min(menu.width,menu.height)).toBeGreaterThanOrEqual(48);
  expect(Math.abs(menuIcon.y+menuIcon.height/2-menu.y-menu.height/2)).toBeLessThan(2);
  expect(menu.x+menu.width).toBeLessThanOrEqual(brand.x);
  expect(logout.x).toBeGreaterThan(brand.x+brand.width);
@@ -1468,7 +1547,7 @@ test('console shell fits a narrow screen and retains a keyboard scroll region',a
  await expect(nav.getByRole('link')).toHaveText(['Устройства','Приглашения','Источники','Черновики','Публикация','Телеметрия','Чат поддержки']);
  const telemetry=nav.getByRole('link',{name:'Телеметрия'});
  const target=await telemetry.boundingBox();
- expect(target.height).toBeGreaterThanOrEqual(44);
+ expect(target.height).toBeGreaterThanOrEqual(48);
  await telemetry.focus();
  await telemetry.press('Escape');
  await expect(toggle).toBeFocused();
@@ -1501,6 +1580,9 @@ test('console sign-in is the only entry when no session is present',async({page,
  await expect(page.getByRole('button',{name:'Выйти'})).toHaveCount(0);
  await page.keyboard.press('Tab');
  await expect(login).toBeFocused();
+ await expect(page.locator('html')).toHaveCSS('color-scheme','dark');
+ expect((await login.boundingBox()).height).toBeGreaterThanOrEqual(48);
+ expect(await rgbContrast(login,'#signin')).toBeGreaterThanOrEqual(4.5);
  await page.screenshot({path:'test-results/console-visual/signin.png',animations:'disabled'});
  const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
  expect(state.calls).toEqual([]);
