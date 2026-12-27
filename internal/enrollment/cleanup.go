@@ -71,15 +71,15 @@ func (s *Store) Cleanup(ctx context.Context, principal identity.Principal, proof
 		return e
 	}
 	defer tx.Rollback()
-	var until int64
-	if e = tx.QueryRowContext(ctx, `SELECT valid_until FROM identity_accounts WHERE owner=$1 FOR UPDATE`, owner).Scan(&until); errors.Is(e, sql.ErrNoRows) {
+	var accountUntil int64
+	if e = tx.QueryRowContext(ctx, `SELECT valid_until FROM identity_accounts WHERE owner=$1 FOR UPDATE`, owner).Scan(&accountUntil); errors.Is(e, sql.ErrNoRows) {
 		return ErrDenied
 	} else if e != nil {
 		return e
 	}
 	// Dropping the replacement pin must not restore account-wide authority
 	// to the former issuer. The device-bound revoke endpoint remains available.
-	if until == PermanentDeviceUntil {
+	if accountUntil == PermanentDeviceUntil {
 		return ErrDenied
 	}
 	// Denied/expired accounts may still revoke their own devices. This path grants no session or config.

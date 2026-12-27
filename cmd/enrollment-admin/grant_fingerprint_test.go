@@ -330,7 +330,7 @@ func TestGrantFingerprintActualEarlyCommandNeedsNoConfigEnvironmentOrDatabase(t 
 	}
 }
 
-func TestPermanentFingerprintRequiresPinnedWorkerAndCannotAuthorize(t *testing.T) {
+func TestGrantFingerprintPermanentRequiresPinnedWorkerAndCannotAuthorize(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	g := fingerprintGrant(now, "original")
 	g.DeviceLimit = 1
