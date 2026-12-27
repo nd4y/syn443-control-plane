@@ -249,8 +249,16 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 	if e != nil || thumb != principal.Thumbprint || thumb != proof.Thumbprint || proof.Claims.RequestHash != identity.Hash(raw) {
 		return result, ErrDenied
 	}
-	owner := Owner(principal.Issuer, principal.Subject)
 	n := now.Unix()
+	owner, e := s.PreviousDevice.loginOwner(principal, n)
+	if e != nil {
+		return result, e
+	}
+	receiptHash := identity.Hash(raw)
+	if old := s.PreviousDevice; old.replacement() && old.reservedLogin(principal) {
+		// A repeated body must not replay the former login's session.
+		receiptHash = identity.Hash([]byte("enroll/login/v1\x00" + Owner(principal.Issuer, principal.Subject) + "\x00" + receiptHash))
+	}
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return result, e
@@ -260,8 +268,11 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 	if e != nil {
 		return result, e
 	}
-	if e = s.lockPreviousEnrollment(ctx, tx, &a, principal, n); e != nil {
+	if e = s.lockPreviousEnrollment(ctx, tx, &a, principal, now.Add(time.Since(started)).Unix()); e != nil {
 		return result, e
+	}
+	if s.PreviousDevice.reservedLogin(principal) && now.Add(time.Since(started)).Unix() >= min(a.Until, principal.Expires) {
+		return result, ErrDenied
 	}
 	e = challenge(ctx, tx, owner, thumb, proof.Claims.Nonce, n)
 	if e != nil {
@@ -277,7 +288,7 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 	if e = replay(ctx, tx, proof, n); e != nil {
 		return result, e
 	}
-	result, found, e := s.cached(ctx, tx, owner, thumb, "enroll", req.RequestID, identity.Hash(raw), n)
+	result, found, e := s.cached(ctx, tx, owner, thumb, "enroll", req.RequestID, receiptHash, n)
 	if e != nil {
 		return result, e
 	}
@@ -357,7 +368,7 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 	if e != nil {
 		return result, e
 	}
-	if e = s.cache(ctx, tx, owner, thumb, "enroll", req.RequestID, identity.Hash(raw), sid, value, n); e != nil {
+	if e = s.cache(ctx, tx, owner, thumb, "enroll", req.RequestID, receiptHash, sid, value, n); e != nil {
 		return result, e
 	}
 	return s.finishSession(tx, a, thumb, value, now, started, principal.Expires)
@@ -464,6 +475,9 @@ func (s *Store) lockSession(ctx context.Context, tx *sql.Tx, b Binding, proof id
 	if old.overlaps(b.Owner, b.Device, b.Jkt) {
 		if !old.permitsBinding(b.Owner, b.Device, b.Jkt, now) {
 			return a, b, ErrDenied
+		}
+		if e = old.checkReplacementAccess(ctx, tx, a); e != nil {
+			return a, b, e
 		}
 		a.Until = min(a.Until, old.Until)
 		query = `SELECT owner,jkt,active AND approved FROM identity_devices WHERE id=$1 FOR UPDATE`

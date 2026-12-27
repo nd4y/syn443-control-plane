@@ -145,6 +145,24 @@ invitation or revoke an account's devices. Its account remains distinct from
 every account in the primary realm, even when subject strings match. The
 publisher checks the exact device and key before refreshing policy.
 
+To move the pinned login, also supply both `primaryIssuer` and
+`primarySubject`. Use a dedicated principal with no operator ACLs or separate
+account. Obtain its subject directly from the identity provider. The primary
+issuer must equal the device issuer. This phase no longer opens the previous
+provider, even during startup. The old account remains the internal owner of
+the existing grants, policy and device. The new login cannot add devices and
+does not acquire administrative roles. A matching name or email carries no
+authority. The same proof key and an exact subject match are both mandatory.
+
+Before switching, stage a short-lived, signed handoff for that exact client.
+Keep the client stopped and end its previous sessions at the cutover. The
+operator must confirm both the renewed session and policy on the same device
+before retiring any former credentials. If the application has already committed
+the new identity, a reverse move also needs a freshly signed handoff. Do not
+remove the mapping while the stable owner is still in use. The original
+deadline still applies. Any later extension requires a separately approved
+grant and configuration update.
+
 Before applying, back up the private configuration, grants and binaries.
 Check the new login and the existing device separately, including a policy
 fetch and proof of unchanged ID and key. If the check fails, restore the

@@ -417,6 +417,9 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 	if e != nil {
 		return e
 	}
+	if e = p.Store.PreviousDevice.checkReplacementAccount(ctx, tx, a); e != nil {
+		return e
+	}
 	if a.Grant != s.Grant {
 		return ErrConflict
 	}
