@@ -308,12 +308,7 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 				return identity.ErrInvalid
 			}
 		}
-		for _, g := range grants {
-			if e = enrollment.Authorize(ctx, store.DB, g, time.Now()); e != nil {
-				return e
-			}
-		}
-		return nil
+		return enrollment.AuthorizeGrants(ctx, store.DB, grants, time.Now())
 	default:
 		return identity.ErrInvalid
 	}

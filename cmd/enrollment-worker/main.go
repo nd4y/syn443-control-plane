@@ -32,7 +32,8 @@ func activePublicationGrants(configured []enrollment.Grant, c enrollment.Config,
 			return nil, identity.ErrInvalid
 		}
 		seen[owner] = struct{}{}
-		if grant.Until <= now.Unix() {
+		// Below the minimum policy lifetime this entry cannot publish.
+		if grant.Until < (now.UnixMilli()+30_000+999)/1000 {
 			continue
 		}
 		if err := grant.Validate(now); err != nil {

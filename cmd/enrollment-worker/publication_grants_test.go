@@ -38,7 +38,13 @@ func TestPublisherGrantsSkipExpiredWithoutChangingActiveAuthority(t *testing.T) 
 	expired := publicationGrant("expired", now.Add(-time.Hour))
 	boundary := publicationGrant("boundary", now)
 	current := publicationGrant("current", now.Add(time.Hour))
-	active, err := activePublicationGrants([]enrollment.Grant{expired, boundary, current}, enrollment.Config{Issuer: publicationIssuer}, now)
+	expiring := publicationGrant("expiring", now.Add(30*time.Second))
+	atFloor, err := activePublicationGrants([]enrollment.Grant{expiring}, enrollment.Config{Issuer: publicationIssuer}, now)
+	if err != nil || len(atFloor) != 1 {
+		t.Fatal("minimum lifetime must remain eligible", err)
+	}
+	now = now.Add(time.Millisecond)
+	active, err := activePublicationGrants([]enrollment.Grant{expired, boundary, expiring, current}, enrollment.Config{Issuer: publicationIssuer}, now)
 	if err != nil || len(active) != 1 {
 		t.Fatalf("expected only the active entry: count=%d, error=%v", len(active), err)
 	}

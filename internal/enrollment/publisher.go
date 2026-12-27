@@ -108,10 +108,53 @@ func hasCapability(values []string, value string) bool {
 	return false
 }
 func Authorize(ctx context.Context, db *sql.DB, grant Grant, now time.Time) error {
-	if e := grant.Validate(now); e != nil {
+	return AuthorizeGrants(ctx, db, []Grant{grant}, now)
+}
+
+// AuthorizeGrants never leaves a partially activated list if a later
+// identity is already reserved for the web console.
+func AuthorizeGrants(ctx context.Context, db *sql.DB, grants []Grant, now time.Time) error {
+	seen := make(map[string]bool, len(grants))
+	for _, grant := range grants {
+		owner := Owner(grant.Issuer, grant.Subject)
+		if seen[owner] {
+			return identity.ErrInvalid
+		}
+		seen[owner] = true
+		if err := grant.Validate(now); err != nil {
+			return err
+		}
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, grant := range grants {
+		if err = authorizeGrant(ctx, tx, grant); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func authorizeGrant(ctx context.Context, tx *sql.Tx, grant Grant) error {
+	// The two clients may share a realm. A web-only grant (limit zero)
+	// must never become a device grant through a conflicting upsert.
+	result, e := tx.ExecContext(ctx, `INSERT INTO identity_accounts(owner,issuer,subject,enabled,device_limit,valid_until,grant_hash)
+		VALUES($1,$2,$3,true,$4,$5,$6)
+		ON CONFLICT(owner) DO UPDATE SET enabled=true,device_limit=excluded.device_limit,
+			valid_until=excluded.valid_until,grant_hash=excluded.grant_hash
+		WHERE identity_accounts.device_limit>0 AND identity_accounts.issuer=excluded.issuer
+			AND identity_accounts.subject=excluded.subject`, Owner(grant.Issuer, grant.Subject),
+		grant.Issuer, grant.Subject, grant.DeviceLimit, grant.Until, grant.Hash())
+	if e != nil {
 		return e
 	}
-	_, e := db.ExecContext(ctx, `INSERT INTO identity_accounts(owner,issuer,subject,enabled,device_limit,valid_until,grant_hash) VALUES($1,$2,$3,true,$4,$5,$6) ON CONFLICT(owner) DO UPDATE SET enabled=true,device_limit=excluded.device_limit,valid_until=excluded.valid_until,grant_hash=excluded.grant_hash`, Owner(grant.Issuer, grant.Subject), grant.Issuer, grant.Subject, grant.DeviceLimit, grant.Until, grant.Hash())
+	n, e := result.RowsAffected()
+	if e == nil && n != 1 {
+		return ErrConflict
+	}
 	return e
 }
 
