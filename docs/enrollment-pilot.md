@@ -119,3 +119,37 @@ lifetime. The publisher saves the next refresh time in SQL with the signed
 revision. Android can contact the server earlier after a network or policy event.
 Changing the timing changes the grant fingerprint and follows the existing
 operator approval and publisher workflow.
+
+## Moving the Android sign-in to a different Keycloak realm
+
+Use the new realm as the primary device issuer. Keep the web and support
+issuers, audiences and client IDs pinned independently. Provision the new
+public client with exact redirects, PKCE, DPoP, device audience and enrollment
+scope before enabling it. An OIDC login alone does not grant service access.
+
+For a staged cutover, the private enrollment configuration of the API, owner
+and publisher may all specify the same optional `previousDevice` record. Its
+fields are `issuer`, `subject`, `deviceId`, `thumbprint` and `until` (absolute Unix
+seconds). Obtain these values from one verified, active and approved binding.
+The issuer must use the same HTTPS server and a different Keycloak realm path.
+Set an absolute deadline within seven days. The existing grant must have a
+device limit of one and must expire by the deadline. Keep the database grant,
+publisher file and expiry in agreement, including deployments with a separate
+telemetry service. Never extend the exception by recalculating it on restart.
+
+The API selects a configured verifier by issuer and verifies the signed
+principal and proof key. An invalid token never switches providers. The old
+issuer can only renew the approved binding during the window. It cannot
+create another device, claim a pending registration, provision from a new
+invitation or revoke an account's devices. Its account remains distinct from
+every account in the primary realm, even when subject strings match. The
+publisher checks the exact device and key before refreshing policy.
+
+Before applying, back up the private configuration, grants and binaries.
+Check the new login and the existing device separately, including a policy
+fetch and proof of unchanged ID and key. If the check fails, restore the
+previous binaries, configuration and compatible grants together before
+admitting new clients. Retain the original client until recovery is proven.
+An unregistered phone may confirm a newer signed profile for the same service.
+An already registered phone requires a separate binding transfer to retire
+the old login. This transition window does not transfer account ownership.

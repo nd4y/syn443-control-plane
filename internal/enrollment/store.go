@@ -99,6 +99,7 @@ type Session struct {
 type ReservationCounter func(context.Context, *sql.Tx, string, time.Time) (int, error)
 
 type Store struct {
+	PreviousDevice *PreviousDevice
 	// Opt in only with the independently configured durable broker. Absent or
 	// foreign grants retain the ordinary denial; this never authorizes delivery.
 	OverlayBrokerPending bool
@@ -226,10 +227,15 @@ func (s *Store) cache(ctx context.Context, tx *sql.Tx, owner, jkt, kind, id, has
 	}
 	raw, _ := json.Marshal(value)
 	encrypted := s.Seal(raw, "reply/v1/"+owner+"/"+jkt+"/"+kind+"/"+id)
-	_, e := tx.ExecContext(ctx, `INSERT INTO identity_requests(owner,jkt,kind,request_id,body_hash,response,session,generation,expires) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, owner, jkt, kind, id, hash, encrypted, session, value.Generation, now+180)
+	expires := now + 180
+	if old := s.PreviousDevice; old.overlaps(owner, value.DeviceID, jkt) {
+		expires = min(expires, old.Until, value.AccessUntilMs/1000)
+	}
+	_, e := tx.ExecContext(ctx, `INSERT INTO identity_requests(owner,jkt,kind,request_id,body_hash,response,session,generation,expires) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, owner, jkt, kind, id, hash, encrypted, session, value.Generation, expires)
 	return e
 }
 func (s *Store) Register(ctx context.Context, principal identity.Principal, proof identity.Proof, raw []byte, receipt Receipt, now time.Time) (Session, error) {
+	started := time.Now()
 	var result Session
 	var req Request
 	if identity.Decode(raw, &req, true) != nil || !idPattern.MatchString(req.RequestID) {
@@ -254,6 +260,9 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 	if e != nil {
 		return result, e
 	}
+	if e = s.lockPreviousEnrollment(ctx, tx, &a, principal, n); e != nil {
+		return result, e
+	}
 	e = challenge(ctx, tx, owner, thumb, proof.Claims.Nonce, n)
 	if e != nil {
 		var nonce NonceRequired
@@ -273,12 +282,15 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 		return result, e
 	}
 	if found {
-		return result, tx.Commit()
+		return s.finishSession(tx, a, thumb, result, now, started, principal.Expires)
 	}
 	var device, actualOwner string
 	var active, approved bool
 	var original []byte
 	e = tx.QueryRowContext(ctx, `SELECT id,owner,active,approved,request_body FROM identity_devices WHERE jkt=$1 FOR UPDATE`, thumb).Scan(&device, &actualOwner, &active, &approved, &original)
+	if old := s.PreviousDevice; old.overlaps(owner, device, thumb) && (e != nil || !approved || !old.permitsBinding(owner, device, thumb, n)) {
+		return result, ErrDenied
+	}
 	// An expanded declaration can only resume an independently approved
 	// device. It must never create a new row or overwrite a pending receipt.
 	if (errors.Is(e, sql.ErrNoRows) || e == nil && !approved) && len(declared) > identity.MaxDeviceCapabilities {
@@ -348,7 +360,7 @@ func (s *Store) Register(ctx context.Context, principal identity.Principal, proo
 	if e = s.cache(ctx, tx, owner, thumb, "enroll", req.RequestID, identity.Hash(raw), sid, value, n); e != nil {
 		return result, e
 	}
-	return value, tx.Commit()
+	return s.finishSession(tx, a, thumb, value, now, started, principal.Expires)
 }
 
 func (s *Store) mintSession(ctx context.Context, tx *sql.Tx, device string, accountUntil, now int64) (string, Session, error) {
@@ -371,6 +383,9 @@ func (s *Store) mintSession(ctx context.Context, tx *sql.Tx, device string, acco
 // It never enrolls, revives or approves a device and must share the transaction
 // with the invitation's immutable final-session receipt.
 func (s *Store) InvitedSession(ctx context.Context, tx *sql.Tx, owner, jkt, device, id, hash string, now time.Time) (Session, string, error) {
+	if s.PreviousDevice.overlaps(owner, device, jkt) {
+		return Session{}, "", ErrDenied
+	}
 	if !idPattern.MatchString(owner) || !idPattern.MatchString(jkt) || !idPattern.MatchString(device) || !idPattern.MatchString(id) || !idPattern.MatchString(hash) {
 		return Session{}, "", ErrDenied
 	}
@@ -444,7 +459,16 @@ func (s *Store) lockSession(ctx context.Context, tx *sql.Tx, b Binding, proof id
 	}
 	var active bool
 	var owner, jkt string
-	e = tx.QueryRowContext(ctx, `SELECT owner,jkt,active FROM identity_devices WHERE id=$1 FOR UPDATE`, b.Device).Scan(&owner, &jkt, &active)
+	query := `SELECT owner,jkt,active FROM identity_devices WHERE id=$1 FOR UPDATE`
+	old := s.PreviousDevice
+	if old.overlaps(b.Owner, b.Device, b.Jkt) {
+		if !old.permitsBinding(b.Owner, b.Device, b.Jkt, now) {
+			return a, b, ErrDenied
+		}
+		a.Until = min(a.Until, old.Until)
+		query = `SELECT owner,jkt,active AND approved FROM identity_devices WHERE id=$1 FOR UPDATE`
+	}
+	e = tx.QueryRowContext(ctx, query, b.Device).Scan(&owner, &jkt, &active)
 	if e != nil {
 		return a, b, e
 	}
@@ -454,6 +478,10 @@ func (s *Store) lockSession(ctx context.Context, tx *sql.Tx, b Binding, proof id
 	e = tx.QueryRowContext(ctx, `SELECT nonce,access_until,refresh_until,generation,active,device FROM identity_sessions WHERE id=$1 FOR UPDATE`, b.Session).Scan(&b.Nonce, &b.AccessUntil, &b.RefreshUntil, &b.Generation, &b.Active, &owner)
 	if e != nil {
 		return a, b, e
+	}
+	if old != nil && b.Device == old.DeviceID {
+		b.RefreshUntil = min(b.RefreshUntil, a.Until)
+		b.AccessUntil = min(b.AccessUntil, b.RefreshUntil)
 	}
 	if owner != b.Device || b.Jkt != jkt || !b.Active || b.RefreshUntil <= now || !refresh && b.AccessUntil <= now {
 		return a, b, ErrDenied
@@ -469,6 +497,7 @@ func (s *Store) lockSession(ctx context.Context, tx *sql.Tx, b Binding, proof id
 	return a, b, replay(ctx, tx, proof, now)
 }
 func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash string, proof identity.Proof, now time.Time) (Session, error) {
+	started := time.Now()
 	var result Session
 	if !idPattern.MatchString(id) {
 		return result, identity.ErrInvalid
@@ -492,7 +521,7 @@ func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash stri
 		return result, e
 	}
 	if found {
-		return result, tx.Commit()
+		return s.finishSession(tx, a, b.Jkt, result, now, started, current.RefreshUntil)
 	}
 	var currentHash string
 	if e = tx.QueryRowContext(ctx, `SELECT refresh_hash FROM identity_sessions WHERE id=$1`, b.Session).Scan(&currentHash); e != nil {
@@ -509,7 +538,7 @@ func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash stri
 		return result, ErrReuse
 	}
 	result = Session{b.Device, random(), random(), min(now.Unix()+600, a.Until, current.RefreshUntil) * 1000, current.RefreshUntil * 1000, current.Generation + 1, random()}
-	_, e = tx.ExecContext(ctx, `UPDATE identity_sessions SET access_hash=$2,refresh_hash=$3,access_until=$4,generation=$5,nonce=$6 WHERE id=$1`, b.Session, identity.Hash([]byte(result.AccessToken)), identity.Hash([]byte(result.RefreshToken)), result.AccessUntilMs/1000, result.Generation, result.Nonce)
+	_, e = tx.ExecContext(ctx, `UPDATE identity_sessions SET access_hash=$2,refresh_hash=$3,access_until=$4,generation=$5,nonce=$6,refresh_until=$7 WHERE id=$1`, b.Session, identity.Hash([]byte(result.AccessToken)), identity.Hash([]byte(result.RefreshToken)), result.AccessUntilMs/1000, result.Generation, result.Nonce, current.RefreshUntil)
 	if e != nil {
 		return result, e
 	}
@@ -520,7 +549,7 @@ func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash stri
 	if e = s.cache(ctx, tx, b.Owner, b.Jkt, "refresh", id, receiptHash, b.Session, result, now.Unix()); e != nil {
 		return result, e
 	}
-	return result, tx.Commit()
+	return s.finishSession(tx, a, b.Jkt, result, now, started, current.RefreshUntil)
 }
 func (s *Store) Publication(ctx context.Context, b Binding, token string, proof identity.Proof, now time.Time) (string, error) {
 	value, err := s.publication(ctx, b, token, proof, now, false, false)

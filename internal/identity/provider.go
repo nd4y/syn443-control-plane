@@ -31,12 +31,18 @@ func NewProvider(ctx context.Context, issuer, audience, clientID string, transpo
 // NewInvitationEnrollmentProvider lets an invitation-enabled enrollment API
 // resume serving already authorized devices when the issuer is offline.
 // It cannot grant an OIDC identity without successful discovery and JWKS.
-// All other services retain the eager startup check in NewProvider.
+// Primary issuers in all other services retain the eager check in NewProvider.
 func NewInvitationEnrollmentProvider(ctx context.Context, issuer, audience, clientID string, transport http.RoundTripper, loopbackFixture bool) (*Provider, error) {
 	return newProvider(ctx, issuer, audience, clientID, transport, loopbackFixture, true)
 }
 
-func newProvider(ctx context.Context, issuer, audience, clientID string, transport http.RoundTripper, loopbackFixture, allowOffline bool) (*Provider, error) {
+// NewPreviousDeviceProvider defers discovery until Verify. A retired realm
+// must not block startup. The same lock, backoff and key checks apply.
+func NewPreviousDeviceProvider(ctx context.Context, issuer, audience, clientID string, transport http.RoundTripper) (*Provider, error) {
+	return configureProvider(ctx, issuer, audience, clientID, transport, false)
+}
+
+func configureProvider(ctx context.Context, issuer, audience, clientID string, transport http.RoundTripper, loopbackFixture bool) (*Provider, error) {
 	if ctx == nil || ctx.Err() != nil {
 		return nil, ErrInvalid
 	}
@@ -48,6 +54,14 @@ func newProvider(ctx context.Context, issuer, audience, clientID string, transpo
 		transport = &http.Transport{Proxy: nil, ResponseHeaderTimeout: 3 * time.Second, MaxIdleConns: 4, IdleConnTimeout: 30 * time.Second}
 	}
 	p := &Provider{gate: make(chan struct{}, 1), oidc: OIDC{Issuer: issuer, Audience: audience, Client: clientID}, client: &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return p, nil
+}
+
+func newProvider(ctx context.Context, issuer, audience, clientID string, transport http.RoundTripper, loopbackFixture, allowOffline bool) (*Provider, error) {
+	p, e := configureProvider(ctx, issuer, audience, clientID, transport, loopbackFixture)
+	if e != nil {
+		return nil, e
+	}
 	e = p.reload(ctx, time.Now())
 	if ctx.Err() != nil {
 		return nil, ErrInvalid

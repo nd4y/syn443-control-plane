@@ -28,6 +28,7 @@ type Config struct {
 	Listen                string            `json:"listen"`
 	Origin                string            `json:"origin"`
 	Issuer                string            `json:"issuer"`
+	PreviousDevice        *PreviousDevice   `json:"previousDevice,omitempty"`
 	Audience              string            `json:"audience"`
 	ClientID              string            `json:"clientId"`
 	Database              string            `json:"database"`
@@ -72,7 +73,7 @@ func ReadConfig(path string) (Config, error) {
 	if identity.Decode(raw, &c, true) != nil {
 		return c, identity.ErrInvalid
 	}
-	if c.ValidateChat() != nil || c.OverlayBrokerEnabled && c.OverlayServiceID == "" || c.OverlayServiceID != "" && !regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`).MatchString(c.OverlayServiceID) {
+	if c.ValidatePreviousDevice() != nil || c.ValidateChat() != nil || c.OverlayBrokerEnabled && c.OverlayServiceID == "" || c.OverlayServiceID != "" && !regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`).MatchString(c.OverlayServiceID) {
 		return c, identity.ErrInvalid
 	}
 	return c, nil

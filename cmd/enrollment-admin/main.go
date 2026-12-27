@@ -299,15 +299,16 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 			return e
 		}
 		var grants []enrollment.Grant
-		if identity.DecodeOperatorDocument(raw, &grants) != nil {
+		if identity.DecodeOperatorDocument(raw, &grants) != nil || c.ValidatePreviousDevice() != nil {
 			return identity.ErrInvalid
 		}
+		// Validate the entire issuer set before changing any existing grant.
 		for _, g := range grants {
-			if e = enrollment.Authorize(ctx, store.DB, g, time.Now()); e != nil {
-				return e
+			if !c.MatchesDeviceGrant(g) {
+				return identity.ErrInvalid
 			}
 		}
-		return nil
+		return enrollment.AuthorizeGrants(ctx, store.DB, grants, time.Now())
 	default:
 		return identity.ErrInvalid
 	}

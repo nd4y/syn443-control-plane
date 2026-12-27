@@ -74,6 +74,7 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	}
 	defer store.DB.Close()
 	store.OverlayBrokerPending = c.OverlayBrokerEnabled
+	store.PreviousDevice = c.PreviousDevice
 	check, cancel := context.WithTimeout(ctx, 5*time.Second)
 	e = store.RuntimeRole(check, false)
 	cancel()
@@ -114,7 +115,11 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	if e != nil {
 		return e
 	}
-	api, e := enrollment.NewAPI(store, provider, c.Origin, roots, c.FixtureHTTP)
+	deviceVerifier, e := c.DeviceVerifier(ctx, nil, provider)
+	if e != nil {
+		return e
+	}
+	api, e := enrollment.NewAPI(store, deviceVerifier, c.Origin, roots, c.FixtureHTTP)
 	if e != nil {
 		return e
 	}

@@ -41,7 +41,11 @@ func (i *Invitations) Prepare(ctx context.Context, now time.Time) error {
 		p, e := i.Invitations.Ready(ctx, ticket.ID, i.Verification, now)
 		if e == nil {
 			g, exists := i.Grants[p.Owner]
-			if exists && g.Hash() == p.GrantHash && g.Validate(now) == nil {
+			// A previous-device exception only renews an existing OIDC binding.
+			// A pending invitation must not recreate it or claim its key.
+			previous := i.Identity.PreviousDevice
+			blocked := previous != nil && (g.Issuer == previous.Issuer || p.Owner == enrollment.Owner(previous.Issuer, previous.Subject) || p.Thumbprint == previous.Thumbprint)
+			if exists && !blocked && g.Hash() == p.GrantHash && g.Validate(now) == nil {
 				var request enrollment.Request
 				if identity.Decode(p.Enrollment, &request, true) == nil {
 					caps := map[string]bool{}

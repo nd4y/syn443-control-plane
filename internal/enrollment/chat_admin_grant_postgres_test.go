@@ -30,6 +30,26 @@ func TestWebOnlyChatAdminCreateReplayWithdrawAndDeviceDenial(t *testing.T) {
 	if e != nil || hash != g.Hash() {
 		t.Fatal("web-only grant", e)
 	}
+	// A configuration edit that accidentally selects the operator's
+	// subject in a shared realm must preserve the web-only grant.
+	deviceGrant := f.grant
+	deviceGrant.Issuer, deviceGrant.Subject = g.Issuer, g.Subject
+	first := f.grant
+	first.Subject = "first-in-conflicting-batch"
+	if err := AuthorizeGrants(ctx, fixtureOwner, []Grant{first, deviceGrant}, f.now); !errors.Is(err, ErrConflict) {
+		t.Fatal("web-only identity accepted for device access", err)
+	}
+	var leaked bool
+	if err := fixtureOwner.QueryRow(`SELECT EXISTS(SELECT 1 FROM identity_accounts WHERE owner=$1)`,
+		Owner(first.Issuer, first.Subject)).Scan(&leaked); err != nil || leaked {
+		t.Fatal("partially applied the conflicting batch", err)
+	}
+	if err := AuthorizeGrants(ctx, fixtureOwner, []Grant{first, first}, f.now); !errors.Is(err, identity.ErrInvalid) {
+		t.Fatal("duplicate device owner", err)
+	}
+	if replay, err := AuthorizeChatWebAdmin(ctx, fixtureOwner, c, g, f.now); err != nil || replay != hash {
+		t.Fatal("web-only grant changed after conflicting authorization", err)
+	}
 	admin := chatClient{key: key(t), owner: Owner(g.Issuer, g.Subject)}
 	thumb, _ := identity.PublicJWK(&admin.key.PublicKey).Thumbprint()
 	principal := identity.Principal{Issuer: g.Issuer, Subject: g.Subject, Thumbprint: thumb}
