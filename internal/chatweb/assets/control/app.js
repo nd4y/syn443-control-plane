@@ -22,6 +22,7 @@ const promotionField='/network/dnsStrategy',promotionValues=['prefer_ipv4','pref
 let promotionEditor=null,promotionSource=null,promotionReview=null,promotionTimer=null,promotionEpoch=0;
 let assignmentRequest=null,assignmentChoice=null,assignmentTimer=null,assignmentSourceChoices='';
 let inventoryEpoch=0,cardExpiries=[],cardReceiptTimer;
+let sectionVisit=0,historyEditorFocus=null;
 let revocationRead=null;
 let historyRequest=null,historyDecisionRollback=null,historyDeviceRestore=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
@@ -71,10 +72,18 @@ function status(message,tone='info'){
 function setNavExpanded(expanded){
  $('console-nav-toggle').setAttribute('aria-expanded',String(expanded));
  $('console-shell').classList.toggle('mobile-nav-expanded',expanded);
+ document.querySelector('.console-content').inert=expanded;
 }
 function setDesktopNavExpanded(expanded){
  $('desktop-nav-toggle').setAttribute('aria-expanded',String(expanded));
  $('console-shell').classList.toggle('desktop-nav-collapsed',!expanded);
+}
+// A response from a previous visit must not redirect or focus the new one,
+// even if the user has already navigated back to the same section.
+function inventoryVisit(){
+ const visit=sectionVisit,session=sessionEpoch,hash=location.hash;
+ return ()=>authenticated&&session===sessionEpoch&&visit===sectionVisit&&hash===location.hash&&
+  !document.hidden&&$('inventory-title').getClientRects().length>0&&!$('inventory-title').closest('[inert]');
 }
 function updateSectionNav(focus=false){
  const links=Array.from($('console-nav').querySelectorAll('a'));
@@ -86,9 +95,17 @@ function updateSectionNav(focus=false){
   section.hidden=section.getAttribute('aria-labelledby')!==heading.id;
  }
  if(focus&&authenticated){
-  if(location.hash==='#workspace')$('workspace').focus({preventScroll:true});
-  else heading.focus({preventScroll:true});
-  window.scrollTo(0,0);
+  const intent=historyEditorFocus,editor=$('layer-proposal');
+  historyEditorFocus=null;
+  if(heading.id==='layer-title'&&intent&&intent.session===sessionEpoch&&intent.id===$('layer-id').value&&
+     !document.hidden&&!editor.disabled){
+   editor.focus({preventScroll:true});
+   editor.scrollIntoView({block:'center'});
+  }else{
+   if(location.hash==='#workspace')$('workspace').focus({preventScroll:true});
+   else heading.focus({preventScroll:true});
+   window.scrollTo(0,0);
+  }
  }
  syncRuntimeVisibility();
  if(heading.id!=='inventory-title'){clearBuildComparison();clearSupportStatus();clearSupportReconnect();clearSupportArchive();clearAssignedRoute();}
@@ -97,6 +114,7 @@ function updateSectionNav(focus=false){
 }
 function actionButton(){
  const button=document.createElement('button');
+ button.type='button';
  button.className='pf-v6-c-button pf-m-secondary';
  return button;
 }
@@ -1049,6 +1067,7 @@ function clearInventory(){
 }
 function erase(){
  sessionEpoch++;
+ historyEditorFocus=null;
  window.dispatchEvent(new Event('syn443-console-session-ended'));
  reauthenticationAvailable=false;reauthenticationNeeded=false;reauthenticationIssuer='';reauthenticationFocus=false;
  supportStatusActions=false;
@@ -1287,8 +1306,11 @@ $('telemetry-form').onsubmit=event=>{
    }else if(data.size)showTelemetryHour(data,hour);
    else $('telemetry-status').textContent='За этот час нет готовой сводки.';
   }catch(error){
-   if(!current()&&!['login','denied'].includes(error.message))return;
-   $('telemetry-status').textContent=({not_found:'Нет доступа к сводкам или просмотр выключен.',denied:'Доступ к панели отозван или недостаточно прав.',login:'Сессия завершена. Войдите снова.',invalid:'Час недоступен. Выберите завершившийся час за последние 180 суток.'})[error.message]||'Не удалось загрузить сводку.';
+   // request() has already erased this workspace on a current session denial.
+   // Let work() announce it once in the visible sign-in banner.
+   if(['login','denied'].includes(error.message))throw error;
+   if(!current())return;
+   $('telemetry-status').textContent=({not_found:'Нет доступа к сводкам или просмотр выключен.',invalid:'Час недоступен. Выберите завершившийся час за последние 180 суток.'})[error.message]||'Не удалось загрузить сводку.';
   }
  });
 };
@@ -2061,7 +2083,14 @@ async function loadDevices(more=false,prefix=devicePrefix){
   for(const row of page.devices){
    const tr=document.createElement('tr'),cell=document.createElement('td'),open=actionButton();
    open.type='button';open.textContent=row.device;open.setAttribute('aria-label',`Открыть устройство ${row.device}`);
-   open.onclick=()=>work(async()=>{$('inventory-device').value=row.device;await loadInventory();});
+   open.onclick=()=>work(async()=>{
+    const field=$('inventory-device');
+    if(field.value.trim()!==row.device)clearDraftInventory();
+    field.value=row.device;
+    // Remove an obsolete deep link without storing the newly selected device in history.
+    if(linkedDevice()&&linkedDevice()!==row.device)history.replaceState(null,'','/#inventory-title');
+    await loadInventory(true);
+   });
    cell.append(open,favoriteButton(row.device));tr.append(cell);
    tr.dataset.id=row.device;tr.dataset.attention=String(row.report.state==='reported'&&['degraded','rolled_back'].includes(row.report.outcome));
    tr.dataset.policyRevision=String(row.policyRevision);
@@ -3221,7 +3250,8 @@ $('inventory-history-load').onclick=async()=>{
 };
 async function stageHistoryDraft(deviceRestore){
  const choice=deviceRestore?historyDeviceRestore:historyDecisionRollback;
- const selected=()=>authenticated&&choice===(deviceRestore?historyDeviceRestore:historyDecisionRollback)&&
+ const here=inventoryVisit();
+ const selected=()=>here()&&choice===(deviceRestore?historyDeviceRestore:historyDecisionRollback)&&
   choice.selected===layerInventory&&choice.epoch===inventoryEpoch;
  if(!choice||!selected()||pending||layerJob||historyRequest||hasUnsavedLayerProposal())throw Error('invalid');
  const clearChoice=()=>{
@@ -3250,15 +3280,17 @@ async function stageHistoryDraft(deviceRestore){
   }
   if(!layers||hasUnsavedLayerProposal()){clearChoice();throw Error('invalid');}
   setNewLayerDraft(current,current.mode,layers,current.approvalUntilMs);
-  location.hash='#layer-title';updateSectionNav();
-  $('layer-proposal').focus();
+  // The editor is still disabled by work(). Its hashchange runs after the
+  // current task releases the controls and must take precedence over the title.
+  historyEditorFocus={session:sessionEpoch,id:$('layer-id').value};
+  location.hash='#layer-title';
   const content=deviceRestore?'Настройки устройства':'Параметры алгоритма';
   status(content+' из версии '+prior.revision+' перенесены в черновик. Сохраните черновик, проверьте изменения и подтвердите публикацию.');
  }catch(error){
   const denied=error.message==='denied'||error.message==='login';
   if(deviceRestore&&selected()&&(denied||error.message==='not_found'||error.message==='stale_session'))clearChoice();
   // Ending the session cancels inventory reads. Keep the actual access error visible.
-  if(!controller.signal.aborted||(deviceRestore&&denied))throw error;
+  if(denied||error.message==='reauth'||(!controller.signal.aborted&&here()))throw error;
  }finally{
   if(historyRequest===controller)historyRequest=null;
  }
@@ -3346,9 +3378,10 @@ $('inventory-form').addEventListener('reset',clearDeviceRevocation);
 $('inventory-device').addEventListener('change',clearDeviceRevocation);
 for(const name of ['hashchange','pagehide','syn443-console-session-ended'])window.addEventListener(name,clearDeviceRevocation);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearDeviceRevocation();});
-async function loadInventory(){
+async function loadInventory(fromList=false){
  const device=$('inventory-device').value.trim();
  if(!deviceID.test(device))throw Error('invalid');
+ const here=inventoryVisit();
  clearInventory();
  const epoch=inventoryEpoch,receipt=layerPublishedEditor?.receipt;
  const publication=receipt?.device===device?receipt:null;
@@ -3372,7 +3405,10 @@ async function loadInventory(){
   }
   showInventory(view,startMono,startWall,publication);
   $('devices-disclosure').open=false;
-  $('inventory-view').focus({preventScroll:true});
+  if(!fromList||here()){
+   $('inventory-view').focus({preventScroll:true});
+   if(fromList)window.scrollTo(0,0);
+  }
   layerInventory=structuredClone(view);
   $('inventory-history').hidden=view.revision<1;
   $('inventory-history-load').textContent=view.revision===1?'Сведения о публикации':'Сравнить опубликованные версии';
@@ -3382,12 +3418,14 @@ async function loadInventory(){
  }catch(error){
   if(error.message==='stale_session'||epoch!==inventoryEpoch&&authenticated)return;
   clearInventory();
-  if(error.message==='timeout'&&authenticated){
-   $('inventory-status').textContent='Сервер не ответил вовремя. Откройте карточку ещё раз.';
-   return;
-  }
-  if(error.message==='not_found'&&authenticated){
-   $('inventory-status').textContent='Карточка недоступна. Проверить отзыв доступа по ID можно отдельно.';
+  if(authenticated&&['timeout','not_found'].includes(error.message)){
+   const feedback=$('inventory-status');
+   feedback.textContent=error.message==='timeout'?'Сервер не ответил вовремя. Откройте карточку ещё раз.':
+    'Карточка недоступна. Проверить отзыв доступа по ID можно отдельно.';
+   if(fromList&&here()){
+    feedback.focus({preventScroll:true});
+    feedback.scrollIntoView({block:'center'});
+   }
    return;
   }
   $('inventory-status').textContent=error.message==='invalid'?'Карточка не соответствует выбранному устройству.':
@@ -3626,6 +3664,7 @@ async function sources(more=false){
    if(!authenticated||selection!==sourceSnapshotEpoch||owner!==$('owner').value.trim())return;
    showSourceSnapshot(source,view);
    status('Метаданные профилей загружены. Учётные данные прокси не выводятся.');
+   revealSource($('profiles').childElementCount?'profiles':'source-details-title');
   });const edit=actionButton();edit.textContent='Настроить источник';edit.onclick=()=>work(async()=>{
     const selection=sourceSnapshotEpoch;
     sourceDetailLoading=true;controls();
@@ -3633,10 +3672,17 @@ async function sources(more=false){
      const details=await action('source.get',{id:source.id});
      if(!authenticated||selection!==sourceSnapshotEpoch||owner!==$('owner').value.trim())return;
      showSource(details,source);status('Параметры загружены. Прежний секрет не возвращается.');
+     revealSource('source-editor-title');
     }finally{sourceDetailLoading=false;}
   });li.append(document.createElement('br'),button,edit);
  }
  status(page.sources.length?'Источники загружены.':'Источников для этого пользователя нет.');
+}
+function revealSource(id){
+ const result=$(id);
+ if(!result.getClientRects().length||result.closest('[inert]'))return;
+ result.focus({preventScroll:true});
+ result.scrollIntoView({block:'start'});
 }
 async function openDraft(){const id=$('draft-id').value.trim();if(!id)throw Error('invalid');showDraft(await action('configuration.draft.get',{id}));status('Личный черновик загружен. VPN не изменён.');}
 async function save(){
@@ -4042,6 +4088,12 @@ document.addEventListener('visibilitychange',()=>{
 });
 $('policy-incidents').ontoggle=()=>{if(authenticated&&deviceIds.size)filterDevices();};
 $('refresh-devices').onclick=()=>work(()=>loadDevices());
+$('return-devices').onclick=()=>{
+ const list=$('devices-disclosure');
+ list.open=true;
+ list.querySelector('summary').focus({preventScroll:true});
+ window.scrollTo(0,0);
+};
 $('invite-reauth').onclick=()=>{
  if(!authenticated||!reauthenticationAvailable||busy)return;
  reauthenticationNeeded=true;controls();$('reauthentication-title').focus();
@@ -4055,7 +4107,10 @@ $('inventory-runtime-engines').onclick=()=>{
  catalogue.open=true;
  catalogue.querySelector('summary').focus();
 };
-document.addEventListener('visibilitychange',syncRuntimeVisibility);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){sectionVisit++;historyEditorFocus=null;}
+ syncRuntimeVisibility();
+});
 window.addEventListener('pageshow',syncRuntimeVisibility);
 document.addEventListener('visibilitychange',expireDeviceReports);
 document.addEventListener('visibilitychange',expireCardReceipt);
@@ -4070,14 +4125,31 @@ $('inventory-device').oninput=()=>{
 const desktopNavToggle=$('desktop-nav-toggle');
 desktopNavToggle.onclick=()=>setDesktopNavExpanded(desktopNavToggle.getAttribute('aria-expanded')!=='true');
 const navToggle=$('console-nav-toggle');
-navToggle.onclick=()=>setNavExpanded(navToggle.getAttribute('aria-expanded')!=='true');
+const mobileLayout=matchMedia('(max-width: 48rem)');
+navToggle.onclick=()=>{
+ const open=mobileLayout.matches&&navToggle.getAttribute('aria-expanded')!=='true';
+ setNavExpanded(open);
+ if(open)$('console-nav').querySelector('a[aria-current="page"]')?.focus();
+};
+mobileLayout.addEventListener('change',()=>{
+ const focused=document.activeElement;
+ const inMenu=$('console-navigation').contains(focused);
+ setNavExpanded(false);
+ if(!authenticated)return;
+ if(mobileLayout.matches&&(inMenu||focused===desktopNavToggle))navToggle.focus();
+ if(!mobileLayout.matches&&(focused===navToggle||inMenu&&desktopNavToggle.getAttribute('aria-expanded')==='false'))desktopNavToggle.focus();
+});
+$('console-nav-backdrop').onclick=()=>{
+ setNavExpanded(false);
+ navToggle.focus();
+};
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape'&&navToggle.getAttribute('aria-expanded')==='true'){
   setNavExpanded(false);
   navToggle.focus();
  }
 });
-document.addEventListener('pointerdown',event=>{
+document.addEventListener('focusin',event=>{
  if(navToggle.getAttribute('aria-expanded')==='true'&&!event.target.closest('#console-navigation, #console-nav-toggle')){
   setNavExpanded(false);
  }
@@ -4085,17 +4157,20 @@ document.addEventListener('pointerdown',event=>{
 $('console-nav').addEventListener('click',event=>{
  const link=event.target.closest('a');
  if(link&&link.hash===location.hash&&event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+  event.preventDefault();
   setNavExpanded(false);
   $(link.hash.slice(1)).focus({preventScroll:true});
+  window.scrollTo(0,0);
  }
 });
 addEventListener('hashchange',()=>{
+ sectionVisit++;
  if(location.hash!=='#sources-title')clearSourceSnapshot();
  if(location.hash!=='#sources-title')resetSourceReview(reviewAvailable);
  resetExplanation(true);
  resetReplay();
- updateSectionNav(true);
  setNavExpanded(false);
+ updateSectionNav(true);
  if(authenticated&&!pending&&linkedDevice())void work(openLinkedDevice);
 });$('open-draft').onclick=()=>work(openDraft);
 $('new-draft').onclick=()=>work(async()=>{referenceRecipient=null;revision=0;opened=null;$('draft-id').value=crypto.randomUUID();$('target-kind').value='device';$('target-id').value='';$('base-revision').value='0';$('base-hash').value='';$('plan').value='';$('route-check-target').value='';$('route-check-ip').value='';$('route-check-digest').value='';$('route-check-country-class').value='';$('draft-version').textContent='Новый черновик';status('Новый личный черновик. Выберите адресата и заполните план.');});
@@ -4440,6 +4515,14 @@ $('owner').addEventListener('input',()=>{
   clearSourceSnapshot();$('sources').replaceChildren();next='';listedOwner='';controls();
  }
 });
+// Opening by ID is read-only. Enter must never submit a save or a publication.
+for(const [field,actionId] of [['owner','load-sources'],['draft-id','open-draft'],['layer-id','layer-load']]){
+ $(field).addEventListener('keydown',event=>{
+  if(event.key!=='Enter'||event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
+  event.preventDefault();
+  if(!event.repeat&&!$(actionId).disabled&&event.target.value.trim())$(actionId).click();
+ });
+}
 $('source-review-load').onclick=()=>work(compareSourceReview);
 $('source-review-more').onclick=moreReviewChanges;
 $('source-review-confirm').onchange=controls;

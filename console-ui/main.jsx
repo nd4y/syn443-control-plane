@@ -187,6 +187,7 @@ function Console() {
       </a>
       <Header />
       <div id="console-shell" className="console-shell">
+        <div id="console-nav-backdrop" aria-hidden="true" />
         <Navigation />
         <div className="console-content">
           <SignIn />

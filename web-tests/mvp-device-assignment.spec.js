@@ -120,8 +120,18 @@ test('mobile assignment picker replaces only the target template and requires re
  if (!(await page.locator('#devices-disclosure').evaluate(element => element.open))) {
   await page.locator('#devices-disclosure > summary').click();
  }
- while (await page.locator('#more-devices').isVisible()) await page.locator('#more-devices').click();
- await expect(page.locator('#device-rows tr')).toHaveCount(98);
+ // Visibility can still describe the previous page while a request is in flight.
+ // Wait for each appended page before considering another click.
+ const more = page.locator('#more-devices');
+ for (const count of [64, 96, 98]) {
+  await expect(more).toBeVisible();
+  await expect(more).toBeEnabled();
+  await more.click();
+  await expect(page.locator('#device-rows tr')).toHaveCount(count);
+ }
+ await expect(more).toBeHidden();
+ expect(context.requests.filter(r => r.action === 'configuration.devices.list').map(r => r.payload.after))
+  .toEqual(['', 'source-29', 'source-61', 'source-93']);
  await openPicker(page);
  await expect(page.locator('#assignment-source-choice option')).toHaveCount(65);
  await expect(page.locator('#assignment-source-list-note')).toContainText('первые 64');

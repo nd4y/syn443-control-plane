@@ -83,6 +83,8 @@ test('mobile device restore goes through a new saved draft, reviewed recipients 
  const {head, prior} = await openRestore(page, request);
  const editor = page.locator('#layer-proposal');
  await expect(editor).toBeVisible();
+ await expect(editor).toBeFocused();
+ await expect(editor).toBeInViewport();
  const draft = JSON.parse(await editor.inputValue());
  expect(draft).toMatchObject({targetKind: 'device', targetId: head.device, approvalUntilMs: head.approvalUntilMs});
  expect(draft.bundles).toEqual([{device: head.device, baseRevision: head.revision, baseHash: head.hash,

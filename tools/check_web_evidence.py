@@ -46,7 +46,9 @@ expected = {
     'console safely renders source metadata and saves/reopens its private draft',
     'lost save response retries identical operation without another revision',
     'invalid plan keeps edit available, revoked rights and logout clear private memory',
-    'phone layout stays light and within viewport; expired session hides old data',
+    'phone stays dark and desktop light within the viewport; expiry clears both drafts',
+    'phone uses the native dark surface, readable controls and a reversible desktop breakpoint',
+    'phone honors reduced motion and system colors without losing navigation or focus',
     'source editor saves metadata without exposing prior secrets and tracks sync job',
     'source mutation lost acknowledgment retries the same request and clears new secret on success',
     'source permission withdrawal erases unsent credentials and disables mutation',
@@ -296,6 +298,15 @@ expected.update({
     'revocation hides prior results on denied or expired sessions',
 })
 require_chat_cases(cases)
+expected.update({
+    'every console button has a label and a bound action, including initially hidden controls',
+    'phone and desktop navigation reach each workspace without losing the active draft',
+    'mobile menu dismissal, current section and breakpoint changes leave no blocked content',
+    'phone selecting another device forgets the old link and returns to a usable list',
+    'mobile card errors bring the retry into view without stealing focus after navigation',
+    'a late history preflight cannot redirect a later visit or create a draft',
+    'owner search, profile lookup and source settings move to the requested result',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)
