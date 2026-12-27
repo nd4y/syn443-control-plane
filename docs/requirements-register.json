@@ -325,6 +325,12 @@
       "text": "Способы загрузки: сервером; самим устройством для подписок с привязкой к устройству/IP; ручной импорт администратором. Выбор фиксируется на источнике. Нельзя обходить лимит устройств подменой HWID или выдавать серверную загрузку за работу пользовательского устройства. Собственные ссылки пользователя, если добавление разрешено, по умолчанию доступны только ему.",
       "status": "partial",
       "evidence": [
+        "internal/feedcache/service.go",
+        "internal/feedcache/service_test.go",
+        "cmd/source-worker/feeds_test.go",
+        "internal/catalog/response_cache_postgres_test.go",
+        "internal/subscriptions/projection_test.go",
+        "internal/subscriptions/fetch_client_test.go",
         "docs/control-console.md#source-management-extension-acceptance-pending",
         "internal/chatweb/control_test.go",
         "docs/control-catalog.md",

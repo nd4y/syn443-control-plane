@@ -22,6 +22,12 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	if len(os.Args) == 2 && os.Args[1] == "seal-local-feeds" {
+		return sealFeeds(c.EncryptionKey, os.Stdin, os.Stdout)
+	}
+	if len(os.Args) != 1 {
+		return catalog.ErrInvalid
+	}
 	store, e := catalog.OpenStore(c)
 	if e != nil {
 		return e
@@ -35,6 +41,11 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	closeFeeds, e := startFeeds(ctx, c.EncryptionKey, stop)
+	if e != nil {
+		return e
+	}
+	defer closeFeeds()
 	worker := catalog.Worker{Store: store, FixtureLoopback: c.FixtureLoopback}
 	nextSchedule := time.Time{}
 	for {

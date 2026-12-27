@@ -3,6 +3,7 @@ package catalog
 import (
 	"bytes"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"net/netip"
 
@@ -17,6 +18,8 @@ type FetchCredential struct {
 	RedirectOrigins []string          `json:"redirectOrigins,omitempty"`
 	AllowedNetworks []string          `json:"allowedNetworks,omitempty"`
 	RootCA          string            `json:"rootCa,omitempty"`
+	// Only the protected per-source credential and its addressed lease carry this opt-in.
+	ClientID string `json:"clientId,omitempty"`
 }
 
 func (FetchCredential) String() string   { return "FetchCredential([redacted])" }
@@ -24,14 +27,24 @@ func (FetchCredential) GoString() string { return "FetchCredential([redacted])" 
 func ReadFetchCredential(raw []byte) (FetchCredential, error) {
 	var c FetchCredential
 	if len(raw) == 0 || len(raw) > 65536 || identity.DecodeConfiguration(raw, &c) != nil {
-		return c, ErrInvalid
+		return FetchCredential{}, ErrInvalid
+	}
+	if c.ClientID == "" {
+		// encoding/json decodes both an absent string and null to its zero value.
+		// Only omission selects the legacy identity. Do not silently downgrade.
+		var wire struct {
+			ClientID json.RawMessage `json:"clientId"`
+		}
+		if json.Unmarshal(raw, &wire) != nil || wire.ClientID != nil {
+			return FetchCredential{}, ErrInvalid
+		}
 	}
 	config, e := c.Config(false)
 	if e != nil {
-		return c, e
+		return FetchCredential{}, e
 	}
 	if subscriptions.ValidateFetchConfig(config) != nil {
-		return c, ErrInvalid
+		return FetchCredential{}, ErrInvalid
 	}
 	return c, nil
 }
@@ -72,5 +85,5 @@ func (c FetchCredential) Config(fixture bool) (subscriptions.FetchConfig, error)
 		}
 		options.Roots = pool
 	}
-	return subscriptions.FetchConfig{URL: c.URL, Headers: c.Headers, RedirectOrigins: c.RedirectOrigins, Network: options}, nil
+	return subscriptions.FetchConfig{URL: c.URL, Headers: c.Headers, RedirectOrigins: c.RedirectOrigins, Network: options, ClientID: c.ClientID}, nil
 }

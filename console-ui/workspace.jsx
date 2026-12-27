@@ -718,9 +718,15 @@ function Sources() {
           spellCheck={false}
         ></TextArea>
         <p>
-          Для HTTPS: объект с полем url и при необходимости headers, rootCa,
-          allowedNetworks. Прежние значения не отображаются. Изменение секрета
-          требует свежей MFA.
+          Укажите url. При необходимости добавьте headers, redirectOrigins,
+          rootCa и allowedNetworks. Прежние значения скрыты. Для замены
+          подтвердите вход с помощью MFA.
+        </p>
+        <p>
+          Если провайдер разрешил общий виртуальный клиент SYN443 для этого
+          источника, укажите в clientId выделенный ему UUIDv4 строчными буквами.
+          В остальных случаях пропустите поле. Не копируйте ID устройства
+          и не добавляйте X-HWID в headers.
         </p>
         <Button id="save-source" variant="primary" type="submit" isDisabled>
           Сохранить источник
