@@ -296,6 +296,13 @@ expected.update({
     'revocation hides prior results on denied or expired sessions',
 })
 require_chat_cases(cases)
+expected.update({
+    'every console button has a label and a bound action, including initially hidden controls',
+    'phone and desktop navigation reach each workspace without losing the active draft',
+    'mobile menu dismissal, current section and breakpoint changes leave no blocked content',
+    'phone selecting another device forgets the old link and returns to a usable list',
+    'owner search, profile lookup and source settings move to the requested result',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)

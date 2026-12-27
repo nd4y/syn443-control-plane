@@ -71,6 +71,7 @@ function status(message,tone='info'){
 function setNavExpanded(expanded){
  $('console-nav-toggle').setAttribute('aria-expanded',String(expanded));
  $('console-shell').classList.toggle('mobile-nav-expanded',expanded);
+ document.querySelector('.console-content').inert=expanded;
 }
 function setDesktopNavExpanded(expanded){
  $('desktop-nav-toggle').setAttribute('aria-expanded',String(expanded));
@@ -97,6 +98,7 @@ function updateSectionNav(focus=false){
 }
 function actionButton(){
  const button=document.createElement('button');
+ button.type='button';
  button.className='pf-v6-c-button pf-m-secondary';
  return button;
 }
@@ -2061,7 +2063,14 @@ async function loadDevices(more=false,prefix=devicePrefix){
   for(const row of page.devices){
    const tr=document.createElement('tr'),cell=document.createElement('td'),open=actionButton();
    open.type='button';open.textContent=row.device;open.setAttribute('aria-label',`Открыть устройство ${row.device}`);
-   open.onclick=()=>work(async()=>{$('inventory-device').value=row.device;await loadInventory();});
+   open.onclick=()=>work(async()=>{
+    const field=$('inventory-device');
+    if(field.value.trim()!==row.device)clearDraftInventory();
+    field.value=row.device;
+    // Remove an obsolete deep link without storing the newly selected device in history.
+    if(linkedDevice()&&linkedDevice()!==row.device)history.replaceState(null,'','/#inventory-title');
+    await loadInventory(true);
+   });
    cell.append(open,favoriteButton(row.device));tr.append(cell);
    tr.dataset.id=row.device;tr.dataset.attention=String(row.report.state==='reported'&&['degraded','rolled_back'].includes(row.report.outcome));
    tr.dataset.policyRevision=String(row.policyRevision);
@@ -3346,7 +3355,7 @@ $('inventory-form').addEventListener('reset',clearDeviceRevocation);
 $('inventory-device').addEventListener('change',clearDeviceRevocation);
 for(const name of ['hashchange','pagehide','syn443-console-session-ended'])window.addEventListener(name,clearDeviceRevocation);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearDeviceRevocation();});
-async function loadInventory(){
+async function loadInventory(fromList=false){
  const device=$('inventory-device').value.trim();
  if(!deviceID.test(device))throw Error('invalid');
  clearInventory();
@@ -3373,6 +3382,7 @@ async function loadInventory(){
   showInventory(view,startMono,startWall,publication);
   $('devices-disclosure').open=false;
   $('inventory-view').focus({preventScroll:true});
+  if(fromList&&$('inventory-view').getClientRects().length)window.scrollTo(0,0);
   layerInventory=structuredClone(view);
   $('inventory-history').hidden=view.revision<1;
   $('inventory-history-load').textContent=view.revision===1?'Сведения о публикации':'Сравнить опубликованные версии';
@@ -3626,6 +3636,7 @@ async function sources(more=false){
    if(!authenticated||selection!==sourceSnapshotEpoch||owner!==$('owner').value.trim())return;
    showSourceSnapshot(source,view);
    status('Метаданные профилей загружены. Учётные данные прокси не выводятся.');
+   revealSource($('profiles').childElementCount?'profiles':'source-details-title');
   });const edit=actionButton();edit.textContent='Настроить источник';edit.onclick=()=>work(async()=>{
     const selection=sourceSnapshotEpoch;
     sourceDetailLoading=true;controls();
@@ -3633,10 +3644,17 @@ async function sources(more=false){
      const details=await action('source.get',{id:source.id});
      if(!authenticated||selection!==sourceSnapshotEpoch||owner!==$('owner').value.trim())return;
      showSource(details,source);status('Параметры загружены. Прежний секрет не возвращается.');
+     revealSource('source-editor-title');
     }finally{sourceDetailLoading=false;}
   });li.append(document.createElement('br'),button,edit);
  }
  status(page.sources.length?'Источники загружены.':'Источников для этого пользователя нет.');
+}
+function revealSource(id){
+ const result=$(id);
+ if(!result.getClientRects().length||result.closest('[inert]'))return;
+ result.focus({preventScroll:true});
+ result.scrollIntoView({block:'start'});
 }
 async function openDraft(){const id=$('draft-id').value.trim();if(!id)throw Error('invalid');showDraft(await action('configuration.draft.get',{id}));status('Личный черновик загружен. VPN не изменён.');}
 async function save(){
@@ -4042,6 +4060,12 @@ document.addEventListener('visibilitychange',()=>{
 });
 $('policy-incidents').ontoggle=()=>{if(authenticated&&deviceIds.size)filterDevices();};
 $('refresh-devices').onclick=()=>work(()=>loadDevices());
+$('return-devices').onclick=()=>{
+ const list=$('devices-disclosure');
+ list.open=true;
+ list.querySelector('summary').focus({preventScroll:true});
+ window.scrollTo(0,0);
+};
 $('invite-reauth').onclick=()=>{
  if(!authenticated||!reauthenticationAvailable||busy)return;
  reauthenticationNeeded=true;controls();$('reauthentication-title').focus();
@@ -4070,14 +4094,31 @@ $('inventory-device').oninput=()=>{
 const desktopNavToggle=$('desktop-nav-toggle');
 desktopNavToggle.onclick=()=>setDesktopNavExpanded(desktopNavToggle.getAttribute('aria-expanded')!=='true');
 const navToggle=$('console-nav-toggle');
-navToggle.onclick=()=>setNavExpanded(navToggle.getAttribute('aria-expanded')!=='true');
+const mobileLayout=matchMedia('(max-width: 48rem)');
+navToggle.onclick=()=>{
+ const open=mobileLayout.matches&&navToggle.getAttribute('aria-expanded')!=='true';
+ setNavExpanded(open);
+ if(open)$('console-nav').querySelector('a[aria-current="page"]')?.focus();
+};
+mobileLayout.addEventListener('change',()=>{
+ const focused=document.activeElement;
+ const inMenu=$('console-navigation').contains(focused);
+ setNavExpanded(false);
+ if(!authenticated)return;
+ if(mobileLayout.matches&&(inMenu||focused===desktopNavToggle))navToggle.focus();
+ if(!mobileLayout.matches&&(focused===navToggle||inMenu&&desktopNavToggle.getAttribute('aria-expanded')==='false'))desktopNavToggle.focus();
+});
+$('console-nav-backdrop').onclick=()=>{
+ setNavExpanded(false);
+ navToggle.focus();
+};
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape'&&navToggle.getAttribute('aria-expanded')==='true'){
   setNavExpanded(false);
   navToggle.focus();
  }
 });
-document.addEventListener('pointerdown',event=>{
+document.addEventListener('focusin',event=>{
  if(navToggle.getAttribute('aria-expanded')==='true'&&!event.target.closest('#console-navigation, #console-nav-toggle')){
   setNavExpanded(false);
  }
@@ -4085,8 +4126,10 @@ document.addEventListener('pointerdown',event=>{
 $('console-nav').addEventListener('click',event=>{
  const link=event.target.closest('a');
  if(link&&link.hash===location.hash&&event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+  event.preventDefault();
   setNavExpanded(false);
   $(link.hash.slice(1)).focus({preventScroll:true});
+  window.scrollTo(0,0);
  }
 });
 addEventListener('hashchange',()=>{
@@ -4094,8 +4137,8 @@ addEventListener('hashchange',()=>{
  if(location.hash!=='#sources-title')resetSourceReview(reviewAvailable);
  resetExplanation(true);
  resetReplay();
- updateSectionNav(true);
  setNavExpanded(false);
+ updateSectionNav(true);
  if(authenticated&&!pending&&linkedDevice())void work(openLinkedDevice);
 });$('open-draft').onclick=()=>work(openDraft);
 $('new-draft').onclick=()=>work(async()=>{referenceRecipient=null;revision=0;opened=null;$('draft-id').value=crypto.randomUUID();$('target-kind').value='device';$('target-id').value='';$('base-revision').value='0';$('base-hash').value='';$('plan').value='';$('route-check-target').value='';$('route-check-ip').value='';$('route-check-digest').value='';$('route-check-country-class').value='';$('draft-version').textContent='Новый черновик';status('Новый личный черновик. Выберите адресата и заполните план.');});
@@ -4440,6 +4483,14 @@ $('owner').addEventListener('input',()=>{
   clearSourceSnapshot();$('sources').replaceChildren();next='';listedOwner='';controls();
  }
 });
+// Opening by ID is read-only. Enter must never submit a save or a publication.
+for(const [field,actionId] of [['owner','load-sources'],['draft-id','open-draft'],['layer-id','layer-load']]){
+ $(field).addEventListener('keydown',event=>{
+  if(event.key!=='Enter'||event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
+  event.preventDefault();
+  if(!event.repeat&&!$(actionId).disabled&&event.target.value.trim())$(actionId).click();
+ });
+}
 $('source-review-load').onclick=()=>work(compareSourceReview);
 $('source-review-more').onclick=moreReviewChanges;
 $('source-review-confirm').onchange=controls;

@@ -284,6 +284,7 @@ function Devices() {
             Открыть публикацию
           </a>
           <Button id="refresh-runtime" variant="secondary" isDisabled>Обновить состояние</Button>
+          <Button id="return-devices" type="button" variant="link">К списку устройств</Button>
         </div>
         <details id="diagnostic-window">
           <summary>Диагностическое окно</summary>
@@ -554,9 +555,9 @@ function Sources() {
         Следующая страница
       </Button>
       <h3>Профили источника</h3>
-      <ul id="profiles"></ul>
+      <ul id="profiles" tabIndex={-1} aria-label="Профили источника"></ul>
       <section id="source-details" hidden aria-labelledby="source-details-title">
-        <h3 id="source-details-title">Версия и трафик подписки</h3>
+        <h3 id="source-details-title" tabIndex={-1}>Версия и трафик подписки</h3>
         <DescriptionList>
           {[
             ['source-snapshot-name','Источник и версия'],['source-snapshot-modes','Режимы сети'],
@@ -571,7 +572,7 @@ function Sources() {
           </DescriptionListGroup>)}
         </DescriptionList>
       </section>
-      <h3>Настройки источника</h3>
+      <h3 id="source-editor-title" tabIndex={-1}>Настройки источника</h3>
       <Button id="new-source" variant="secondary" isDisabled>
         Новый источник
       </Button>

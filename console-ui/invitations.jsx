@@ -17,7 +17,7 @@ export function Invitations() {
         <input id="invite-revision" type="number" min="1" step="1" required />
         <label htmlFor="invite-ttl">Срок ссылки, минут</label>
         <input id="invite-ttl" type="number" min="1" max="10" step="1" defaultValue="10" required />
-        <Button type="submit" variant="primary">Выпустить приглашение</Button>
+        <Button id="invite-issue" type="submit" variant="primary">Выпустить приглашение</Button>
       </fieldset>
     </form>
     <div id="invite-delivery" hidden>
