@@ -306,6 +306,9 @@ func TestLimitedFeedRevocationNeverRevalidatesOrDisclosesMetadata(t *testing.T) 
 func checkProjection(t *testing.T, w *httptest.ResponseRecorder, status int, access string) {
 	t.Helper()
 	h := w.Header()
+	if (status == 200) != (len(h.Values("SYN443-Feed-Age-Ms")) == 1) {
+		t.Fatal("age leaked or missing")
+	}
 	if w.Code != status || (status == 200) != (w.Body.Len() > 0) || h.Get("SYN443-Feed-Access") != access ||
 		len(h.Values("SYN443-Feed-Access")) > 1 || h.Get("Subscription-Userinfo") != "" || h.Get("ETag") != "" ||
 		h.Get("Cache-Control") != "private, no-store" {
@@ -419,5 +422,38 @@ func TestLimitedFeedRejectedProjectionCanOnlyShortenKnownLease(t *testing.T) {
 	checkProjection(t, request(s, 2), 204, "v1;quota=ok;expires=5000")
 	if calls != 3 {
 		t.Fatal("failed projection was accepted or not retried")
+	}
+}
+
+func TestLimitedFeedMeasuresAgeFromUpstreamRequestAndRenewsOn304(t *testing.T) {
+	s := service(t)
+	now := time.Unix(50000, 0)
+	s.clock = func() time.Time { return now }
+	calls := 0
+	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+		calls++
+		if calls == 1 {
+			now = now.Add(8*time.Second + time.Nanosecond)
+			return subscriptions.Fetched{Raw: []byte(line), Cache: subscriptions.Cache{ETag: "initial"}}, nil
+		}
+		if prev.ETag != "initial" {
+			t.Fatal("missing validator")
+		}
+		return subscriptions.Fetched{NotModified: true, Cache: prev}, nil
+	}
+	check := func(n byte, want string) {
+		w := request(s, n)
+		checkProjection(t, w, 200, "v1;quota=unknown;expires=0")
+		if w.Header().Get("SYN443-Feed-Age-Ms") != want {
+			t.Fatal("incorrect source age")
+		}
+	}
+	check(1, "8001")
+	now = now.Add(11 * time.Minute)
+	check(2, "668001")
+	now = now.Add(49 * time.Minute)
+	check(1, "0")
+	if calls != 2 {
+		t.Fatal("coalescing failed")
 	}
 }

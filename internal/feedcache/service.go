@@ -80,6 +80,7 @@ type entry struct {
 	busy       chan struct{}
 	next       time.Time
 	last       time.Time
+	fetchedAt  time.Time
 	data       []byte
 	validators subscriptions.Cache
 	quota      subscriptions.Quota
@@ -219,6 +220,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch response.status {
 	case http.StatusOK:
+		w.Header().Set("SYN443-Feed-Age-Ms", strconv.FormatInt(response.ageMillis, 10))
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", strconv.Itoa(len(response.data)))
 		w.WriteHeader(http.StatusOK)
@@ -235,9 +237,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // one revision and the access decision of another. Only eligibility and the
 // deadline leave this service, never provider byte counts or validators.
 type projection struct {
-	status int
-	data   []byte
-	access string
+	status    int
+	data      []byte
+	access    string
+	ageMillis int64
 }
 
 func (projection) String() string     { return "Projection([redacted])" }
@@ -270,7 +273,14 @@ func (item *entry) snapshot(now time.Time) projection {
 		}
 		return p
 	}
-	return projection{status: http.StatusOK, data: item.data, access: access}
+	// A recently contacted device may have newer direct evidence.
+	// Round up time elapsed since the start of the actual provider check.
+	elapsed := now.Sub(item.fetchedAt)
+	if elapsed < 0 || elapsed > 7*24*time.Hour+time.Minute {
+		return projection{status: http.StatusServiceUnavailable}
+	}
+	age := (elapsed + time.Millisecond - 1).Milliseconds()
+	return projection{status: http.StatusOK, data: item.data, access: access, ageMillis: age}
 }
 
 // A missing deadline cannot extend an earlier one. A new approved projection
@@ -369,6 +379,7 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 			item.validators = subscriptions.Cache{}
 			item.data = nil
 		} else {
+			item.fetchedAt = now
 			item.data, item.validators = body, result.Cache
 			item.next = finished.Add(item.refresh)
 			item.failures = 0
