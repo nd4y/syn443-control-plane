@@ -573,6 +573,8 @@ stale serving on failed validation.
 The authenticated response carries only a bounded eligibility claim, for
 example `SYN443-Feed-Access: v1;quota=ok;expires=0`. A 200 includes the approved
 addresses. A 204 has no body and announces exhaustion or a past deadline.
+An empty 503 may carry a positive deadline and an unknown quota. It can only
+shorten the device's existing lease, even when a provider changes an exit.
 The quota is `ok`, `spent` or `unknown`. Expiry is canonical Unix seconds in
 0..9007199254740991, with zero meaning no deadline supplied. Byte counters,
 upstream headers and validators remain private. Invalid readers cannot

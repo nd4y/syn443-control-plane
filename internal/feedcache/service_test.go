@@ -393,3 +393,31 @@ func TestLimitedFeedDeadlineCrossingAndRenewal(t *testing.T) {
 		t.Fatal("revalidation count")
 	}
 }
+
+func TestLimitedFeedRejectedProjectionCanOnlyShortenKnownLease(t *testing.T) {
+	s := service(t)
+	now := time.Unix(1000, 0)
+	s.clock = func() time.Time { return now }
+	calls := 0
+	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+		calls++
+		q := subscriptions.Quota{Known: true, Limit: 100, Used: 7, ExpiresAt: 90000}
+		if calls == 1 {
+			return subscriptions.Fetched{Raw: []byte(line), Quota: q}, nil
+		}
+		if calls == 2 {
+			q.ExpiresAt = 5000
+		}
+		return subscriptions.Fetched{Raw: []byte(strings.Replace(line, "443?", "444?", 1)), Quota: q}, nil
+	}
+	checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=90000")
+	now = now.Add(time.Hour)
+	checkProjection(t, request(s, 1), 503, "v1;quota=unknown;expires=5000")
+	now = now.Add(5 * time.Minute)
+	checkProjection(t, request(s, 2), 503, "v1;quota=unknown;expires=5000")
+	now = now.Add(100 * time.Second)
+	checkProjection(t, request(s, 2), 204, "v1;quota=ok;expires=5000")
+	if calls != 3 {
+		t.Fatal("failed projection was accepted or not retried")
+	}
+}

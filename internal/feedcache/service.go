@@ -214,7 +214,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := s.load(r.Context(), item)
-	if response.status == http.StatusOK || response.status == http.StatusNoContent {
+	if response.access != "" {
 		w.Header().Set("SYN443-Feed-Access", response.access)
 	}
 	switch response.status {
@@ -262,7 +262,13 @@ func (item *entry) snapshot(now time.Time) projection {
 		return projection{status: http.StatusNoContent, access: access}
 	}
 	if item.failures != 0 || len(item.data) == 0 {
-		return projection{status: http.StatusServiceUnavailable}
+		// If a rejected projection shortened the lease, the previous
+		// address may only remain usable up to that earlier deadline.
+		p := projection{status: http.StatusServiceUnavailable}
+		if item.quota.ExpiresAt > 0 {
+			p.access = "v1;quota=unknown;expires=" + strconv.FormatInt(item.quota.ExpiresAt, 10)
+		}
+		return p
 	}
 	return projection{status: http.StatusOK, data: item.data, access: access}
 }
