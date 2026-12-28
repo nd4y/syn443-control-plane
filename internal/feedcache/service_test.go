@@ -457,3 +457,31 @@ func TestLimitedFeedMeasuresAgeFromUpstreamRequestAndRenewsOn304(t *testing.T) {
 		t.Fatal("coalescing failed")
 	}
 }
+
+func TestLimitedFeedNeverReissuesInheritedExpiryAsRenewal(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		s := service(t)
+		now := time.Unix(1000, 0)
+		s.clock = func() time.Time { return now }
+		count := 0
+		s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+			count++
+			if count == 1 {
+				return subscriptions.Fetched{Raw: []byte(line), Cache: subscriptions.Cache{ETag: "initial"}, Quota: subscriptions.Quota{Known: true, ExpiresAt: 5000}}, nil
+			}
+			if cached {
+				return subscriptions.Fetched{NotModified: true, Cache: prev}, nil
+			}
+			return subscriptions.Fetched{Raw: []byte(line)}, nil
+		}
+		checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=5000")
+		now = now.Add(time.Hour)
+		checkProjection(t, request(s, 1), 200, "v1;quota=unknown;expires=0")
+		checkProjection(t, request(s, 2), 200, "v1;quota=unknown;expires=0")
+		now = now.Add(400 * time.Second)
+		checkProjection(t, request(s, 2), 204, "v1;quota=unknown;expires=5000")
+		if count != 2 {
+			t.Fatal("ignored interval")
+		}
+	}
+}

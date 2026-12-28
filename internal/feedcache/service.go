@@ -76,16 +76,17 @@ type entry struct {
 	keys    []string
 	refresh time.Duration
 
-	mu         sync.Mutex
-	busy       chan struct{}
-	next       time.Time
-	last       time.Time
-	fetchedAt  time.Time
-	data       []byte
-	validators subscriptions.Cache
-	quota      subscriptions.Quota
-	failures   uint
-	revoked    bool
+	mu          sync.Mutex
+	busy        chan struct{}
+	next        time.Time
+	last        time.Time
+	fetchedAt   time.Time
+	freshExpiry bool
+	data        []byte
+	validators  subscriptions.Cache
+	quota       subscriptions.Quota
+	failures    uint
+	revoked     bool
 }
 
 func (entry *entry) String() string   { return "CacheEntry([redacted])" }
@@ -273,6 +274,11 @@ func (item *entry) snapshot(now time.Time) projection {
 		}
 		return p
 	}
+	// A new 200/304 without an explicit expiry may refresh the addresses,
+	// but the deadline we still enforce locally is not a new renewal.
+	if !item.freshExpiry {
+		access = "v1;quota=" + state + ";expires=0"
+	}
 	// A recently contacted device may have newer direct evidence.
 	// Round up time elapsed since the start of the actual provider check.
 	elapsed := now.Sub(item.fetchedAt)
@@ -380,6 +386,7 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 			item.data = nil
 		} else {
 			item.fetchedAt = now
+			item.freshExpiry = result.Quota.ExpiresAt > 0
 			item.data, item.validators = body, result.Cache
 			item.next = finished.Add(item.refresh)
 			item.failures = 0

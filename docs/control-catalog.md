@@ -575,7 +575,9 @@ example `SYN443-Feed-Access: v1;quota=ok;expires=0`. A 200 includes the approved
 addresses and a single SYN443-Feed-Age-Ms header. This is the time since
 the server started the last successful provider request, rounded up to
 milliseconds. Reading the cache does not reset this age. A newer direct
-observation on the device takes precedence over an older projection.
+observation on the device takes precedence over an older 200 response.
+If a provider revalidates the content without an explicit expiry, a 200
+reports zero. The service still enforces the earlier deadline locally.
 A 204 has no body and announces exhaustion or a past deadline.
 An empty 503 may carry a positive deadline and an unknown quota. It can only
 shorten the device's existing lease, even when a provider changes an exit.
