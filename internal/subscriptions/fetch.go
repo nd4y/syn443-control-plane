@@ -297,6 +297,11 @@ func Fetch(ctx context.Context, config FetchConfig, cached Cache, now time.Time)
 		}
 		if e = result.Quota.Restriction(now); e != nil {
 			res.Body.Close()
+			if config.AddressOnly {
+				// Return only the validated restriction. The projection cache
+				// must distinguish missing evidence from confirmed renewal.
+				return Fetched{Quota: result.Quota}, e
+			}
 			return Fetched{}, e
 		}
 		// A verified expiry can fall between the worker's two clock reads.

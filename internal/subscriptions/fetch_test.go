@@ -607,3 +607,29 @@ func TestFetchPreflightHasNoNetworkSideEffects(t *testing.T) {
 		t.Fatal("broad network grant preflight")
 	}
 }
+
+func TestAddressOnlyReturnsVerifiedRestrictionsWithoutOtherMetadata(t *testing.T) {
+	for _, test := range []struct {
+		header string
+		want   error
+	}{
+		{fmt.Sprintf("upload=1;download=2;total=10;expire=%d", fetchNow.Unix()), ErrExpired},
+		{"upload=100;download=1;total=101", ErrExhausted},
+	} {
+		config, _ := fetchFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Subscription-Userinfo", test.header)
+			w.Header().Set("ETag", "ignored")
+			w.WriteHeader(http.StatusNoContent)
+		})
+		for _, limited := range []bool{false, true} {
+			config.AddressOnly = limited
+			got, err := Fetch(t.Context(), config, Cache{}, fetchNow)
+			if !errors.Is(err, test.want) || got.Quota.Known != limited || got.Cache != (Cache{}) || len(got.Raw) != 0 || got.NotModified {
+				t.Fatal("restriction scope")
+			}
+			if limited && !errors.Is(got.Quota.Restriction(fetchNow), test.want) {
+				t.Fatal("lost access evidence")
+			}
+		}
+	}
+}
