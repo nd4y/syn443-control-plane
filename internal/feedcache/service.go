@@ -223,6 +223,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if response.age != "" {
 			w.Header().Set("SYN443-Feed-Age-Ms", response.age)
 		}
+		if response.bounds != "" {
+			w.Header().Set("SYN443-Feed-Bounds-Ms", response.bounds)
+		}
 	}
 	switch response.status {
 	case http.StatusOK:
@@ -246,6 +249,7 @@ type projection struct {
 	data   []byte
 	access string
 	age    string
+	bounds string
 }
 
 func (projection) String() string     { return "Projection([redacted])" }
@@ -263,6 +267,20 @@ func projectionAge(now, start time.Time, limit time.Duration) string {
 		return ""
 	}
 	return strconv.FormatInt((elapsed + time.Millisecond - 1).Milliseconds(), 10)
+}
+
+func (p *projection) forgetAges() {
+	p.age = ""
+	if p.bounds != "" {
+		p.bounds = "v1;quota=unknown;expires=unknown"
+	}
+}
+
+func boundAge(age string) string {
+	if age == "" {
+		return "unknown"
+	}
+	return age
 }
 
 // A rejected projection may have shortened the old lease. A failure can
@@ -289,13 +307,28 @@ func (item *entry) snapshot(now time.Time) projection {
 	expiry := strconv.FormatInt(item.quota.ExpiresAt, 10)
 	access := "v1;quota=" + state + ";expires=" + expiry
 	if item.quota.Restriction(now) != nil {
-		// A single age covers both restrictions. Neither one can be
-		// made newer by a later observation of the other.
-		seen := item.expirySeen
-		if spent(item.quota) && (item.quota.ExpiresAt == 0 || item.spentSeen.Before(seen)) {
-			seen = item.spentSeen
+		const maxAge = 7 * 24 * time.Hour
+		p := projection{status: http.StatusNoContent, access: access}
+		if !spent(item.quota) {
+			p.age = projectionAge(now, item.expirySeen, maxAge)
+			return p
 		}
-		return projection{status: http.StatusNoContent, access: access, age: projectionAge(now, seen, 7*24*time.Hour)}
+		quotaAge := projectionAge(now, item.spentSeen, maxAge)
+		if item.quota.ExpiresAt == 0 {
+			p.age = quotaAge
+			return p
+		}
+		// A fresh restriction must survive a newer direct fetch that superseded
+		// only the other restriction. Keep the conservative age for old readers.
+		expiryAge := projectionAge(now, item.expirySeen, maxAge)
+		p.bounds = "v1;quota=" + boundAge(quotaAge) + ";expires=" + boundAge(expiryAge)
+		if quotaAge != "" && expiryAge != "" {
+			p.age = expiryAge
+			if item.spentSeen.Before(item.expirySeen) {
+				p.age = quotaAge
+			}
+		}
+		return p
 	}
 	if item.failures != 0 || len(item.data) == 0 {
 		return item.unavailable(now)
@@ -368,7 +401,7 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 				p = item.unavailable(item.last)
 			}
 			item.mu.Unlock()
-			p.age = ""
+			p.forgetAges()
 			return p
 		}
 		if ready := item.busy; ready != nil {
@@ -441,7 +474,7 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 		}
 		answer := item.snapshot(finished)
 		if started.IsZero() {
-			answer.age = ""
+			answer.forgetAges()
 		}
 		close(item.busy)
 		item.busy = nil
