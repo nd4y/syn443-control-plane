@@ -142,9 +142,7 @@ func TestLimitedFeedRequiresBoundCapability(t *testing.T) {
 		mutate(req)
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, req)
-		if w.Code != http.StatusNotFound || w.Body.Len() != 0 || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
-			t.Fatal(w.Code)
-		}
+		checkProjection(t, w, http.StatusNotFound, "")
 	}
 }
 
@@ -311,20 +309,35 @@ func checkProjection(t *testing.T, w *httptest.ResponseRecorder, status int, acc
 func checkProjectionAge(t *testing.T, w *httptest.ResponseRecorder, status int, access, age string) {
 	t.Helper()
 	checkProjectionHeaders(t, w, status, access, age != "")
-	if w.Header().Get("SYN443-Feed-Age-Ms") != age {
+	if w.Result().Header.Get("SYN443-Feed-Age-Ms") != age {
 		t.Fatal("incorrect source age")
+	}
+}
+
+func checkProjectionBounds(t *testing.T, w *httptest.ResponseRecorder, access, age, quota, expires string) {
+	t.Helper()
+	checkProjectionAge(t, w, http.StatusNoContent, access, age)
+	if w.Result().Header.Get("SYN443-Feed-Bounds-Ms") != "v1;quota="+quota+";expires="+expires {
+		t.Fatal("incorrect independent restriction ages")
 	}
 }
 
 func checkProjectionHeaders(t *testing.T, w *httptest.ResponseRecorder, status int, access string, withAge bool) {
 	t.Helper()
-	h := w.Header()
+	h := w.Result().Header
 	ages := h.Values("SYN443-Feed-Age-Ms")
 	if len(ages) > 1 || withAge != (len(ages) == 1) || withAge && ages[0] == "" {
 		t.Fatal("age leaked or missing")
 	}
+	bounds := h.Values("SYN443-Feed-Bounds-Ms")
+	combined := status == http.StatusNoContent && strings.HasPrefix(access, "v1;quota=spent;expires=") && access != "v1;quota=spent;expires=0"
+	if len(bounds) > 1 || combined != (len(bounds) == 1) || combined && bounds[0] == "" {
+		t.Fatal("restriction ages leaked or missing")
+	}
+	claims := h.Values("SYN443-Feed-Access")
 	if w.Code != status || (status == 200) != (w.Body.Len() > 0) || h.Get("SYN443-Feed-Access") != access ||
-		len(h.Values("SYN443-Feed-Access")) > 1 || h.Get("Subscription-Userinfo") != "" || h.Get("ETag") != "" ||
+		len(claims) > 1 || (access == "") != (len(claims) == 0) || len(h.Values("Subscription-Userinfo")) != 0 ||
+		len(h.Values("ETag")) != 0 || len(h.Values("Last-Modified")) != 0 ||
 		h.Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("unexpected access response %d, want %d", w.Code, status)
 	}
@@ -530,11 +543,94 @@ func TestLimitedFeedUsesOldestEvidenceForCombinedRestrictions(t *testing.T) {
 	}
 	checkProjectionAge(t, request(s, 1), 204, "v1;quota=spent;expires=0", "1")
 	now = now.Add(time.Hour)
-	checkProjectionAge(t, request(s, 2), 204, "v1;quota=spent;expires=90000", "3600001")
+	checkProjectionBounds(t, request(s, 2), "v1;quota=spent;expires=90000", "3600001", "3600001", "0")
 	now = now.Add(time.Hour)
-	checkProjectionAge(t, request(s, 1), 204, "v1;quota=spent;expires=90000", "3600000")
+	checkProjectionBounds(t, request(s, 1), "v1;quota=spent;expires=90000", "3600000", "0", "3600000")
 	now = now.Add(time.Hour)
-	checkProjectionAge(t, request(s, 2), 204, "v1;quota=spent;expires=90000", "0")
+	checkProjectionBounds(t, request(s, 2), "v1;quota=spent;expires=90000", "0", "0", "0")
+}
+
+func TestLimitedFeedBoundsAgeIndependentlyAtSevenDays(t *testing.T) {
+	const access = "v1;quota=spent;expires=1000000"
+	for _, quotaFirst := range []bool{false, true} {
+		s := service(t)
+		start := time.Unix(1000, 0)
+		now := start
+		s.clock = func() time.Time { return now }
+		calls := 0
+		s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
+			calls++
+			if calls > 2 {
+				return subscriptions.Fetched{}, subscriptions.ErrFetch
+			}
+			// Count the provider's own elapsed time, rounded up to milliseconds.
+			if calls == 2 {
+				now = now.Add(time.Nanosecond)
+			}
+			first := calls == 1
+			if first == quotaFirst {
+				q := subscriptions.Quota{Known: true, Limit: 90123, Used: 90124}
+				return subscriptions.Fetched{Quota: q}, subscriptions.ErrExhausted
+			}
+			q := subscriptions.Quota{Known: true, Limit: 90123, Used: 7, ExpiresAt: 1000000}
+			if quotaFirst {
+				// The deadline is new, but a rejected body cannot clear exhaustion.
+				return subscriptions.Fetched{Quota: q}, subscriptions.ErrEmpty
+			}
+			return subscriptions.Fetched{Raw: []byte(line), Quota: q, Cache: subscriptions.Cache{ETag: "private"}}, nil
+		}
+		if quotaFirst {
+			checkProjectionAge(t, request(s, 1), 204, "v1;quota=spent;expires=0", "0")
+		} else {
+			checkProjectionAge(t, request(s, 1), 200, "v1;quota=ok;expires=1000000", "0")
+		}
+		check := func(legacy, older, newer string) {
+			t.Helper()
+			quota, expiry := newer, older
+			if quotaFirst {
+				quota, expiry = older, newer
+			}
+			checkProjectionBounds(t, request(s, 2), access, legacy, quota, expiry)
+		}
+		now = start.Add(time.Hour)
+		check("3600001", "3600001", "1")
+		checkProjection(t, request(s, 3), 404, "")
+		now = start.Add(7 * 24 * time.Hour)
+		check("604800000", "604800000", "601200000")
+		now = now.Add(time.Nanosecond)
+		check("", "unknown", "601200001")
+		now = start.Add(7 * 24 * time.Hour).Add(time.Hour)
+		check("", "unknown", "604800000")
+		now = now.Add(time.Nanosecond)
+		check("", "unknown", "unknown")
+		if calls != 4 {
+			t.Fatal("unexpected provider refresh at age boundary")
+		}
+	}
+}
+
+func TestLimitedFeedBoundsStayUnknownAcrossClockRollback(t *testing.T) {
+	const access = "v1;quota=spent;expires=90000"
+	s := service(t)
+	start := time.Unix(1000, 0)
+	now := start
+	s.clock = func() time.Time { return now }
+	s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
+		if now.After(start) {
+			now = now.Add(-time.Second)
+		}
+		q := subscriptions.Quota{Known: true, Limit: 10, Used: 10, ExpiresAt: 90000}
+		return subscriptions.Fetched{Quota: q}, subscriptions.ErrExhausted
+	}
+	checkProjectionBounds(t, request(s, 1), access, "0", "0", "0")
+	// A clock reversal on a cached read invalidates both ages for that response.
+	now = start.Add(-time.Second)
+	checkProjectionBounds(t, request(s, 2), access, "", "unknown", "unknown")
+	// A clock reversal during a new observation also invalidates later cache hits.
+	now = start.Add(time.Hour)
+	checkProjectionBounds(t, request(s, 1), access, "", "unknown", "unknown")
+	now = now.Add(2 * time.Second)
+	checkProjectionBounds(t, request(s, 2), access, "", "unknown", "unknown")
 }
 
 func TestLimitedFeedKeepsRestrictionsBeyondAgeWindow(t *testing.T) {

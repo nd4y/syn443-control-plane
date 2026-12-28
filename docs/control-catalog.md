@@ -595,6 +595,16 @@ a restriction preserves the original observation time. After seven days,
 or if that time is unreliable, the service keeps the restriction and omits
 the age. Missing age cannot establish freshness over a newer direct check.
 
+A 204 that reports both exhausted quota and a positive expiry also includes
+`SYN443-Feed-Bounds-Ms: v1;quota=250;expires=4000`. Each field is the
+independent age in milliseconds rounded up from the start of the corresponding
+provider request, or `unknown` when the clock or seven-day limit prevents a
+comparison. The combined age remains the larger of the two, and is omitted
+if either is unknown. A client with a more recent direct observation may
+apply a demonstrably newer quota block or shorter deadline independently.
+These fields never authorize an extension, a new address or a quota reset.
+No other status or reader receives this header.
+
 Byte counters, upstream headers and validators remain private. Invalid readers
 cannot observe these claims or trigger provider refreshes.
 Changing the template or credential requires explicit review and a new local
