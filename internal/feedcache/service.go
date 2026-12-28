@@ -81,6 +81,8 @@ type entry struct {
 	next        time.Time
 	last        time.Time
 	fetchedAt   time.Time
+	expirySeen  time.Time
+	spentSeen   time.Time
 	freshExpiry bool
 	data        []byte
 	validators  subscriptions.Cache
@@ -218,10 +220,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	response := s.load(r.Context(), item)
 	if response.access != "" {
 		w.Header().Set("SYN443-Feed-Access", response.access)
+		if response.age != "" {
+			w.Header().Set("SYN443-Feed-Age-Ms", response.age)
+		}
 	}
 	switch response.status {
 	case http.StatusOK:
-		w.Header().Set("SYN443-Feed-Age-Ms", strconv.FormatInt(response.ageMillis, 10))
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", strconv.Itoa(len(response.data)))
 		w.WriteHeader(http.StatusOK)
@@ -235,13 +239,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // A response is a single snapshot. A concurrent reader cannot see the data of
-// one revision and the access decision of another. Only eligibility and the
-// deadline leave this service, never provider byte counts or validators.
+// one revision and the access decision of another. The headers contain only
+// eligibility, deadline and age, never provider byte counts or validators.
 type projection struct {
-	status    int
-	data      []byte
-	access    string
-	ageMillis int64
+	status int
+	data   []byte
+	access string
+	age    string
 }
 
 func (projection) String() string     { return "Projection([redacted])" }
@@ -249,6 +253,27 @@ func (p projection) GoString() string { return p.String() }
 
 func spent(q subscriptions.Quota) bool {
 	return q.Known && q.Limit > 0 && q.Used >= q.Limit
+}
+
+// Round up from the start of the provider request. Unknown age must be
+// distinguishable from a fresh observation in the same millisecond.
+func projectionAge(now, start time.Time, limit time.Duration) string {
+	elapsed := now.Sub(start)
+	if start.IsZero() || elapsed < 0 || elapsed > limit {
+		return ""
+	}
+	return strconv.FormatInt((elapsed + time.Millisecond - 1).Milliseconds(), 10)
+}
+
+// A rejected projection may have shortened the old lease. A failure can
+// still report that bound without returning addresses or affirming quota.
+func (item *entry) unavailable(now time.Time) projection {
+	p := projection{status: http.StatusServiceUnavailable}
+	if item.quota.ExpiresAt > 0 {
+		p.access = "v1;quota=unknown;expires=" + strconv.FormatInt(item.quota.ExpiresAt, 10)
+		p.age = projectionAge(now, item.expirySeen, 7*24*time.Hour)
+	}
+	return p
 }
 
 func (item *entry) snapshot(now time.Time) projection {
@@ -261,47 +286,52 @@ func (item *entry) snapshot(now time.Time) projection {
 	} else if item.quota.Known {
 		state = "ok"
 	}
-	access := "v1;quota=" + state + ";expires=" + strconv.FormatInt(item.quota.ExpiresAt, 10)
+	expiry := strconv.FormatInt(item.quota.ExpiresAt, 10)
+	access := "v1;quota=" + state + ";expires=" + expiry
 	if item.quota.Restriction(now) != nil {
-		return projection{status: http.StatusNoContent, access: access}
+		// A single age covers both restrictions. Neither one can be
+		// made newer by a later observation of the other.
+		seen := item.expirySeen
+		if spent(item.quota) && (item.quota.ExpiresAt == 0 || item.spentSeen.Before(seen)) {
+			seen = item.spentSeen
+		}
+		return projection{status: http.StatusNoContent, access: access, age: projectionAge(now, seen, 7*24*time.Hour)}
 	}
 	if item.failures != 0 || len(item.data) == 0 {
-		// If a rejected projection shortened the lease, the previous
-		// address may only remain usable up to that earlier deadline.
-		p := projection{status: http.StatusServiceUnavailable}
-		if item.quota.ExpiresAt > 0 {
-			p.access = "v1;quota=unknown;expires=" + strconv.FormatInt(item.quota.ExpiresAt, 10)
-		}
-		return p
+		return item.unavailable(now)
 	}
 	// A new 200/304 without an explicit expiry may refresh the addresses,
 	// but the deadline we still enforce locally is not a new renewal.
-	if !item.freshExpiry {
-		access = "v1;quota=" + state + ";expires=0"
+	if !item.freshExpiry && item.quota.ExpiresAt > 0 {
+		access = "v1;quota=" + state + ";expires=0;ceiling=" + expiry
 	}
-	// A recently contacted device may have newer direct evidence.
-	// Round up time elapsed since the start of the actual provider check.
-	elapsed := now.Sub(item.fetchedAt)
-	if elapsed < 0 || elapsed > 7*24*time.Hour+time.Minute {
-		return projection{status: http.StatusServiceUnavailable}
+	age := projectionAge(now, item.fetchedAt, 7*24*time.Hour+time.Minute)
+	if age == "" {
+		return item.unavailable(now)
 	}
-	age := (elapsed + time.Millisecond - 1).Milliseconds()
-	return projection{status: http.StatusOK, data: item.data, access: access, ageMillis: age}
+	return projection{status: http.StatusOK, data: item.data, access: access, age: age}
 }
 
 // A missing deadline cannot extend an earlier one. A new approved projection
 // and affirmative evidence are both required to retire a restriction.
-func (item *entry) reconcile(q subscriptions.Quota, now time.Time, err error) error {
+func (item *entry) reconcile(q subscriptions.Quota, started, now time.Time, err error) error {
 	prior := item.quota
+	reported := q.ExpiresAt
+	confirmed := err == nil || errors.Is(err, subscriptions.ErrExpired) || errors.Is(err, subscriptions.ErrExhausted)
 	if q.ExpiresAt == 0 {
 		q.ExpiresAt = prior.ExpiresAt
 	}
 	if err == nil {
 		if spent(prior) && !q.Known {
-			return subscriptions.ErrExhausted
+			err = subscriptions.ErrExhausted
+		} else {
+			err = q.Restriction(now)
 		}
-		err = q.Restriction(now)
 		if err == nil {
+			if reported > 0 {
+				item.expirySeen = started
+			}
+			item.spentSeen = time.Time{}
 			item.quota = q
 			return nil
 		}
@@ -310,6 +340,10 @@ func (item *entry) reconcile(q subscriptions.Quota, now time.Time, err error) er
 	// cannot authorize an extension, even if the quota and expiry changed.
 	if spent(q) {
 		item.quota = q
+		item.spentSeen = started
+	}
+	if reported > 0 && (prior.ExpiresAt == 0 || reported < prior.ExpiresAt || reported == prior.ExpiresAt && confirmed) {
+		item.expirySeen = started
 	}
 	if prior.ExpiresAt > 0 && (q.ExpiresAt == 0 || prior.ExpiresAt < q.ExpiresAt) {
 		q.ExpiresAt = prior.ExpiresAt
@@ -323,9 +357,19 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 	for {
 		item.mu.Lock()
 		now := s.clock()
-		if ctx.Err() != nil || now.Before(item.last) {
+		if ctx.Err() != nil {
 			item.mu.Unlock()
 			return unavailable
+		}
+		if now.Before(item.last) {
+			// A clock rollback cannot make an earlier denial disappear.
+			p := item.snapshot(item.last)
+			if p.status == http.StatusOK {
+				p = item.unavailable(item.last)
+			}
+			item.mu.Unlock()
+			p.age = ""
+			return p
 		}
 		if ready := item.busy; ready != nil {
 			item.mu.Unlock()
@@ -358,9 +402,13 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 		}
 		clear(result.Raw)
 		item.mu.Lock()
+		started := now
 		finished := s.clock()
 		if finished.Before(now) {
-			err = ErrInvalid
+			if err == nil {
+				err = ErrInvalid
+			}
+			started = time.Time{}
 			finished = now
 		}
 		item.last = finished
@@ -371,7 +419,7 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 			}
 			body = item.data
 		}
-		err = item.reconcile(result.Quota, finished, err)
+		err = item.reconcile(result.Quota, started, finished, err)
 		if err != nil {
 			item.failures++
 			delay := min(time.Duration(1<<min(item.failures-1, 4))*5*time.Minute, item.refresh)
@@ -392,6 +440,9 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 			item.failures = 0
 		}
 		answer := item.snapshot(finished)
+		if started.IsZero() {
+			answer.age = ""
+		}
 		close(item.busy)
 		item.busy = nil
 		item.mu.Unlock()

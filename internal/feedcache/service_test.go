@@ -305,8 +305,22 @@ func TestLimitedFeedRevocationNeverRevalidatesOrDisclosesMetadata(t *testing.T) 
 
 func checkProjection(t *testing.T, w *httptest.ResponseRecorder, status int, access string) {
 	t.Helper()
+	checkProjectionHeaders(t, w, status, access, access != "")
+}
+
+func checkProjectionAge(t *testing.T, w *httptest.ResponseRecorder, status int, access, age string) {
+	t.Helper()
+	checkProjectionHeaders(t, w, status, access, age != "")
+	if w.Header().Get("SYN443-Feed-Age-Ms") != age {
+		t.Fatal("incorrect source age")
+	}
+}
+
+func checkProjectionHeaders(t *testing.T, w *httptest.ResponseRecorder, status int, access string, withAge bool) {
+	t.Helper()
 	h := w.Header()
-	if (status == 200) != (len(h.Values("SYN443-Feed-Age-Ms")) == 1) {
+	ages := h.Values("SYN443-Feed-Age-Ms")
+	if len(ages) > 1 || withAge != (len(ages) == 1) || withAge && ages[0] == "" {
 		t.Fatal("age leaked or missing")
 	}
 	if w.Code != status || (status == 200) != (w.Body.Len() > 0) || h.Get("SYN443-Feed-Access") != access ||
@@ -318,7 +332,8 @@ func checkProjection(t *testing.T, w *httptest.ResponseRecorder, status int, acc
 
 func TestLimitedFeedPreservesBothRestrictionsUntilFullRenewal(t *testing.T) {
 	s := service(t)
-	now := time.Unix(10000, 0)
+	first := time.Unix(10000, 0)
+	now := first
 	s.clock = func() time.Time { return now }
 	calls := 0
 	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
@@ -348,9 +363,9 @@ func TestLimitedFeedPreservesBothRestrictionsUntilFullRenewal(t *testing.T) {
 		}
 	}
 	for i := range 5 {
-		checkProjection(t, request(s, 1), 204, "v1;quota=spent;expires=10100")
+		checkProjectionAge(t, request(s, 1), 204, "v1;quota=spent;expires=10100", fmt.Sprint(now.Sub(first).Milliseconds()))
 		now = now.Add(59 * time.Minute)
-		checkProjection(t, request(s, 2), 204, "v1;quota=spent;expires=10100")
+		checkProjectionAge(t, request(s, 2), 204, "v1;quota=spent;expires=10100", fmt.Sprint(now.Sub(first).Milliseconds()))
 		if calls != i+1 {
 			t.Fatal("quota retry ignored refresh interval")
 		}
@@ -386,10 +401,12 @@ func TestLimitedFeedDeadlineCrossingAndRenewal(t *testing.T) {
 		return subscriptions.Fetched{Raw: []byte(line), Quota: subscriptions.Quota{Known: true, ExpiresAt: 30000}}, nil
 	}
 	checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=7601")
-	now = now.Add(time.Hour)
-	checkProjection(t, request(s, 1), 204, "v1;quota=ok;expires=7601")
 	now = now.Add(-time.Second)
-	checkProjection(t, request(s, 1), 503, "")
+	checkProjectionAge(t, request(s, 2), 503, "v1;quota=unknown;expires=7601", "")
+	now = now.Add(time.Hour + time.Second)
+	checkProjectionAge(t, request(s, 1), 204, "v1;quota=ok;expires=7601", "3601000")
+	now = now.Add(-time.Second)
+	checkProjectionAge(t, request(s, 1), 204, "v1;quota=ok;expires=7601", "")
 	now = now.Add(time.Hour + time.Second)
 	checkProjection(t, request(s, 2), 200, "v1;quota=ok;expires=30000")
 	if calls != 3 {
@@ -415,11 +432,11 @@ func TestLimitedFeedRejectedProjectionCanOnlyShortenKnownLease(t *testing.T) {
 	}
 	checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=90000")
 	now = now.Add(time.Hour)
-	checkProjection(t, request(s, 1), 503, "v1;quota=unknown;expires=5000")
+	checkProjectionAge(t, request(s, 1), 503, "v1;quota=unknown;expires=5000", "0")
 	now = now.Add(5 * time.Minute)
-	checkProjection(t, request(s, 2), 503, "v1;quota=unknown;expires=5000")
+	checkProjectionAge(t, request(s, 2), 503, "v1;quota=unknown;expires=5000", "300000")
 	now = now.Add(100 * time.Second)
-	checkProjection(t, request(s, 2), 204, "v1;quota=ok;expires=5000")
+	checkProjectionAge(t, request(s, 2), 204, "v1;quota=ok;expires=5000", "400000")
 	if calls != 3 {
 		t.Fatal("failed projection was accepted or not retried")
 	}
@@ -442,11 +459,7 @@ func TestLimitedFeedMeasuresAgeFromUpstreamRequestAndRenewsOn304(t *testing.T) {
 		return subscriptions.Fetched{NotModified: true, Cache: prev}, nil
 	}
 	check := func(n byte, want string) {
-		w := request(s, n)
-		checkProjection(t, w, 200, "v1;quota=unknown;expires=0")
-		if w.Header().Get("SYN443-Feed-Age-Ms") != want {
-			t.Fatal("incorrect source age")
-		}
+		checkProjectionAge(t, request(s, n), 200, "v1;quota=unknown;expires=0", want)
 	}
 	check(1, "8001")
 	now = now.Add(11 * time.Minute)
@@ -461,6 +474,10 @@ func TestLimitedFeedMeasuresAgeFromUpstreamRequestAndRenewsOn304(t *testing.T) {
 func TestLimitedFeedNeverReissuesInheritedExpiryAsRenewal(t *testing.T) {
 	for _, cached := range []bool{false, true} {
 		s := service(t)
+		state := "unknown"
+		if cached {
+			state = "ok"
+		}
 		now := time.Unix(1000, 0)
 		s.clock = func() time.Time { return now }
 		count := 0
@@ -470,18 +487,141 @@ func TestLimitedFeedNeverReissuesInheritedExpiryAsRenewal(t *testing.T) {
 				return subscriptions.Fetched{Raw: []byte(line), Cache: subscriptions.Cache{ETag: "initial"}, Quota: subscriptions.Quota{Known: true, ExpiresAt: 5000}}, nil
 			}
 			if cached {
-				return subscriptions.Fetched{NotModified: true, Cache: prev}, nil
+				return subscriptions.Fetched{NotModified: true, Cache: prev, Quota: subscriptions.Quota{Known: true}}, nil
 			}
 			return subscriptions.Fetched{Raw: []byte(line)}, nil
 		}
 		checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=5000")
 		now = now.Add(time.Hour)
-		checkProjection(t, request(s, 1), 200, "v1;quota=unknown;expires=0")
-		checkProjection(t, request(s, 2), 200, "v1;quota=unknown;expires=0")
-		now = now.Add(400 * time.Second)
-		checkProjection(t, request(s, 2), 204, "v1;quota=unknown;expires=5000")
+		checkProjectionAge(t, request(s, 1), 200, "v1;quota="+state+";expires=0;ceiling=5000", "0")
+		now = now.Add(time.Second)
+		checkProjectionAge(t, request(s, 2), 200, "v1;quota="+state+";expires=0;ceiling=5000", "1000")
+		now = now.Add(399 * time.Second)
+		checkProjectionAge(t, request(s, 2), 204, "v1;quota="+state+";expires=5000", "4000000")
 		if count != 2 {
 			t.Fatal("ignored interval")
 		}
+	}
+}
+
+func TestLimitedFeedUsesOldestEvidenceForCombinedRestrictions(t *testing.T) {
+	s := service(t)
+	now := time.Unix(1000, 0)
+	s.clock = func() time.Time { return now }
+	calls := 0
+	s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
+		calls++
+		q := subscriptions.Quota{Known: true, Limit: 10, Used: 10}
+		switch calls {
+		case 1:
+			now = now.Add(time.Nanosecond)
+		case 2:
+			// A rejected body can introduce a deadline, but cannot clear exhaustion.
+			q.Used, q.ExpiresAt = 1, 90000
+			return subscriptions.Fetched{Quota: q}, subscriptions.ErrEmpty
+		case 3:
+			// Newly confirmed exhaustion still inherits the earlier deadline.
+		case 4:
+			q.ExpiresAt = 90000
+		default:
+			t.Fatal("duplicate refresh")
+		}
+		return subscriptions.Fetched{Quota: q}, subscriptions.ErrExhausted
+	}
+	checkProjectionAge(t, request(s, 1), 204, "v1;quota=spent;expires=0", "1")
+	now = now.Add(time.Hour)
+	checkProjectionAge(t, request(s, 2), 204, "v1;quota=spent;expires=90000", "3600001")
+	now = now.Add(time.Hour)
+	checkProjectionAge(t, request(s, 1), 204, "v1;quota=spent;expires=90000", "3600000")
+	now = now.Add(time.Hour)
+	checkProjectionAge(t, request(s, 2), 204, "v1;quota=spent;expires=90000", "0")
+}
+
+func TestLimitedFeedKeepsRestrictionsBeyondAgeWindow(t *testing.T) {
+	for _, status := range []int{204, 503} {
+		s := service(t)
+		start := time.Unix(1000, 0)
+		now := start
+		s.clock = func() time.Time { return now }
+		access := "v1;quota=spent;expires=0"
+		q := subscriptions.Quota{Known: true, Limit: 10, Used: 10}
+		err := subscriptions.ErrExhausted
+		if status == 503 {
+			access = "v1;quota=unknown;expires=1000000"
+			q.Used, q.ExpiresAt, err = 1, 1000000, subscriptions.ErrEmpty
+		}
+		calls := 0
+		s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
+			calls++
+			if calls == 1 || status == 503 {
+				// Repeating an invalid response with the same deadline is no renewal.
+				return subscriptions.Fetched{Quota: q}, err
+			}
+			return subscriptions.Fetched{}, subscriptions.ErrFetch
+		}
+		checkProjectionAge(t, request(s, 1), status, access, "0")
+		now = start.Add(7 * 24 * time.Hour)
+		checkProjectionAge(t, request(s, 2), status, access, "604800000")
+		now = now.Add(time.Nanosecond)
+		checkProjectionAge(t, request(s, 1), status, access, "")
+		checkProjection(t, request(s, 3), 404, "")
+		if calls != 2 {
+			t.Fatal("aging the restriction caused a provider retry")
+		}
+	}
+}
+
+func TestLimitedFeedClockRollbackKeepsDenialWithoutFabricatingAge(t *testing.T) {
+	s := service(t)
+	now := time.Unix(1000, 0)
+	s.clock = func() time.Time { return now }
+	s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
+		now = now.Add(-time.Second)
+		q := subscriptions.Quota{Known: true, Limit: 10, Used: 10}
+		return subscriptions.Fetched{Quota: q}, subscriptions.ErrExhausted
+	}
+	checkProjectionAge(t, request(s, 1), 204, "v1;quota=spent;expires=0", "")
+	now = now.Add(2 * time.Second)
+	checkProjectionAge(t, request(s, 2), 204, "v1;quota=spent;expires=0", "")
+}
+
+func TestLimitedFeedConcurrentReadersShareRestrictionAndAge(t *testing.T) {
+	const readers = 8
+	s := service(t)
+	var clocks, calls atomic.Int32
+	entered := make(chan struct{})
+	s.clock = func() time.Time {
+		// Hold the provider until every reader has entered load under the lock.
+		if clocks.Add(1) == readers {
+			close(entered)
+		}
+		return time.Unix(1000, 0)
+	}
+	s.fetch = func(ctx context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+		calls.Add(1)
+		select {
+		case <-entered:
+			q := subscriptions.Quota{Known: true, Limit: 10, Used: 10}
+			return subscriptions.Fetched{Quota: q}, subscriptions.ErrExhausted
+		case <-ctx.Done():
+			return subscriptions.Fetched{}, ctx.Err()
+		}
+	}
+	results := make(chan *httptest.ResponseRecorder, readers)
+	for i := range readers {
+		go func() { results <- request(s, byte(1+i%2)) }()
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for range readers {
+		select {
+		case reply := <-results:
+			checkProjectionAge(t, reply, 204, "v1;quota=spent;expires=0", "0")
+		case <-timer.C:
+			t.Fatal("readers stalled waiting for the projection")
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatal("duplicate provider checks")
 	}
 }
