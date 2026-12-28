@@ -570,20 +570,32 @@ projection. A missing deadline cannot extend a known expiry. A missing quota
 cannot clear a known exhaustion. A fresh worker must fetch again. There is no
 stale serving on failed validation.
 
-The authenticated response carries only a bounded eligibility claim, for
-example `SYN443-Feed-Access: v1;quota=ok;expires=0`. A 200 includes the approved
-addresses and a single SYN443-Feed-Age-Ms header. This is the time since
-the server started the last successful provider request, rounded up to
-milliseconds. Reading the cache does not reset this age. A newer direct
-observation on the device takes precedence over an older 200 response.
-If a provider revalidates the content without an explicit expiry, a 200
-reports zero. The service still enforces the earlier deadline locally.
-A 204 has no body and announces exhaustion or a past deadline.
-An empty 503 may carry a positive deadline and an unknown quota. It can only
-shorten the device's existing lease, even when a provider changes an exit.
-The quota is `ok`, `spent` or `unknown`. Expiry is canonical Unix seconds in
-0..9007199254740991, with zero meaning no deadline supplied. Byte counters,
-upstream headers and validators remain private. Invalid readers cannot
-observe this claim or trigger provider refreshes.
+An authenticated response can carry one eligibility claim, for example
+`SYN443-Feed-Access: v1;quota=ok;expires=0`. The quota is `ok`, `spent`
+or `unknown`. Deadlines use canonical decimal Unix seconds in
+0..9007199254740991. Zero means no explicit deadline was supplied.
+
+A 200 includes the approved addresses and one `SYN443-Feed-Age-Ms` header.
+It measures time since the start of the last successful provider request,
+rounded up to milliseconds. A cache read preserves that age. If a provider
+returns a 200 or 304 without an explicit positive expiry, the service keeps
+any known deadline. In that case the response carries a positive ceiling,
+for example `v1;quota=unknown;expires=0;ceiling=1750000000`. Only a 200
+with `expires=0` may include this last field. A device with no deadline
+adopts the ceiling. Otherwise it keeps the earlier of the two deadlines.
+The ceiling cannot prove renewal. Age still refers to the address check.
+
+A 204 has no body and announces exhaustion or a past deadline. An empty 503
+may carry a positive deadline and an unknown quota. It can establish or
+shorten a deadline even when a provider changes an exit. For 204 and 503
+claims, `SYN443-Feed-Age-Ms` measures time since the provider request that
+established the restriction. If exhaustion and a deadline are both present,
+the age covers the older observation. Retrying a failed request or inheriting
+a restriction preserves the original observation time. After seven days,
+or if that time is unreliable, the service keeps the restriction and omits
+the age. Missing age cannot establish freshness over a newer direct check.
+
+Byte counters, upstream headers and validators remain private. Invalid readers
+cannot observe these claims or trigger provider refreshes.
 Changing the template or credential requires explicit review and a new local
 import. Tests use synthetic responses and a loopback TLS listener.
