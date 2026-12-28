@@ -76,15 +76,17 @@ type entry struct {
 	keys    []string
 	refresh time.Duration
 
-	mu         sync.Mutex
-	busy       chan struct{}
-	next       time.Time
-	last       time.Time
-	data       []byte
-	validators subscriptions.Cache
-	quota      subscriptions.Quota
-	failures   uint
-	denied     bool
+	mu          sync.Mutex
+	busy        chan struct{}
+	next        time.Time
+	last        time.Time
+	fetchedAt   time.Time
+	freshExpiry bool
+	data        []byte
+	validators  subscriptions.Cache
+	quota       subscriptions.Quota
+	failures    uint
+	revoked     bool
 }
 
 func (entry *entry) String() string   { return "CacheEntry([redacted])" }
@@ -213,39 +215,136 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	raw, ok := s.load(r.Context(), item)
-	if !ok {
+	response := s.load(r.Context(), item)
+	if response.access != "" {
+		w.Header().Set("SYN443-Feed-Access", response.access)
+	}
+	switch response.status {
+	case http.StatusOK:
+		w.Header().Set("SYN443-Feed-Age-Ms", strconv.FormatInt(response.ageMillis, 10))
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(response.data)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(response.data)
+	case http.StatusNoContent, http.StatusGone:
+		w.WriteHeader(response.status)
+	default:
 		w.Header().Set("Retry-After", "300")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
 }
 
-func (s *Service) load(ctx context.Context, item *entry) ([]byte, bool) {
+// A response is a single snapshot. A concurrent reader cannot see the data of
+// one revision and the access decision of another. Only eligibility and the
+// deadline leave this service, never provider byte counts or validators.
+type projection struct {
+	status    int
+	data      []byte
+	access    string
+	ageMillis int64
+}
+
+func (projection) String() string     { return "Projection([redacted])" }
+func (p projection) GoString() string { return p.String() }
+
+func spent(q subscriptions.Quota) bool {
+	return q.Known && q.Limit > 0 && q.Used >= q.Limit
+}
+
+func (item *entry) snapshot(now time.Time) projection {
+	if item.revoked {
+		return projection{status: http.StatusGone}
+	}
+	state := "unknown"
+	if spent(item.quota) {
+		state = "spent"
+	} else if item.quota.Known {
+		state = "ok"
+	}
+	access := "v1;quota=" + state + ";expires=" + strconv.FormatInt(item.quota.ExpiresAt, 10)
+	if item.quota.Restriction(now) != nil {
+		return projection{status: http.StatusNoContent, access: access}
+	}
+	if item.failures != 0 || len(item.data) == 0 {
+		// If a rejected projection shortened the lease, the previous
+		// address may only remain usable up to that earlier deadline.
+		p := projection{status: http.StatusServiceUnavailable}
+		if item.quota.ExpiresAt > 0 {
+			p.access = "v1;quota=unknown;expires=" + strconv.FormatInt(item.quota.ExpiresAt, 10)
+		}
+		return p
+	}
+	// A new 200/304 without an explicit expiry may refresh the addresses,
+	// but the deadline we still enforce locally is not a new renewal.
+	if !item.freshExpiry {
+		access = "v1;quota=" + state + ";expires=0"
+	}
+	// A recently contacted device may have newer direct evidence.
+	// Round up time elapsed since the start of the actual provider check.
+	elapsed := now.Sub(item.fetchedAt)
+	if elapsed < 0 || elapsed > 7*24*time.Hour+time.Minute {
+		return projection{status: http.StatusServiceUnavailable}
+	}
+	age := (elapsed + time.Millisecond - 1).Milliseconds()
+	return projection{status: http.StatusOK, data: item.data, access: access, ageMillis: age}
+}
+
+// A missing deadline cannot extend an earlier one. A new approved projection
+// and affirmative evidence are both required to retire a restriction.
+func (item *entry) reconcile(q subscriptions.Quota, now time.Time, err error) error {
+	prior := item.quota
+	if q.ExpiresAt == 0 {
+		q.ExpiresAt = prior.ExpiresAt
+	}
+	if err == nil {
+		if spent(prior) && !q.Known {
+			return subscriptions.ErrExhausted
+		}
+		err = q.Restriction(now)
+		if err == nil {
+			item.quota = q
+			return nil
+		}
+	}
+	// A rejected body can shorten a deadline or confirm exhaustion, but
+	// cannot authorize an extension, even if the quota and expiry changed.
+	if spent(q) {
+		item.quota = q
+	}
+	if prior.ExpiresAt > 0 && (q.ExpiresAt == 0 || prior.ExpiresAt < q.ExpiresAt) {
+		q.ExpiresAt = prior.ExpiresAt
+	}
+	item.quota.ExpiresAt = q.ExpiresAt
+	return err
+}
+
+func (s *Service) load(ctx context.Context, item *entry) projection {
+	unavailable := projection{status: http.StatusServiceUnavailable}
 	for {
 		item.mu.Lock()
 		now := s.clock()
-		if ctx.Err() != nil || item.denied || now.Before(item.last) || item.quota.Restriction(now) != nil {
+		if ctx.Err() != nil || now.Before(item.last) {
 			item.mu.Unlock()
-			return nil, false
+			return unavailable
 		}
 		if ready := item.busy; ready != nil {
 			item.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return nil, false
+				return unavailable
 			case <-ready:
 				continue
 			}
 		}
-		if now.Before(item.next) {
-			data, ok := item.data, item.failures == 0 && len(item.data) > 0
+		item.last = now
+		if item.quota.Restriction(now) != nil {
+			item.data = nil
+			item.validators = subscriptions.Cache{}
+		}
+		if item.revoked || now.Before(item.next) {
+			p := item.snapshot(now)
 			item.mu.Unlock()
-			return data, ok
+			return p
 		}
 		cached := item.validators
 		item.busy = make(chan struct{})
@@ -260,38 +359,42 @@ func (s *Service) load(ctx context.Context, item *entry) ([]byte, bool) {
 		clear(result.Raw)
 		item.mu.Lock()
 		finished := s.clock()
-		item.last = now
 		if finished.Before(now) {
 			err = ErrInvalid
+			finished = now
 		}
+		item.last = finished
 		if err == nil && result.NotModified {
-			if len(item.data) == 0 || cached.ETag == "" && cached.LastModified == "" {
+			if len(item.data) == 0 || cached.ETag == "" && cached.LastModified == "" || item.quota.Restriction(finished) != nil {
 				err = ErrInvalid
+				result.Quota = subscriptions.Quota{}
 			}
 			body = item.data
 		}
-		if result.Quota.ExpiresAt == 0 {
-			result.Quota.ExpiresAt = item.quota.ExpiresAt
-		}
-		if err == nil {
-			err = result.Quota.Restriction(finished)
-		}
+		err = item.reconcile(result.Quota, finished, err)
 		if err != nil {
 			item.failures++
-			item.next = finished.Add(min(time.Duration(1<<min(item.failures-1, 4))*5*time.Minute, item.refresh))
-			item.validators = subscriptions.Cache{}
-			item.denied = errors.Is(err, subscriptions.ErrRevoked) || errors.Is(err, subscriptions.ErrExpired) || errors.Is(err, subscriptions.ErrExhausted) || errors.Is(err, subscriptions.ErrAccess)
-			if item.denied {
-				item.data = nil
+			delay := min(time.Duration(1<<min(item.failures-1, 4))*5*time.Minute, item.refresh)
+			// A hard denial never results in a fast retry. Only a 410 is
+			// terminal. A normal scheduled read can prove renewal later.
+			item.revoked = errors.Is(err, subscriptions.ErrRevoked)
+			if errors.Is(err, subscriptions.ErrAccess) || item.quota.Restriction(finished) != nil {
+				delay = item.refresh
 			}
+			item.next = finished.Add(delay)
+			item.validators = subscriptions.Cache{}
+			item.data = nil
 		} else {
-			item.data, item.validators, item.quota = body, result.Cache, result.Quota
+			item.fetchedAt = now
+			item.freshExpiry = result.Quota.ExpiresAt > 0
+			item.data, item.validators = body, result.Cache
 			item.next = finished.Add(item.refresh)
 			item.failures = 0
 		}
+		answer := item.snapshot(finished)
 		close(item.busy)
 		item.busy = nil
 		item.mu.Unlock()
-		return body, err == nil
+		return answer
 	}
 }

@@ -169,8 +169,13 @@ func TestLimitedFeedCoalescesReadersAndRevalidates(t *testing.T) {
 			return subscriptions.Fetched{Raw: []byte(strings.Replace(line, "443?", "444?", 1))}, nil
 		case 4:
 			return subscriptions.Fetched{Raw: []byte(strings.Replace(line, "edge.example", "other.example", 1))}, nil
-		default:
+		case 5:
 			return subscriptions.Fetched{}, subscriptions.ErrAccess
+		default:
+			if previous != (subscriptions.Cache{}) {
+				t.Error("denied source reused cache validators")
+			}
+			return subscriptions.Fetched{Raw: []byte(line)}, nil
 		}
 	}
 	var wg sync.WaitGroup
@@ -203,9 +208,15 @@ func TestLimitedFeedCoalescesReadersAndRevalidates(t *testing.T) {
 	if request(s, 2).Code != 503 {
 		t.Fatal("denial")
 	}
-	now = now.Add(24 * time.Hour)
-	if request(s, 1).Code != 503 || calls.Load() != 5 {
-		t.Fatal("credential retry after denial")
+	now = now.Add(59 * time.Minute)
+	checkProjection(t, request(s, 1), 503, "")
+	if calls.Load() != 5 {
+		t.Fatal("credential retry before interval")
+	}
+	now = now.Add(time.Minute)
+	checkProjection(t, request(s, 2), 200, "v1;quota=unknown;expires=0")
+	if calls.Load() != 6 {
+		t.Fatal("transient denial never recovered")
 	}
 }
 func TestLimitedFeedStopsAtQuotaAndRejectsCold304(t *testing.T) {
@@ -222,8 +233,13 @@ func TestLimitedFeedStopsAtQuotaAndRejectsCold304(t *testing.T) {
 			t.Fatal("first reply")
 		}
 		now = now.Add(time.Minute)
-		if request(s, 2).Code != 503 || count != 1 {
-			t.Fatal("expired or no cached body")
+		if cold {
+			checkProjection(t, request(s, 2), 503, "")
+		} else {
+			checkProjection(t, request(s, 2), 204, "v1;quota=unknown;expires=50060")
+		}
+		if count != 1 {
+			t.Fatal("premature revalidation")
 		}
 	}
 }
@@ -253,12 +269,219 @@ func TestLimitedFeedPreservesExpiryAndCancellation(t *testing.T) {
 		t.Fatal("revalidation")
 	}
 	now = now.Add(30 * time.Minute)
-	if request(s, 1).Code != 503 || calls != 2 {
+	checkProjection(t, request(s, 1), 204, "v1;quota=unknown;expires=9400")
+	if calls != 2 {
 		t.Fatal("expiry cleared")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if data, ok := s.load(ctx, item); ok || data != nil {
+	if p := s.load(ctx, item); p.data != nil || p.status != 503 || p.access != "" {
 		t.Fatal("canceled")
+	}
+}
+
+func TestLimitedFeedRevocationNeverRevalidatesOrDisclosesMetadata(t *testing.T) {
+	s := service(t)
+	now := time.Unix(50000, 0)
+	s.clock = func() time.Time { return now }
+	calls := 0
+	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+		calls++
+		if calls == 1 {
+			return subscriptions.Fetched{Raw: []byte(line), Quota: subscriptions.Quota{Known: true, Limit: 100, Used: 7, ExpiresAt: 90000}}, nil
+		}
+		return subscriptions.Fetched{}, subscriptions.ErrRevoked
+	}
+	checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=90000")
+	now = now.Add(time.Hour)
+	checkProjection(t, request(s, 2), 410, "")
+	now = now.Add(24 * time.Hour)
+	checkProjection(t, request(s, 1), 410, "")
+	checkProjection(t, request(s, 3), 404, "")
+	if calls != 2 {
+		t.Fatal("retried a revoked credential")
+	}
+}
+
+func checkProjection(t *testing.T, w *httptest.ResponseRecorder, status int, access string) {
+	t.Helper()
+	h := w.Header()
+	if (status == 200) != (len(h.Values("SYN443-Feed-Age-Ms")) == 1) {
+		t.Fatal("age leaked or missing")
+	}
+	if w.Code != status || (status == 200) != (w.Body.Len() > 0) || h.Get("SYN443-Feed-Access") != access ||
+		len(h.Values("SYN443-Feed-Access")) > 1 || h.Get("Subscription-Userinfo") != "" || h.Get("ETag") != "" ||
+		h.Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("unexpected access response %d, want %d", w.Code, status)
+	}
+}
+
+func TestLimitedFeedPreservesBothRestrictionsUntilFullRenewal(t *testing.T) {
+	s := service(t)
+	now := time.Unix(10000, 0)
+	s.clock = func() time.Time { return now }
+	calls := 0
+	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+		calls++
+		if prev != (subscriptions.Cache{}) {
+			t.Fatal("reused invalid validators")
+		}
+		ok := subscriptions.Quota{Known: true, Limit: 990001, Used: 67890, ExpiresAt: 99000}
+		spent := subscriptions.Quota{Known: true, Limit: 9, Used: 10, ExpiresAt: 10100}
+		switch calls {
+		case 1:
+			return subscriptions.Fetched{Quota: spent}, subscriptions.ErrExhausted
+		case 2: // No header and a valid body prove neither condition.
+			return subscriptions.Fetched{Raw: []byte(line)}, nil
+		case 3: // Good quota, but no explicit later expiry.
+			ok.ExpiresAt = 0
+			return subscriptions.Fetched{Raw: []byte(line), Quota: ok}, nil
+		case 4: // A changed exit must not validate the renewal.
+			return subscriptions.Fetched{Raw: []byte(strings.Replace(line, "443?", "444?", 1)), Quota: ok}, nil
+		case 5: // Revalidation without a fresh representation is not enough.
+			return subscriptions.Fetched{NotModified: true, Quota: ok}, nil
+		case 6:
+			return subscriptions.Fetched{Raw: []byte(line), Quota: ok, Cache: subscriptions.Cache{ETag: "never-forward"}}, nil
+		default:
+			t.Fatal("duplicate refresh")
+			return subscriptions.Fetched{}, subscriptions.ErrFetch
+		}
+	}
+	for i := range 5 {
+		checkProjection(t, request(s, 1), 204, "v1;quota=spent;expires=10100")
+		now = now.Add(59 * time.Minute)
+		checkProjection(t, request(s, 2), 204, "v1;quota=spent;expires=10100")
+		if calls != i+1 {
+			t.Fatal("quota retry ignored refresh interval")
+		}
+		now = now.Add(time.Minute)
+	}
+	checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=99000")
+	checkProjection(t, request(s, 2), 200, "v1;quota=ok;expires=99000")
+	if calls != 6 {
+		t.Fatal("no recovery")
+	}
+}
+
+func TestLimitedFeedDeadlineCrossingAndRenewal(t *testing.T) {
+	s := service(t)
+	now := time.Unix(4000, 0)
+	s.clock = func() time.Time { return now }
+	calls := 0
+	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+		calls++
+		if calls == 1 {
+			return subscriptions.Fetched{Raw: []byte(line), Quota: subscriptions.Quota{Known: true, ExpiresAt: 7601}, Cache: subscriptions.Cache{ETag: "initial"}}, nil
+		}
+		if calls == 2 {
+			if prev.ETag != "initial" {
+				t.Fatal("missing validator")
+			}
+			now = now.Add(time.Second)
+			return subscriptions.Fetched{NotModified: true, Quota: subscriptions.Quota{Known: true, ExpiresAt: 30000}}, nil
+		}
+		if prev != (subscriptions.Cache{}) {
+			t.Fatal("retained stale validators")
+		}
+		return subscriptions.Fetched{Raw: []byte(line), Quota: subscriptions.Quota{Known: true, ExpiresAt: 30000}}, nil
+	}
+	checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=7601")
+	now = now.Add(time.Hour)
+	checkProjection(t, request(s, 1), 204, "v1;quota=ok;expires=7601")
+	now = now.Add(-time.Second)
+	checkProjection(t, request(s, 1), 503, "")
+	now = now.Add(time.Hour + time.Second)
+	checkProjection(t, request(s, 2), 200, "v1;quota=ok;expires=30000")
+	if calls != 3 {
+		t.Fatal("revalidation count")
+	}
+}
+
+func TestLimitedFeedRejectedProjectionCanOnlyShortenKnownLease(t *testing.T) {
+	s := service(t)
+	now := time.Unix(1000, 0)
+	s.clock = func() time.Time { return now }
+	calls := 0
+	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+		calls++
+		q := subscriptions.Quota{Known: true, Limit: 100, Used: 7, ExpiresAt: 90000}
+		if calls == 1 {
+			return subscriptions.Fetched{Raw: []byte(line), Quota: q}, nil
+		}
+		if calls == 2 {
+			q.ExpiresAt = 5000
+		}
+		return subscriptions.Fetched{Raw: []byte(strings.Replace(line, "443?", "444?", 1)), Quota: q}, nil
+	}
+	checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=90000")
+	now = now.Add(time.Hour)
+	checkProjection(t, request(s, 1), 503, "v1;quota=unknown;expires=5000")
+	now = now.Add(5 * time.Minute)
+	checkProjection(t, request(s, 2), 503, "v1;quota=unknown;expires=5000")
+	now = now.Add(100 * time.Second)
+	checkProjection(t, request(s, 2), 204, "v1;quota=ok;expires=5000")
+	if calls != 3 {
+		t.Fatal("failed projection was accepted or not retried")
+	}
+}
+
+func TestLimitedFeedMeasuresAgeFromUpstreamRequestAndRenewsOn304(t *testing.T) {
+	s := service(t)
+	now := time.Unix(50000, 0)
+	s.clock = func() time.Time { return now }
+	calls := 0
+	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+		calls++
+		if calls == 1 {
+			now = now.Add(8*time.Second + time.Nanosecond)
+			return subscriptions.Fetched{Raw: []byte(line), Cache: subscriptions.Cache{ETag: "initial"}}, nil
+		}
+		if prev.ETag != "initial" {
+			t.Fatal("missing validator")
+		}
+		return subscriptions.Fetched{NotModified: true, Cache: prev}, nil
+	}
+	check := func(n byte, want string) {
+		w := request(s, n)
+		checkProjection(t, w, 200, "v1;quota=unknown;expires=0")
+		if w.Header().Get("SYN443-Feed-Age-Ms") != want {
+			t.Fatal("incorrect source age")
+		}
+	}
+	check(1, "8001")
+	now = now.Add(11 * time.Minute)
+	check(2, "668001")
+	now = now.Add(49 * time.Minute)
+	check(1, "0")
+	if calls != 2 {
+		t.Fatal("coalescing failed")
+	}
+}
+
+func TestLimitedFeedNeverReissuesInheritedExpiryAsRenewal(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		s := service(t)
+		now := time.Unix(1000, 0)
+		s.clock = func() time.Time { return now }
+		count := 0
+		s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
+			count++
+			if count == 1 {
+				return subscriptions.Fetched{Raw: []byte(line), Cache: subscriptions.Cache{ETag: "initial"}, Quota: subscriptions.Quota{Known: true, ExpiresAt: 5000}}, nil
+			}
+			if cached {
+				return subscriptions.Fetched{NotModified: true, Cache: prev}, nil
+			}
+			return subscriptions.Fetched{Raw: []byte(line)}, nil
+		}
+		checkProjection(t, request(s, 1), 200, "v1;quota=ok;expires=5000")
+		now = now.Add(time.Hour)
+		checkProjection(t, request(s, 1), 200, "v1;quota=unknown;expires=0")
+		checkProjection(t, request(s, 2), 200, "v1;quota=unknown;expires=0")
+		now = now.Add(400 * time.Second)
+		checkProjection(t, request(s, 2), 204, "v1;quota=unknown;expires=5000")
+		if count != 2 {
+			t.Fatal("ignored interval")
+		}
 	}
 }

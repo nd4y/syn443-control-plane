@@ -554,15 +554,36 @@ A reader uses the unpadded base64url capability as a Bearer token over HTTPS.
 It permits read access to one configured projection. The request has no query,
 origin, cookies or body. Invalid requests get 404 with no body. A successful
 response is version 1 JSON with `exits`, each containing only `key` and `server`.
-When unavailable the service returns an empty 503. A reader cannot select a
-URL, download a full subscription, publish, or obtain other platform rights.
+Transient errors, including upstream 401 and 403, produce an empty 503.
+The next scheduled check uses the same service identity. Explicit provider
+revocation (410) produces an empty 410 and stops polling this credential.
+A reader cannot select a URL, download a full subscription, publish, or
+obtain other platform rights.
 Remove its digest, reseal and restart the worker to revoke access. Rotate
 capabilities together with the local profile if the device is lost.
 
 The first authorized reader populates the in-memory address cache. Concurrent
 readers share one request. Revalidation after the interval uses the validated
-response metadata of that source. Proven expiry, exhaustion and denial stop
-distribution. A fresh worker must fetch again. There is no stale serving on
-failed validation. The app preserves its last validated local routing plan.
+response metadata of that source. Expiry and quota exhaustion stop distribution
+immediately. A later scheduled refresh can prove renewal with a full valid
+projection. A missing deadline cannot extend a known expiry. A missing quota
+cannot clear a known exhaustion. A fresh worker must fetch again. There is no
+stale serving on failed validation.
+
+The authenticated response carries only a bounded eligibility claim, for
+example `SYN443-Feed-Access: v1;quota=ok;expires=0`. A 200 includes the approved
+addresses and a single SYN443-Feed-Age-Ms header. This is the time since
+the server started the last successful provider request, rounded up to
+milliseconds. Reading the cache does not reset this age. A newer direct
+observation on the device takes precedence over an older 200 response.
+If a provider revalidates the content without an explicit expiry, a 200
+reports zero. The service still enforces the earlier deadline locally.
+A 204 has no body and announces exhaustion or a past deadline.
+An empty 503 may carry a positive deadline and an unknown quota. It can only
+shorten the device's existing lease, even when a provider changes an exit.
+The quota is `ok`, `spent` or `unknown`. Expiry is canonical Unix seconds in
+0..9007199254740991, with zero meaning no deadline supplied. Byte counters,
+upstream headers and validators remain private. Invalid readers cannot
+observe this claim or trigger provider refreshes.
 Changing the template or credential requires explicit review and a new local
 import. Tests use synthetic responses and a loopback TLS listener.
