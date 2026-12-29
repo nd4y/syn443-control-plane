@@ -1,5 +1,23 @@
 # Testing and release gates
 
+## Managed NetBird recovery
+
+The enrollment release gate requires the actual SQL roles and a TLS provider
+fixture for account failure and retry, withdrawal, request expiry, lease
+replacement during the account read and an ambiguous creation response.
+It also requires renewal after queued, issued, wrapped and delivered stages,
+including late reads and abandonment with the original operation. A successful
+renewal leaves one current reference and never overwrites an earlier grant.
+
+The device card suite checks active and revoked access separately. Playwright
+covers the six peer summaries on narrow and desktop screens, clearing the old
+result after a device switch and distinguishing registration from live traffic.
+The PostgreSQL status test includes pending enrollment on an active device
+despite an earlier confirmed removal. Pending operations on a revoked device
+can also predate registration. A linked inventory 403 ends the session and
+clears that login target. Playwright checks explicit status lookup by ID
+after signing back in, and preserves the original card across a 401.
+
 ## NetBird fallback in the device card
 
 The policy tests use the signing path's TCP exit check and verify that

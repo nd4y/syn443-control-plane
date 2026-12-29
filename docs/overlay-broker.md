@@ -1,5 +1,35 @@
 # Durable managed-overlay broker (runtime integration in progress)
 
+## Account checks and interrupted enrollment
+
+A failed account read leaves the same reservation eligible for another
+bounded attempt. Only the synchronous dispatch callback can authorize a
+creation POST. It checks the current lease, withdrawal and expiry under the
+broker row lock after the provider confirms the account. The provider timeout
+includes both the account read and dispatch. A committed dispatch with an
+ambiguous result still allows only reconciliation by operation name.
+
+A phone may hold a reserved operation from HTTP 202 without having received
+a credential. During renewal the publisher locks the same identity head and
+replaces a confirmed unused, cleared reference with a new version. It keeps
+a revoked address with no envelope for the old ACK if wrapping never occurred.
+The immutable hash in that case is the digest of empty input. Publication also
+repairs up to 32 missing older addresses for that identity, newest first.
+Existing grant hashes and operations are preserved. No new SQL role, device
+API write privilege or external request is needed.
+
+An old fetch for this retired broker reference under a newer signed assignment
+can return HTTP 409 so the device refreshes its policy without losing the base
+session. It receives no replacement credential. The first valid abandonment
+binds the old address to one operation and the exact request bytes. A duplicate
+can only confirm consumption. A different operation or changed body conflicts.
+A withdrawn device or a different identity cannot use this path.
+
+The control console distinguishes active enrollment, incomplete provider
+operations and confirmed retirement. Actual connectivity and traffic evidence
+come from the device. Historical test results below apply to their cited
+revisions. Live rollout and physical acceptance are tracked separately.
+
 ## Device revocation and pending dispatch
 
 Revoking a device or removing it through owner cleanup sets both broker

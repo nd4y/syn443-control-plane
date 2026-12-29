@@ -126,16 +126,40 @@ func (s *Store) overlayPermission(ctx context.Context, tx *sql.Tx, a DeviceAutho
 		if e != nil || !overlayDigest(m.SetupReference) || m.SetupVersion < 1 || m.SetupVersion > 9007199254740991 {
 			return b, ErrUnavailable
 		}
-		if namespace == r.Namespace && (cleanup || m.SetupReference == r.Reference && m.SetupVersion == r.Version) {
+		if namespace == r.Namespace {
 			if found {
 				return b, ErrUnavailable
 			}
 			found = true
-			b = overlay.CredentialBinding{Address: address, KeyThumbprint: a.Binding.Jkt, Reference: r.Reference, Version: r.Version, SecurityEpoch: p.SecurityEpoch, OfflineUntilMs: min(p.OfflineUntilMs, a.AccountUntilMs)}
+			b = overlay.CredentialBinding{Address: address, KeyThumbprint: a.Binding.Jkt, Reference: m.SetupReference, Version: m.SetupVersion, SecurityEpoch: p.SecurityEpoch, OfflineUntilMs: min(p.OfflineUntilMs, a.AccountUntilMs)}
 		}
 	}
 	if !found {
 		return b, ErrDenied
+	}
+	if !cleanup && (b.Reference != r.Reference || b.Version != r.Version) {
+		// A repeated fetch may precede the phone's next policy poll. Only a
+		// confirmed superseded broker reservation in this signed namespace is
+		// a retryable conflict. Never return the replacement's permission.
+		if s.OverlayBrokerPending && b.Version > r.Version && b.Reference != r.Reference {
+			var replaced bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM identity_overlay_broker old
+ JOIN identity_overlay_broker cur USING(device,owner,jkt,namespace)
+ WHERE old.device=$1 AND old.owner=$2 AND old.jkt=$3 AND old.namespace=$4
+ AND old.reference=$5 AND old.version=$6 AND old.security_epoch<=$7
+ AND old.retire AND old.state IN ('cleared','retired')
+ AND cur.reference=$8 AND cur.version=$9 AND cur.grant_hash=$10)`,
+				a.Binding.Device, a.Binding.Owner, a.Binding.Jkt, r.Namespace,
+				r.Reference, r.Version, b.SecurityEpoch, b.Reference, b.Version, a.GrantHash).Scan(&replaced)
+			if err != nil {
+				return overlay.CredentialBinding{}, ErrUnavailable
+			}
+			if replaced {
+				return overlay.CredentialBinding{}, ErrConflict
+			}
+		}
+		return overlay.CredentialBinding{}, ErrDenied
 	}
 	return b, nil
 }

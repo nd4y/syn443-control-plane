@@ -40,7 +40,11 @@ var _ BrokerProvider = (*netbirdapi.Client)(nil)
 func (p *brokerProviderFixture) Authority() (string, string) {
 	return p.scope.Binding.Address.ResourceID, p.scope.Account
 }
-func (p *brokerProviderFixture) CreateOneOff(_ context.Context, tag string, _ []string, now time.Time) (netbirdapi.SetupKey, error) {
+func (p *brokerProviderFixture) CreateOneOff(ctx context.Context, tag string, _ []string, dispatch netbirdapi.SetupDispatch) (netbirdapi.SetupKey, error) {
+	now, err := dispatch(ctx)
+	if err != nil || now.IsZero() {
+		return netbirdapi.SetupKey{}, ErrConflict
+	}
 	p.create++
 	p.key.Name = "syn443-" + tag
 	p.key.Expires = now.Add(24 * time.Hour)

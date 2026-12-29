@@ -231,7 +231,12 @@ func TestBrokerResourceResolverUsesActualTLSAndExactlyThePinnedProvider(t *testi
 		t.Fatal(e)
 	}
 	defer close()
-	result, e := provider.CreateOneOff(context.Background(), tag, r.Groups, now)
+	result, e := provider.CreateOneOff(context.Background(), tag, r.Groups, func(ctx context.Context) (time.Time, error) {
+		if calls.Load() != 1 {
+			t.Fatal("dispatch did not follow account verification")
+		}
+		return now, ctx.Err()
+	})
 	if e != nil || result.Secret != secret || calls.Load() != 2 {
 		t.Fatal("actual pinned TLS issuance", e)
 	}

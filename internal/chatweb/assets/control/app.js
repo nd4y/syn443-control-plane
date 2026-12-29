@@ -1314,7 +1314,7 @@ $('telemetry-form').onsubmit=event=>{
   }
  });
 };
-async function work(fn){if(busy)return;busy=true;controls();try{await fn();}catch(error){if(error.message==='stale_session')return;status(({groupImpact:'Не удалось сверить итоговые настройки устройств. Повторите проверку задания перед публикацией.',timeout:'Сервер не ответил вовремя. Повторите действие.',anonymous:'Войдите с административной учётной записью.',login:'Сессия завершена. Войдите снова.',denied:'Доступ отозван или недостаточно прав.',reauth:'Для операции нужно подтвердить вход. Правки и подготовленный запрос остаются в этой вкладке.',popup:'Разрешите новую вкладку для Keycloak и повторите подтверждение входа.',conflict:'Версия изменилась. Откройте текущий черновик перед новой правкой.',controlShare:'Для одного идентификатора раскатки задайте одинаковую долю контрольной группы.',invalid:'Проверьте поля и структуру данных.',size:'Данные превышают допустимый размер.',importSize:'Файл подписки или запрос превышает допустимый размер.'})[error.message]||'Сервер недоступен. Правка остаётся только в памяти этой вкладки.',error.message==='anonymous'?'info':'danger');}finally{busy=false;controls();if(reauthenticationFocus&&authenticated){reauthenticationFocus=false;$('reauthentication-title').focus();}}}
+async function work(fn){if(busy)return;busy=true;controls();try{await fn();}catch(error){if(error.message==='stale_session')return;status(({groupImpact:'Не удалось сверить итоговые настройки устройств. Повторите проверку задания перед публикацией.',timeout:'Сервер не ответил вовремя. Повторите действие.',anonymous:'Войдите с административной учётной записью.',login:'Сессия завершена. Войдите снова.',denied:'Доступ отозван или недостаточно прав.',linked_card_denied:'Карточка недоступна. После входа введите ID и нажмите «Статус доступа».',reauth:'Для операции нужно подтвердить вход. Правки и подготовленный запрос остаются в этой вкладке.',popup:'Разрешите новую вкладку для Keycloak и повторите подтверждение входа.',conflict:'Версия изменилась. Откройте текущий черновик перед новой правкой.',controlShare:'Для одного идентификатора раскатки задайте одинаковую долю контрольной группы.',invalid:'Проверьте поля и структуру данных.',size:'Данные превышают допустимый размер.',importSize:'Файл подписки или запрос превышает допустимый размер.'})[error.message]||'Сервер недоступен. Правка остаётся только в памяти этой вкладки.',error.message==='anonymous'?'info':'danger');}finally{busy=false;controls();if(reauthenticationFocus&&authenticated){reauthenticationFocus=false;$('reauthentication-title').focus();}}}
 
 function sessionCapabilities(value){
  clearDeviceRevocation();
@@ -3297,12 +3297,14 @@ async function stageHistoryDraft(deviceRestore){
 }
 $('inventory-history-decision-rollback').onclick=()=>work(()=>stageHistoryDraft(false));
 $('inventory-history-device-restore').onclick=()=>work(()=>stageHistoryDraft(true));
-const peerRevocationLabels={
+// Pending and blocked also cover initial issuance. Only a confirmed peer
+// retirement proves removal, even when the SYN443 registration is active.
+const peerRegistrationLabels={
  untracked:'Нет сведений об операциях с пиром.',
  never_issued:'В учтённых операциях пир не был зарегистрирован.',
- managed:'Пир зарегистрирован и активен.',
- pending:'Ожидается подтверждение отзыва пира.',
- blocked:'Отзыв пира заблокирован. Требуется проверка администратора.',
+ managed:'Пир зарегистрирован.',
+ pending:'Операция с пиром ещё не подтверждена.',
+ blocked:'Операция с пиром заблокирована. Требуется проверка администратора.',
  confirmed:'Отзыв пира подтверждён.'
 };
 function revocationControls(){
@@ -3331,7 +3333,7 @@ async function readDeviceRevocation(){
  revocationRead=owner;revocationControls();
  const current=()=>revocationRead===owner&&owner.session===sessionEpoch&&owner.epoch===inventoryEpoch&&
   foreground()&&field.value.trim()===id;
- notice.textContent='Проверяем отзыв доступа…';
+ notice.textContent='Проверяем статус доступа…';
  $('device-revocation-clear').hidden=false;
  try{
   const view=await action('configuration.revocation.get',{id},owner.controller.signal);
@@ -3339,20 +3341,23 @@ async function readDeviceRevocation(){
   const keys=['device','controlAccess','netbirdPeer','proxyRevocation','observedAtMs'];
   if(!closedObject(view,keys)||Object.keys(view).length!==keys.length||view.device!==id||
    !['active','revoked'].includes(view.controlAccess)||typeof view.netbirdPeer!=='string'||
-   !Object.hasOwn(peerRevocationLabels,view.netbirdPeer)||view.proxyRevocation!=='unsupported'||
+   !Object.hasOwn(peerRegistrationLabels,view.netbirdPeer)||view.proxyRevocation!=='unsupported'||
+   (view.controlAccess==='revoked'&&view.netbirdPeer==='managed')||
    !supportStatusTimestamp(view.observedAtMs))throw Error('invalid_reply');
   const time=$('device-revocation-time'),observed=inventoryDate(view.observedAtMs);
   time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'medium',timeStyle:'medium'}).format(view.observedAtMs);
   time.dateTime=observed;
   $('device-revocation-id').textContent=id;
   $('device-revocation-access').textContent=view.controlAccess==='active'?'Активна':'Отозвана';
-  $('device-revocation-peer').textContent=peerRevocationLabels[view.netbirdPeer];
+  // A queued registration can still be pending after device revocation.
+  // This state alone cannot establish that a peer was ever issued.
+  $('device-revocation-peer').textContent=peerRegistrationLabels[view.netbirdPeer];
   $('device-revocation-view').hidden=false;
   notice.textContent='Проверка завершена.';
  }catch(error){
   if(!current()){
    if(!authenticated&&['login','denied'].includes(error.message)){
-    status(error.message==='login'?'Сессия завершена. Войдите снова.':'Недостаточно прав для проверки отзыва доступа.','danger');
+    status(error.message==='login'?'Сессия завершена. Войдите снова.':'Недостаточно прав для проверки статуса доступа.','danger');
     controls();
    }
    return;
@@ -3363,7 +3368,7 @@ async function readDeviceRevocation(){
    invalid_reply:'Сервер вернул некорректный результат. Повторите проверку.',
    timeout:'Сервер не ответил вовремя. Повторите проверку.',
    reauth:'Подтвердите вход и повторите проверку.'
-  })[error.message]||'Не удалось проверить отзыв доступа. Повторите попытку.';
+  })[error.message]||'Не удалось проверить статус доступа. Повторите попытку.';
   if(error.message==='reauth')controls();
  }finally{
   if(revocationRead===owner){
@@ -3385,6 +3390,7 @@ async function loadInventory(fromList=false){
  clearInventory();
  const epoch=inventoryEpoch,receipt=layerPublishedEditor?.receipt;
  const publication=receipt?.device===device?receipt:null;
+ let openingCard=true;
  $('inventory-status').textContent='Загружаем конфигурацию…';
  try{
   const startMono=performance.now(),startWall=Date.now();
@@ -3395,6 +3401,7 @@ async function loadInventory(fromList=false){
    view=await action('configuration.inventory.get',{id:device});
   }
   if(epoch!==inventoryEpoch||!authenticated||$('inventory-device').value.trim()!==device)return;
+  openingCard=false;
   if(view?.device!==device)throw Error('invalid');
   if(publication){
    if(publication!==layerPublishedEditor?.receipt||publication.session!==sessionEpoch)throw Error('invalid');
@@ -3418,10 +3425,16 @@ async function loadInventory(fromList=false){
  }catch(error){
   if(error.message==='stale_session'||epoch!==inventoryEpoch&&authenticated)return;
   clearInventory();
+  // A denied card already ended this session. Never send its deep link
+  // back through sign-in in a loop. A 401 or fresh MFA keeps the target.
+  if(openingCard&&error.message==='denied'&&!authenticated&&linkedDevice()===device){
+   history.replaceState(null,'','/#inventory-title');
+   throw Error('linked_card_denied');
+  }
   if(authenticated&&['timeout','not_found'].includes(error.message)){
    const feedback=$('inventory-status');
    feedback.textContent=error.message==='timeout'?'Сервер не ответил вовремя. Откройте карточку ещё раз.':
-    'Карточка недоступна. Проверить отзыв доступа по ID можно отдельно.';
+    'Карточка недоступна. Проверить статус доступа по ID можно отдельно.';
    if(fromList&&here()){
     feedback.focus({preventScroll:true});
     feedback.scrollIntoView({block:'center'});

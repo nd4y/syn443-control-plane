@@ -256,6 +256,12 @@ jobs:
           jq -es '
             map(select(.Action != "output")) as $events
             | all([
+                ["netbirdapi", "TestCreateOneOffRequiresDispatchAfterAccountCheck"],
+                ["netbirdapi", "TestCreateOneOffRequiresDispatchAfterAccountCheck/wrong-account"],
+                ["netbirdapi", "TestCreateOneOffRequiresDispatchAfterAccountCheck/rejected"],
+                ["netbirdapi", "TestCreateOneOffRequiresDispatchAfterAccountCheck/zero-time"],
+                ["netbirdapi", "TestCreateOneOffRequiresDispatchAfterAccountCheck/cancelled"],
+                ["netbirdapi", "TestCreateOneOffRequiresDispatchAfterAccountCheck/allowed"],
                 ["routecheck", "TestProbeTargetsUsePortableURISyntax"],
                 ["configuration", "TestNetworkPlanEmitsScopedPerOutboundHealthChecks"],
                 ["configuration", "TestEditorChecksReachAndroidWithoutChangingTheAssignedTargets"],
@@ -1676,6 +1682,19 @@ jobs:
             TestSQLBrokerExpiryWhileWaitingForDispatchPreventsCreation \
             TestSQLBrokerLeaseExpiryWhileWaitingForDispatchPreventsCreation \
             TestSQLBrokerLostLeaseWhileWaitingForDispatchCannotOverwriteSuccessor \
+            TestSQLBrokerDispatchAfterAccountCheck \
+            TestSQLBrokerDispatchAfterAccountCheck/account-retry \
+            TestSQLBrokerDispatchAfterAccountCheck/device-revoked \
+            TestSQLBrokerDispatchAfterAccountCheck/request-expired \
+            TestSQLBrokerDispatchAfterAccountCheck/lease-replaced \
+            TestSQLBrokerDispatchAfterAccountCheck/post-uncertain \
+            TestSQLBrokerRenewalClosesPendingOperationWithoutReplay \
+            TestSQLBrokerRenewalClosesPendingOperationWithoutReplay/queued \
+            TestSQLBrokerRenewalClosesPendingOperationWithoutReplay/issued \
+            TestSQLBrokerRenewalPreservesExistingGrantAndOperation \
+            TestSQLBrokerRenewalPreservesExistingGrantAndOperation/wrapped \
+            TestSQLBrokerRenewalPreservesExistingGrantAndOperation/delivered \
+            TestSQLBrokerRenewalPreservesExistingGrantAndOperation/non-broker \
             TestSQLBrokerTimelyDispatchAfterWaitCreatesOnce \
             TestSQLBrokerDispatchCommitBoundaries \
             TestSQLBrokerDispatchCommitBoundaries/request-expired \

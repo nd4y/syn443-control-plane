@@ -105,9 +105,75 @@ func wantError(t *testing.T, e error, unknown bool) *Error {
 	}
 	return v
 }
+func fixtureDispatch(ctx context.Context) (time.Time, error) { return now, ctx.Err() }
+
+func TestCreateOneOffRequiresDispatchAfterAccountCheck(t *testing.T) {
+	for _, scenario := range []string{"wrong-account", "rejected", "zero-time", "cancelled", "allowed"} {
+		t.Run(scenario, func(t *testing.T) {
+			var accounts, dispatches, posts atomic.Int32
+			c, _, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /api/accounts":
+					if accounts.Add(1) != 1 || dispatches.Load() != 0 {
+						t.Error("account must precede dispatch")
+					}
+					account := "account-a"
+					if scenario == "wrong-account" {
+						account = "account-b"
+					}
+					writeJSON(w, []map[string]string{{"id": account}})
+				case "POST /api/setup-keys":
+					if posts.Add(1) != 1 || dispatches.Load() != 1 || scenario != "allowed" {
+						t.Error("creation crossed the dispatch boundary")
+					}
+					writeJSON(w, keyExample())
+				default:
+					t.Error("unexpected provider operation")
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			key, err := c.CreateOneOff(ctx, tag(), []string{"group-a"}, func(callCtx context.Context) (time.Time, error) {
+				deadline, ok := callCtx.Deadline()
+				if dispatches.Add(1) != 1 || accounts.Load() != 1 || posts.Load() != 0 ||
+					!ok || time.Until(deadline) > 12*time.Second || callCtx.Err() != nil {
+					t.Fatal("expected one bounded dispatch after account verification")
+				}
+				switch scenario {
+				case "rejected":
+					return now, errors.New(token)
+				case "zero-time":
+					return time.Time{}, nil
+				case "cancelled":
+					cancel()
+				}
+				return now, nil
+			})
+			wantDispatches := int32(1)
+			if scenario == "wrong-account" {
+				wantDispatches = 0
+			}
+			if accounts.Load() != 1 || dispatches.Load() != wantDispatches {
+				t.Fatal("unexpected account or dispatch count")
+			}
+			if scenario == "allowed" {
+				if err != nil || posts.Load() != 1 || key.Secret == "" {
+					t.Fatal("authorized setup key was not created once")
+				}
+				return
+			}
+			wantError(t, err, false)
+			if posts.Load() != 0 || key.Secret != "" {
+				t.Fatal("rejected dispatch created a setup key")
+			}
+		})
+	}
+}
+
 func TestOneOffAccountBoundSetupCreationMetadataAndOwnershipCheckedRevocation(t *testing.T) {
 	c, _, calls := fixture(t, nil)
-	created, e := c.CreateOneOff(context.Background(), tag(), []string{"group-a"}, now)
+	created, e := c.CreateOneOff(context.Background(), tag(), []string{"group-a"}, fixtureDispatch)
 	if e != nil || created.ID != "key-a" || !setupValue.MatchString(created.Secret) || !created.Expires.Equal(now.Add(24*time.Hour)) || calls.Load() != 2 {
 		t.Fatal("one-off creation", e)
 	}
@@ -251,7 +317,7 @@ func TestCreateFailureIsNotRetriedAndRemainsUnknownAfterDispatch(t *testing.T) {
 				}
 				writeJSON(w, key)
 			})
-			value, e := c.CreateOneOff(context.Background(), tag(), []string{"group-a"}, now)
+			value, e := c.CreateOneOff(context.Background(), tag(), []string{"group-a"}, fixtureDispatch)
 			wantError(t, e, true)
 			if value.Secret != "" || creates.Load() != 1 {
 				t.Fatal("uncertain creation retried or leaked key")
@@ -276,12 +342,12 @@ func TestInvalidConfigOperationsTLSAndCancellationCannotSendSetupRequest(t *test
 		}
 	}
 	for _, groups := range [][]string{nil, {"group-a", "group-a"}, {"../group"}, make([]string, 17)} {
-		_, e := c.CreateOneOff(context.Background(), tag(), groups, now)
+		_, e := c.CreateOneOff(context.Background(), tag(), groups, fixtureDispatch)
 		wantError(t, e, false)
 	}
-	_, e := c.CreateOneOff(context.Background(), "invalid", []string{"group-a"}, now)
+	_, e := c.CreateOneOff(context.Background(), "invalid", []string{"group-a"}, fixtureDispatch)
 	wantError(t, e, false)
-	_, e = c.CreateOneOff(context.Background(), tag(), []string{"group-a"}, time.Time{})
+	_, e = c.CreateOneOff(context.Background(), tag(), []string{"group-a"}, nil)
 	wantError(t, e, false)
 	_, e = c.FindOperation(nil, tag())
 	wantError(t, e, false)
@@ -306,7 +372,7 @@ func TestInvalidConfigOperationsTLSAndCancellationCannotSendSetupRequest(t *test
 		if e != nil {
 			t.Fatal(e)
 		}
-		_, e = other.CreateOneOff(context.Background(), tag(), []string{"group-a"}, now)
+		_, e = other.CreateOneOff(context.Background(), tag(), []string{"group-a"}, fixtureDispatch)
 		other.Close()
 		wantError(t, e, false)
 		if calls.Load() != 0 {
@@ -385,7 +451,7 @@ func TestCloseCancelsBoundedReadersAndMutationBodyCancellationRemainsUnknown(t *
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { _, e := mutating.CreateOneOff(ctx, tag(), []string{"group-a"}, now); result <- e }()
+	go func() { _, e := mutating.CreateOneOff(ctx, tag(), []string{"group-a"}, fixtureDispatch); result <- e }()
 	select {
 	case <-posted:
 	case <-time.After(2 * time.Second):

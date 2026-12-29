@@ -1,8 +1,8 @@
-# NetBird management API adapter (integration pending)
+# NetBird management API adapter
 
 `internal/netbirdapi` is the single-account setup-key management subset for the
-future managed overlay broker. It is not an enrollment authority or an enabled
-catalog resource. It verifies the account before every operation, uses the
+[managed overlay broker](overlay-broker.md). The publisher owns enrollment
+authority. The adapter verifies the account before every operation, uses the
 owner-configured HTTPS API origin/network grants and ordinary certificate checks,
 and refuses redirects, environmental proxies, compressed/oversized/ambiguous JSON,
 unbounded concurrency and unaddressed external-ID mutations. Provider credentials
@@ -17,7 +17,9 @@ key at that deadline, on confirmed use/authorization loss or abandoned enrollmen
 The adapter never retries creation. Any failure after dispatch is marked as an
 unknown mutation outcome, including cancellation or an invalid successful reply.
 
-The broker must persist dispatch intent before the request. Lost replies are
+After verifying the account, the client calls the broker to persist dispatch
+under the live lease immediately before the single creation request. A failed
+account read is safe to retry before dispatch. Lost replies are
 reconciled by that exact opaque operation name, with no setup value exposed by
 metadata methods. Before deletion the adapter checks the current external key ID
 and operation name again. Missing IDs are idempotently absent. Multiple/missing
@@ -33,10 +35,10 @@ group/use-count/expiry/key mismatches, redirects/rate/errors, Close/cancellation
 and bounded concurrency. The new package has a required80% coverage floor.
 The initial adapter passed all eight mandatory jobs at48b95760464587c08304c0a9b11c4577827dbf02, [Actions41449596701](https://github.com/nd4y/syn443-control-plane/actions/runs/41449596701), including its80% coverage gate.
 
-Durable SQL grant/dispatch/revocation jobs, setup-key issuer, resource/API/UI wiring,
-provider peer reconciliation and client keyless recovery after interrupted
-registration remain required M2/M3 integration. No real NetBird account is changed
-by these fixtures. Multiple overlay providers remain contracts only.
+The SQL broker, provider worker and publisher implement reservation, wrapping,
+reconciliation and retirement. The console reports access and registration.
+Live operation requires an authorized resource and assignment. The fixtures
+use an isolated provider. Additional overlay providers remain contracts only.
 
 ## Revocation must preserve registration evidence
 
@@ -48,7 +50,7 @@ disabling of an already revoked key is metadata-only. Tests include registration
 winning between the initial read and revocation, idempotent readback and uncertain
 responses. The broker must preserve known use and registration evidence before
 eventual record deletion; absence after deletion does not prove non-registration.
-The usage-preserving extension passed all eight mandatory jobs atb7ec1467973ee00d8e1203b3be18a603ab60ccc3, [Actions41452793402](https://github.com/nd4y/syn443-control-plane/actions/runs/41452793402). It remains separate from the unimplemented durable issuer.
+The usage-preserving extension passed all eight mandatory jobs atb7ec1467973ee00d8e1203b3be18a603ab60ccc3, [Actions41452793402](https://github.com/nd4y/syn443-control-plane/actions/runs/41452793402). See [durable dispatch](overlay-broker.md#account-checks-and-interrupted-enrollment) for the later integration.
 
 ## Provider evidence for peer ownership (acceptance pending)
 

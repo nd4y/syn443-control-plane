@@ -152,7 +152,7 @@ func (s *Store) RetireWithdrawnOverlayBrokers(ctx context.Context, now time.Time
 // No callback has device-publication or SQL account/session authority.
 type BrokerProvider interface {
 	Authority() (string, string)
-	CreateOneOff(context.Context, string, []string, time.Time) (netbirdapi.SetupKey, error)
+	CreateOneOff(context.Context, string, []string, netbirdapi.SetupDispatch) (netbirdapi.SetupKey, error)
 	FindOperation(context.Context, string) ([]netbirdapi.SetupKey, error)
 	InspectOwned(context.Context, string, string) (netbirdapi.SetupKey, error)
 	DisableOwnedWithObservation(context.Context, string, string, func(netbirdapi.SetupKey) error) (netbirdapi.SetupKey, error)
@@ -535,13 +535,31 @@ func (s *Store) RunOverlayBrokerOnce(ctx context.Context, resolver BrokerResolve
 		return s.finishBroker(ctx, j, state, netbirdapi.SetupKey{}, nil, "", current())
 	}
 	if j.state == "queued" {
-		// Commit dispatch only after resolving the pinned resource. Authority
-		// withdrawal or expiry while resolving prevents the HTTP mutation.
-		send, err := s.dispatchBroker(ctx, j, current)
-		if err != nil || send.IsZero() {
-			return err
+		// The provider verifies its account before entering this synchronous
+		// callback. Recheck withdrawal, expiry and lease after that HTTP read.
+		var called bool
+		var send time.Time
+		var dispatchErr error
+		key, err := provider.CreateOneOff(ctx, j.operation, j.scope.Groups, func(callCtx context.Context) (time.Time, error) {
+			if called {
+				return time.Time{}, ErrConflict
+			}
+			called = true
+			send, dispatchErr = s.dispatchBroker(callCtx, j, current)
+			return send, dispatchErr
+		})
+		if !called {
+			if err == nil {
+				return ErrUnavailable
+			}
+			// No POST was authorized. Retry this reservation after backoff.
+			return s.finishBroker(ctx, j, "queued", netbirdapi.SetupKey{}, nil, providerCode(err), current())
 		}
-		key, err := provider.CreateOneOff(ctx, j.operation, j.scope.Groups, send)
+		// A dispatch error can include an ambiguous SQL commit. Never undo it.
+		// A zero send time with no error means dispatch closed an expired row.
+		if dispatchErr != nil || send.IsZero() {
+			return dispatchErr
+		}
 		if err != nil {
 			return s.finishBroker(ctx, j, "uncertain", netbirdapi.SetupKey{}, nil, providerCode(err), current())
 		}

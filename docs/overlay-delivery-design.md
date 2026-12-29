@@ -8,6 +8,15 @@ record managed Cloud registration, private-peer traffic, Wi-Fi recovery and
 scoped retirement. Each deployment still needs an authorized resource and a
 device assignment.
 
+## Pending operation during renewal
+
+If a pending HTTP 202 operation outlives its reference, the publisher can
+retain a closed, secret-free address for abandonment under the same signed
+namespace. The [broker lifecycle](overlay-broker.md#account-checks-and-interrupted-enrollment)
+defines the renewal preconditions. Delivery continues to require the exact
+current reference and version. Abandonment proves neither provider registration
+nor peer deletion.
+
 ## Trusted sources and wire boundary
 
 The owner-protected server configuration declares one stable service ID, checked
