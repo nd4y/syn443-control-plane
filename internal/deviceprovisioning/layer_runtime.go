@@ -21,14 +21,15 @@ import (
 // This file contains no provider credential or private signing key. Database
 // connections retain the role of their owning API/publication process.
 type ConfigurationRuntimeConfig struct {
-	ControlOrigin       string            `json:"controlOrigin"`
-	Issuer              string            `json:"issuer"` // Pinned administrative issuer, independent of device enrollment.
-	Audience            string            `json:"audience"`
-	ClientIDs           []string          `json:"clientIds"`
-	AssuranceACR        string            `json:"assuranceAcr"`
-	LayerEncryptionKey  string            `json:"layerEncryptionKey"`
-	SourceEncryptionKey string            `json:"sourceEncryptionKey"`
-	Roots               map[string]string `json:"roots"`
+	ControlOrigin       string                      `json:"controlOrigin"`
+	Issuer              string                      `json:"issuer"` // Pinned administrative issuer, independent of device enrollment.
+	Audience            string                      `json:"audience"`
+	ClientIDs           []string                    `json:"clientIds"`
+	AssuranceACR        string                      `json:"assuranceAcr"`
+	MobileAssuranceACR  identity.MobileAssuranceACR `json:"mobileAssuranceAcr,omitempty"`
+	LayerEncryptionKey  string                      `json:"layerEncryptionKey"`
+	SourceEncryptionKey string                      `json:"sourceEncryptionKey"`
+	Roots               map[string]string           `json:"roots"`
 	// Owner declaration after a coordinated schema/all-consumer upgrade only.
 	// It is eligibility metadata, not an attestation of worker deployment.
 	ConfigurationRequestVersion int `json:"configurationRequestVersion,omitempty"`
@@ -57,7 +58,7 @@ func ParseConfigurationRuntime(raw []byte) (ConfigurationRuntimeConfig, error) {
 	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ToLower(u.Hostname()) != u.Hostname() || len(c.ControlOrigin) > 2048 || len(c.AssuranceACR) > 128 {
 		return c, enrollment.ErrDenied
 	}
-	admin := catalog.RuntimeConfig{Issuer: c.Issuer, Audience: c.Audience, ClientIDs: c.ClientIDs, AssuranceACR: c.AssuranceACR}
+	admin := catalog.RuntimeConfig{Issuer: c.Issuer, Audience: c.Audience, ClientIDs: c.ClientIDs, AssuranceACR: c.AssuranceACR, MobileAssuranceACR: c.MobileAssuranceACR}
 	if admin.ValidateAdmin() != nil {
 		return c, enrollment.ErrDenied
 	}
@@ -110,7 +111,7 @@ func (c ConfigurationRuntimeConfig) AdminVerifier(ctx context.Context, transport
 	}
 	var providers catalog.VerifierGroup
 	for _, client := range c.ClientIDs {
-		provider, e := identity.NewProvider(ctx, c.Issuer, c.Audience, client, transport, false)
+		provider, e := identity.NewControlProvider(ctx, c.Issuer, c.Audience, client, transport, false, c.AssuranceACR, c.MobileAssuranceACR)
 		if e != nil {
 			return nil, e
 		}

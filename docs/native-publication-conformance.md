@@ -16,11 +16,12 @@ it cannot share role/schema state with the earlier test invocation.
 
 `integration/keycloak/native_publication_test.go` contains the single required
 root `TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce`, with these
-four required cases:
+five required cases.
 
 - `password_only_native_token_cannot_queue_or_publish`
 - `committed_publication_reply_is_lost_on_actual_tls_socket`
 - `explicit_lookup_returns_original_published_head_without_republication`
+- `native_refresh_rotates_same_dpop_key_and_reads_scoped_inventory`
 - `changed_original_and_revoked_scope_cannot_reconcile`
 
 The fixture first enrolls one synthetic device through the existing real OIDC
@@ -32,6 +33,12 @@ binding and `max_age=300`. Real username/password and OTP authenticators emit
 injected by the test. The production identity provider verifies the token.
 The password-only token has the same scope/key boundary and must be denied
 without a configuration queue row.
+
+The API and publisher use `assuranceAcr` set to `2` and an explicit
+`mobileAssuranceAcr` set to `urn:syn443:loa:2`. The verified mobile identity
+must satisfy the client-specific policy. The same signed claims must fail
+a direct check for the web ACR. Separate TLS issuer tests cover the reverse
+direction, unknown clients, key rotation and the expiry of a fresh proof.
 
 Public production `catalog.NewAPI` and `ConfigurationControl` constructors serve
 real HTTPS requests. The fixture retains exact actor/device ACLs and grants only
@@ -56,10 +63,19 @@ ledger operation. Device owner/key, enrollment request, issued publication and
 revision remain byte-identical. Changed original bytes and removed current ACLs
 must not recover a receipt. No resend or automatic second publication occurs.
 
+The last successful login also provides the refresh credential. The client
+uses its original DPoP key at the token endpoint. The fixture checks rotation
+of both token values, the signed issuer, subject, authorized party, audience,
+scope, confirmation key and token lifetimes. Refresh cannot advance the
+authentication time. A new proof then reads the one authorized device over
+HTTPS and verifies its enrollment revision and desired configuration. The
+disposable HTTP identity endpoint may omit Date. In that case the fixture
+uses the shared runner clock. The Android HTTPS client still requires Date.
+
 ## Evidence boundary
 
 `tools/check_native_publication_evidence.py` consumes the actual Go JSON stream
-directly, requires the one package lifetime and all five exact run/pass pairs,
+directly, requires the one package lifetime and all six exact run/pass pairs,
 and rejects failures, skips, missing/renamed/repeated/out-of-order outcomes or
 foreign-package substitutions. Its eleven deterministic unit tests run in the
 documents job. The only new artifact is
@@ -86,7 +102,7 @@ the fixture supplied only a device layer, while configuration.Merge requires
 exactly one template layer. That rejection reaches HTTP 403 through
 validateProposalShape and effectiveProposalHash. The fixture correction adds
 the required base template and its two exact layer grants; production validation,
-MFA, roles, endpoint behavior and the five required outcomes remain unchanged.
+MFA, roles and the original five required outcomes were preserved in that fix.
 This explains a deterministic rejection in the original input. The corrected
 full trace still requires a new hosted run; no successful publication is inferred.
 

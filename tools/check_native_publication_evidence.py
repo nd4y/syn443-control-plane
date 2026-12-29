@@ -11,14 +11,15 @@ CASES = (
     'password_only_native_token_cannot_queue_or_publish',
     'committed_publication_reply_is_lost_on_actual_tls_socket',
     'explicit_lookup_returns_original_published_head_without_republication',
+    'native_refresh_rotates_same_dpop_key_and_reads_scoped_inventory',
     'changed_original_and_revoked_scope_cannot_reconcile',
 )
 REQUIRED = (ROOT, *(ROOT+'/'+case for case in CASES))
-STAGES = frozenset(('password_only', 'draft_save', 'preview_queue', 'preview_read', 'lookup', 'revoked_lookup'))
+STAGES = frozenset(('password_only', 'draft_save', 'preview_queue', 'preview_read', 'lookup', 'refresh_read', 'revoked_lookup'))
 CODES = frozenset(('http_200', 'http_400', 'http_401', 'http_403', 'http_404', 'http_409',
                    'http_429', 'http_500', 'http_503', 'http_other'))
 CHECKPOINT = re.compile(
-    r'^\s*native_publication(?:_fixture)?_test\.go:[0-9]{1,5}: '
+    r'^\s*native_publication(?:_fixture|_refresh)?_test\.go:[0-9]{1,5}: '
     r'SYN443_NATIVE_PUBLICATION stage=([a-z_]{1,32}) code=([a-z0-9_]{1,32})\n?$')
 
 
@@ -41,7 +42,7 @@ def report(lines):
     package = []
     location = 'unspecified source'
     checkpoints = {}
-    source_line = re.compile(r'^\s*(native_publication(?:_fixture)?_test\.go:[0-9]{1,5}):')
+    source_line = re.compile(r'^\s*(native_publication(?:_fixture|_refresh)?_test\.go:[0-9]{1,5}):')
     for line in lines:
         # Container startup messages are not evidence. Never echo them.
         if not line.strip() or not line.startswith('{'):
@@ -98,7 +99,7 @@ if __name__ == '__main__':
         result = report(sys.stdin)
         with Path(sys.argv[1]).open('x', encoding='utf-8') as output:
             json.dump(result, output, indent=2)
-        print('Verified native Keycloak MFA, scoped SQL publication and explicit lookup')
+        print('Verified native Keycloak MFA, scoped SQL publication, explicit lookup and DPoP refresh')
     except AssertionError as error:
         # Every assertion is a fixed local label, optionally a public source line.
         sys.exit(str(error))

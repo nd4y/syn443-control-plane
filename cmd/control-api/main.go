@@ -70,7 +70,7 @@ func run() error {
 	}
 	var providers catalog.VerifierGroup
 	for _, client := range c.ClientIDs {
-		provider, err := identity.NewProvider(ctx, c.Issuer, c.Audience, client, nil, c.FixtureHTTP)
+		provider, err := identity.NewControlProvider(ctx, c.Issuer, c.Audience, client, nil, c.FixtureHTTP, c.AssuranceACR, c.MobileAssuranceACR)
 		if err != nil {
 			return err
 		}
@@ -92,7 +92,7 @@ func run() error {
 	}
 	if configurationPath != "" {
 		cc, err := deviceprovisioning.ReadConfigurationRuntime(configurationPath)
-		if err != nil || cc.ControlOrigin != c.Origin || cc.Issuer != c.Issuer || cc.Audience != c.Audience || cc.AssuranceACR != c.AssuranceACR || !slices.Equal(cc.ClientIDs, c.ClientIDs) || cc.SourceEncryptionKey != c.EncryptionKey {
+		if err != nil || !sameConfigurationPolicy(c, cc) {
 			return identity.ErrInvalid
 		}
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -128,16 +128,8 @@ func run() error {
 	}
 	if path := os.Getenv("SYN443_INVITATION_CONFIG"); path != "" {
 		ic, err := invitation.ReadConfig(path, time.Now())
-		if err != nil || ic.ControlOrigin != c.Origin || ic.Issuer != c.Issuer || ic.AssuranceACR != c.AssuranceACR || ic.Audience != c.Audience {
+		if err != nil || !sameInvitationPolicy(c, ic) {
 			return identity.ErrInvalid
-		}
-		if len(ic.ClientIDs) != len(c.ClientIDs) {
-			return identity.ErrInvalid
-		}
-		for n, id := range ic.ClientIDs {
-			if id != c.ClientIDs[n] {
-				return identity.ErrInvalid
-			}
 		}
 		is, err := invitation.NewStore(store.DB, ic.Key())
 		if err != nil {
@@ -195,6 +187,20 @@ func telemetryReader(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// Every receipt must be evaluated under the same owner-configured client
+// policy at admission and when the worker independently verifies it.
+func sameConfigurationPolicy(c catalog.RuntimeConfig, cc deviceprovisioning.ConfigurationRuntimeConfig) bool {
+	return cc.ControlOrigin == c.Origin && cc.Issuer == c.Issuer && cc.Audience == c.Audience &&
+		cc.AssuranceACR == c.AssuranceACR && cc.MobileAssuranceACR == c.MobileAssuranceACR &&
+		slices.Equal(cc.ClientIDs, c.ClientIDs) && cc.SourceEncryptionKey == c.EncryptionKey
+}
+
+func sameInvitationPolicy(c catalog.RuntimeConfig, ic invitation.Config) bool {
+	return ic.ControlOrigin == c.Origin && ic.Issuer == c.Issuer && ic.Audience == c.Audience &&
+		ic.AssuranceACR == c.AssuranceACR && ic.MobileAssuranceACR == c.MobileAssuranceACR &&
+		slices.Equal(ic.ClientIDs, c.ClientIDs)
 }
 
 func main() {

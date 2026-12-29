@@ -99,7 +99,7 @@ func verifyConfigurationReceiptPrincipal(ctx context.Context, verifier invitatio
 		return "", envelope, 0, enrollment.ErrDenied
 	}
 	authorityUntil := min(p.Expires, receipt.AcceptedAt+180)
-	mfaUntil := p.MFAUntil(acr, now)
+	mfaUntil := p.ControlMFAUntil(acr, now)
 	proof, e := identity.VerifyProof(receipt.Proof, identity.ProofContext{Method: "POST", URI: receipt.URI, Token: receipt.Token, BodyHash: identity.Hash(receipt.Body), Now: time.Unix(receipt.AcceptedAt, 0)})
 	if e != nil || proof.Thumbprint != p.Thumbprint {
 		return "", envelope, 0, enrollment.ErrDenied

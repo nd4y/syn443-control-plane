@@ -356,6 +356,7 @@ type Principal struct {
 	ACR        string
 	Methods    []string
 	Scope      string
+	control    controlAssurance
 }
 
 func (Principal) String() string   { return "IdentityPrincipal([redacted])" }

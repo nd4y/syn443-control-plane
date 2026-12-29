@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nd4y/syn443-control-plane/internal/bootstrap"
 	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
 	"github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
@@ -77,8 +76,8 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 	}
 
 	authorization := prepareNativeAuthorization(t, f)
-	weak := authorization.login(t, false)
-	strong := authorization.login(t, true)
+	weak := authorization.login(t, false).access
+	strong := authorization.login(t, true).access
 	actor := enrollment.Owner(f.issuer, f.userID)
 	// Exact actor/device rights only; no wildcard actor, target or action grant.
 	actions := []string{"configuration.preview", "configuration.publish", "configuration.assignments.write",
@@ -114,10 +113,10 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 	}
 	server := httptest.NewUnstartedServer(nil)
 	origin := "https://" + server.Listener.Addr().String()
-	control := &deviceprovisioning.ConfigurationControl{Store: apiLayers, Verifier: authorization.provider, Origin: origin, AssuranceACR: bootstrap.AdminAssuranceACR, ConfigurationRequestVersion: 2}
+	control := &deviceprovisioning.ConfigurationControl{Store: apiLayers, Verifier: authorization.provider, Origin: origin, AssuranceACR: "2", ConfigurationRequestVersion: 2}
 	publisher := &deviceprovisioning.ConfigurationPublisher{Store: signerLayers, Sources: signerSource, Verifier: authorization.provider,
-		Origin: origin, AssuranceACR: bootstrap.AdminAssuranceACR, KeyID: "native-fixture", Key: key, Roots: roots}
-	api, err := catalog.NewAPI(apiSource, authorization.provider, origin, bootstrap.AdminAssuranceACR, false)
+		Origin: origin, AssuranceACR: "2", KeyID: "native-fixture", Key: key, Roots: roots}
+	api, err := catalog.NewAPI(apiSource, authorization.provider, origin, "2", false)
 	if err != nil {
 		t.Fatal("public native control API failed")
 	}
@@ -219,9 +218,7 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 		t.Fatal("actual preview worker failed")
 	}
 	// Read preview through the public route, never fabricate a ready ticket.
-	readBody := nativeBody(t, "configuration.request.get", random(), map[string]string{"id": queued.ID})
-	// Nonmutating actions keep the existing v1 envelope.
-	readBody = bytes.Replace(readBody, []byte(`"version":2`), []byte(`"version":1`), 1)
+	readBody := nativeEnvelope(t, 1, "configuration.request.get", random(), map[string]string{"id": queued.ID})
 	readyReply := post(strong, actionPath, readBody)
 	nativeStatus(t, "preview_read", readyReply, 200)
 	var ready deviceprovisioning.ConfigurationRequestView
@@ -249,9 +246,11 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 	if t.Failed() {
 		return
 	}
+	var lookupSession nativeTokenPair
 	t.Run("explicit_lookup_returns_original_published_head_without_republication", func(t *testing.T) {
 		// A fresh login must not change the original operation's actor or bytes.
-		current := authorization.login(t, true)
+		lookupSession = authorization.login(t, true)
+		current := lookupSession.access
 		for i := 0; i < 2; i++ {
 			result := post(current, reconcilePath, nativeLookup(publishBody))
 			nativeStatus(t, "lookup", result, 200)
@@ -275,6 +274,23 @@ func TestNativeKeycloakMFAScopedPublicationLostReplyReconcilesOnce(t *testing.T)
 			Scan(&afterOwner, &afterKey, &afterRequest, &afterPublication, &afterRevision) != nil || afterOwner != beforeOwner || afterKey != beforeKey || afterRevision != beforeRevision ||
 			!bytes.Equal(beforeRequest, afterRequest) || !bytes.Equal(beforePublication, afterPublication) {
 			t.Fatal("configuration publication changed device enrollment or issued an unrequested device lease")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	t.Run("native_refresh_rotates_same_dpop_key_and_reads_scoped_inventory", func(t *testing.T) {
+		rotated := authorization.refresh(t, lookupSession)
+		payload := map[string]any{"after": "", "includeReportExpiry": true}
+		raw := nativeEnvelope(t, 1, "configuration.devices.list", random(), payload)
+		result := nativePost(t, client, origin, actionPath, rotated.access, authorization.key, raw, false)
+		nativeStatus(t, "refresh_read", result, 200)
+		var page deviceprovisioning.DeviceInventory
+		if len(result.body) > 32768 || identity.Decode(result.body, &page, true) != nil ||
+			!page.ReportExpiry || page.ObservedAtMs <= 0 || page.Next != "" || len(page.Devices) != 1 ||
+			page.Devices[0].Device != device.session.DeviceID || page.Devices[0].PolicyRevision != beforeRevision ||
+			page.Devices[0].DesiredRevision != 1 {
+			t.Fatal("rotated token failed the exact scoped inventory read")
 		}
 	})
 	t.Run("changed_original_and_revoked_scope_cannot_reconcile", func(t *testing.T) {

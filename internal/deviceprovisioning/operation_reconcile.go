@@ -326,7 +326,7 @@ func (c *ConfigurationControl) reconcile(ctx context.Context, token, proof strin
 	if e = layerACL(ctx, tx, want.Actor, operationACL(want.Action), want.Kind, want.Target, current().Unix()); e != nil {
 		return result, e
 	}
-	mfaUntil := p.MFAUntil(c.AssuranceACR, current())
+	mfaUntil := p.ControlMFAUntil(c.AssuranceACR, current())
 	if mfaUntil <= current().Unix() {
 		return result, errConfigurationReauthentication
 	}

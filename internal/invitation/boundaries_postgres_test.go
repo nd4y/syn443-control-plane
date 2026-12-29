@@ -175,6 +175,22 @@ func TestSQLInvitationRuntimeConfigClosedTrustAndOrigins(t *testing.T) {
 	if e != nil || len(parsed.Key()) != 32 {
 		t.Fatal("runtime config", e)
 	}
+	scoped := c
+	scoped.AssuranceACR = "2"
+	scoped.MobileAssuranceACR = "urn:syn443:loa:2"
+	scopedRaw, err := json.Marshal(scoped)
+	verified, parseErr := ParseConfig(scopedRaw, f.now)
+	if err != nil || parseErr != nil || verified.MobileAssuranceACR != scoped.MobileAssuranceACR || verified.AssuranceACR != "2" {
+		t.Fatal("invitation mobile policy lost")
+	}
+	scoped.ClientIDs = []string{"syn443-control-web"}
+	missing, _ := json.Marshal(scoped)
+	if _, err := ParseConfig(missing, f.now); !errors.Is(err, ErrDenied) {
+		t.Fatal("mobile invitation authority without a client")
+	}
+	if _, err := scoped.Verification(context.Background()); !errors.Is(err, ErrDenied) {
+		t.Fatal("mobile verification without client")
+	}
 	path := filepath.Join(t.TempDir(), "invitation.json")
 	if e = os.WriteFile(path, raw, 0600); e != nil {
 		t.Fatal(e)

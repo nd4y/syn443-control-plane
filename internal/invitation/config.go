@@ -10,15 +10,16 @@ import (
 )
 
 type Config struct {
-	EncryptionKey  string           `json:"encryptionKey"`
-	ControlOrigin  string           `json:"controlOrigin"`
-	IdentityOrigin string           `json:"identityOrigin"`
-	Issuer         string           `json:"issuer"`
-	Audience       string           `json:"audience"`
-	ClientIDs      []string         `json:"clientIds"`
-	AssuranceACR   string           `json:"assuranceAcr"`
-	Anchor         bootstrap.Anchor `json:"anchor"`
-	Descriptor     string           `json:"descriptor"`
+	EncryptionKey      string                      `json:"encryptionKey"`
+	ControlOrigin      string                      `json:"controlOrigin"`
+	IdentityOrigin     string                      `json:"identityOrigin"`
+	Issuer             string                      `json:"issuer"`
+	Audience           string                      `json:"audience"`
+	ClientIDs          []string                    `json:"clientIds"`
+	AssuranceACR       string                      `json:"assuranceAcr"`
+	MobileAssuranceACR identity.MobileAssuranceACR `json:"mobileAssuranceAcr,omitempty"`
+	Anchor             bootstrap.Anchor            `json:"anchor"`
+	Descriptor         string                      `json:"descriptor"`
 }
 
 func (Config) String() string   { return "InvitationRuntimeConfig([redacted])" }
@@ -29,7 +30,7 @@ func ParseConfig(raw []byte, now time.Time) (Config, error) {
 		return c, ErrDenied
 	}
 	key, e := base64.StdEncoding.Strict().DecodeString(c.EncryptionKey)
-	if e != nil || len(key) != 32 || c.Audience != "syn443-control-api" || len(c.ClientIDs) < 1 || len(c.ClientIDs) > 2 || c.AssuranceACR == "" || len(c.AssuranceACR) > 128 {
+	if e != nil || len(key) != 32 || c.Audience != "syn443-control-api" || len(c.ClientIDs) < 1 || len(c.ClientIDs) > 2 || c.AssuranceACR == "" || len(c.AssuranceACR) > 128 || !c.MobileAssuranceACR.ValidFor(c.ClientIDs) {
 		return c, ErrDenied
 	}
 	// Reuse the closed bootstrap origin canonicalizer, not a browser URL parser.
@@ -73,9 +74,12 @@ func (v verifierGroup) Verify(ctx context.Context, token string, now time.Time) 
 	return identity.Principal{}, identity.ErrInvalid
 }
 func (c Config) Verification(ctx context.Context) (Verification, error) {
+	if !c.MobileAssuranceACR.ValidFor(c.ClientIDs) {
+		return Verification{}, ErrDenied
+	}
 	var group verifierGroup
 	for _, client := range c.ClientIDs {
-		p, e := identity.NewProvider(ctx, c.Issuer, c.Audience, client, nil, false)
+		p, e := identity.NewControlProvider(ctx, c.Issuer, c.Audience, client, nil, false, c.AssuranceACR, c.MobileAssuranceACR)
 		if e != nil {
 			return Verification{}, e
 		}

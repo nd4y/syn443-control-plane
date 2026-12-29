@@ -142,3 +142,41 @@ func TestConfigurationAdminVerifierPinsIndependentTLSIssuer(t *testing.T) {
 		t.Fatal("nil runtime scope admitted")
 	}
 }
+
+func TestConfigurationReceiptVerifierUsesSignedMobileClientOnly(t *testing.T) {
+	f := newConfigurationAdminOIDCFixture(t)
+	c := runtimeConfiguration(t)
+	c.Issuer = f.adminIssuer
+	c.AssuranceACR = "2"
+	c.MobileAssuranceACR = identity.ControlMobileACR
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ParseConfigurationRuntime(raw)
+	if err != nil || cfg.MobileAssuranceACR != identity.ControlMobileACR {
+		t.Fatal("missing explicit mobile policy")
+	}
+	ctx := context.Background()
+	verifiers, err := cfg.AdminVerifier(ctx, f.server.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	thumb := identity.Hash([]byte("synthetic-worker-mobile-key"))
+	for _, client := range cfg.ClientIDs {
+		token := f.token(t, f.adminIssuer, client, "synthetic-subject", thumb, now)
+		p, e := verifiers.Verify(ctx, token, now)
+		if e != nil || p.MFAUntil("2", now) != 0 || !p.HasScope("syn443.control") {
+			t.Fatal("signed receipt claims or scope changed")
+		}
+		until := p.ControlMFAUntil(cfg.AssuranceACR, now)
+		if (client == identity.ControlMobileClient) != (until > now.Unix()) || p.ControlMFAUntil(cfg.AssuranceACR, now.Add(10*time.Minute)) != 0 {
+			t.Fatal("wrong client or stale proof received control authority")
+		}
+	}
+	cfg.ClientIDs = []string{"syn443-control-web"}
+	if _, e := cfg.AdminVerifier(ctx, f.server.Client().Transport); e == nil {
+		t.Fatal("missing explicit mobile client")
+	}
+}
