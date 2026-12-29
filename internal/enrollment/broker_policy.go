@@ -258,6 +258,33 @@ func (m *BrokerPolicies) Prepare(ctx context.Context, target ConfigurationTarget
 	return fence, nil
 }
 
+// A 202 may leave the phone with a reserved operation even when no signed
+// envelope was ever produced. Once the publisher has replaced a cleared,
+// unused reference, retain an immutable, already revoked address for its ACK.
+// Hash(nil) represents the absence of an envelope. Conflict handling preserves
+// the original hash and operation of every grant that did reach wrapping.
+//
+// Run under the active head lock. Include bounded repair of older rotations
+// on republication so upgrading does not strand an already waiting device.
+func retainBrokerAcknowledgments(ctx context.Context, tx *sql.Tx, head brokerPolicyHead) error {
+	if head.version <= 1 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO identity_overlay_grants
+ (device,reference,version,owner,jkt,namespace,security_epoch,expires_ms,envelope_hash,envelope,revoked)
+ SELECT b.device,b.reference,b.version,b.owner,b.jkt,b.namespace,b.security_epoch,b.deadline_ms,$7,NULL,true
+ FROM identity_overlay_broker b
+ WHERE b.namespace=$1 AND b.device=$2 AND b.owner=$3 AND b.jkt=$4
+ AND b.version<$5 AND b.reference<>$6 AND b.retire AND b.state IN ('cleared','retired')
+ AND b.provider_used=0 AND b.peer_evidence IS NULL AND b.secret IS NULL
+ AND NOT EXISTS (SELECT 1 FROM identity_overlay_grants g
+  WHERE (g.device,g.reference,g.version)=(b.device,b.reference,b.version))
+ ORDER BY b.version DESC LIMIT 32
+ ON CONFLICT (device,reference,version) DO NOTHING`,
+		head.namespace, head.device, head.owner, head.jkt, head.version, head.reference, identity.Hash(nil))
+	return err
+}
+
 func (f *brokerPolicyFence) Lock(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	if f == nil || tx == nil || now.UnixMilli() >= f.until {
 		return ErrDenied
@@ -299,6 +326,9 @@ func (f *brokerPolicyFence) Lock(ctx context.Context, tx *sql.Tx, now time.Time)
 			return e
 		}
 		if _, e = tx.ExecContext(ctx, `UPDATE identity_overlay_reference_heads SET permit_until_ms=GREATEST(permit_until_ms,$2),obsolete=false WHERE namespace=$1`, c.after.namespace, f.until); e != nil {
+			return e
+		}
+		if e = retainBrokerAcknowledgments(ctx, tx, c.after); e != nil {
 			return e
 		}
 		if c.reserve {

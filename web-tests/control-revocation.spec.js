@@ -29,7 +29,7 @@ test('mobile revocation lookup works without an active device card',async({page,
   return route.fulfill({json:result(id)});
  });
  await open(page,request);
- const input=page.locator('#inventory-device'),read=page.getByRole('button',{name:'Проверить отзыв',exact:true});
+ const input=page.locator('#inventory-device'),read=page.getByRole('button',{name:'Статус доступа',exact:true});
  const primary=page.getByRole('button',{name:'Открыть карточку',exact:true});
  const a=await primary.boundingBox(),b=await read.boundingBox();
  expect(a.y).toBe(b.y);
@@ -74,9 +74,9 @@ test('revocation distinguishes every NetBird state and rejects malformed replies
  for(const [state,label] of [
   ['untracked','Нет сведений об операциях с пиром.'],
   ['never_issued','В учтённых операциях пир не был зарегистрирован.'],
-  ['managed','Пир зарегистрирован и активен.'],
+  ['managed','Пир зарегистрирован.'],
   ['pending','Ожидается подтверждение отзыва пира.'],
-  ['blocked','Отзыв пира заблокирован. Требуется проверка администратора.'],
+  ['blocked','Операция с пиром заблокирована. Требуется проверка администратора.'],
   ['confirmed','Отзыв пира подтверждён.']
  ]){
   reply=result('device-a',state,state==='managed'?'active':'revoked');
@@ -85,6 +85,7 @@ test('revocation distinguishes every NetBird state and rejects malformed replies
   await expect(field(page,'access')).toHaveText(state==='managed'?'Активна':'Отозвана');
  }
  for(const invalid of [{device:'device-b'},{controlAccess:'active_session'},{netbirdPeer:'__proto__'},
+  {controlAccess:'revoked',netbirdPeer:'managed'},
   {netbirdPeer:['managed']},{proxyRevocation:'confirmed'},{proxyRevocation:undefined},{observedAtMs:0},
   {observedAtMs:1.5},{observedAtMs:String(observedAtMs)},{observedAtMs:Number.MAX_SAFE_INTEGER},
   {extra:'untrusted-sensitive-value'}]){
@@ -96,6 +97,63 @@ test('revocation distinguishes every NetBird state and rejects malformed replies
   await expect(field(page,'notice')).toContainText('некорректный результат');
   await cleared(page);
   await expect(page.locator('body')).not.toContainText('untrusted-sensitive-value');
+ }
+});
+
+test('NetBird registration stays distinct from connectivity across active devices and screen sizes',async({page,request})=>{
+ const reads=[],expected=[],device='current-'+'a'.repeat(56);
+ let reply;
+ await page.route('**/control/action',route=>{
+  const body=route.request().postDataJSON();
+  if(body.action!==action)return route.continue();
+  reads.push(body.payload);
+  return route.fulfill({json:reply});
+ });
+ await open(page,request);
+ const input=page.locator('#inventory-device'),read=field(page,'read'),view=field(page,'view');
+ await expect(read).toHaveAccessibleName('Статус доступа');
+ await expect(read).toHaveAccessibleDescription(/регистрацию в SYN443 и сведения о пире NetBird/);
+ await expect(read).toHaveAttribute('aria-controls','device-revocation-view');
+ await expect(field(page,'notice')).toHaveAttribute('role','status');
+ for(const width of [320,1440]){
+  await page.setViewportSize({width,height:800});
+  await input.fill(device);
+  await cleared(page);
+  for(const [state,label] of [
+   ['untracked','Нет сведений об операциях с пиром.'],
+   ['never_issued','В учтённых операциях пир не был зарегистрирован.'],
+   ['pending','Операция с пиром ещё не подтверждена.'],
+   ['blocked','Операция с пиром заблокирована. Требуется проверка администратора.'],
+   ['managed','Пир зарегистрирован.'],
+   ['confirmed','Отзыв пира подтверждён.']
+  ]){
+   reply=result(device,state,'active');
+   expected.push({id:device});
+   await read.press('Enter');
+   await expect(view).toBeVisible();
+   await expect(view).toHaveAccessibleName('Регистрация в SYN443 и NetBird');
+   await expect(field(page,'peer')).toHaveText(label);
+   await expect(field(page,'id')).toHaveText(device);
+   await expect(field(page,'access')).toHaveText('Активна');
+   await expect(view.getByText('Текущее подключение к NetBird проверьте в приложении на устройстве.')).toBeVisible();
+   expect(await view.evaluate(card=>{
+    const rect=card.getBoundingClientRect();
+    return document.documentElement.scrollWidth<=innerWidth&&rect.left>=0&&rect.right<=innerWidth&&
+     [...card.querySelectorAll('dd,p')].every(node=>node.clientWidth>0&&
+      node.scrollWidth<=node.clientWidth+1&&node.scrollHeight<=node.clientHeight+1);
+   })).toBe(true);
+  }
+  await input.fill('another-device');
+  await cleared(page);
+  await expect(field(page,'notice')).toBeEmpty();
+  reply=result('another-device','pending','revoked');
+  expected.push({id:'another-device'});
+  await read.click();
+  await expect(field(page,'id')).toHaveText('another-device');
+  await expect(field(page,'access')).toHaveText('Отозвана');
+  await expect(field(page,'peer')).toHaveText('Ожидается подтверждение отзыва пира.');
+  await expect(view).not.toContainText(device);
+  expect(reads).toEqual(expected);
  }
 });
 

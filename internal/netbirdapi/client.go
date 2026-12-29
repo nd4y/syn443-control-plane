@@ -370,13 +370,18 @@ func (c *Client) DisableOwnedWithObservation(ctx context.Context, tag, id string
 	return current, nil
 }
 
-// CreateOneOff is deliberately one attempt. The broker must first persist a
-// dispatched marker and use the same opaque operation tag after a lost reply.
+// SetupDispatch commits the broker's dispatch under its current lease and
+// returns the authorized send time. An error or zero time forbids the POST.
+type SetupDispatch func(context.Context) (time.Time, error)
+
+// CreateOneOff calls dispatch synchronously once after account verification,
+// immediately before the single creation attempt. The client deadline spans both
+// provider calls and the callback. A lost reply requires reconciliation.
 // Provider expiry is one day; a separate durable cleanup job must revoke at the
 // much shorter addressed-credential deadline, after use, or on authorization loss.
-func (c *Client) CreateOneOff(ctx context.Context, tag string, groups []string, now time.Time) (SetupKey, error) {
+func (c *Client) CreateOneOff(ctx context.Context, tag string, groups []string, dispatch SetupDispatch) (SetupKey, error) {
 	name, e := operationName(tag)
-	if e != nil || !validGroups(groups) || now.IsZero() {
+	if e != nil || !validGroups(groups) || dispatch == nil {
 		return SetupKey{}, failure("invalid_operation", false)
 	}
 	groups = append([]string(nil), groups...)
@@ -390,6 +395,13 @@ func (c *Client) CreateOneOff(ctx context.Context, tag string, groups []string, 
 		return SetupKey{}, e
 	}
 	body, _ := json.Marshal(map[string]any{"name": name, "type": "one-off", "expires_in": 86400, "auto_groups": groups, "usage_limit": 1, "ephemeral": false, "allow_extra_dns_labels": false})
+	if ctx.Err() != nil || c.closed.Load() {
+		return SetupKey{}, failure("cancelled", false)
+	}
+	now, err := dispatch(ctx)
+	if err != nil || now.IsZero() {
+		return SetupKey{}, failure("dispatch_rejected", false)
+	}
 	var wire keyWire
 	if e = c.request(ctx, "POST", "/api/setup-keys", body, &wire); e != nil {
 		return SetupKey{}, e

@@ -949,10 +949,12 @@
         "docs/overlay-broker.md",
         "internal/enrollment/broker_postgres_test.go",
         "internal/enrollment/process_postgres_test.go",
-        "tools/check_enrollment_release.py"
+        "tools/check_enrollment_release.py",
+        "internal/netbirdapi/client_test.go",
+        "internal/enrollment/broker_dispatch_postgres_test.go"
       ],
-      "implementationScope": "The publisher reserves an addressed reference only for an authorized resource and group grant. The isolated provider worker performs one-off enrollment over TLS without disclosing management authority to the API or device.",
-      "remainingScope": "Hosted lifecycle evidence for this revision, live provider registration and Android acceptance remain open."
+      "implementationScope": "The publisher reserves an addressed reference for an authorized resource and group grant. An isolated worker verifies the account before committing dispatch under a live lease. It can retry an account read, while an ambiguous creation only permits reconciliation. Management credentials stay in the worker.",
+      "remainingScope": "Live provider registration and Android interruption and retirement checks remain open for this revision."
     },
     {
       "id": "NB-04",
@@ -967,10 +969,12 @@
         "internal/enrollment/broker_postgres_test.go",
         "internal/enrollment/process_postgres_test.go",
         "internal/netbirdapi/revocation_test.go",
-        "tools/check_enrollment_release.py"
+        "tools/check_enrollment_release.py",
+        "internal/enrollment/broker_renewal_postgres_test.go",
+        "docs/overlay-delivery-design.md"
       ],
-      "implementationScope": "The worker records observed use before further provider calls. Fetch rejects closed broker entries. Publisher maintenance erases stale wrapped values without waiting for a device ACK and withdraws abandoned keys. Only confirmed unused keys qualify for renewal. Provider key deletion requires an account-bound absence check before the broker clears the record.",
-      "remainingScope": "Hosted SQL and process checks for this change, live provider use and interrupted mobile registration remain open."
+      "implementationScope": "The worker persists observed use and verifies deletion. Only a confirmed unused, cleared key permits renewal. Publisher maintenance erases stale envelopes and retains a closed address for a late abandonment even if wrapping never occurred. The API binds the ACK to one operation and exact body. A superseded broker fetch returns a conflict without the replacement secret.",
+      "remainingScope": "Live renewal across provider outages, physical interruption and same-peer continuity on Android remain open."
     },
     {
       "id": "NB-05",
@@ -995,10 +999,13 @@
       "text": "Отдельно показываются management, signal, relay, peers, выбранный upstream, ICE/P2P состояние, последнее рукопожатие, объём трафика и доступность назначенных ресурсов. Все разрешённые peers можно проверить ограниченным заданием; отсутствие ICMP не равно «peer выключен».",
       "status": "partial",
       "evidence": [
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "internal/deviceprovisioning/revocation_postgres_test.go",
+        "web-tests/control-revocation.spec.js",
+        "docs/overlay-broker.md"
       ],
-      "implementationScope": "Direct-first SDK/strict VLESS detour, local identity and bounded roster/probes.",
-      "remainingScope": "Managed peer credentials/retirement, DNS conflicts and full cellular matrix."
+      "implementationScope": "The device card distinguishes six broker summaries and active or revoked control access. Initial issuance and blocked operations do not imply peer removal. The console identifies the device as the source for connectivity evidence.",
+      "remainingScope": "Live peer and service observations, complete roster diagnostics and physical network transitions require Android acceptance."
     },
     {
       "id": "NB-07",

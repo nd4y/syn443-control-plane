@@ -101,6 +101,7 @@ function Devices() {
       </Title>
       <p id="inventory-help">
         Выберите устройство или введите ID из приложения.
+        Кнопка «Статус доступа» показывает регистрацию в SYN443 и сведения о пире NetBird.
       </p>
       <details id="devices-disclosure" open>
       <summary>Доступные устройства</summary>
@@ -204,14 +205,14 @@ function Devices() {
         </Button>
         <Button id="device-revocation-read" variant="secondary" type="button" isDisabled
           aria-describedby="inventory-help" aria-controls="device-revocation-view">
-          Проверить отзыв
+          Статус доступа
         </Button>
       </form>
       <p id="inventory-status" role="status" aria-atomic="true" tabIndex={-1}></p>
       <div id="device-revocation-notice" role="status" aria-atomic="true"></div>
       <section id="device-revocation-view" aria-labelledby="device-revocation-title" hidden>
         <Card isCompact>
-          <CardTitle component="h3" id="device-revocation-title">Проверка отзыва доступа</CardTitle>
+          <CardTitle component="h3" id="device-revocation-title">Регистрация в SYN443 и NetBird</CardTitle>
           <CardBody>
             <p>Устройство <strong id="device-revocation-id"></strong></p>
             <p>Время проверки <time id="device-revocation-time"></time></p>
@@ -222,16 +223,19 @@ function Devices() {
               </DescriptionListGroup>
               <DescriptionListGroup>
                 <DescriptionListTerm>Пир NetBird</DescriptionListTerm>
-                <DescriptionListDescription><span id="device-revocation-peer"></span></DescriptionListDescription>
+                <DescriptionListDescription>
+                  <span id="device-revocation-peer"></span>
+                  <p>Текущее подключение к NetBird проверьте в приложении на устройстве.</p>
+                </DescriptionListDescription>
               </DescriptionListGroup>
               <DescriptionListGroup>
                 <DescriptionListTerm>Внешние прокси</DescriptionListTerm>
                 <DescriptionListDescription>
-                  SYN443 не поддерживает отзыв выданных внешних профилей. Отзовите их у провайдера.
+                  SYN443 не поддерживает отзыв выданных внешних профилей. Для их отключения обратитесь к провайдеру.
                 </DescriptionListDescription>
               </DescriptionListGroup>
             </DescriptionList>
-            <p>Отзыв регистрации не подтверждает завершение всех сессий или отключение VPN на устройстве.</p>
+            <p>Статус регистрации не подтверждает завершение всех сессий или отключение VPN на устройстве.</p>
           </CardBody>
         </Card>
       </section>

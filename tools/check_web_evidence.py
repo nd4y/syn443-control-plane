@@ -294,6 +294,7 @@ expected.update({
     'mobile quarantine history rejects mismatched and nonterminal receipts without retaining stale data',
     'mobile revocation lookup works without an active device card',
     'revocation distinguishes every NetBird state and rejects malformed replies',
+    'NetBird registration stays distinct from connectivity across active devices and screen sizes',
     'revocation discards late reads on ID change, clear, navigation and logout',
     'revocation hides prior results on denied or expired sessions',
 })

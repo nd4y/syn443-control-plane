@@ -144,6 +144,15 @@ func TestRevocationStatusSummarizesEveryBrokerOperation(t *testing.T) {
 	check("unused retirement", "active", "never_issued")
 	seed("old", "retired", 1, true, true)
 	check("prior confirmed", "active", "confirmed")
+	// New enrollment is also pending on an active device, even with no
+	// retirement request. A previous deletion cannot describe this peer.
+	for _, state := range []string{"queued", "dispatched", "uncertain", "issued", "disabled"} {
+		seed("current-attempt", state, 0, false, false)
+		check("current "+state, "active", "pending")
+		if _, err := fixtureOwner.Exec(`DELETE FROM identity_overlay_broker WHERE device=$1 AND reference='current-attempt'`, n.target.Device); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// A valid historical retirement must not hide another operation with
 	// missing dispatch evidence, even if it has an apparent peer receipt.
 	for _, state := range []string{"registered", "established", "retired"} {

@@ -45,7 +45,11 @@ func (p *invitationBrokerProvider) Authority() (string, string) {
 	return p.binding.Address.ResourceID, "account-a"
 }
 
-func (p *invitationBrokerProvider) CreateOneOff(_ context.Context, tag string, groups []string, now time.Time) (netbirdapi.SetupKey, error) {
+func (p *invitationBrokerProvider) CreateOneOff(ctx context.Context, tag string, groups []string, dispatch netbirdapi.SetupDispatch) (netbirdapi.SetupKey, error) {
+	now, err := dispatch(ctx)
+	if err != nil || now.IsZero() {
+		return netbirdapi.SetupKey{}, enrollment.ErrConflict
+	}
 	p.creates++
 	if p.creates != 1 || !slices.Equal(groups, []string{"group-a"}) {
 		p.t.Fatal("another operation created a setup key or changed the approved groups")
