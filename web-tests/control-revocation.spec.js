@@ -447,11 +447,18 @@ test('lost device review expires from the start of the lookup',async({page,reque
  await expect(field(page,'apply')).toBeDisabled();
  await field(page,'confirm').fill(id);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- await page.clock.fastForward(174999);
- await expect(field(page,'apply')).toBeEnabled();
- await page.clock.fastForward(1);
- await reviewGone(page);
- await expect(field(page,'notice')).toContainText('Три минуты истекли');
+ // The SQL audit predates the observation. Its timestamp is rounded down to seconds.
+ for(const offset of [6000,950]){
+  if(offset!==6000){
+   sample=observedAtMs+offset;
+   await confirmDevice(page,id);
+  }
+  await page.clock.fastForward(173999);
+  await expect(field(page,'apply')).toBeEnabled();
+  await page.clock.fastForward(1);
+  await reviewGone(page);
+  await expect(field(page,'notice')).toContainText('Три минуты истекли');
+ }
  sample=observedAtMs-30000;
  await confirmDevice(page,id);
  // Conservative age is 30 s at response origin, plus 1 s precision and 5 s in transit.
@@ -591,15 +598,17 @@ test('lost device MFA and denial never replay a write',async({page,request})=>{
 
 test('lost device conflict and uncertain receipts require another explicit check',async({page,request})=>{
  const id='device-a',reads=[],writes=[];
- let response;
+ let response,committed=false;
  await page.route('**/control/action',route=>{
   const op=route.request().postDataJSON();
-  if(op.action===action){reads.push(op);return respond(route,result(id,'pending','active'));}
+  if(op.action==='configuration.devices.list')return route.fulfill({json:inventory([id,'device-b'])});
+  if(op.action===action){reads.push(op);return respond(route,result(id,'pending',committed?'revoked':'active'));}
   if(op.action!==blockAction)return route.continue();
   writes.push(op);
   return route.fulfill({headers:clockHeaders,...response(op)});
  });
  await open(page,request);
+ await expect(page.locator('#device-rows tr')).toHaveCount(2);
  await page.locator('#inventory-device').fill(id);
  await field(page,'read').click();
  for(const [index,reply] of [
@@ -620,6 +629,21 @@ test('lost device conflict and uncertain receipts require another explicit check
   await expect(field(page,'access')).toHaveText('Активна');
   expect(writes).toHaveLength(index+1);expect(reads).toHaveLength(index+2);
  }
+ // The write reached the server but the proxy lost the acknowledgement.
+ const posted=writes.length,lookups=reads.length;
+ response=()=>{committed=true;return {status:503,json:{}};};
+ await field(page,'start').click();await field(page,'confirm').fill(id);
+ await field(page,'apply').click();
+ await expect(field(page,'notice')).toContainText('Результат блокировки неизвестен');
+ await reviewGone(page);
+ await expect(page.locator('#device-rows tr')).toHaveCount(2);
+ expect(writes).toHaveLength(posted+1);expect(reads).toHaveLength(lookups);
+ await field(page,'verify').click();
+ await expect(field(page,'access')).toHaveText('Отозвана');
+ await reviewGone(page);
+ await expect(page.locator('#device-rows tr')).toHaveCount(1);
+ await expect(page.locator('#device-rows tr')).toHaveAttribute('data-id','device-b');
+ expect(reads).toHaveLength(lookups+1);expect(writes).toHaveLength(posted+1);
 });
 
 test('lost device late write cannot update another visit',async({page,request})=>{

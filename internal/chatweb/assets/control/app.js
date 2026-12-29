@@ -3503,8 +3503,10 @@ async function requestRevocation(record,operation){
  const lower=Date.parse(rawDate),transit=performance.now()-record.startMono;
  if(!supportStatusTimestamp(lower)||new Date(lower).toUTCString()!==rawDate||
   transit<0||observed<lower-30000||observed>lower+1000+transit)throw Error('revocation_time');
- // A response already aged within the allowed skew cannot grant another full three minutes.
- record.initialAge=Math.max(0,lower+1000-observed);
+ // The committed read is dated in whole seconds before the observation.
+ // Reserve its precision even when the observation is ahead of the HTTP date.
+ const precision=operation.action==='configuration.revocation.get'?1000:0;
+ record.initialAge=Math.max(precision,lower+1000-observed);
  if(revocationRemaining(record)<=0)throw Error('revocation_time');
  return result;
 }
