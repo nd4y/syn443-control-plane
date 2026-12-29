@@ -34,7 +34,6 @@ func nativeRefreshBody(token string) string {
 }
 
 func (a *nativeAuthorization) refresh(t *testing.T, previous nativeTokenPair) nativeTokenPair {
-	t.Helper()
 	thumb, err := identity.PublicJWK(&a.key.PublicKey).Thumbprint()
 	if err != nil || thumb != previous.thumb {
 		t.Fatal("native refresh key mismatch")
@@ -45,7 +44,6 @@ func (a *nativeAuthorization) refresh(t *testing.T, previous nativeTokenPair) na
 var nativeScopeName = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 func nativeScopes(t *testing.T, raw string) map[string]bool {
-	t.Helper()
 	scopes := make(map[string]bool)
 	for _, name := range strings.Split(raw, " ") {
 		if !nativeScopeName.MatchString(name) || scopes[name] || len(scopes) >= 32 {
@@ -63,7 +61,6 @@ func nativePrintable(raw string, lower, upper int) bool {
 // Exercise both OAuth grants with the mobile client's nonce and retry contract.
 // The browser's SSO cookies are not available to the mobile token exchange.
 func (a *nativeAuthorization) exchange(t *testing.T, body, nonce, thumb string, strong bool, previous *nativeTokenPair) nativeTokenPair {
-	t.Helper()
 	if len(body) == 0 || len(body) > 8192 {
 		t.Fatal("native token form exceeds mobile limit")
 	}
@@ -124,21 +121,37 @@ func (a *nativeAuthorization) exchange(t *testing.T, body, nonce, thumb string, 
 		pair := nativeTokenPair{nonce: nonce, thumb: thumb}
 		var kind string
 		var expires, refreshExpires int64
-		if json.Unmarshal(fields["token_type"], &kind) != nil || kind != "DPoP" ||
-			json.Unmarshal(fields["access_token"], &pair.access) != nil || !nativePrintable(pair.access, 24, 16384) ||
-			json.Unmarshal(fields["refresh_token"], &pair.refresh) != nil || !nativePrintable(pair.refresh, 24, 16384) ||
-			pair.access == pair.refresh || len(nativeRefreshBody(pair.refresh)) > 8192 ||
-			json.Unmarshal(fields["expires_in"], &expires) != nil || expires < 1 || expires > 600 ||
-			json.Unmarshal(fields["refresh_expires_in"], &refreshExpires) != nil || refreshExpires < 1 || refreshExpires > 86400 {
-			t.Fatal("native mobile token pair or lifetime mismatch")
+		if json.Unmarshal(fields["token_type"], &kind) != nil || kind != "DPoP" {
+			t.Fatal("native DPoP token type missing")
+		}
+		if json.Unmarshal(fields["access_token"], &pair.access) != nil || !nativePrintable(pair.access, 24, 16384) {
+			t.Fatal("native access token shape")
+		}
+		if json.Unmarshal(fields["refresh_token"], &pair.refresh) != nil || !nativePrintable(pair.refresh, 24, 16384) ||
+			pair.access == pair.refresh || len(nativeRefreshBody(pair.refresh)) > 8192 {
+			t.Fatal("native refresh token shape")
+		}
+		if json.Unmarshal(fields["expires_in"], &expires) != nil || expires < 1 || expires > 600 {
+			t.Fatal("native access token lifetime")
+		}
+		if json.Unmarshal(fields["refresh_expires_in"], &refreshExpires) != nil || refreshExpires < 1 || refreshExpires > 86400 {
+			t.Fatal("native refresh token lifetime")
 		}
 		if previous != nil && (pair.access == previous.access || pair.refresh == previous.refresh) {
 			t.Fatal("native refresh did not rotate both tokens")
 		}
 		principal, err := a.provider.Verify(t.Context(), pair.access, now)
-		if err != nil || principal.Issuer != a.f.issuer || principal.Subject != a.f.userID || principal.Thumbprint != thumb ||
-			!principal.HasScope("openid") || !principal.HasScope("syn443.control") || principal.HasScope("offline_access") {
-			t.Fatal("native token issuer, subject, key or scope mismatch")
+		if err != nil {
+			t.Fatal("native signed token rejected")
+		}
+		if principal.Issuer != a.f.issuer || principal.Subject != a.f.userID || principal.Thumbprint != thumb {
+			t.Fatal("native token issuer, subject or key mismatch")
+		}
+		if !principal.HasScope("openid") {
+			t.Fatal("missing OpenID scope")
+		}
+		if !principal.HasScope("syn443.control") || principal.HasScope("offline_access") {
+			t.Fatal("native control scope mismatch")
 		}
 		// Check the authenticated claim explicitly. No unsigned client hint or
 		// browser assurance setting may replace the native client's signed ACR.
@@ -156,10 +169,17 @@ func (a *nativeAuthorization) exchange(t *testing.T, body, nonce, thumb string, 
 			}
 		}
 		signedUntil := principal.MFAUntil(bootstrap.AdminAssuranceACR, now)
-		if principal.ControlMFAUntil("2", now) != signedUntil || principal.MFAUntil("2", now) != 0 ||
-			principal.ControlMFAUntil(bootstrap.AdminAssuranceACR, now) != 0 ||
-			(previous == nil && (signedUntil > 0) != strong) || (previous != nil && principal.AuthTime > previous.authTime) {
+		if principal.ControlMFAUntil("2", now) != signedUntil {
+			t.Fatal("native control context mismatch")
+		}
+		if principal.MFAUntil("2", now) != 0 || principal.ControlMFAUntil(bootstrap.AdminAssuranceACR, now) != 0 {
+			t.Fatal("native context accepted for a different policy")
+		}
+		if previous == nil && (signedUntil > 0) != strong {
 			t.Fatal("native signed assurance mismatch")
+		}
+		if previous != nil && principal.AuthTime > previous.authTime {
+			t.Fatal("native refresh advanced auth time")
 		}
 		pair.authTime = principal.AuthTime
 		if principal.Expires < lower.Unix()+expires-1 || principal.Expires > upper.Unix()+expires+1 {
@@ -179,7 +199,6 @@ func (a *nativeAuthorization) exchange(t *testing.T, body, nonce, thumb string, 
 }
 
 func nativeAccessAudience(t *testing.T, value any) {
-	t.Helper()
 	values, ok := value.([]any)
 	if !ok {
 		values = []any{value}
@@ -198,13 +217,17 @@ func nativeAccessAudience(t *testing.T, value any) {
 }
 
 func (a *nativeAuthorization) verifyNativeID(t *testing.T, pair nativeTokenPair, idToken string, initial bool, lower, upper time.Time) {
-	t.Helper()
 	f := *a.f
 	f.t = t
 	id := f.verified(idToken)
 	value, hasNonce := id["nonce"]
-	if id["aud"] != bootstrap.AdminClientID || id["azp"] != bootstrap.AdminClientID ||
-		(initial || hasNonce) && value != pair.nonce {
+	if id["aud"] != bootstrap.AdminClientID {
+		t.Fatal("native ID token audience mismatch")
+	}
+	if id["azp"] != bootstrap.AdminClientID {
+		t.Fatal("native ID token authorized party mismatch")
+	}
+	if (initial || hasNonce) && value != pair.nonce {
 		t.Fatal("native ID token callback binding failed")
 	}
 	if initial {

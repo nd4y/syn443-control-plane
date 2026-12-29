@@ -144,7 +144,7 @@ func (a *nativeAuthorization) nextOTP(t *testing.T) string {
 // No JWT is minted by the fixture. ACR, AMR and auth_time come from completed
 // real Keycloak authenticators, and the production Provider verifies them.
 func (a *nativeAuthorization) login(t *testing.T, strong bool) nativeTokenPair {
-	t.Helper()
+	// Keep the failing source line visible in the redacted Actions receipt.
 	f := *a.f
 	f.t = t
 	verifier, state, nonce := random(), random(), random()
@@ -189,8 +189,13 @@ func (a *nativeAuthorization) login(t *testing.T, strong bool) nativeTokenPair {
 		t.Fatal("native callback origin failed")
 	}
 	query, err := url.ParseQuery(u.RawQuery)
-	if err != nil || query.Get("state") != state || query.Get("iss") != f.issuer ||
-		query.Get("code") == "" || len(query.Get("code")) > 4096 {
+	if err != nil || query.Get("state") != state {
+		t.Fatal("native state mismatch")
+	}
+	if query.Get("iss") != f.issuer {
+		t.Fatal("native callback issuer mismatch")
+	}
+	if query.Get("code") == "" || len(query.Get("code")) > 4096 {
 		t.Fatal("native callback binding failed")
 	}
 	for name, values := range query {
