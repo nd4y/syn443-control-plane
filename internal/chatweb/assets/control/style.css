@@ -489,7 +489,7 @@ pre:not(:empty) {
 #invite-qr{display:block;max-width:min(100%,28rem);height:auto;image-rendering:pixelated}
 #invite-qr[hidden]{display:none}
 #invite-link{width:100%;overflow-wrap:anywhere}
-#invite-detail,#invite-confirm-text{overflow-wrap:anywhere}
+#invite-detail,#invite-confirm-text,#invite-recipient dd,#invite-retry-summary{overflow-wrap:anywhere}
 @media(max-width:1000px){.support-grid{grid-template-columns:minmax(0,1fr)}}
 
 #support-incident-result { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }

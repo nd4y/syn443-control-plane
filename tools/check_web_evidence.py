@@ -324,6 +324,10 @@ expected.update({
     'expired invitation review blocks approval and revocation even when the final button was already open',
     'invitation MFA and lost receipts require a fresh read before another phone confirmation',
     'expired invitation issue retry releases the form without a second write',
+    'mobile invitation checks the selected recipient and caps the confirmed lifetime',
+    'invitation recipient rejects malformed or foreign reviews and retains manual entry',
+    'invitation recipient review expires before confirmation and cannot follow a different owner or session',
+    'checked invitation retries only the original explicit issue after a lost reply',
 })
 require_chat_cases(cases)
 expected.update({

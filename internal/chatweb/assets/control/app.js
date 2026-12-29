@@ -1085,11 +1085,12 @@ function erase(){
  clearSourceSnapshot();
  for(const id of ['sources','inventory-status'])$(id).replaceChildren();
 }
-async function request(path,body,signal,readHeaders,expectedStatus){
+async function request(path,body,signal,readHeaders,expectedStatus,recipientRead=false){
  const epoch=sessionEpoch,checkSession=()=>{if(epoch!==sessionEpoch)throw Error('stale_session');};
  const raw=typeof body==='string'?body:JSON.stringify(body);
  if(path===sourceImportPath?raw.length>14*1024*1024+65536:new TextEncoder().encode(raw).length>278528)throw Error('size');
  if(path===assignedRouteResultPath&&new TextEncoder().encode(raw).length>4096)throw Error('size');
+ if(recipientRead&&(path!=='/control/action'||new TextEncoder().encode(raw).length>1024))throw Error('size');
  const controller=new AbortController(),abort=()=>controller.abort();
  if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
  let timedOut=false,endedSession=false;
@@ -1124,7 +1125,7 @@ async function request(path,body,signal,readHeaders,expectedStatus){
  }
  if(!response.ok)throw Error(response.status===409?'conflict':response.status===400?'invalid':response.status===404?'not_found':'network');
  if(expectedStatus!==undefined&&response.status!==expectedStatus)throw Error('invalid_reply');
- const value=path===assignedRouteResultPath?await readAssignedRouteResultJSON(response,controller.signal):path===routeConditionsPreviewPath?await readRouteConditionsPreviewJSON(response,controller.signal):await response.json();
+ const value=recipientRead?await readAssignedRouteResultJSON(response,controller.signal,1024):path===assignedRouteResultPath?await readAssignedRouteResultJSON(response,controller.signal):path===routeConditionsPreviewPath?await readRouteConditionsPreviewJSON(response,controller.signal):await response.json();
  checkSession();
  if(signal?.aborted)throw Error('cancelled');
  readHeaders?.(response.headers);
@@ -1138,7 +1139,7 @@ async function request(path,body,signal,readHeaders,expectedStatus){
  }
  finally{clearTimeout(deadline);signal?.removeEventListener('abort',abort);}
 }
-// Only the fixed retained-result path uses this small JSON response bound.
+// Retained results and exact recipient reads have separate, small response bounds.
 async function readAssignedRouteResultJSON(response,signal,limit=4096){
  if(!Number.isInteger(limit)||limit<1||limit>4096||response.headers.get('Content-Type')!=='application/json'||!response.body){
   if(response.body)await response.body.cancel().catch(()=>{});
@@ -1159,7 +1160,8 @@ async function readAssignedRouteResultJSON(response,signal,limit=4096){
 const envelope=(action,payload)=>JSON.stringify({version:1,action,requestId:crypto.randomUUID(),payload});
 export async function sendInvitation(body,signal){
  if(!authenticated)throw Error('login');
- try{return await request('/control/action',body,signal);}
+ const read=JSON.parse(body).action==='invite.recipient.get';
+ try{return await request('/control/action',body,signal,undefined,read?200:undefined,read);}
  catch(error){
   if(!authenticated&&error.message==='login')status('Сессия завершена. Войдите снова.','danger');
   if(!authenticated&&error.message==='denied')status('Доступ отозван или недостаточно прав.','danger');
@@ -1858,6 +1860,7 @@ function clearUserLookup(close=false){
 function setDeviceOwner(owner){
  if(owner!==''&&!ownerId(owner))throw Error('invalid');
  deviceOwner=owner;
+ $('invite-owner').dataset.selectedOwner=owner;
  $('device-owner-scope').hidden=!owner;
  $('device-owner-label').textContent=owner?'Устройства пользователя '+owner:'';
  $('search-devices-label').textContent=owner?'Найти по началу ID у пользователя':'Найти по началу ID во всей базе';

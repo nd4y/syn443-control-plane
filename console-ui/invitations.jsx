@@ -8,14 +8,35 @@ export function Invitations() {
     <form id="invite-issue-form" autoComplete="off">
       <fieldset id="invite-issue-fields"><legend>Привязать новое устройство</legend>
         <label htmlFor="invite-owner">ID получателя</label>
-        <TextInput id="invite-owner" maxLength={43} isRequired />
-        <label htmlFor="invite-grant">Отпечаток назначения получателя</label>
-        <TextInput id="invite-grant" maxLength={43} isRequired />
-        <label htmlFor="invite-service">Сервис привязки</label>
-        <TextInput id="invite-service" maxLength={64} isRequired />
-        <label htmlFor="invite-revision">Версия описания сервиса</label>
-        <input id="invite-revision" type="number" min="1" step="1" required />
-        <label htmlFor="invite-ttl">Срок ссылки, минут</label>
+        <TextInput id="invite-owner" maxLength={43} spellCheck={false} aria-describedby="invite-owner-help" isRequired />
+        <p id="invite-owner-help">Введите ID из 43 символов и запросите назначение. Проверка не создаёт приглашение.</p>
+        <Button id="invite-use-owner" type="button" variant="link" hidden>Подставить выбранного пользователя</Button>
+        <Button id="invite-lookup" type="button" variant="primary" aria-controls="invite-recipient">
+          Проверить назначение
+        </Button>
+        <p id="invite-lookup-status" role="status" aria-atomic="true" />
+        <div id="invite-recipient" hidden>
+          <Title id="invite-recipient-title" headingLevel="h2" size="lg" tabIndex={-1}>Сверьте назначение</Title>
+          <dl>
+            <dt>Получатель</dt><dd id="invite-recipient-owner" />
+            <dt>Отпечаток назначения</dt><dd id="invite-recipient-grant" />
+            <dt>Сервис привязки</dt><dd id="invite-recipient-service" />
+            <dt>Версия описания сервиса</dt><dd id="invite-recipient-revision" />
+            <dt>Время проверки</dt><dd id="invite-recipient-observed" />
+            <dt>Предельный срок ссылки</dt><dd id="invite-recipient-expiry" />
+          </dl>
+        </div>
+        <Button id="invite-manual" type="button" variant="link" aria-controls="invite-manual-fields">Ввести параметры вручную</Button>
+        <div id="invite-manual-fields" hidden>
+          <p>Если сервер не поддерживает проверку, введите параметры вручную.</p>
+          <label htmlFor="invite-grant">Отпечаток назначения получателя</label>
+          <TextInput id="invite-grant" maxLength={43} isRequired />
+          <label htmlFor="invite-service">Сервис привязки</label>
+          <TextInput id="invite-service" maxLength={64} isRequired />
+          <label htmlFor="invite-revision">Версия описания сервиса</label>
+          <input id="invite-revision" type="number" min="1" step="1" required />
+        </div>
+        <label id="invite-ttl-label" htmlFor="invite-ttl">Срок ссылки, минут</label>
         <input id="invite-ttl" type="number" min="1" max="10" step="1" defaultValue="10" required />
         <Button id="invite-issue" type="submit" variant="primary">Выпустить приглашение</Button>
       </fieldset>
@@ -70,6 +91,19 @@ const failures = {
 };
 const openStates=['issued','pending_approval','provisioning','ready'];
 const matchesID=value=>typeof value==='string'&&opaque.test(value);
+const serviceID=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(value);
+const localTime=seconds=>new Date(seconds*1000).toLocaleString('ru-RU');
+const recipientFields=['owner','grantHash','serviceId','bootstrapRevision','observedAt','maximumExpires'];
+
+function validRecipient(result,owner){
+  return result!==null&&typeof result==='object'&&!Array.isArray(result)&&
+    Object.keys(result).length===recipientFields.length&&recipientFields.every(key=>Object.hasOwn(result,key))&&
+    result.owner===owner&&matchesID(result.grantHash)&&
+    serviceID(result.serviceId)&&Number.isSafeInteger(result.bootstrapRevision)&&result.bootstrapRevision>0&&
+    Number.isSafeInteger(result.observedAt)&&result.observedAt>0&&
+    Number.isSafeInteger(result.maximumExpires)&&result.maximumExpires<=253402300799&&
+    result.maximumExpires>result.observedAt&&result.maximumExpires-result.observedAt<=600;
+}
 
 function drawQR(canvas,link) {
   // Four modules of quiet zone on all sides. No request or data URL carries the link.
@@ -103,11 +137,54 @@ function validLink(value,service) {
 export function connectInvitations(send) {
   const $=name=>document.getElementById('invite-'+name);
   const section=$('status').closest('.workspace-page'),workspace=document.getElementById('workspace');
-  const visible=()=>!document.hidden&&!section.hidden&&!workspace.hidden;
+  const visible=()=>!document.hidden&&!section.hidden&&!workspace.hidden&&location.hash==='#invites-title';
   const now=()=>Math.floor(Date.now()/1000);
+  const selectedOwner=()=>$('owner').dataset.selectedOwner||'';
   let epoch=0,active=null,pending=null,confirm=null,view=null,expiry=null,delivery=null,wasVisible=visible();
   let viewExpiry=null,issueExpiry=null;
+  let selection=selectedOwner(),lookup=null,recipient=null,recipientExpiry=null;
   function message(text){$('status').textContent=text;}
+  function clearRecipient(){
+    clearTimeout(recipientExpiry);recipientExpiry=null;recipient=null;
+    $('recipient').hidden=true;$('manual-fields').hidden=true;$('lookup-status').textContent='';
+    for(const field of $('recipient').querySelectorAll('dd'))field.textContent='';
+    for(const field of ['grant','service','revision'])$(field).value='';
+    $('ttl-label').textContent='Срок ссылки, минут';$('ttl').max='10';$('ttl').value='10';
+  }
+  // The maximum is an absolute server deadline, not a new lifetime starting
+  // when the response arrives. A backward clock change must not extend it.
+  function remaining(review,until=review.maximumExpires){
+    const current=Date.now(),elapsed=performance.now()-review.start;
+    if(current<review.wall||elapsed<0)return 0;
+    return Math.min(until*1000-current,(until-review.observedAt)*1000-elapsed);
+  }
+  function expireRecipient(){
+    if(!recipient)return;
+    const wait=remaining(recipient);
+    if(wait>0){recipientExpiry=setTimeout(expireRecipient,Math.ceil(wait));return;}
+    const refocus=$('recipient').contains(document.activeElement)||$('confirm').contains(document.activeElement);
+    if(confirm?.action==='invite.issue'){confirm=null;$('confirm-text').textContent='';}
+    clearRecipient();
+    $('lookup-status').textContent='Срок проверки истёк. Проверьте назначение заново.';
+    controls();
+    if(refocus&&visible())$('lookup').focus();
+  }
+  function showRecipient(review){
+    recipient=review;
+    $('recipient-owner').textContent=review.owner;
+    $('recipient-grant').textContent=review.grantHash;
+    $('recipient-service').textContent=review.serviceId;
+    $('recipient-revision').textContent=String(review.bootstrapRevision);
+    $('recipient-observed').textContent=localTime(review.observedAt);
+    $('recipient-expiry').textContent=localTime(review.maximumExpires);
+    $('ttl-label').textContent='Срок ссылки с момента проверки, секунд';
+    $('ttl').max=String(review.maximumExpires-review.observedAt);
+    $('ttl').value=$('ttl').max;
+    $('lookup-status').textContent='Назначение получено. Приглашение ещё не выпущено.';
+    $('manual-fields').hidden=true;$('recipient').hidden=false;
+    expireRecipient();
+    if(recipient)$('recipient-title').focus();
+  }
   function conceal(){
     clearTimeout(expiry);expiry=null;delivery=null;$('copy-status').textContent='';$('link').value='';$('expiry').textContent='';
     $('qr').width=$('qr').height=0;$('delivery').hidden=true;
@@ -130,7 +207,19 @@ export function connectInvitations(send) {
       }
     }
     const locked=!!(active||pending||confirm);
-    $('issue-fields').disabled=locked;$('id').disabled=locked;$('inspect').disabled=locked;
+    // Keep the recipient editable while its read is in flight. Changing it
+    // cancels the read, without ever dispatching a request for the new ID.
+    $('issue-fields').disabled=locked&&!lookup;
+    $('use-owner').hidden=!matchesID(selection);
+    $('lookup').disabled=locked||!matchesID($('owner').value);
+    const manual=!$('manual-fields').hidden;
+    $('manual').hidden=manual;
+    $('manual').disabled=locked||!matchesID($('owner').value);
+    for(const field of ['grant','service','revision'])$(field).disabled=!manual||!!lookup;
+    const showIssue=!!recipient||manual;
+    $('ttl-label').hidden=$('ttl').hidden=$('issue').hidden=!showIssue;
+    $('ttl').disabled=$('issue').disabled=!showIssue||!!lookup;
+    $('id').disabled=locked;$('inspect').disabled=locked;
     $('pair-code').disabled=locked;$('revoke').disabled=locked;
     $('approve').disabled=locked||!view||!/^\d{6}$/.test($('pair-code').value);
     $('pending').hidden=!pending||!!active;$('confirm').hidden=!confirm;
@@ -155,17 +244,20 @@ export function connectInvitations(send) {
   function reset(keepIssue=false){
     const retry=keepIssue&&pending?.action==='invite.issue'&&pending.payload.expires>now()?pending:null;
     const rememberedId=keepIssue&&opaque.test($('id').value)?$('id').value:'';
-    epoch++;active?.abort();active=null;pending=retry;confirm=null;clearView();conceal();
+    epoch++;active?.abort();active=null;lookup=null;pending=retry;confirm=null;clearView();conceal();clearRecipient();
     $('confirm-text').textContent='';$('issue-form').reset();$('read-form').reset();message('');controls();
     $('id').value=rememberedId;
   }
   function sync(){
-    const next=visible();if(wasVisible&&!next)reset(!workspace.hidden);
+    const next=visible();
+    if(selection!==selectedOwner()){selection=selectedOwner();reset();}
+    else if(wasVisible&&!next)reset(!workspace.hidden);
     if(next&&pending?.action==='invite.issue')controls();
     wasVisible=next;
   }
   const observer=new MutationObserver(sync);
   for(const element of [workspace,section])observer.observe(element,{attributes:true,attributeFilter:['hidden']});
+  observer.observe($('owner'),{attributes:true,attributeFilter:['data-selected-owner']});
   document.addEventListener('visibilitychange',sync);
   window.addEventListener('syn443-console-session-ended',()=>reset());
   window.addEventListener('pagehide',event=>reset(event.persisted&&!workspace.hidden));
@@ -206,8 +298,50 @@ export function connectInvitations(send) {
     $('delivery').hidden=false;expiry=setTimeout(conceal,Math.max(0,result.expires*1000-Date.now()));
   }
   function body(action,payload){return {version:1,action:'invite.'+action,requestId:crypto.randomUUID(),payload};}
+  async function checkRecipient(){
+    if(!visible()||active||pending||confirm||selection!==selectedOwner())return;
+    const owner=$('owner').value;
+    if(!matchesID(owner))return;
+    const own=new AbortController(),visit=epoch,wall=Date.now(),start=performance.now();
+    const current=()=>visit===epoch&&active===own&&visible()&&!own.signal.aborted&&
+      selection===selectedOwner()&&$('owner').value===owner;
+    clearView();conceal();clearRecipient();message('');
+    lookup=own;active=own;controls();
+    $('lookup-status').textContent='Проверяем назначение…';
+    try{
+      const result=await send(JSON.stringify(body('recipient.get',{owner})),own.signal);
+      if(!current())return;
+      if(!validRecipient(result,owner)||result.observedAt>now()+30)throw Error('invalid_reply');
+      showRecipient({...result,wall,start});
+    }catch(error){
+      if(!current())return;
+      $('lookup-status').textContent=({
+        reauth:'Подтвердите вход и проверьте назначение заново.',
+        conflict:'Назначение изменилось или недоступно. Проверьте получателя.',
+        invalid:'Проверьте ID получателя. На прежней версии сервера введите параметры вручную.',
+        not_found:'Проверка недоступна. Проверьте ID или введите параметры вручную.',
+        invalid_reply:'Параметры назначения не подтверждены. Проверьте назначение заново.',
+      })[error.message]||'Не удалось проверить назначение. Повторите проверку.';
+    }finally{
+      if(active===own){active=null;lookup=null;controls();}
+    }
+  }
   async function perform(operation){
-    if(!visible()||active)return;
+    if(!visible()||active||selection!==selectedOwner())return;
+    if(operation.action==='invite.issue'&&recipient){
+      const p=operation.payload;
+      if($('owner').value!==recipient.owner||p.owner!==recipient.owner||p.grantHash!==recipient.grantHash||
+        p.serviceId!==recipient.serviceId||p.bootstrapRevision!==recipient.bootstrapRevision||
+        p.expires!==recipient.observedAt+$('ttl').valueAsNumber||p.expires>recipient.maximumExpires||
+        remaining(recipient,p.expires)<=0){
+        confirm=null;$('confirm-text').textContent='';clearRecipient();controls();
+        $('lookup-status').textContent='Данные изменились или срок истёк. Проверьте назначение заново.';
+        return;
+      }
+      // Only a lost write may retain the exact envelope. Never turn its
+      // recipient observation into authority to issue a second invitation.
+      clearRecipient();
+    }
     if(operation.action==='invite.issue'&&operation.payload.expires<=now()){
       pending=null;confirm=null;message('Срок запроса истёк. Выпустите новое приглашение.');controls();return;
     }
@@ -222,7 +356,7 @@ export function connectInvitations(send) {
     if(issue)pending=operation;controls();
     try{
       const result=await send(JSON.stringify(operation),own.signal);
-      if(start!==epoch||!visible()||own.signal.aborted)return;
+      if(start!==epoch||!visible()||own.signal.aborted||selection!==selectedOwner())return;
       if(operation.action==='invite.issue')showIssued(result,operation);
       else showView(result,operation.payload.id);
       pending=null;message(operation.action==='invite.issue'?'Приглашение выпущено.':'Состояние обновлено.');
@@ -243,21 +377,58 @@ export function connectInvitations(send) {
     if(!visible()||active||pending||confirm)return;
     confirm=operation;$('confirm-text').textContent=text;controls();$('confirm-yes').focus();
   }
+  function ownerChanged(){
+    const owner=$('owner').value;
+    if(active||pending||confirm){reset();$('owner').value=owner;}
+    else{clearView();conceal();clearRecipient();message('');}
+    controls();
+  }
+  $('use-owner').onclick=()=>{
+    if(!visible()||(active&&!lookup)||pending||confirm||!matchesID(selection)||selection!==selectedOwner())return;
+    $('owner').value=selection;ownerChanged();$('lookup').focus();
+  };
+  $('lookup').onclick=checkRecipient;
+  $('manual').onclick=()=>{
+    if(!visible()||active||pending||confirm||!matchesID($('owner').value)||selection!==selectedOwner())return;
+    clearRecipient();$('manual-fields').hidden=false;controls();$('grant').focus();
+  };
   $('issue-form').onsubmit=event=>{
     event.preventDefault();
-    const owner=$('owner').value,grantHash=$('grant').value,serviceId=$('service').value,
-      ttl=$('ttl').valueAsNumber,bootstrapRevision=$('revision').valueAsNumber;
-    if(!opaque.test(owner)||!opaque.test(grantHash)||!/^[A-Za-z0-9_-]{1,64}$/.test(serviceId)||
+    if(!visible()||active||pending||confirm||selection!==selectedOwner())return;
+    const owner=$('owner').value,ttl=$('ttl').valueAsNumber;
+    if(recipient){
+      const {grantHash,serviceId,bootstrapRevision,observedAt,maximumExpires}=recipient;
+      if(owner!==recipient.owner||remaining(recipient)<=0){
+        clearRecipient();controls();
+        $('lookup-status').textContent='Данные изменились или срок истёк. Проверьте назначение заново.';
+        return;
+      }
+      const expires=observedAt+ttl;
+      if(!Number.isSafeInteger(ttl)||ttl<1||expires>maximumExpires||remaining(recipient,expires)<=0){
+        $('lookup-status').textContent='Выберите действующий срок от проверки или повторите проверку.';
+        $('ttl').focus();return;
+      }
+      ask(body('issue',{owner,grantHash,serviceId,bootstrapRevision,expires}),
+        'Выпустить ссылку для получателя '+owner+' через сервис '+serviceId+' до '+localTime(expires)+'?');
+      return;
+    }
+    if($('manual-fields').hidden)return;
+    const grantHash=$('grant').value,serviceId=$('service').value,bootstrapRevision=$('revision').valueAsNumber;
+    if(!opaque.test(owner)||!opaque.test(grantHash)||!serviceID(serviceId)||
       !Number.isSafeInteger(bootstrapRevision)||bootstrapRevision<1||!Number.isInteger(ttl)||ttl<1||ttl>10){
       message('Проверьте получателя, назначение, сервис и срок.');return;
     }
     ask(body('issue',{owner,grantHash,serviceId,bootstrapRevision,expires:now()+ttl*60}),
       'Выпустить ссылку на '+ttl+' мин. для получателя '+owner+'?');
   };
-  $('issue-form').oninput=()=>{clearView();conceal();message('');controls();};
+  $('issue-form').oninput=event=>{
+    if(event.target===$('owner')){ownerChanged();return;}
+    clearView();conceal();message('');controls();
+  };
   $('read-form').onsubmit=event=>{
     event.preventDefault();if(active||pending||confirm)return;
     const id=$('id').value;if(!opaque.test(id)){message('Введите ID приглашения.');return;}
+    if(recipient)clearRecipient();
     clearView();void perform(body('get',{id,version:1}));
   };
   $('id').oninput=()=>{clearView();conceal();controls();};

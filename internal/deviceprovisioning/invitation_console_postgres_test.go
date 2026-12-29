@@ -46,11 +46,14 @@ func TestSQLInvitationConsoleActionsRequireValidReadVersionAndCurrentAuthority(t
 
 	uri := f.admin.ControlOrigin + "/v1/control/action"
 	sequence := 0
-	call := func(action string, payload any, want int, code string) []byte {
-		t.Helper()
+	nextID := func() string {
 		sequence++
+		return fmt.Sprintf("00000000-0000-4000-8000-%012d", sequence)
+	}
+	callWithID := func(id, action string, payload any, want int, code string) []byte {
+		t.Helper()
 		raw, err := json.Marshal(map[string]any{
-			"version": 1, "action": action, "requestId": fmt.Sprintf("00000000-0000-4000-8000-%012d", sequence), "payload": payload,
+			"version": 1, "action": action, "requestId": id, "payload": payload,
 		})
 		if err != nil {
 			t.Fatal("cannot encode invitation action")
@@ -73,6 +76,10 @@ func TestSQLInvitationConsoleActionsRequireValidReadVersionAndCurrentAuthority(t
 		}
 		return w.Body.Bytes()
 	}
+	call := func(action string, payload any, want int, code string) []byte {
+		t.Helper()
+		return callWithID(nextID(), action, payload, want, code)
+	}
 	authorize := func(action, grant string, payload any) {
 		t.Helper()
 		call(action, payload, http.StatusForbidden, "catalog_denied")
@@ -86,18 +93,113 @@ func TestSQLInvitationConsoleActionsRequireValidReadVersionAndCurrentAuthority(t
 		f.v.p.AuthTime = f.now.Unix()
 	}
 
+	const lookup = "invite.recipient.get"
+	recipientRequest := invitation.RecipientRequest{Owner: f.owner}
+	for _, bad := range []any{
+		map[string]any{}, map[string]any{"owner": f.owner[:42]}, map[string]any{"owner": 42},
+		map[string]any{"owner": f.owner, "grantHash": f.grant}, map[string]any{"owner": f.owner, "version": 1},
+	} {
+		call(lookup, bad, http.StatusBadRequest, "catalog_invalid")
+	}
+	// The catalog admits this actor through invitations.read, but that
+	// grant alone must not disclose a recipient or prompt for stronger MFA.
+	call(lookup, recipientRequest, http.StatusForbidden, "catalog_denied")
+	f.v.p.AuthTime = f.now.Unix() - 600
+	call(lookup, recipientRequest, http.StatusForbidden, "catalog_denied")
+	f.v.p.AuthTime = f.now.Unix()
 	expires := f.now.Unix() + 600
 	issue := map[string]any{"owner": f.owner, "grantHash": f.grant, "expires": expires, "serviceId": "service-a", "bootstrapRevision": 1}
 	authorize("invite.issue", "invitations.issue", issue)
+
+	other := identity.Hash([]byte(f.v.p.Issuer + "\x00synthetic-other-recipient"))
+	if _, err := fixtureOwner.ExecContext(t.Context(), `INSERT INTO identity_accounts(owner,issuer,subject,enabled,device_limit,valid_until,grant_hash)
+	 VALUES($1,$2,'synthetic-other-recipient',true,1,$3,$4)`, other, f.v.p.Issuer, f.now.Unix()+7200, identity.Hash([]byte("other-grant"))); err != nil {
+		t.Fatal(err)
+	}
+	foreign := invitation.RecipientRequest{Owner: other}
+	call(lookup, foreign, http.StatusForbidden, "catalog_denied")
+	f.v.p.AuthTime = f.now.Unix() - 600
+	call(lookup, foreign, http.StatusForbidden, "catalog_denied")
+	call(lookup, recipientRequest, http.StatusForbidden, "catalog_reauthentication_required")
+	f.v.p.AuthTime = f.now.Unix()
+
+	inspect := func() invitation.Recipient {
+		t.Helper()
+		body := call(lookup, recipientRequest, http.StatusOK, "")
+		var fields map[string]json.RawMessage
+		var recipient invitation.Recipient
+		if identity.Decode(body, &recipient, true) != nil || json.Unmarshal(body, &fields) != nil || len(fields) != 6 {
+			t.Fatal("expected a closed recipient reply")
+		}
+		for _, field := range []string{"owner", "grantHash", "observedAt", "maximumExpires", "serviceId", "bootstrapRevision"} {
+			if _, ok := fields[field]; !ok {
+				t.Fatal("missing recipient field", field)
+			}
+		}
+		var current int64
+		var untouched bool
+		if err := fixtureOwner.QueryRowContext(t.Context(), `SELECT GREATEST(second,floor(extract(epoch FROM clock_timestamp()))::bigint),
+			NOT EXISTS(SELECT FROM identity_devices WHERE owner=$1) AND NOT EXISTS(SELECT FROM managed_invitations WHERE owner=$1)
+			FROM catalog_clock WHERE id=true`, f.owner).Scan(&current, &untouched); err != nil {
+			t.Fatal(err)
+		}
+		if !untouched || recipient.Owner != f.owner || recipient.GrantHash != f.grant || recipient.ServiceID != "service-a" ||
+			recipient.BootstrapRevision != 1 || recipient.ObservedAt < f.now.Unix() || recipient.ObservedAt > current ||
+			recipient.MaximumExpires != recipient.ObservedAt+600 {
+			t.Fatal("incorrect first-device recipient or unexpected side effect")
+		}
+		return recipient
+	}
+	prepare := func(recipient invitation.Recipient) invitation.IssueRequest {
+		return invitation.IssueRequest{
+			Owner: recipient.Owner, GrantHash: recipient.GrantHash, Expires: min(expires, recipient.MaximumExpires),
+			ServiceID: recipient.ServiceID, BootstrapRevision: recipient.BootstrapRevision,
+		}
+	}
+	// A recipient view is neither a grant nor a reservation. Recheck both
+	// the account assignment and the operator's scope when issuing.
+	stale := prepare(inspect())
+	changeGrant := func(grant string) {
+		t.Helper()
+		if _, err := fixtureOwner.ExecContext(t.Context(), `UPDATE identity_accounts SET grant_hash=$2 WHERE owner=$1`, f.owner, grant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changeGrant(identity.Hash([]byte("updated-recipient-grant")))
+	call("invite.issue", stale, http.StatusForbidden, "catalog_denied")
+	changeGrant(f.grant)
+	stale = prepare(inspect())
+	moveScope := func(from, to string) {
+		t.Helper()
+		result, err := fixtureOwner.ExecContext(t.Context(), `UPDATE catalog_acl SET target_id=$3
+			WHERE actor=$1 AND action='invitations.issue' AND target_kind='user' AND target_id=$2`, actor, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			t.Fatal("expected to move only the explicit invitation grant")
+		}
+	}
+	moveScope(f.owner, other)
+	call(lookup, recipientRequest, http.StatusForbidden, "catalog_denied")
+	call("invite.issue", stale, http.StatusForbidden, "catalog_denied")
+	moveScope(other, f.owner)
+	currentIssue := prepare(inspect())
 	var issuedCount int
 	if err := fixtureOwner.QueryRowContext(t.Context(), `SELECT count(*) FROM managed_invitations WHERE owner=$1`, f.owner).Scan(&issuedCount); err != nil || issuedCount != 0 {
 		t.Fatal("denied issue created an invitation")
 	}
 	var issued invitation.Issued
-	raw := call("invite.issue", issue, http.StatusOK, "")
+	issueID := nextID()
+	raw := callWithID(issueID, "invite.issue", currentIssue, http.StatusOK, "")
 	if identity.Decode(raw, &issued, true) != nil || issued.Version != 1 || issued.Expires != expires || len(issued.ID) != 43 {
 		t.Fatal("invalid invitation issue receipt")
 	}
+	// Each call signs its own proof. Only the original request body can
+	// recover this invitation with the same operation identifier.
+	conflict := currentIssue
+	conflict.Expires--
+	callWithID(issueID, "invite.issue", conflict, http.StatusConflict, "catalog_revision_conflict")
 	read := map[string]any{"id": issued.ID, "version": 1}
 	want := invitation.View{ID: issued.ID, Owner: f.owner, Version: 1, Expires: expires, State: "issued"}
 	checkView := func(action string, payload any) {

@@ -21,6 +21,12 @@ func (s *AdminService) challenge(ctx context.Context, actor string, request Enve
 	defer cancel()
 	var owner, id, action string
 	switch request.Action {
+	case "invite.recipient.get":
+		target, err := recipientOwner(request.Payload)
+		if err != nil {
+			return err
+		}
+		owner, action = target, "invitations.issue"
 	case "invite.issue":
 		var issue IssueRequest
 		if identity.Decode(request.Payload, &issue, true) != nil || !opaque.MatchString(issue.Owner) {

@@ -83,6 +83,11 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 		return len(raw) <= 2048 && validSourceReview(request.Payload)
 	case "resource.put":
 		return len(raw) <= 4096 && resourceEditProvider(request.Payload) == "panel.remnawave"
+	case "invite.recipient.get":
+		var fields map[string]string
+		return len(raw) <= 1024 && supportConsoleRequestID.MatchString(request.RequestID) &&
+			identity.Decode(request.Payload, &fields, true) == nil && len(fields) == 1 &&
+			len(fields["owner"]) == 43 && promotionObjectID.MatchString(fields["owner"])
 	case "invite.issue", "invite.get", "invite.approve", "invite.revoke":
 		return len(raw) <= 8192
 	case "telemetry.summary.get":

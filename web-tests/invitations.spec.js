@@ -13,6 +13,7 @@ async function open(page,request,options={}){
 }
 async function propose(page){
  await page.locator('#invite-issue-form').getByRole('textbox',{name:'ID получателя',exact:true}).fill(owner);
+ await page.locator('#invite-manual').click();
  await page.getByLabel('Отпечаток назначения получателя').fill(grant);
  await page.getByLabel('Сервис привязки').fill('Fixture_1');
  await page.getByLabel('Версия описания сервиса').fill('2');
@@ -261,4 +262,204 @@ test('expired invitation issue retry releases the form without a second write',a
  await page.clock.fastForward(601000);
  await expect(page.locator('#invite-retry')).toBeHidden();await expect(page.locator('#invite-issue')).toBeEnabled();
  await expect(page.locator('#invite-status')).toContainText('Срок запроса истёк');expect(attempts).toBe(1);
+});
+
+const recipientAction='invite.recipient.get';
+const recipientView=(observedAt,seconds=600)=>({
+ owner,grantHash:grant,observedAt,maximumExpires:observedAt+seconds,serviceId:'Fixture_1',bootstrapRevision:2
+});
+
+test('mobile invitation checks the selected recipient and caps the confirmed lifetime',async({page,request})=>{
+ await request.post(origin+'/fixture/reset',{data:{}});
+ await page.setViewportSize({width:320,height:740});
+ const calls=[];
+ let review;
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action==='configuration.users.list')return route.fulfill({json:{users:[{owner}],next:'',observedAtMs:Date.now()}});
+  if(op.action==='configuration.devices.list'&&op.payload.owner===owner)
+   return route.fulfill({json:{devices:[],next:'',reportExpiry:true,observedAtMs:Date.now()}});
+  if(!op.action.startsWith('invite.'))return route.fallback();
+  expect(route.request().headers()['x-syn443-csrf']).toBe('1');
+  calls.push(op);
+  if(op.action===recipientAction){
+   review=recipientView(await page.evaluate(()=>Math.floor(Date.now()/1000)),95);
+   review.bootstrapRevision=Number.MAX_SAFE_INTEGER;
+   return route.fulfill({json:review});
+  }
+  return route.fulfill({json:{id,version:1,expires:op.payload.expires,link}});
+ });
+ await page.goto(origin);
+ await page.locator('#user-picker > summary').click();await page.locator('#search-users').click();
+ await page.getByRole('button',{name:'Показать устройства пользователя '+owner,exact:true}).click();
+ await expect(page.locator('#device-owner-label')).toBeFocused();
+ await page.evaluate(()=>{location.hash='#invites-title';});
+ const use=page.getByRole('button',{name:'Подставить выбранного пользователя'});
+ const lookup=page.getByRole('button',{name:'Проверить назначение',exact:true});
+ await expect(use).toBeVisible();await expect(lookup).toBeDisabled();
+ await expect(page.locator('#invite-owner')).toHaveValue('');
+ await use.click();await expect(page.locator('#invite-owner')).toHaveValue(owner);
+ await expect(lookup).toBeFocused();expect(calls).toEqual([]);
+ await lookup.press('Enter');
+ await expect(page.locator('#invite-recipient-title')).toBeFocused();
+ expect(calls).toEqual([{version:1,action:recipientAction,requestId:expect.stringMatching(/^[A-Za-z0-9_-]{24,128}$/),payload:{owner}}]);
+ await expect(page.locator('#invite-recipient-owner')).toHaveText(owner);
+ await expect(page.locator('#invite-recipient-grant')).toHaveText(grant);
+ await expect(page.locator('#invite-recipient-service')).toHaveText('Fixture_1');
+ await expect(page.locator('#invite-recipient-revision')).toHaveText(String(Number.MAX_SAFE_INTEGER));
+ await expect(page.locator('#invite-recipient-observed')).not.toBeEmpty();
+ await expect(page.locator('#invite-recipient-expiry')).not.toBeEmpty();
+ await expect(page.locator('#invite-manual-fields')).toBeHidden();
+ await expect(page.locator('#invite-grant')).toBeDisabled();
+ const ttl=page.getByLabel('Срок ссылки с момента проверки, секунд');
+ await expect(ttl).toHaveAttribute('max','95');await expect(ttl).toHaveValue('95');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await ttl.fill('96');await page.locator('#invite-issue').click();
+ await expect(page.locator('#invite-confirm')).toBeHidden();
+ await ttl.fill('71');await page.locator('#invite-issue').click();
+ await expect(page.locator('#invite-confirm-text')).toContainText(owner);
+ await expect(page.locator('#invite-confirm-text')).toContainText('Fixture_1');
+ await expect(page.locator('#invite-confirm-yes')).toBeFocused();
+ expect(calls).toHaveLength(1);
+ await page.locator('#invite-confirm-yes').click();
+ await expect(page.locator('#invite-link')).toHaveValue(link);
+ expect(calls).toHaveLength(2);expect(calls[1].action).toBe('invite.issue');
+ expect(calls[1].requestId).not.toBe(calls[0].requestId);
+ expect(calls[1].payload).toEqual({owner,grantHash:grant,serviceId:'Fixture_1',bootstrapRevision:Number.MAX_SAFE_INTEGER,
+  expires:review.observedAt+71});
+ await expect(page.locator('#invite-recipient')).toBeHidden();await expect(page.locator('#invite-recipient-grant')).toBeEmpty();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('invitation recipient rejects malformed or foreign reviews and retains manual entry',async({page,request})=>{
+ await open(page,request,{reauthentication:true});
+ await page.setViewportSize({width:1280,height:840});
+ const base=recipientView(await page.evaluate(()=>Math.floor(Date.now()/1000)));
+ const calls=[];let reply;
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();if(!op.action.startsWith('invite.'))return route.fallback();
+  calls.push(op);
+  if(op.action===recipientAction)return route.fulfill(reply);
+  return route.fulfill({json:{id,version:1,expires:op.payload.expires,link}});
+ });
+ const lookup=page.locator('#invite-lookup'),notice=page.locator('#invite-lookup-status');
+ await page.locator('#invite-owner').fill('x'.repeat(42));await expect(lookup).toBeDisabled();
+ await expect(page.locator('#invite-manual-fields')).toBeHidden();
+ await expect(page.locator('#invite-manual')).toBeDisabled();
+ await expect(page.locator('#invite-issue')).toBeHidden();
+ await page.locator('#invite-owner').fill(owner);
+ reply={json:base};await lookup.click();await expect(page.locator('#invite-recipient')).toBeVisible();
+ await page.locator('#invite-manual').click();await expect(page.locator('#invite-grant')).toBeFocused();
+ await expect(page.locator('#invite-ttl')).toHaveAttribute('max','10');
+ await page.locator('#invite-grant').fill(grant);
+ for(const response of [
+  {status:201,json:base},
+  {contentType:'text/plain',body:JSON.stringify(base)},
+  {contentType:'application/json',body:JSON.stringify(base).padEnd(1025,' ')}
+ ]){
+  reply=response;await lookup.click();await expect(lookup).toBeEnabled();
+  await expect(notice).toContainText('не подтверждены');
+  await expect(page.locator('#invite-recipient')).toBeHidden();
+ }
+ for(const change of [
+  {owner:opaque(6)},{grantHash:'x'.repeat(42)},{serviceId:'bad/service'},{bootstrapRevision:0},
+  {bootstrapRevision:Number.MAX_SAFE_INTEGER+1},{bootstrapRevision:'2'},{observedAt:base.observedAt-1},
+  {maximumExpires:base.observedAt},{maximumExpires:base.observedAt+0.5},
+  {observedAt:base.observedAt+600,maximumExpires:base.observedAt+610},{extra:'untrusted-response'}
+ ]){
+  reply={json:{...base,...change}};
+  await lookup.click();await expect(lookup).toBeEnabled();
+  await expect(notice).toContainText('не подтверждены');
+  await expect(page.locator('#invite-recipient-grant')).toBeEmpty();
+  await expect(page.locator('#invite-grant')).toHaveValue('');
+  await expect(page.locator('#invite-confirm')).toBeHidden();
+  await expect(page.locator('#invite-issue-form')).not.toContainText('untrusted-response');
+ }
+ reply={status:403,json:{code:'catalog_reauthentication_required'}};
+ await lookup.click();await expect(notice).toContainText('Подтвердите вход');
+ await expect(page.locator('#reauthentication-title')).toBeFocused();
+ await expect(page.locator('#invite-retry')).toBeHidden();
+ reply={status:404,json:{error:'unknown_action'}};
+ await lookup.click();await expect(notice).toContainText('вручную');
+ await expect(page.locator('#invite-manual-fields')).toBeHidden();
+ await expect(page.locator('#invite-manual')).toBeEnabled();
+ await propose(page);expect(calls.every(c=>c.action===recipientAction)).toBe(true);
+ await page.locator('#invite-confirm-yes').click();await expect(page.locator('#invite-link')).toHaveValue(link);
+ expect(calls.filter(c=>c.action==='invite.issue')).toHaveLength(1);
+});
+
+test('invitation recipient review expires before confirmation and cannot follow a different owner or session',async({page,request})=>{
+ await open(page,request);await page.clock.install();
+ const calls=[];let release,review,ended=false;
+ const held=new Promise(resolve=>{release=resolve;});
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();if(!op.action.startsWith('invite.'))return route.fallback();
+  const serial=calls.push(op);
+  if(op.action!==recipientAction)return route.abort('failed');
+  if(ended)return route.fulfill({status:401,json:{error:'expired'}});
+  const result=recipientView(await page.evaluate(()=>Math.floor(Date.now()/1000)),40);
+  if(serial===1)await held;
+  else review=result;
+  return route.fulfill({json:result});
+ });
+ const input=page.locator('#invite-owner'),lookup=page.locator('#invite-lookup'),details=page.locator('#invite-recipient');
+ await input.fill(owner);await lookup.click();
+ await expect.poll(()=>calls.length).toBe(1);await expect(lookup).toBeDisabled();
+ await expect(page.locator('#invite-issue')).toBeDisabled();
+ await input.fill(opaque(7));release();
+ await expect(input).toHaveValue(opaque(7));await expect(lookup).toBeEnabled();await expect(details).toBeHidden();
+ await input.fill(owner);await lookup.click();await expect(details).toBeVisible();
+ await input.fill(opaque(8));await expect(details).toBeHidden();
+ await expect(page.locator('#invite-recipient-grant')).toBeEmpty();
+ await input.fill(owner);await lookup.click();await expect(details).toBeVisible();
+ await page.locator('#invite-issue').click();await expect(page.locator('#invite-confirm')).toBeVisible();
+ // No timer runs before the final click after this clock jump.
+ await page.clock.setSystemTime(new Date(review.maximumExpires*1000));
+ await page.locator('#invite-confirm-yes').evaluate(button=>button.click());
+ await expect(page.locator('#invite-lookup-status')).toContainText('истёк');
+ await expect(page.locator('#invite-confirm')).toBeHidden();await expect(details).toBeHidden();
+ await lookup.click();await expect(details).toBeVisible();
+ await page.clock.fastForward(41000);await expect(details).toBeHidden();
+ await expect(page.locator('#invite-ttl')).toHaveValue('10');
+ await lookup.click();await expect(details).toBeVisible();
+ await page.evaluate(()=>{location.hash='#inventory-title';});
+ await expect(page.locator('#invites-title')).toBeHidden();
+ await page.evaluate(()=>{location.hash='#invites-title';});
+ await expect(input).toBeVisible();await expect(input).toHaveValue('');await expect(details).toBeHidden();
+ await input.fill(owner);await lookup.click();await expect(details).toBeVisible();
+ ended=true;await lookup.click();
+ await expect(page.locator('#workspace')).toBeHidden();await expect(input).toHaveValue('');
+ await expect(page.locator('#invite-recipient-grant')).toBeEmpty();
+ expect(calls.map(c=>c.action)).toEqual(Array(7).fill(recipientAction));
+});
+
+test('checked invitation retries only the original explicit issue after a lost reply',async({page,request})=>{
+ await open(page,request);
+ const reads=[],writes=[];
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();if(!op.action.startsWith('invite.'))return route.fallback();
+  if(op.action===recipientAction){
+   reads.push(op);
+   return route.fulfill({json:recipientView(await page.evaluate(()=>Math.floor(Date.now()/1000)),59)});
+  }
+  expect(op.action).toBe('invite.issue');
+  writes.push(route.request().postData());
+  if(writes.length===1)return route.abort('failed');
+  return route.fulfill({json:{id,version:1,expires:op.payload.expires,link}});
+ });
+ await page.locator('#invite-owner').fill(owner);await page.locator('#invite-lookup').click();
+ await expect(page.locator('#invite-ttl')).toHaveValue('59');
+ await page.locator('#invite-issue').click();await page.locator('#invite-confirm-no').click();
+ await expect(page.locator('#invite-recipient')).toBeVisible();expect(writes).toEqual([]);
+ await page.locator('#invite-issue').click();
+ await page.locator('#invite-confirm-yes').evaluate(button=>{button.click();button.click();});
+ await expect(page.locator('#invite-retry')).toBeVisible();
+ await expect(page.locator('#invite-recipient')).toBeHidden();
+ await expect(page.locator('#invite-retry-summary')).toContainText(owner);
+ await expect(page.locator('#invite-retry-summary')).not.toContainText(grant);
+ await expect(page.locator('#invite-owner')).toBeDisabled();await expect(page.locator('#invite-lookup')).toBeDisabled();
+ expect(writes).toHaveLength(1);
+ await page.locator('#invite-retry').click();await expect(page.locator('#invite-link')).toHaveValue(link);
+ expect(reads).toHaveLength(1);expect(writes).toHaveLength(2);expect(writes[1]).toBe(writes[0]);
+ await expect(page.locator('#invite-grant')).toHaveValue('');await expect(page.locator('#invite-retry')).toBeHidden();
 });

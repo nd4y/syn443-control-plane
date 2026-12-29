@@ -326,3 +326,25 @@ assert _receipt["properties"]["recordedAtMs"] == _result["properties"]["observed
 assert _receipt["properties"]["controlAccess"] == {"type": "string", "const": "revoked"}
 assert _receipt["properties"]["proxyRevocation"] == {"type": "string", "const": "unsupported"}
 print("Exact device revocation review, confirmation and restricted receipt verified")
+
+# A recipient preview has no invitation ID, device, email, limit or link.
+_find, = [a for a in _rev["Action"]["oneOf"]
+          if a["properties"]["action"].get("const") == "invite.recipient.get"]
+_issue, = [a for a in _rev["Action"]["oneOf"]
+           if a["properties"]["action"].get("const") == "invite.issue"]
+_lookup = _find["properties"]["payload"]
+_inputs = _issue["properties"]["payload"]["properties"]
+assert _find["additionalProperties"] is False and _lookup["additionalProperties"] is False
+assert _find["required"] == _issue["required"]
+assert _find["properties"]["requestId"] == _issue["properties"]["requestId"]
+assert _find["properties"]["version"] == {"const": 1}
+assert _lookup["required"] == ["owner"] and _lookup["properties"] == {"owner": _inputs["owner"]}
+assert _inputs["owner"] == _inputs["grantHash"] == {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "maxLength": 43}
+_recipient = _rev["InvitationRecipient"]
+assert _recipient["additionalProperties"] is False
+assert set(_recipient["properties"]) == set(_recipient["required"]) == {
+    "owner", "grantHash", "observedAt", "maximumExpires", "serviceId", "bootstrapRevision"}
+for _key in ("owner", "grantHash", "serviceId", "bootstrapRevision"):
+    assert _recipient["properties"][_key] == _inputs[_key]
+assert _recipient["properties"]["observedAt"] == _recipient["properties"]["maximumExpires"] == _inputs["expires"]
+print("Owner-only invitation lookup and six review fields verified")
