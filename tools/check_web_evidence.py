@@ -315,6 +315,15 @@ expected.update({
     'lost device MFA and denial never replay a write',
     'lost device conflict and uncertain receipts require another explicit check',
     'lost device late write cannot update another visit',
+    'mobile invitation QR decodes to the exact local link and pairing needs the phone code',
+    'lost invitation reply repeats the same operation and expired link pixels are erased',
+    'revocation requires explicit confirmation and leaving invitations discards a delayed link',
+    'an issued link copies only on request and an expired delivery cannot reach the clipboard',
+    'clipboard refusal offers manual copy and a completed invitation identifies only its registered device',
+    'invitation reads use version one and publication problems stay actionable without exposing server text',
+    'expired invitation review blocks approval and revocation even when the final button was already open',
+    'invitation MFA and lost receipts require a fresh read before another phone confirmation',
+    'expired invitation issue retry releases the form without a second write',
 })
 require_chat_cases(cases)
 expected.update({

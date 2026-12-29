@@ -2566,7 +2566,12 @@
       "evidence": [
         "console-ui/invitations.jsx",
         "internal/invitation/admin.go",
+        "internal/invitation/challenge.go",
+        "internal/invitation/admin_write_deadline_postgres_test.go",
+        "internal/deviceprovisioning/invitation_console.go",
+        "internal/deviceprovisioning/invitation_console_postgres_test.go",
         "web-tests/invitations.spec.js",
+        "docs/invitations.md",
         "docs/device-runtime-observations.md",
         "internal/deviceprovisioning/revocation_apply.go",
         "internal/deviceprovisioning/layer_schema.sql",

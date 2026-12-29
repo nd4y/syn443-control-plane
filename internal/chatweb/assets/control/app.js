@@ -1160,7 +1160,17 @@ const envelope=(action,payload)=>JSON.stringify({version:1,action,requestId:cryp
 export async function sendInvitation(body,signal){
  if(!authenticated)throw Error('login');
  try{return await request('/control/action',body,signal);}
- finally{controls();}
+ catch(error){
+  if(!authenticated&&error.message==='login')status('Сессия завершена. Войдите снова.','danger');
+  if(!authenticated&&error.message==='denied')status('Доступ отозван или недостаточно прав.','danger');
+  throw error;
+ }
+ finally{
+  controls();
+  if(!signal?.aborted&&reauthenticationFocus&&authenticated){
+   reauthenticationFocus=false;$('reauthentication-title').focus();
+  }
+ }
 }
 const action=(name,payload,signal)=>request('/control/action',envelope(name,payload),signal);
 let telemetryEpoch=0;

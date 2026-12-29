@@ -51,7 +51,7 @@ export function Invitations() {
       <Button id="invite-confirm-no" type="button" variant="link">Отмена</Button>
     </div>
     <div id="invite-pending" hidden>
-      <p>Ответ не получен. Повтор использует тот же запрос.</p>
+      <p id="invite-retry-summary" />
       <Button id="invite-retry" type="button" variant="secondary">Повторить запрос</Button>
     </div>
     <p id="invite-status" role="status" aria-live="polite" />
@@ -62,6 +62,14 @@ const opaque = /^[A-Za-z0-9_-]{43}$/;
 const states = {issued:'Ожидает открытия на телефоне',pending_approval:'Ожидает подтверждения кода',
   provisioning:'Конфигурация готовится',ready:'Конфигурация готова',completed:'Привязка завершена',
   expired:'Истёк срок',revoked:'Приглашение отозвано'};
+
+const failures = {
+  authorization_changed:'Не удалось подтвердить назначение. Проверьте права получателя.',
+  unsupported_capabilities:'Клиент не поддерживает настройки. Обновите приложение или измените назначение.',
+  temporarily_unavailable:'Сервис временно недоступен. Проверьте состояние позже.',
+};
+const openStates=['issued','pending_approval','provisioning','ready'];
+const matchesID=value=>typeof value==='string'&&opaque.test(value);
 
 function drawQR(canvas,link) {
   // Four modules of quiet zone on all sides. No request or data URL carries the link.
@@ -98,19 +106,52 @@ export function connectInvitations(send) {
   const visible=()=>!document.hidden&&!section.hidden&&!workspace.hidden;
   const now=()=>Math.floor(Date.now()/1000);
   let epoch=0,active=null,pending=null,confirm=null,view=null,expiry=null,delivery=null,wasVisible=visible();
+  let viewExpiry=null,issueExpiry=null;
   function message(text){$('status').textContent=text;}
   function conceal(){
     clearTimeout(expiry);expiry=null;delivery=null;$('copy-status').textContent='';$('link').value='';$('expiry').textContent='';
     $('qr').width=$('qr').height=0;$('delivery').hidden=true;
   }
+  function watchExpiry(){
+    if(!view||!openStates.includes(view.state))return;
+    const wait=view.expires*1000-Date.now();
+    if(wait<=0){expireReview();return;}
+    viewExpiry=setTimeout(watchExpiry,Math.min(600000,wait));
+  }
   function controls(){
+    clearTimeout(issueExpiry);issueExpiry=null;
+    const issue=confirm||pending;
+    if(!active&&issue?.action==='invite.issue'){
+      const wait=issue.payload.expires*1000-Date.now();
+      if(wait>0)issueExpiry=setTimeout(controls,Math.min(600000,wait));
+      else{
+        pending=null;confirm=null;$('confirm-text').textContent='';
+        message('Срок запроса истёк. Выпустите новое приглашение.');
+      }
+    }
     const locked=!!(active||pending||confirm);
     $('issue-fields').disabled=locked;$('id').disabled=locked;$('inspect').disabled=locked;
     $('pair-code').disabled=locked;$('revoke').disabled=locked;
     $('approve').disabled=locked||!view||!/^\d{6}$/.test($('pair-code').value);
     $('pending').hidden=!pending||!!active;$('confirm').hidden=!confirm;
+    const retained=pending?.payload;
+    $('retry-summary').textContent=retained&&!active&&visible()?
+      'Повторить выдачу для получателя '+retained.owner+' через сервис '+retained.serviceId+
+      ' до '+new Date(retained.expires*1000).toLocaleTimeString('ru-RU')+'? Будет отправлен тот же запрос.':'';
   }
-  function clearView(){view=null;$('detail').textContent='';$('pair-code').value='';$('view').hidden=true;}
+  function clearView(){
+    clearTimeout(viewExpiry);viewExpiry=null;view=null;
+    $('detail').textContent='';$('pair-code').value='';$('view').hidden=true;
+    $('revoke').hidden=true;$('pair').hidden=true;
+  }
+  function expireReview(){
+    if(!view||!openStates.includes(view.state)||view.expires>now()||active)return;
+    const issuing=confirm?.action==='invite.issue'||pending?.action==='invite.issue';
+    if(!issuing){confirm=null;$('confirm-text').textContent='';}
+    clearView();conceal();
+    if(!issuing)message('Срок приглашения истёк. Проверьте его состояние.');
+    controls();
+  }
   function reset(keepIssue=false){
     const retry=keepIssue&&pending?.action==='invite.issue'&&pending.payload.expires>now()?pending:null;
     const rememberedId=keepIssue&&opaque.test($('id').value)?$('id').value:'';
@@ -120,7 +161,7 @@ export function connectInvitations(send) {
   }
   function sync(){
     const next=visible();if(wasVisible&&!next)reset(!workspace.hidden);
-    if(next&&pending?.action==='invite.issue'&&pending.payload.expires<=now()){pending=null;controls();}
+    if(next&&pending?.action==='invite.issue')controls();
     wasVisible=next;
   }
   const observer=new MutationObserver(sync);
@@ -130,23 +171,33 @@ export function connectInvitations(send) {
   window.addEventListener('pagehide',event=>reset(event.persisted&&!workspace.hidden));
   window.addEventListener('pageshow',sync);
   function showView(result,id){
-    if(result?.id!==id||!opaque.test(result.owner)||!Number.isSafeInteger(result.version)||result.version<1||
-      !Number.isSafeInteger(result.expires)||!Object.hasOwn(states,result.state))throw Error('invalid_reply');
+    if(result?.id!==id||!matchesID(result.owner)||!Number.isSafeInteger(result.version)||result.version<1||
+      !Number.isSafeInteger(result.expires)||result.expires<1||typeof result.state!=='string'||
+      !Object.hasOwn(states,result.state))throw Error('invalid_reply');
     const canPair=result.state==='pending_approval'&&result.expires>now();
-    if(canPair&&!opaque.test(result.thumbprint))throw Error('invalid_reply');
+    if(canPair&&!matchesID(result.thumbprint))throw Error('invalid_reply');
     const completed=result.state==='completed';
     if(completed&&(typeof result.device!=='string'||!opaque.test(result.device)))throw Error('invalid_reply');
+    const open=openStates.includes(result.state),expired=open&&result.expires<=now();
+    if(result.expires>253402300799)throw Error('invalid_reply');
+    let text=expired?states.expired:states[result.state];
+    if(!expired&&result.state==='provisioning'&&result.error){
+      text=typeof result.error==='string'&&Object.hasOwn(failures,result.error)?failures[result.error]:
+        'Не удалось подготовить конфигурацию. Проверьте назначение и повторите проверку.';
+    }
+    clearView();
     view={id,version:result.version,state:result.state,expires:result.expires,owner:result.owner,
       thumbprint:canPair?result.thumbprint:''};
     $('view').hidden=false;$('pair').hidden=!canPair;$('pair-code').value='';
-    $('detail').textContent=states[result.state]+' · Получатель '+result.owner+(canPair?' · Отпечаток устройства '+result.thumbprint:'')+
+    $('detail').textContent=text+' · Получатель '+result.owner+(canPair?' · Отпечаток устройства '+result.thumbprint:'')+
       (completed?' · ID устройства '+result.device:'');
-    $('revoke').hidden=!['issued','pending_approval','provisioning','ready'].includes(result.state)||result.expires<=now();
-    if(result.state!=='issued')conceal();
+    $('revoke').hidden=!open||expired;
+    if(result.state!=='issued'||expired)conceal();
+    if(open&&!expired)watchExpiry();
   }
   function showIssued(result,body){
     const input=body.payload;
-    if(!opaque.test(result?.id)||result.version!==1||result.expires!==input.expires||result.expires<=now()||
+    if(!matchesID(result?.id)||result.version!==1||result.expires!==input.expires||result.expires<=now()||
       !validLink(result.link,input.serviceId))throw Error('invalid_reply');
     clearView();conceal();$('id').value=result.id;
     delivery={link:result.link,expires:result.expires};
@@ -160,8 +211,15 @@ export function connectInvitations(send) {
     if(operation.action==='invite.issue'&&operation.payload.expires<=now()){
       pending=null;confirm=null;message('Срок запроса истёк. Выпустите новое приглашение.');controls();return;
     }
-    const own=new AbortController(),start=epoch,mutation=operation.action!=='invite.get';
-    active=own;confirm=null;if(mutation)pending=operation;controls();
+    const issue=operation.action==='invite.issue',read=operation.action==='invite.get';
+    if(!issue&&!read&&(!view||view.id!==operation.payload.id||view.version!==operation.payload.version||
+      !openStates.includes(view.state)||view.expires<=now())){
+      confirm=null;$('confirm-text').textContent='';clearView();conceal();
+      message('Срок подтверждения истёк. Проверьте состояние приглашения.');controls();return;
+    }
+    const own=new AbortController(),start=epoch;
+    active=own;confirm=null;$('confirm-text').textContent='';$('pair-code').value='';
+    if(issue)pending=operation;controls();
     try{
       const result=await send(JSON.stringify(operation),own.signal);
       if(start!==epoch||!visible()||own.signal.aborted)return;
@@ -171,9 +229,12 @@ export function connectInvitations(send) {
     }catch(error){
       if(start!==epoch||!visible()||own.signal.aborted)return;
       const uncertain=['network','timeout','invalid_reply','reauth'].includes(error.message)||error instanceof TypeError||error instanceof SyntaxError;
-      if(!uncertain)pending=null;
+      // A lost issue reply is recoverable by its original request ID.
+      // An approval code or a revocation never survives an uncertain write.
+      if(!issue||!uncertain)pending=null;
       clearView();conceal();
-      message(({reauth:'Подтвердите вход и повторите запрос.',denied:'Недостаточно прав.',scope:'Недостаточно прав.',
+      message(({reauth:issue?'Подтвердите вход и повторите запрос.':'Подтвердите вход и заново проверьте состояние приглашения.',
+        denied:'Недостаточно прав.',scope:'Недостаточно прав.',
         conflict:operation.action==='invite.approve'?'Обновите состояние приглашения и сверьте код на телефоне.':'Состояние изменилось. Запросите его ещё раз.',invalid:'Проверьте поля приглашения.'})[error.message]||
         'Операция не подтверждена. Проверьте состояние приглашения.');
     }finally{if(start===epoch){active=null;controls();}}
@@ -197,7 +258,7 @@ export function connectInvitations(send) {
   $('read-form').onsubmit=event=>{
     event.preventDefault();if(active||pending||confirm)return;
     const id=$('id').value;if(!opaque.test(id)){message('Введите ID приглашения.');return;}
-    clearView();void perform(body('get',{id,version:0}));
+    clearView();void perform(body('get',{id,version:1}));
   };
   $('id').oninput=()=>{clearView();conceal();controls();};
   $('pair-code').oninput=controls;
@@ -208,9 +269,12 @@ export function connectInvitations(send) {
     ask(body('approve',{id:view.id,version:view.version,thumbprint:view.thumbprint,pairCode:$('pair-code').value}),
       'Привязать новое устройство к получателю '+view.owner+'?');
   };
-  $('revoke').onclick=()=>{if(view&&!$('revoke').hidden)ask(body('revoke',{id:view.id,version:view.version}),'Отозвать приглашение '+view.id+'?');};
+  $('revoke').onclick=()=>{
+    expireReview();
+    if(view&&!$('revoke').hidden)ask(body('revoke',{id:view.id,version:view.version}),'Отозвать приглашение '+view.id+'?');
+  };
   $('confirm-yes').onclick=()=>{if(confirm)void perform(confirm);};
-  $('confirm-no').onclick=()=>{confirm=null;$('confirm-text').textContent='';controls();};
+  $('confirm-no').onclick=()=>{confirm=null;$('confirm-text').textContent='';$('pair-code').value='';controls();};
   $('retry').onclick=()=>{if(pending)void perform(pending);};
   $('copy').onclick=async()=>{
     const current=delivery;

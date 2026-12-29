@@ -36,6 +36,26 @@ the session. An ambiguous issue reply can be retried in the same active session
 with the original request ID, recipient and expiry. The invitation API enforces
 the actor's current ACL and MFA for every mutation.
 
+The console reads the current state with a version-one envelope and
+a positive payload version of 1. Only a change uses the latest version
+returned by the server. An expired review cannot submit a change. On an
+unconfirmed approval or revocation, look up the invitation again. No
+pairing code is kept for replay. A stale factor prompts a fresh sign-in
+only for an operator who already has the specific action on this recipient.
+An ordinary access denial still clears the session. A publication problem
+shows a bounded explanation without displaying raw service errors.
+
+The PostgreSQL console fixture sends all four actions through the catalog
+HTTP handler and the actual invitation adapter. It checks stale versions,
+missing grants and expired authentication, plus the separate phone claim.
+Two concurrent writes also wait on the same account until MFA expires.
+Neither may commit. Issue and revocation recheck live authority after
+database waits. The approval path checks again before recording a successful
+approval or charging a failed pairing attempt. Reading state remains available
+under its own grant without fresh MFA. The Playwright gate requires QR
+decoding, explicit copy, expiry at confirmation and another inspection
+after a lost response.
+
 The invitation component reserves a key for an existing enabled account/grant;
 it does not create a user or infer authority from Keycloak login alone. An issue
 request binds owner, grant hash, service/bootstrap revision and a maximum10-minute
