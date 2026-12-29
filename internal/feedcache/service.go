@@ -52,11 +52,27 @@ func (c *protectedCredential) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// Usage is a separate grant. An omitted grant never falls back to the
+// first (or only) address reader. Reject null and empty explicit grants.
+type usageReader string
+
+func (reader *usageReader) UnmarshalJSON(raw []byte) error {
+	if len(raw) != 66 || raw[0] != '"' || raw[65] != '"' || !hexField.Match(raw[1:65]) {
+		return ErrInvalid
+	}
+	*reader = usageReader(raw[1:65])
+	return nil
+}
+
+func (usageReader) String() string     { return "UsageReader([redacted])" }
+func (r usageReader) GoString() string { return r.String() }
+
 type source struct {
-	Credential protectedCredential `json:"credential"`
-	Keys       []string            `json:"keys"`
-	Readers    []string            `json:"readers"`
-	Minutes    int                 `json:"minutes"`
+	Credential  protectedCredential `json:"credential"`
+	Keys        []string            `json:"keys"`
+	Readers     []string            `json:"readers"`
+	Minutes     int                 `json:"minutes"`
+	UsageReader usageReader         `json:"usageReader,omitempty"`
 }
 
 func (source) String() string     { return "Source([redacted])" }
@@ -72,9 +88,10 @@ func (Service) String() string     { return "AddressCache([redacted])" }
 func (s Service) GoString() string { return s.String() }
 
 type entry struct {
-	config  subscriptions.FetchConfig
-	keys    []string
-	refresh time.Duration
+	config      subscriptions.FetchConfig
+	keys        []string
+	refresh     time.Duration
+	usageReader *[32]byte
 
 	mu          sync.Mutex
 	busy        chan struct{}
@@ -187,6 +204,12 @@ func parse(raw []byte) (*Service, error) {
 				return nil, ErrInvalid
 			}
 			srv.readers[digest] = item
+			if r == string(s.UsageReader) {
+				item.usageReader = &digest
+			}
+		}
+		if s.UsageReader != "" && item.usageReader == nil {
+			return nil, ErrInvalid
 		}
 	}
 	return srv, nil
@@ -218,6 +241,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := s.load(r.Context(), item)
+	// The snapshot is shared. Check both the designated reader and its
+	// request here, after authentication, never on a cache hit alone.
+	if item.usageReader != nil && id == *item.usageReader && response.usage != "" {
+		if accept := r.Header.Values("SYN443-Accept-Usage"); len(accept) == 1 && accept[0] == "v1" {
+			w.Header().Set("SYN443-Feed-Usage", response.usage)
+		}
+	}
 	if response.access != "" {
 		w.Header().Set("SYN443-Feed-Access", response.access)
 		if response.age != "" {
@@ -242,14 +272,15 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // A response is a single snapshot. A concurrent reader cannot see the data of
-// one revision and the access decision of another. The headers contain only
-// eligibility, deadline and age, never provider byte counts or validators.
+// one revision and the access decision of another. Optional counters never
+// change eligibility, deadlines, address bytes or validators.
 type projection struct {
 	status int
 	data   []byte
 	access string
 	age    string
 	bounds string
+	usage  string
 }
 
 func (projection) String() string     { return "Projection([redacted])" }
@@ -271,6 +302,7 @@ func projectionAge(now, start time.Time, limit time.Duration) string {
 
 func (p *projection) forgetAges() {
 	p.age = ""
+	p.usage = ""
 	if p.bounds != "" {
 		p.bounds = "v1;quota=unknown;expires=unknown"
 	}
@@ -294,6 +326,22 @@ func (item *entry) unavailable(now time.Time) projection {
 	return p
 }
 
+// A successful 200/304 replaces quota, including the unknown case. A spent
+// quota can outlive that response, so use the time of its own observation.
+// Stop showing counters at the configured interval, including rounding up.
+// A restriction, unlike a counter, is never lifted merely by age.
+func (item *entry) usage(now, observed time.Time) string {
+	q := item.quota
+	if item.usageReader == nil || !q.Known || q.ExpiresAt > 0 && q.ExpiresAt <= now.Unix() {
+		return ""
+	}
+	age := projectionAge(now, observed, item.refresh-time.Millisecond)
+	if age == "" {
+		return ""
+	}
+	return "v1;used=" + strconv.FormatUint(q.Used, 10) + ";total=" + strconv.FormatUint(q.Limit, 10) + ";ageMs=" + age
+}
+
 func (item *entry) snapshot(now time.Time) projection {
 	if item.revoked {
 		return projection{status: http.StatusGone}
@@ -313,6 +361,7 @@ func (item *entry) snapshot(now time.Time) projection {
 			p.age = projectionAge(now, item.expirySeen, maxAge)
 			return p
 		}
+		p.usage = item.usage(now, item.spentSeen)
 		quotaAge := projectionAge(now, item.spentSeen, maxAge)
 		if item.quota.ExpiresAt == 0 {
 			p.age = quotaAge
@@ -342,7 +391,7 @@ func (item *entry) snapshot(now time.Time) projection {
 	if age == "" {
 		return item.unavailable(now)
 	}
-	return projection{status: http.StatusOK, data: item.data, access: access, age: age}
+	return projection{status: http.StatusOK, data: item.data, access: access, age: age, usage: item.usage(now, item.fetchedAt)}
 }
 
 // A missing deadline cannot extend an earlier one. A new approved projection
