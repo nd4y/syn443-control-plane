@@ -2578,6 +2578,7 @@
         "internal/invitation/admin_write_deadline_postgres_test.go",
         "internal/deviceprovisioning/invitation_console.go",
         "internal/deviceprovisioning/invitation_console_postgres_test.go",
+        "internal/deviceprovisioning/invitation_delivery_postgres_test.go",
         "web-tests/invitations.spec.js",
         "docs/invitations.md",
         "docs/device-runtime-observations.md",

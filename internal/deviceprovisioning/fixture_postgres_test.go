@@ -18,7 +18,8 @@ import (
 	"time"
 
 	"encoding/hex"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/nd4y/syn443-control-plane/internal/bootstrap"
 	"github.com/nd4y/syn443-control-plane/internal/catalog"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
@@ -28,7 +29,7 @@ import (
 )
 
 var fixtureOwner, fixtureControl, fixtureDevice, fixtureSigner, fixtureSourceWorker, fixtureOverlayWorker *sql.DB
-var fixtureControlDSN string
+var fixtureControlDSN, fixtureSignerDSN string
 
 func TestMain(m *testing.M) {
 	u, e := url.Parse(os.Getenv("SYN443_TEST_DATABASE"))
@@ -67,10 +68,15 @@ func TestMain(m *testing.M) {
 		if item.target == &fixtureControl {
 			fixtureControlDSN = copy.String()
 		}
-		*item.target, e = sql.Open("pgx", copy.String())
-		if e != nil {
+		if item.target == &fixtureSigner {
+			fixtureSignerDSN = copy.String()
+		}
+		config, err := pgx.ParseConfig(copy.String())
+		if err != nil {
 			panic("role connection")
 		}
+		config.Tracer = invitationQueryTrace{}
+		*item.target = stdlib.OpenDB(*config)
 		(*item.target).SetMaxOpenConns(4)
 	}
 	if _, e = fixtureOwner.Exec(enrollment.Roles + "\n" + catalog.Roles + "\n" + invitation.Roles + "\n" + ConfigurationRoles); e != nil {
@@ -221,7 +227,10 @@ func (f *fixture) adminCallWithToken(t *testing.T, access, action string, payloa
 	body, _ := json.Marshal(payload)
 	raw, _ := json.Marshal(invitation.Envelope{1, action, id, body})
 	proof := signed(t, f.key, f.admin.ControlOrigin+"/v1/control/action", access, "", raw, f.now)
-	return f.admin.Dispatch(context.Background(), access, proof, raw, f.now)
+	ctx := invitationStage(t.Context())
+	value, err := f.admin.Dispatch(ctx, access, proof, raw, f.now)
+	observeInvitationStage(t, ctx, action, err)
+	return value, err
 }
 func (f *fixture) issue(t *testing.T) invitation.Issued {
 	t.Helper()
@@ -246,8 +255,10 @@ func (f *fixture) claim(t *testing.T, issued invitation.Issued) (invitation.Clai
 	t.Helper()
 	origin, raw := f.decodeClaim(t, issued)
 	proof := signed(t, f.phone, origin+"/v1/invitations/claim", "", "", raw, f.now)
-	state, e := f.device.Claim(context.Background(), "service-a", origin, raw, proof, f.now)
+	ctx := invitationStage(t.Context())
+	state, e := f.device.Claim(ctx, "service-a", origin, raw, proof, f.now)
 	if e != nil {
+		observeInvitationStage(t, ctx, "claim", e)
 		t.Fatal(e)
 	}
 	return state, raw

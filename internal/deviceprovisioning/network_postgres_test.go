@@ -67,12 +67,20 @@ func networkFixtureWithSource(t *testing.T, f *fixture, profile string) networkF
 	t.Helper()
 	bridge, _, deviceStore := f.bridge(t)
 	state := f.approved(t)
-	if e := bridge.Prepare(context.Background(), f.now); e != nil {
+	preparing := invitationStage(t.Context())
+	if e := bridge.Prepare(preparing, f.now); e != nil {
+		observeInvitationStage(t, preparing, "prepare", e)
 		t.Fatal(e)
 	}
-	ready, e := f.signer.Ready(context.Background(), state.ID, f.verification(), f.now)
+	reviewing := invitationStage(t.Context())
+	ready, e := f.signer.Ready(reviewing, state.ID, f.verification(), f.now)
 	if e != nil {
+		observeInvitationStage(t, reviewing, "ready", e)
 		t.Fatal(e)
+	}
+	if ready.Device == "" {
+		observeInvitationStage(t, preparing, "prepare", invitation.ErrUnavailable)
+		t.Fatal("invitation fixture did not bind a device")
 	}
 	key := bytes.Repeat([]byte{81}, 32)
 	api, e := catalog.NewStore(fixtureControl, key)

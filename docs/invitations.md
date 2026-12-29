@@ -119,9 +119,12 @@ checks remain mandatory.
 
 The publication worker independently verifies original issue/approval/claim
 receipts, then creates the ordinary unapproved identity device under exact
-account/invitation/version fences. Per-item30-second backoff prevents a bad
-receipt from starving the next16 eligible items. Device creation and invitation
-binding are one transaction. The normal publisher rechecks approval through an
+account, invitation and version checks. Each failed item waits 30 seconds
+so that the worker can serve the next 16 eligible items. An unavailable
+receipt read reports `temporarily_unavailable`. A missing grant still reports
+`authorization_changed`. Neither allows the device to register early.
+After recovery, device creation, binding and clearing the retry deadline
+and error are one transaction. The normal publisher rechecks approval through an
 explicit external-approval interface and repeats all account/ACL/receipt/expiry
 fences in its final commit; no parser can request arbitrary signatures.
 
@@ -133,6 +136,11 @@ session. Abandon revokes only the captured key/device and its sessions; repeated
 cancellation is safe. Status reports provisioning until publication is actually
 committed, never infers readiness from a device-row insert. OIDC registration
 counts pending invitation reservations against the same device quota.
+
+The PostgreSQL tests interrupt the first publisher read and check the same
+key before and after the retry window. In the test fixture, a failed invitation
+setup can report the stage and a fixed database error category. The observer
+has no access to the console and retains no SQL, parameters or driver messages.
 
 SQL role and end-to-end tests run serially on a dedicated disposable Actions
 PostgreSQL fixture, with 80% coverage gates for invitation and its independent
