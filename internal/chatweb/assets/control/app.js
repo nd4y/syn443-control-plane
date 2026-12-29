@@ -1314,7 +1314,7 @@ $('telemetry-form').onsubmit=event=>{
   }
  });
 };
-async function work(fn){if(busy)return;busy=true;controls();try{await fn();}catch(error){if(error.message==='stale_session')return;status(({groupImpact:'Не удалось сверить итоговые настройки устройств. Повторите проверку задания перед публикацией.',timeout:'Сервер не ответил вовремя. Повторите действие.',anonymous:'Войдите с административной учётной записью.',login:'Сессия завершена. Войдите снова.',denied:'Доступ отозван или недостаточно прав.',reauth:'Для операции нужно подтвердить вход. Правки и подготовленный запрос остаются в этой вкладке.',popup:'Разрешите новую вкладку для Keycloak и повторите подтверждение входа.',conflict:'Версия изменилась. Откройте текущий черновик перед новой правкой.',controlShare:'Для одного идентификатора раскатки задайте одинаковую долю контрольной группы.',invalid:'Проверьте поля и структуру данных.',size:'Данные превышают допустимый размер.',importSize:'Файл подписки или запрос превышает допустимый размер.'})[error.message]||'Сервер недоступен. Правка остаётся только в памяти этой вкладки.',error.message==='anonymous'?'info':'danger');}finally{busy=false;controls();if(reauthenticationFocus&&authenticated){reauthenticationFocus=false;$('reauthentication-title').focus();}}}
+async function work(fn){if(busy)return;busy=true;controls();try{await fn();}catch(error){if(error.message==='stale_session')return;status(({groupImpact:'Не удалось сверить итоговые настройки устройств. Повторите проверку задания перед публикацией.',timeout:'Сервер не ответил вовремя. Повторите действие.',anonymous:'Войдите с административной учётной записью.',login:'Сессия завершена. Войдите снова.',denied:'Доступ отозван или недостаточно прав.',linked_card_denied:'Карточка недоступна. После входа введите ID и нажмите «Статус доступа».',reauth:'Для операции нужно подтвердить вход. Правки и подготовленный запрос остаются в этой вкладке.',popup:'Разрешите новую вкладку для Keycloak и повторите подтверждение входа.',conflict:'Версия изменилась. Откройте текущий черновик перед новой правкой.',controlShare:'Для одного идентификатора раскатки задайте одинаковую долю контрольной группы.',invalid:'Проверьте поля и структуру данных.',size:'Данные превышают допустимый размер.',importSize:'Файл подписки или запрос превышает допустимый размер.'})[error.message]||'Сервер недоступен. Правка остаётся только в памяти этой вкладки.',error.message==='anonymous'?'info':'danger');}finally{busy=false;controls();if(reauthenticationFocus&&authenticated){reauthenticationFocus=false;$('reauthentication-title').focus();}}}
 
 function sessionCapabilities(value){
  clearDeviceRevocation();
@@ -3349,8 +3349,9 @@ async function readDeviceRevocation(){
   time.dateTime=observed;
   $('device-revocation-id').textContent=id;
   $('device-revocation-access').textContent=view.controlAccess==='active'?'Активна':'Отозвана';
-  $('device-revocation-peer').textContent=view.controlAccess==='revoked'&&view.netbirdPeer==='pending'
-   ?'Ожидается подтверждение отзыва пира.':peerRegistrationLabels[view.netbirdPeer];
+  // A queued registration can still be pending after device revocation.
+  // This state alone cannot establish that a peer was ever issued.
+  $('device-revocation-peer').textContent=peerRegistrationLabels[view.netbirdPeer];
   $('device-revocation-view').hidden=false;
   notice.textContent='Проверка завершена.';
  }catch(error){
@@ -3389,6 +3390,7 @@ async function loadInventory(fromList=false){
  clearInventory();
  const epoch=inventoryEpoch,receipt=layerPublishedEditor?.receipt;
  const publication=receipt?.device===device?receipt:null;
+ let openingCard=true;
  $('inventory-status').textContent='Загружаем конфигурацию…';
  try{
   const startMono=performance.now(),startWall=Date.now();
@@ -3399,6 +3401,7 @@ async function loadInventory(fromList=false){
    view=await action('configuration.inventory.get',{id:device});
   }
   if(epoch!==inventoryEpoch||!authenticated||$('inventory-device').value.trim()!==device)return;
+  openingCard=false;
   if(view?.device!==device)throw Error('invalid');
   if(publication){
    if(publication!==layerPublishedEditor?.receipt||publication.session!==sessionEpoch)throw Error('invalid');
@@ -3422,6 +3425,12 @@ async function loadInventory(fromList=false){
  }catch(error){
   if(error.message==='stale_session'||epoch!==inventoryEpoch&&authenticated)return;
   clearInventory();
+  // A denied card already ended this session. Never send its deep link
+  // back through sign-in in a loop. A 401 or fresh MFA keeps the target.
+  if(openingCard&&error.message==='denied'&&!authenticated&&linkedDevice()===device){
+   history.replaceState(null,'','/#inventory-title');
+   throw Error('linked_card_denied');
+  }
   if(authenticated&&['timeout','not_found'].includes(error.message)){
    const feedback=$('inventory-status');
    feedback.textContent=error.message==='timeout'?'Сервер не ответил вовремя. Откройте карточку ещё раз.':

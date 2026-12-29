@@ -13,7 +13,10 @@ The device card suite checks active and revoked access separately. Playwright
 covers the six peer summaries on narrow and desktop screens, clearing the old
 result after a device switch and distinguishing registration from live traffic.
 The PostgreSQL status test includes pending enrollment on an active device
-despite an earlier confirmed removal.
+despite an earlier confirmed removal. Pending operations on a revoked device
+can also predate registration. A linked inventory 403 ends the session and
+clears that login target. Playwright checks explicit status lookup by ID
+after signing back in, and preserves the original card across a 401.
 
 ## NetBird fallback in the device card
 
