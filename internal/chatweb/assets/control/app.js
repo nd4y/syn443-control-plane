@@ -3475,7 +3475,7 @@ function clearDeviceRevocation(){
  clearTimeout(revocationTimer);revocationReview=null;
  for(const key of ['view','clear','start','review','verify'])revocationField(key).hidden=true;
  for(const key of ['notice','id','time','access','peer','review-id','hint'])revocationField(key).replaceChildren();
- for(const key of ['start','apply','verify'])revocationField(key).onclick=null;
+ bindRevocationActions();
  revocationField('start').setAttribute('aria-expanded','false');
  revocationField('confirm').value='';
  revocationField('confirm').removeAttribute('aria-invalid');
@@ -3525,17 +3525,12 @@ function reviewStillValid(review){
  if(focused)revocationField('notice').focus();
  return false;
 }
-function offerRevocation(review){
- revocationReview=review;
- const start=revocationField('start'),confirm=revocationField('confirm');
- const expire=()=>{
-  if(reviewStillValid(review))revocationTimer=setTimeout(expire,Math.max(1,Math.ceil(revocationRemaining(review))));
- };
- expire();
- if(revocationReview!==review)return;
- start.hidden=false;
+// Bind the hidden buttons too. Each callback belongs to one review or
+// follow-up. A callback captured before the next visit cannot act on it.
+function bindRevocationActions(review=null,op=null){
+ const start=revocationField('start'),confirm=revocationField('confirm'),verify=revocationField('verify');
  start.onclick=()=>{
-  if(busy||pending||!reviewStillValid(review)||review.open)return;
+  if(!review||busy||pending||!reviewStillValid(review)||review.open)return;
   review.open=true;
   start.setAttribute('aria-expanded','true');
   revocationField('review-id').textContent=review.id;
@@ -3545,7 +3540,7 @@ function offerRevocation(review){
   revocationField('heading').focus();
  };
  revocationField('apply').onclick=()=>{
-  if(busy||pending||!reviewStillValid(review)||!review.open||!review.matched||confirm.value!==review.id)return;
+  if(!review||busy||pending||!reviewStillValid(review)||!review.open||!review.matched||confirm.value!==review.id)return;
   const requestId=crypto.randomUUID();
   if(requestId===review.requestId){clearDeviceRevocation();return;}
   const payload={id:review.id,confirmDevice:confirm.value,reviewRequestId:review.requestId};
@@ -3560,6 +3555,25 @@ function offerRevocation(review){
    return submitDeviceRevocation({version:1,action:'configuration.revocation.apply',requestId,payload});
   });
  };
+ verify.onclick=function verifyResult(){
+  if(!op||verify.onclick!==verifyResult||busy||pending||!sameRevocationContext(op))return;
+  // A retired registration cannot be found in an active owner's inventory.
+  // Leave that scope only on an explicit click. Do not fetch a broader list.
+  if(op.owner){clearUserLookup(true);setDeviceOwner('');clearDevices();}
+  void readDeviceRevocation();
+ };
+}
+bindRevocationActions();
+function offerRevocation(review){
+ revocationReview=review;
+ const start=revocationField('start');
+ const expire=()=>{
+  if(reviewStillValid(review))revocationTimer=setTimeout(expire,Math.max(1,Math.ceil(revocationRemaining(review))));
+ };
+ expire();
+ if(revocationReview!==review)return;
+ start.hidden=false;
+ bindRevocationActions(review);
 }
 revocationField('confirm').oninput=()=>{
  const review=revocationReview,field=revocationField('confirm');
@@ -3596,13 +3610,7 @@ function offerRevocationCheck(op,message){
  revocationField('clear').hidden=false;
  revocationField('verify-label').textContent=op.owner?'Снять фильтр пользователя и проверить результат':'Проверить результат';
  verify.hidden=false;
- verify.onclick=()=>{
-  if(busy||pending||!sameRevocationContext(op))return;
-  // A retired registration cannot be found in an active owner's inventory.
-  // Leave that scope only on an explicit click. Do not fetch a broader list.
-  if(op.owner){clearUserLookup(true);setDeviceOwner('');clearDevices();}
-  void readDeviceRevocation();
- };
+ bindRevocationActions(null,op);
  notice.focus();
 }
 async function submitDeviceRevocation(body){

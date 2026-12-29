@@ -637,7 +637,13 @@ test('lost device late write cannot update another visit',async({page,request})=
   return route.continue();
  });
  await open(page,request);
+ await page.evaluate(()=>{
+  window.initialActions=['start','apply','verify'].map(key=>document.getElementById('device-revocation-'+key).onclick);
+ });
  await confirmDevice(page,'device-a');
+ await page.evaluate(()=>window.initialActions.forEach(invoke=>invoke()));
+ await expect(field(page,'apply')).toBeEnabled();
+ expect(await page.evaluate(()=>window.held.length)).toBe(0);
  await field(page,'apply').evaluate(button=>{
   const callback=button.onclick;
   button.click();button.click();callback();
