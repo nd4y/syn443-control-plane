@@ -1633,7 +1633,8 @@ function showDecisionPause(meta,view,startMono,startWall){
  issuance.textContent='Базовый алгоритм выдан · политика '+policyRevision;
  if(timing&&timing.validUntilMs>current&&report?.state==='reported'&&report.policyRevision===policyRevision&&
    report.receivedAtMs<=timing.observedAtMs){
-  if(report.outcome==='rolled_back')application.textContent='Устройство откатило выданную политику.';
+  if(report.outcome==='rolled_back')application.textContent=report.activePolicyRevision===0?
+    'Устройство откатило выданную политику. Активной политики нет.':'Устройство откатило выданную политику.';
   else if(report.activePolicyRevision===policyRevision){
    if(report.outcome==='committed')application.textContent='Пауза подтверждена · политика '+policyRevision;
    if(report.outcome==='degraded')application.textContent='Базовая политика применена с ограничениями.';
@@ -1669,7 +1670,8 @@ function showDesiredApplication(view,startMono,startWall,publication){
    timing.validUntilMs>observed+elapsed&&report.policyRevision===view.policyRevision&&
    report.receivedAtMs<=timing.observedAtMs;
   if(currentReport&&report.outcome==='rolled_back'){
-   text='Откат на устройстве · активная политика '+report.activePolicyRevision;
+   text=report.activePolicyRevision===0?'Откат на устройстве · активной политики нет':
+    'Откат на устройстве · активная политика '+report.activePolicyRevision;
    confirmed=true;
   }else if(currentReport&&report.activePolicyRevision===view.policyRevision&&['committed','degraded'].includes(report.outcome)){
    text=report.outcome==='committed'?'Желаемая конфигурация применена.':'Желаемая конфигурация применена с ограничениями.';
@@ -1685,11 +1687,20 @@ function showDesiredApplication(view,startMono,startWall,publication){
 }
 // The receipt identifies the attempted policy. A rollback can name a different
 // active revision, and an archived receipt can even match the issued number.
+function consistentActivation(report){
+ // Each result describes the attempted revision. Only a rollback may have
+ // no active policy, and it cannot leave the rejected revision active.
+ return report.outcome==='rolled_back'?report.activePolicyRevision<report.policyRevision:
+  report.activePolicyRevision===report.policyRevision;
+}
+function rollbackDetail(report){
+ return report.outcome==='rolled_back'&&report.activePolicyRevision===0?' · на момент отчёта активной политики не было':'';
+}
 function historicalPolicyReport(issued,report){
  const pending=issued>0&&issued!==report.policyRevision?`Применение политики ${issued} не подтверждено. `:'';
  const result=report.outcome==='rolled_back'?`Откат политики ${report.policyRevision}`:
   `Политика ${report.policyRevision} ${deviceOutcomes[report.outcome].toLowerCase()}`;
- return pending+deviceReportStates.historical+' · '+result;
+ return pending+deviceReportStates.historical+' · '+result+rollbackDetail(report);
 }
 function showInventory(view,startMono,startWall,publication){
  if(!view||typeof view!=='object'||Array.isArray(view)||view.historical)throw Error('invalid');
@@ -1721,8 +1732,8 @@ function showInventory(view,startMono,startWall,publication){
   if(!['not_issued','awaiting_report','reported','historical'].includes(report.state))throw Error('invalid');
   if(['reported','historical'].includes(report.state)){
    if(!Object.hasOwn(deviceOutcomes,report.outcome)||!Number.isSafeInteger(report.policyRevision)||report.policyRevision<1||!Number.isSafeInteger(report.activePolicyRevision)||report.activePolicyRevision<0||!Number.isSafeInteger(report.receivedAtMs)||report.receivedAtMs<1)throw Error('invalid');
-   if(report.state==='reported'&&report.policyRevision!==policyRevision)throw Error('invalid');
-   const result=`${deviceOutcomes[report.outcome]} · политика ${report.policyRevision}`;
+   if(!consistentActivation(report)||report.state==='reported'&&report.policyRevision!==policyRevision)throw Error('invalid');
+   const result=`${deviceOutcomes[report.outcome]} · политика ${report.policyRevision}${rollbackDetail(report)}`;
    const historical=historicalPolicyReport(policyRevision,report);
    const summary=report.state==='historical'?historical:timing?result:result+' · при загрузке карточки';
    const tone=report.state==='historical'?'warning':{committed:'success',degraded:'warning',rolled_back:'danger'}[report.outcome];
@@ -1815,6 +1826,7 @@ function clearDevices(dropPreferences=false){
   deviceFavorites.clear();
   $('device-search').value='';
   $('device-filter').value='all';
+  $('device-favorites-only').checked=false;
  }
 }
 function deviceSearchControls(){
@@ -1965,15 +1977,19 @@ async function compareBuilds(){
  }finally{clearTimeout(deadline);}
 }
 function filterDevices(){
+ // Recheck both clocks even if a sleeping tab delayed the expiry timer.
+ updateDeviceReportAges();
  const query=$('device-search').value.trim().toLowerCase(),mode=$('device-filter').value;
+ const favoritesOnly=$('device-favorites-only').checked;
+ const focused=document.activeElement?.closest('#device-rows tr');
+ const regionFocused=document.activeElement===$('devices-region');
  const targets=[];
  const policyGroups=new Map();let unissued=0,visible=0;
  for(const row of $('device-rows').children){
   const id=row.dataset.id;
-  const matchesMode=mode==='all'||mode==='attention'&&row.dataset.attention==='true'||mode==='favorites'&&deviceFavorites.has(id);
-  const matchesQuery=id.toLowerCase().includes(query);
-  row.hidden=!matchesMode||!matchesQuery;
-  if(matchesQuery&&(mode!=='favorites'||deviceFavorites.has(id))){
+  const inScope=id.toLowerCase().includes(query)&&(!favoritesOnly||deviceFavorites.has(id));
+  row.hidden=!inScope||mode==='attention'&&row.dataset.attention!=='true';
+  if(inScope){
    const version=Number(row.dataset.policyRevision);
    targets.push({id,issued:version});
    if(!version)unissued++;
@@ -1999,10 +2015,14 @@ function filterDevices(){
   $('devices-status').textContent=`Доступных устройств с началом ID «${devicePrefix}» нет.`;
  }else if(!deviceIds.size){
   $('devices-status').textContent='Доступных устройств нет. Проверьте назначение и срок доступа.';
- }else if(!query&&mode==='all'){
+ }else if(!query&&mode==='all'&&!favoritesOnly){
   $('devices-status').textContent=`Загружено устройств: ${deviceIds.size}.`;
  }else{
   $('devices-status').textContent=`Найдено среди загруженных: ${visible} из ${deviceIds.size}.`+(devicesNext?' Можно загрузить ещё.':'');
+ }
+ if(mode==='attention'&&deviceIds.size)$('devices-status').textContent+=' Учитываются только актуальные отчёты.';
+ if(!document.hidden&&(focused?.hidden||regionFocused&&!visible)){
+  $(focused&&favoritesOnly&&!deviceFavorites.has(focused.dataset.id)?'device-favorites-only':'device-filter').focus();
  }
  if(devicePrefix&&deviceIds.size)$('devices-status').textContent+=` В базе выбран префикс «${devicePrefix}».`;
 }
@@ -2019,7 +2039,6 @@ function favoriteButton(id){
   if(!authenticated||busy||pending||!deviceIds.has(id))return;
   if(deviceFavorites.has(id))deviceFavorites.delete(id);else deviceFavorites.add(id);
   update();filterDevices();
-  if(button.closest('tr')?.hidden)$('device-filter').focus();
  };
  update();
  return button;
@@ -2031,15 +2050,17 @@ const safeRevision=v=>Number.isSafeInteger(v)&&v>=0;
 // Both clocks are anchored before the request. A slow reply or a sleeping tab
 // must not grant a new lease. Once expired, a row stays historical until reload.
 function expireDeviceReports(){
+ if(reportExpiries.size)filterDevices();
+}
+function updateDeviceReportAges(){
  clearTimeout(reportExpiryTimer);
- let next=Infinity,changed=false;
+ let next=Infinity;
  for(const [tr,receipt] of reportExpiries){
   const remaining=Math.min(receipt.mono-performance.now(),receipt.wall-Date.now());
   if(remaining>0){next=Math.min(next,remaining);continue;}
   tr.cells[3].textContent=receipt.historical;
-  tr.dataset.attention='false';tr.dataset.reportState='historical';reportExpiries.delete(tr);changed=true;
+  tr.dataset.attention='false';tr.dataset.reportState='historical';reportExpiries.delete(tr);
  }
- if(changed)filterDevices();
  if(Number.isFinite(next)&&!document.hidden)reportExpiryTimer=setTimeout(expireDeviceReports,Math.min(2147483647,Math.max(1,Math.ceil(next))));
 }
 async function loadDevices(more=false,prefix=devicePrefix){
@@ -2069,7 +2090,7 @@ async function loadDevices(more=false,prefix=devicePrefix){
    const report=row.report;
    if(!closedObject(report,['state','policyRevision','outcome','activePolicyRevision','receivedAtMs'])||!Object.hasOwn(deviceReportStates,report.state)||!safeRevision(report.activePolicyRevision)||!safeRevision(report.policyRevision??0)||!safeRevision(report.receivedAtMs??0))throw Error('invalid');
    if(['historical','reported'].includes(report.state)){
-    if(!Object.hasOwn(deviceOutcomes,report.outcome)||!report.policyRevision||!report.receivedAtMs||report.state==='reported'&&report.policyRevision!==row.policyRevision)throw Error('invalid');
+    if(!Object.hasOwn(deviceOutcomes,report.outcome)||!report.policyRevision||!report.receivedAtMs||!consistentActivation(report)||report.state==='reported'&&report.policyRevision!==row.policyRevision)throw Error('invalid');
    }else if(report.policyRevision||report.outcome||report.receivedAtMs||report.activePolicyRevision||report.state==='not_issued'&&row.policyRevision!==0||report.state==='awaiting_report'&&row.policyRevision===0)throw Error('invalid');
    if(page.reportExpiry===true&&report.state==='reported'){
     if(!Number.isSafeInteger(row.reportValidUntilMs)||row.reportValidUntilMs<=page.observedAtMs)throw Error('invalid');
@@ -2092,12 +2113,13 @@ async function loadDevices(more=false,prefix=devicePrefix){
     await loadInventory(true);
    });
    cell.append(open,favoriteButton(row.device));tr.append(cell);
-   tr.dataset.id=row.device;tr.dataset.attention=String(row.report.state==='reported'&&['degraded','rolled_back'].includes(row.report.outcome));
+   tr.dataset.id=row.device;
    tr.dataset.policyRevision=String(row.policyRevision);
    tr.dataset.reportState=row.report.state==='reported'&&!page.reportExpiry?'snapshot':row.report.state;
+   tr.dataset.attention=String(tr.dataset.reportState==='reported'&&['degraded','rolled_back'].includes(row.report.outcome));
    const report=row.report;const snapshot=report.state==='reported'&&!page.reportExpiry?' · при загрузке '+inventoryDate(page.observedAtMs):'';
    const label=report.state==='historical'?historicalPolicyReport(row.policyRevision,report):
-    report.state==='reported'?`${deviceReportStates.reported} ${report.policyRevision} · ${deviceOutcomes[report.outcome]}${snapshot}`:deviceReportStates[report.state];
+    report.state==='reported'?`${deviceReportStates.reported} ${report.policyRevision} · ${deviceOutcomes[report.outcome]}${rollbackDetail(report)}${snapshot}`:deviceReportStates[report.state];
    for(const value of [row.desiredRevision?String(row.desiredRevision):'Слои не назначены',row.policyRevision?String(row.policyRevision):'Не выдана',label,report.receivedAtMs?inventoryDate(report.receivedAtMs):'—']){const td=document.createElement('td');td.textContent=value;tr.append(td);}
    if(row.reportValidUntilMs){
     const duration=row.reportValidUntilMs-page.observedAtMs;
@@ -2113,7 +2135,7 @@ async function loadDevices(more=false,prefix=devicePrefix){
     if(id.toLowerCase().startsWith(searchedPrefix)&&!seen.has(id))deviceFavorites.delete(id);
    }
   }
-  expireDeviceReports();filterDevices();
+  filterDevices();
  }catch(error){
   if(epoch!==devicesEpoch||!authenticated){if(['login','denied'].includes(error.message))throw error;return;}
   clearDevices(true);
@@ -4090,6 +4112,7 @@ $('clear-device-prefix').onclick=()=>work(async()=>{
  $('device-search').value='';await loadDevices(false,'');if(authenticated)$('device-search').focus();
 });
 $('device-filter').onchange=filterDevices;
+$('device-favorites-only').onchange=filterDevices;
 $('build-incidents-load').onclick=()=>work(compareBuilds);
 for(const id of ['devices-disclosure','build-incidents']){
  $(id).addEventListener('toggle',()=>{if(!$(id).open)clearBuildComparison();});
@@ -4126,6 +4149,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pageshow',syncRuntimeVisibility);
 document.addEventListener('visibilitychange',expireDeviceReports);
+window.addEventListener('pageshow',expireDeviceReports);
 document.addEventListener('visibilitychange',expireCardReceipt);
 window.addEventListener('pageshow',expireCardReceipt);
 $('more-devices').onclick=()=>work(()=>loadDevices(true));

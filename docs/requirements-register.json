@@ -2463,9 +2463,10 @@
         "docs/implementation-status.md#mobile-administration-and-history-restore",
         "web-tests/control-devices.spec.js",
         "web-tests/mvp-device-assignment.spec.js",
-        "web-tests/control.spec.js"
+        "web-tests/control.spec.js",
+        "tools/check_web_evidence.py"
       ],
-      "implementationScope": "The mobile web console supports scoped search, device selection, runtime freshness, build comparisons, assignments, publication history, restoration and activation readback. A paired pilot confirmed application and restoration on one separate client. Browser tests verify that confirmation follows the reviewed device, owner, revision and hash and distinguish archived reports from current activation.",
+      "implementationScope": "The mobile web console supports scoped search, device selection, runtime freshness, build comparisons, assignments, publication history, restoration and activation readback. A paired pilot confirmed application and restoration on one separate client. Browser tests verify that confirmation follows the reviewed device, owner, revision and hash and distinguish archived reports from current activation. A rollback to no active policy is distinct from a positive prior revision. List and card both reject incompatible outcome and revision pairs.",
       "remainingScope": "Complete native mobile operations, all diagnostic actions and physical readback of the runtime comparisons."
     },
     {
@@ -2523,9 +2524,11 @@
         "console-ui/workspace.jsx",
         "internal/chatweb/assets/control/app.js",
         "web-tests/control-devices.spec.js",
-        "internal/deviceprovisioning/device_inventory_postgres_test.go"
+        "internal/deviceprovisioning/device_inventory_postgres_test.go",
+        "docs/device-inventory.md",
+        "tools/check_web_evidence.py"
       ],
-      "implementationScope": "The PatternFly console searches loaded, authorized device IDs, filters current degraded and rolled-back activation reports, and keeps explicit favorites in memory in the current tab. Pagination and card selection work with the keyboard on a narrow display. An explicit case-insensitive ID prefix search runs on the server across all permitted devices before pagination. Every returned row retains the card ACL and account and device validity checks.",
+      "implementationScope": "The PatternFly console searches loaded, authorized device IDs, filters current degraded and rolled-back activation reports, and keeps explicit favorites in memory in the current tab. Pagination and card selection work with the keyboard on a narrow display. An explicit case-insensitive ID prefix search runs on the server across all permitted devices before pagination. Every returned row retains the card ACL and account and device validity checks. Favorites combine with the status filter and search. Undated legacy snapshots and expired reports stay outside the current issue counts. The status filter preserves the comparison denominator, and focus returns to a usable control when the filtered row or region disappears.",
       "remainingScope": "Cross-session favorites, direct maintenance actions and physical mobile UX acceptance."
     },
     {

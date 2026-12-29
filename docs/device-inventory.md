@@ -6,7 +6,8 @@ configuration card without copying an identifier. Manual lookup remains availabl
 when discovery is unavailable. No mutation, policy publication or VPN connection
 is triggered by listing or selecting a device.
 
-The action accepts only an optional `after` device identifier. Each page contains
+The action accepts an optional `after` device identifier, an optional
+case-insensitive ID prefix and a flag to include report expiration. Each page contains
 at most 32 devices in bytewise identifier order and an exclusive cursor. There
 is no global device count. The ordinary, separate control audience and DPoP
 verification remain mandatory. Metadata reads do not require another MFA prompt.
@@ -124,6 +125,21 @@ under the active session before preparing the draft. Explicitly save, review
 and publish it against the current base. The same server checks reject stale
 templates, incompatible policy and revoked authority. The normal device
 activation report confirms or rejects the newly issued revision.
+
+## Favorites and application status
+
+Use **Только избранные в этой вкладке** to narrow the loaded list to starred
+devices. Combine it with a search and **Проблемы применения** to show only
+current reports of degraded application or rollback in that group. Clear the
+status filter with **Все состояния**. The tab keeps favorites in memory and
+clears them when access is lost. No filter sends a policy to a device.
+
+An expired report moves to history. An older response without an expiration
+is labeled with its observation time. Neither counts as a current problem.
+A rollback with active revision zero means the device had no active policy
+when it reported the result. A positive rollback target must precede the
+attempted revision. Successful and degraded outcomes must keep that exact
+revision active. The list and card reject conflicting reports.
 
 ## Comparing Android builds
 

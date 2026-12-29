@@ -114,11 +114,16 @@ function Devices() {
         </div>
         <div>
           <label htmlFor="device-filter">Показать</label>
-          <Select id="device-filter" defaultValue="all">
-            <option value="all">Все устройства</option>
+          <Select id="device-filter" defaultValue="all" aria-describedby="device-filter-help">
+            <option value="all">Все состояния</option>
             <option value="attention">Проблемы применения</option>
-            <option value="favorites">Избранные в этой вкладке</option>
           </Select>
+          <span id="device-filter-help" className="pf-v6-screen-reader">
+            Проблемы применения учитываются только по актуальным отчётам об откате или ограничениях.
+          </span>
+          <label>
+            <input id="device-favorites-only" type="checkbox" autoComplete="off" /> Только избранные в этой вкладке
+          </label>
         </div>
         <Button id="search-all-devices" type="button" variant="secondary" isDisabled>
           Найти по началу ID во всей базе

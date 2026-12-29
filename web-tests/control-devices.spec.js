@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 const origin='http://127.0.0.1:17851';
 const reset=(request,body={})=>request.post(origin+'/fixture/reset',{data:body});
+const favoritesOnly=page=>page.getByRole('checkbox',{name:'Только избранные в этой вкладке',exact:true});
 
 test('authorized device inventory opens a card without copying identifiers and separates old reports',async({page,request})=>{
  await reset(request);await page.goto(origin);
@@ -116,6 +117,38 @@ test('device inventory refuses malformed oversized duplicate and substituted met
  }
 });
 
+test('phone refuses contradictory active revisions in both the list and the selected card',async({page,request})=>{
+ await reset(request);await page.setViewportSize({width:320,height:740});
+ let conflict=null;
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON().action;
+  if(!['configuration.devices.list','configuration.inventory.get'].includes(op))return route.continue();
+  const response=await route.fetch(),body=await response.json();
+  if(op==='configuration.devices.list'&&conflict)Object.assign(body.devices[0].report,conflict);
+  if(op==='configuration.inventory.get'&&conflict)Object.assign(body.activation,conflict);
+  return route.fulfill({response,json:body});
+ });
+ await page.goto(origin);
+ await page.getByRole('button',{name:'Открыть устройство device-a',exact:true}).click();
+ await expect(page.locator('#inventory-view')).toBeVisible();
+ for(const [outcome,activePolicyRevision] of [['rolled_back',23],['committed',21],['degraded',0]]){
+  conflict={outcome,activePolicyRevision};
+  await page.locator('#load-inventory').click();
+  await expect(page.locator('#inventory-status')).toContainText('Карточка не соответствует');
+  await expect(page.locator('#inventory-view')).toBeHidden();
+  const disclosure=page.locator('#devices-disclosure');
+  if(!await disclosure.evaluate(el=>el.open))await disclosure.locator('summary').first().click();
+  await page.locator('#refresh-devices').click();
+  await expect(page.locator('#devices-status')).toContainText('Сервер вернул некорректный список');
+  await expect(page.locator('#device-rows')).toBeEmpty();
+  conflict=null;await page.locator('#refresh-devices').click();
+  await page.getByRole('button',{name:'Открыть устройство device-a',exact:true}).click();
+  await expect(page.locator('#inventory-view')).toBeVisible();
+ }
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();
+ expect(state.calls).not.toContain('configuration.publish');
+});
+
 test('device inventory clears withdrawn or expired sessions and keeps manual lookup after unavailable discovery',async({page,request})=>{
  await reset(request);await page.goto(origin);await expect(page.locator('#device-rows tr')).toHaveCount(1);
  await page.route('**/control/action',async route=>{
@@ -152,11 +185,14 @@ test('phone attention filter distinguishes current degraded and rollback receipt
  await reset(request);await page.setViewportSize({width:360,height:800});
  await page.route('**/control/action',async route=>{
   if(route.request().postDataJSON().action!=='configuration.devices.list')return route.continue();
-  const item=(device,state,outcome)=>({device,desiredRevision:7,policyRevision:23,report:outcome?
-   {state,outcome,receivedAtMs:1800000000000,policyRevision:state==='historical'?22:23,activePolicyRevision:outcome==='rolled_back'?22:23}:{state,activePolicyRevision:0}});
+  const observedAtMs=1800000000000;
+  const item=(device,state,outcome)=>({device,desiredRevision:7,policyRevision:23,
+   ...(state==='reported'?{reportValidUntilMs:observedAtMs+120000}:{}),
+   report:outcome?{state,outcome,receivedAtMs:observedAtMs-1,policyRevision:state==='historical'?22:23,
+    activePolicyRevision:state==='historical'?21:outcome==='rolled_back'?22:23}:{state,activePolicyRevision:0}});
   await route.fulfill({json:{devices:[item('device-a','historical','rolled_back'),item('device-b','reported','degraded'),
    item('device-c','reported','rolled_back'),item('device-d','reported','committed'),item('device-e','awaiting_report')],
-   next:'',observedAtMs:1800000000000}});
+   next:'',observedAtMs,reportExpiry:true}});
  });
  await page.goto(origin);await expect(page.locator('#device-rows tr')).toHaveCount(5);
  const filter=page.getByLabel('Показать',{exact:true});await filter.selectOption('attention');
@@ -164,23 +200,38 @@ test('phone attention filter distinguishes current degraded and rollback receipt
  await expect(page.locator('#device-rows tr:visible').first()).toContainText('device-b');
  await expect(page.locator('#device-rows tr:visible').last()).toContainText('device-c');
  await expect(page.locator('#devices-status')).toContainText('2 из 5.');
+ await page.getByRole('button',{name:'Избранное для device-c',exact:true}).click();
+ await page.setViewportSize({width:320,height:740});
+ const only=favoritesOnly(page),visible=page.locator('#device-rows tr:visible');
+ await filter.focus();await page.keyboard.press('Tab');await expect(only).toBeFocused();
+ await page.keyboard.press('Space');await expect(only).toBeChecked();
+ await expect(filter).toHaveValue('attention');await expect(visible).toHaveCount(1);
+ await expect(visible).toContainText('device-c');
+ await page.locator('#device-search').fill('VICE-B');await expect(visible).toHaveCount(0);
+ await expect(page.locator('#devices-status')).toContainText('0 из 5.');
+ await page.locator('#device-search').fill('VICE-C');await expect(visible).toHaveCount(1);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.locator('#device-search').fill('');await only.uncheck();
+ await expect(filter).toHaveValue('attention');await expect(visible).toHaveCount(2);
 });
 
 test('session favorites use only the authorized list and clear on loss of access',async({page,request})=>{
  await reset(request);await page.goto(origin);const saved=page.getByRole('button',{name:'Избранное для device-a',exact:true});
  await expect(saved).toBeEnabled();const initial=(await(await request.post(origin+'/fixture/state',{data:{}})).json()).calls;
  await saved.focus();await saved.press('Space');await expect(saved).toHaveAttribute('aria-pressed','true');
- const filter=page.getByLabel('Показать',{exact:true});await filter.selectOption('favorites');
+ const filter=page.getByLabel('Показать',{exact:true}),only=favoritesOnly(page);await only.check();
  await expect(page.locator('#device-rows tr:visible')).toHaveCount(1);await saved.press('Space');
- await expect(filter).toBeFocused();await expect(page.locator('#device-rows tr:visible')).toHaveCount(0);
- await filter.selectOption('all');await saved.press('Space');await filter.selectOption('favorites');
+ await expect(only).toBeFocused();await expect(page.locator('#device-rows tr:visible')).toHaveCount(0);
+ await only.uncheck();await saved.press('Space');await only.check();
  const current=(await(await request.post(origin+'/fixture/state',{data:{}})).json()).calls;expect(current).toEqual(initial);
  expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
  await page.locator('#refresh-devices').click();await expect(saved).toHaveAttribute('aria-pressed','true');
+ await expect(only).toBeChecked();await filter.selectOption('attention');
  await request.post(origin+'/fixture/revoke',{data:{}});await page.locator('#refresh-devices').click();
  await expect(page.locator('#workspace')).toBeHidden();await expect(page.locator('#device-rows')).toBeEmpty();
- await expect(filter).toHaveValue('all');
+ await expect(filter).toHaveValue('all');await expect(page.locator('#device-favorites-only')).not.toBeChecked();
  await reset(request);await page.goto(origin);await expect(saved).toHaveAttribute('aria-pressed','false');
+ await expect(only).not.toBeChecked();
 });
 
 test('late authorized inventory response stays cleared after a concurrent session expiry',async({page,request})=>{
@@ -246,7 +297,7 @@ test('device favorites survive unrelated prefix searches and expire when their o
  await expect(rows).toHaveCount(0);
  await clear.click();
  await expect(favorite).toHaveAttribute('aria-pressed','true');
- await page.getByLabel('Показать',{exact:true}).selectOption('favorites');
+ await favoritesOnly(page).check();
  await expect(page.locator('#device-rows tr:visible')).toHaveCount(1);
  await page.getByRole('button',{name:'Открыть устройство device-a',exact:true}).click();
  await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
@@ -261,7 +312,7 @@ test('device favorites survive unrelated prefix searches and expire when their o
  await expect(page.locator('#devices-status')).toContainText('«DEV»');
  await expect(rows).toHaveCount(0);
  await clear.click();
- await page.getByLabel('Показать',{exact:true}).selectOption('all');
+ await expect(favoritesOnly(page)).toBeChecked();await favoritesOnly(page).uncheck();
  await expect(favorite).toHaveAttribute('aria-pressed','false');
  await expect(page.locator('#device-rows tr:visible')).toHaveCount(1);
 });
@@ -286,15 +337,25 @@ test('reported rollback expires from the visible list and attention filter witho
   calls++;expect(op.payload.includeReportExpiry).toBe(true);
   const observedAtMs=1800000000000;
   const row=(device,duration)=>({device,policyRevision:3,desiredRevision:2,reportValidUntilMs:observedAtMs+duration,
-   report:{state:'reported',outcome:'rolled_back',policyRevision:3,activePolicyRevision:2,receivedAtMs:observedAtMs-900}});
+   report:{state:'reported',outcome:'rolled_back',policyRevision:3,activePolicyRevision:device==='device-a'?0:2,receivedAtMs:observedAtMs-900}});
   return route.fulfill({json:{devices:[row('device-a',10000),row('device-b',20000)],next:'',observedAtMs,reportExpiry:true}});
  });
  await page.goto(origin);const rows=page.locator('#device-rows tr'),filter=page.getByLabel('Показать',{exact:true});
  await expect(rows).toHaveCount(2);await filter.selectOption('attention');await expect(rows.first()).toBeVisible();
+ for(const device of ['device-a','device-b'])await page.getByRole('button',{name:'Избранное для '+device,exact:true}).click();
+ await favoritesOnly(page).check();
+ await expect(rows.first()).toContainText('на момент отчёта активной политики не было');
+ await rows.first().getByRole('button',{name:'Открыть устройство device-a',exact:true}).focus();
  await page.clock.fastForward(9999);await expect(rows.first()).toContainText('Отчёт о выданной политике');
  await page.clock.fastForward(1);await expect(rows.first()).toBeHidden();await expect(rows.last()).toBeVisible();
+ await expect(filter).toBeFocused();await expect(favoritesOnly(page)).toBeChecked();
+ const region=page.locator('#devices-region');await region.focus();await expect(region).toBeFocused();
+ await page.clock.setSystemTime(new Date('2027-01-02T00:00:00Z'));await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+ await expect(region).toBeHidden();await expect(filter).toBeFocused();await expect(favoritesOnly(page)).toBeChecked();
  await filter.selectOption('all');await expect(rows.first()).toContainText('Архивный отчёт · Откат');
- await page.clock.setSystemTime(new Date('2027-01-02T00:00:00Z'));await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await expect(rows.first()).toContainText('на момент отчёта активной политики не было');
+ // A later wake-up with the clock rolled back must not revive either report.
+ await page.clock.setSystemTime(new Date('2027-01-01T12:01:01Z'));await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
  await expect(rows.last()).toContainText('Архивный отчёт');await expect(page.locator('#policy-incidents-title')).toContainText('актуальных отчётов нет');expect(calls).toBe(1);
 });
 
@@ -305,12 +366,22 @@ test('legacy device catalog keeps an explicitly dated snapshot and never retries
   const op=route.request().postDataJSON();if(op.action!=='configuration.devices.list')return route.continue();
   payloads.push(op.payload);
   if(deny||op.payload.includeReportExpiry)return route.fulfill({status:deny?403:400,json:{}});
-  return route.fulfill({json:{next:'',observedAtMs:1800000000000,devices:[{device:'device-a',desiredRevision:1,policyRevision:2,
-   report:{state:'reported',policyRevision:2,activePolicyRevision:2,outcome:'committed',receivedAtMs:1799999999999}}]}});
+  const row=(device,outcome)=>({device,desiredRevision:1,policyRevision:2,
+   report:{state:'reported',policyRevision:2,activePolicyRevision:outcome==='rolled_back'?0:2,outcome,receivedAtMs:1799999999999}});
+  return route.fulfill({json:{next:'',observedAtMs:1800000000000,devices:[
+   row('device-a','committed'),row('device-b','degraded'),row('device-c','rolled_back')]}});
  });
- await page.goto(origin);await expect(page.locator('#device-rows tr')).toContainText('при загрузке');
+ await page.goto(origin);const rows=page.locator('#device-rows tr:visible');
+ await expect(rows).toHaveCount(3);await expect(rows.first()).toContainText('при загрузке');
+ await expect(rows.last()).toContainText('на момент отчёта активной политики не было');
+ await page.locator('#device-search').fill('device-a');
  await page.locator('#policy-incidents-title').click();await expect(page.locator('#policy-incidents-title')).toContainText('актуальных отчётов нет');
  await expect(page.locator('#policy-incidents-rows td')).toHaveText(['1','0','Нет данных','0','0','1']);
+ await page.locator('#device-search').fill('');
+ const filter=page.locator('#device-filter');await filter.selectOption('attention');
+ await expect(rows).toHaveCount(0);await expect(page.locator('#devices-status')).toContainText('0 из 3.');
+ await expect(page.locator('#policy-incidents-rows td')).toHaveText(['3','0','Нет данных','0','0','3']);
+ await filter.selectOption('all');await expect(rows).toHaveCount(3);
  expect(payloads).toEqual([{after:'',includeReportExpiry:true},{after:''}]);
  deny=true;await page.locator('#refresh-devices').click();await expect(page.locator('#device-rows')).toBeEmpty();
  await expect(page.locator('#policy-incidents')).toBeHidden();await expect(page.locator('#policy-incidents-rows')).toBeEmpty();
@@ -325,7 +396,7 @@ test('policy incidence groups use observed denominators across an attention filt
   const now=1800000000000;
   const row=(device,policyRevision,state,outcome)=>({device,policyRevision,desiredRevision:0,
    ...(state==='reported'?{reportValidUntilMs:now+120000}:{}),
-   report:outcome?{state,policyRevision:state==='historical'?1:policyRevision,activePolicyRevision:1,outcome,receivedAtMs:now-1000}:{state,activePolicyRevision:0}});
+   report:outcome?{state,policyRevision:state==='historical'?1:policyRevision,activePolicyRevision:outcome==='rolled_back'?0:policyRevision,outcome,receivedAtMs:now-1000}:{state,activePolicyRevision:0}});
   return route.fulfill({json:{reportExpiry:true,observedAtMs:now,next:'',devices:[
    row('a-one',9,'reported','degraded'),row('a-two',9,'reported','committed'),row('b-one',9,'historical','rolled_back'),
    row('c-one',8,'awaiting_report'),row('d-one',0,'not_issued')]}});
@@ -342,8 +413,12 @@ test('policy incidence groups use observed denominators across an attention filt
  await page.locator('#device-search').fill('c-one');await expect(summary).toContainText('актуальных отчётов нет');
  await expect(groups).toHaveCount(1);await expect(groups).toContainText('Нет данных');
  await page.locator('#device-search').fill('');await filter.selectOption('all');
- await page.getByRole('button',{name:'Избранное для a-two',exact:true}).click();await filter.selectOption('favorites');
+ await page.getByRole('button',{name:'Избранное для a-two',exact:true}).click();await favoritesOnly(page).check();
  await expect(summary).toContainText('0 из 1');await expect(groups).toHaveCount(1);
+ await filter.selectOption('attention');await expect(page.locator('#device-rows tr:visible')).toHaveCount(0);
+ await expect(summary).toContainText('0 из 1');await expect(groups).toHaveCount(1);
+ await favoritesOnly(page).uncheck();await expect(page.locator('#device-rows tr:visible')).toHaveCount(1);
+ await expect(summary).toContainText('1 из 2');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(reads).toBe(1);
 });
 
@@ -468,7 +543,10 @@ test('build comparison limits the sample and reads only matching favorites witho
  await expect(button).toBeDisabled();
  await expect(page.locator('#build-incidents-scope')).toContainText('до 32');
  await page.getByRole('button',{name:'Избранное для device-a',exact:true}).click();
- await page.locator('#device-filter').selectOption('favorites');
+ await favoritesOnly(page).check();
+ await page.locator('#device-filter').selectOption('attention');
+ await expect(page.locator('#device-rows tr:visible')).toHaveCount(0);
+ await expect(page.locator('#build-incidents-scope')).toContainText('1. Фильтр проблем применения не сужает выборку.');
  await expect(button).toBeEnabled();expect(reads).toEqual([]);
  await button.click();
  await expect(rows.locator('th')).toHaveText('74');
@@ -477,6 +555,7 @@ test('build comparison limits the sample and reads only matching favorites witho
  await expect(rows).toBeEmpty();
  await page.locator('#build-incidents > summary').click();
  await expect(page.locator('#build-incidents-view')).toBeHidden();
+ await page.locator('#device-filter').selectOption('all');await expect(favoritesOnly(page)).toBeChecked();
  await page.getByRole('button',{name:'Избранное для device-a',exact:true}).click();
  await expect(page.locator('#build-incidents')).toBeHidden();
  expect(reads).toEqual(['device-a']);
