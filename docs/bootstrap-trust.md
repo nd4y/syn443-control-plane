@@ -108,3 +108,42 @@ within the transition's validity window. Keep a fresh version 1 descriptor
 signed by the new root for later APK releases. An installation that missed
 the transition window needs a separate trusted recovery release. Keep the
 old deployment active until the upgrade has been accepted on the pilot devices.
+
+## Export a service file for an installed Android app
+
+Run `enrollment-admin export-service` offline. It verifies the original signed
+descriptor from `bootstrap-profile` and writes exactly `syn443://service/v1#`
+followed by that compact JWS, with no trailing newline. The output supplies the
+service endpoints. The installed root, the phone's accepted revision and
+Keycloak still determine which service and user can proceed.
+
+Provide one JSON document on stdin, at most 16 KiB, with exactly these fields.
+
+| Field | Required value |
+| --- | --- |
+| `schemaVersion` | `1` |
+| `profile` | The unpadded Base64URL string produced by `bootstrap-profile`, without its final LF |
+| `anchor` | Expected current public installation anchor from your independent release record. Include `id`, `spki`, `epoch` and empty `lastTransition` |
+| `serviceId` | Expected service identifier from that record |
+| `floor` | The previously accepted `serviceId`, `revision` and `hash`. On first installation only, use `{"serviceId":"","revision":0,"hash":""}` |
+| `purpose` | `service` retains all verified fields. Use `administrator` to require both `controlPanelOrigin` and `adminBootstrap` |
+
+Keep the expected anchor independent of the file being checked. For a version 2
+profile the command also validates both live rotation proofs. The link cannot
+install an anchor or rotate one. Complete the APK trust upgrade before using the
+link on a phone that still has the previous root.
+
+With a private operator directory and a fresh destination, run
+
+```sh
+umask 077
+enrollment-admin export-service < reviewed-input.json > service.syn443
+```
+
+Distribute only a successful export. Open the file in the installed app and
+review the signed service before saving it. The administrator option keeps the
+phone outside the managed device inventory. Mobile login needs the separate
+Keycloak client and API permissions. The CLI has no database connection,
+signing key, invitation or credential output. Treat the signed file as private
+deployment information even though it contains only public key material and
+service metadata.

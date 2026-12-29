@@ -114,6 +114,9 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	if command == "bootstrap-profile" {
 		return runBootstrapProfile()
 	}
+	if command == "export-service" {
+		return exportService(os.Stdin, os.Stdout, time.Now)
+	}
 	if command == "telemetry-prune" {
 		return runTelemetryPrune()
 	}

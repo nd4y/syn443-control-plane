@@ -2453,9 +2453,13 @@
       "status": "partial",
       "evidence": [
         "docs/control-console.md#android-navigation",
-        "internal/enrollment/control_panel_postgres_test.go"
+        "internal/enrollment/control_panel_postgres_test.go",
+        "docs/bootstrap-trust.md",
+        "cmd/enrollment-admin/service_export.go",
+        "cmd/enrollment-admin/service_export_test.go",
+        "tools/verify_service_export.py"
       ],
-      "implementationScope": "Live catalog navigation grant, bounded DPoP eligibility and independent control-audience authorization.",
+      "implementationScope": "Live catalog navigation grant, bounded DPoP eligibility and independent control-audience authorization. The offline export-service command verifies the installation anchor, service floor and Android endpoint syntax. Administrator export requires both signed mobile metadata and a web portal. It preserves the exact signed descriptor and issues no device registration.",
       "remainingScope": "Menu entry, native administration and physical acceptance with the configured control plane."
     },
     {
@@ -2507,9 +2511,13 @@
         "internal/catalog/http_operation_version_test.go",
         "docs/native-publication-conformance.md",
         "integration/keycloak/native_publication_test.go",
-        "tools/check_native_publication_evidence.py"
+        "tools/check_native_publication_evidence.py",
+        "docs/bootstrap-trust.md",
+        "cmd/enrollment-admin/service_export.go",
+        "cmd/enrollment-admin/service_export_test.go",
+        "tools/verify_service_export.py"
       ],
-      "implementationScope": " Scoped fresh-MFA denial and owner-bound web reauthentication preserve the original tab and exact pending operation; retry is explicit and all server grants remain mandatory. Actions43655979806 passed all8 jobs including59 browser cases and actual isolated Keycloak OTP. The dated2026-11-15 checkpoint records exact accepted source, CI and physical/live scope; statuses remain partial. Source-pending service protocol eligibility requires current control token/DPoP/runtime role and grants no object ACL or fresh MFA. Its14 new actual-outcome roots still require Actions; signed administrative metadata, bootstrap/device-key/session bindings and retained pending versions are unchanged. Source-pending hosted native-contract Keycloak OTP/PKCE/DPoP trace joins scoped public HTTPS draft/preview/publication, restricted SQL publisher and exact-byte LOOKUP after a deliberately lost reply. One desired head and unchanged enrolled identity are asserted; no production constructor or default role changes.",
+      "implementationScope": " Scoped fresh-MFA denial and owner-bound web reauthentication preserve the original tab and exact pending operation; retry is explicit and all server grants remain mandatory. Actions43655979806 passed all8 jobs including59 browser cases and actual isolated Keycloak OTP. The dated2026-11-15 checkpoint records exact accepted source, CI and physical/live scope; statuses remain partial. Source-pending service protocol eligibility requires current control token/DPoP/runtime role and grants no object ACL or fresh MFA. Its14 new actual-outcome roots still require Actions; signed administrative metadata, bootstrap/device-key/session bindings and retained pending versions are unchanged. Source-pending hosted native-contract Keycloak OTP/PKCE/DPoP trace joins scoped public HTTPS draft/preview/publication, restricted SQL publisher and exact-byte LOOKUP after a deliberately lost reply. One desired head and unchanged enrolled identity are asserted; no production constructor or default role changes. The offline export-service command verifies the installation anchor, service floor and Android endpoint syntax. Administrator export requires both signed mobile metadata and a web portal. It preserves the exact signed descriptor and issues no device registration.",
       "remainingScope": " Real configured Keycloak MFA acceptance and the complete native administration flow remain open. Optional anonymous signed-service discovery is source-pending Actions and deployment, not an administrative session or grant. Full normative clauses and excluded physical/operational gates remain required. The joined fixture still requires Actions execution. It does not execute the Android coordinator or packaged Control API/publisher processes, and does not prove physical/live acceptance."
     },
     {
@@ -3842,9 +3850,13 @@
         "web-tests/mvp-device-assignment.spec.js",
         "internal/deviceprovisioning/layer_publisher_postgres_test.go",
         "docs/implementation-status.md#mobile-administration-and-history-restore",
-        "web-tests/control-devices.spec.js"
+        "web-tests/control-devices.spec.js",
+        "docs/bootstrap-trust.md",
+        "cmd/enrollment-admin/service_export.go",
+        "cmd/enrollment-admin/service_export_test.go",
+        "tools/verify_service_export.py"
       ],
-      "implementationScope": "A physical administrator phone used Keycloak with fresh MFA in the responsive console. A separate enrolled Android client applied two assignments and the restoration of the first through History. Signed reports matched client state. The administrator phone retained its identity and VPN intent.",
+      "implementationScope": "A physical administrator phone used Keycloak with fresh MFA in the responsive console. A separate enrolled Android client applied two assignments and the restoration of the first through History. Signed reports matched client state. The administrator phone retained its identity and VPN intent. The offline export-service command verifies the installation anchor, service floor and Android endpoint syntax. Administrator export requires both signed mobile metadata and a web portal. It preserves the exact signed descriptor and issues no device registration.",
       "remainingScope": "Repeat the physical assignment and restore checks on the release with exact publication matching. Full native quick actions, their physical use and complete ordinary-user denial coverage across all administrative operations."
     },
     {

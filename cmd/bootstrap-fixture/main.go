@@ -34,6 +34,12 @@ func run() error {
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		return bootstrap.ErrUntrusted
 	}
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "service-export" {
+			return bootstrap.ErrUntrusted
+		}
+		return serviceExport(os.Stdout, time.Now())
+	}
 	old, oldKey, e := key("offline-fixture-a", 1)
 	if e != nil {
 		return e

@@ -170,6 +170,20 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Action != "output")] as $events
+            | all([
+                "TestExportServicePreservesSignedProfilesAndRequiresAdminMetadata",
+                "TestExportServiceBindsExpectedRootServiceAndFloor",
+                "TestExportServiceRequiresLiveDualProofAfterReading",
+                "TestExportServiceRejectsMalformedRequestsAndIncompleteIO",
+                "TestExportServiceRequiresAndroidCompatibleEndpoints"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/bootstrap-fixture" and .Test == "TestServiceExportFixtureMatchesSignedInstallationProfile" and .Action != "output") | .Action] == ["run","pass"]
+          ' exit-country-core-tests.jsonl
+          jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/identity" and .Action != "output")] as $events
             | all([
                 "TestJWKStrict",
@@ -1011,6 +1025,10 @@ jobs:
           done
           git rev-parse HEAD > dist/control-plane/SOURCE.txt
           (cd dist/control-plane && sha256sum enrollment-api enrollment-worker enrollment-admin support-chat-web resource-inspect control-api source-worker overlay-worker telemetry-ingest > SHA256SUMS)
+      - name: Verify the shipped offline service export against one signed fixture
+        run: |
+          set -euo pipefail
+          go run ./cmd/bootstrap-fixture service-export | python3 tools/verify_service_export.py
       - name: Scan control-plane runtime payloads
         id: runtime-scan
         run: |
