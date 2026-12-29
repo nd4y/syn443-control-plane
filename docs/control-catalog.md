@@ -605,7 +605,39 @@ apply a demonstrably newer quota block or shorter deadline independently.
 These fields never authorize an extension, a new address or a quota reset.
 No other status or reader receives this header.
 
-Byte counters, upstream headers and validators remain private. Invalid readers
-cannot observe these claims or trigger provider refreshes.
+### Optional provider usage for the subscription owner
+
+Address readers receive no byte counters by default, even with one reader.
+The owner can set `usageReader` in one sealed source to the exact lowercase
+SHA-256 digest of one of that source's existing readers. Use a distinct,
+owner-held capability. The grant belongs to the bearer, so do not select
+a capability shared with another person. Omission disables the feature.
+Empty, null, foreign or duplicate grants fail validation. To withdraw
+the grant, remove it, reseal and restart the worker. Previously issued
+configurations need no change.
+
+Only the selected reader can opt in by sending one `SYN443-Accept-Usage: v1`
+on its normal authenticated GET. Forward the header only to the local
+worker. Never log request or response headers. Older clients see the same
+status, headers and address JSON. An absent, duplicate or unrecognized
+negotiation value suppresses counters without relaxing any access decision.
+
+A 200 or an exhaustion-only 204 may carry one independent header,
+`SYN443-Feed-Usage: v1;used=300;total=1000;ageMs=24`. The provider reports
+aggregate bytes for the source, potentially covering multiple devices.
+`used` is the overflow-checked sum of upload and download. Both counters
+are canonical decimal uint64. An explicit `total=0` means no stated limit.
+A missing header means unknown. Preserve integer precision and clamp
+remaining bytes to zero for an exceeded positive limit.
+
+`ageMs` rounds up from the start of the provider request that established
+the counters. It must remain below the source interval. A cache hit or
+a revalidation without counters cannot renew this timestamp. An expired
+subscription, unknown time, clock rollback, failure or revocation returns
+no numeric usage. Counters are informational. They never clear restrictions,
+renew a lease, identify individual devices or replace a route measurement.
+The worker never forwards the original usage header or provider validators.
+Invalid readers cannot observe these claims or trigger provider refreshes.
+
 Changing the template or credential requires explicit review and a new local
 import. Tests use synthetic responses and a loopback TLS listener.
