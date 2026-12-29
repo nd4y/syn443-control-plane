@@ -321,6 +321,22 @@ func deviceBootstrapURL(raw string) bool {
 	return true
 }
 
+// VerifyServiceExport checks every endpoint that the Android client must parse
+// before it can save a reusable service. It never advances an installation floor.
+func VerifyServiceExport(raw string, anchor Anchor, floor Floor, now time.Time) (Descriptor, error) {
+	service, _, err := VerifyDescriptor(raw, anchor, floor, now)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	if !deviceBootstrapURL(service.Issuer) || !deviceBootstrapURL(service.APIOrigin) ||
+		service.ControlPanelOrigin != "" && !deviceBootstrapURL(service.ControlPanelOrigin) ||
+		service.AdminBootstrap != nil && (!deviceBootstrapURL(service.AdminBootstrap.Issuer) ||
+			!deviceBootstrapURL(service.AdminBootstrap.APIOrigin)) {
+		return Descriptor{}, ErrUntrusted
+	}
+	return service, nil
+}
+
 // VerifyDeviceBootstrapAuthority derives the same authority as Android
 // Identity.bootstrapAuthority for an authenticated device profile. The owner
 // supplies the signed descriptor, trusted anchor, and exact installed floor.
