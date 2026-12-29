@@ -65,8 +65,27 @@ func (p *Provider) verifyToken(token string, now time.Time) (Principal, error) {
 	if err != nil {
 		return Principal{}, err
 	}
+	if p.oidc.Client == ControlMobileClient && p.oidc.Audience == ControlAudience && !verifiedMobileDPoP(token, principal.Thumbprint) {
+		return Principal{}, ErrInvalid
+	}
 	principal.control = p.assurance
 	return principal, nil
+}
+
+// verifiedMobileDPoP operates only after OIDC signature, audience, issuer,
+// client and jkt verification. Keycloak may tag its DPoP binding explicitly.
+// A different binding, an ambiguous alias or a mixed confirmation is invalid.
+func verifiedMobileDPoP(token, thumbprint string) bool {
+	_, payload, _, _, err := parts(token)
+	var claims map[string]json.RawMessage
+	var cnf map[string]any
+	var client string
+	if err != nil || json.Unmarshal(payload, &claims) != nil ||
+		json.Unmarshal(exactClaim(claims, "azp"), &client) != nil || client != ControlMobileClient ||
+		json.Unmarshal(exactClaim(claims, "cnf"), &cnf) != nil || cnf["jkt"] != thumbprint {
+		return false
+	}
+	return len(cnf) == 1 || len(cnf) == 2 && cnf["kc-jkt-type"] == "DPoP"
 }
 
 // ControlMFAUntil selects exactly one signed ACR for the verified client.

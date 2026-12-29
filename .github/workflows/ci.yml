@@ -194,6 +194,7 @@ jobs:
             | all([
                 "TestControlAssuranceBindsSignedClientAndExactACR",
                 "TestControlAssuranceKeepsAMRFreshnessAndOIDCBindings",
+                "TestControlMobileConfirmationRestrictsSignedJktType",
                 "TestControlAssurancePreservesLegacyAndReloadedKeys",
                 "TestJWKStrict",
                 "TestProofBinding"

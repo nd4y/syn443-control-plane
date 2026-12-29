@@ -157,8 +157,13 @@ func (a *nativeAuthorization) exchange(t *testing.T, body, nonce, thumb string, 
 		// browser assurance setting may replace the native client's signed ACR.
 		claims := object(t, decode(t, strings.Split(pair.access, ".")[1]))
 		cnf, ok := claims["cnf"].(map[string]any)
-		if claims["azp"] != bootstrap.AdminClientID || !ok || len(cnf) != 1 || cnf["jkt"] != thumb {
+		if claims["azp"] != bootstrap.AdminClientID || !ok || cnf["jkt"] != thumb {
 			t.Fatal("native authorized party or proof confirmation mismatch")
+		}
+		// The pinned Keycloak fixture must exercise the typed DPoP form on
+		// both exchanges. Legacy jkt-only proofs are covered independently.
+		if len(cnf) != 2 || cnf["kc-jkt-type"] != "DPoP" {
+			t.Fatal("native typed confirmation missing")
 		}
 		nativeAccessAudience(t, claims["aud"])
 		scopes := nativeScopes(t, principal.Scope)
@@ -245,7 +250,7 @@ func (a *nativeAuthorization) verifyNativeID(t *testing.T, pair nativeTokenPair,
 	}
 	if confirmation, present := id["cnf"]; present {
 		key, ok := confirmation.(map[string]any)
-		if !ok || len(key) != 1 || key["jkt"] != pair.thumb {
+		if !ok || key["jkt"] != pair.thumb || !(len(key) == 1 || len(key) == 2 && key["kc-jkt-type"] == "DPoP") {
 			t.Fatal("native ID token key mismatch")
 		}
 	}

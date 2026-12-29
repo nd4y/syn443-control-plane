@@ -182,6 +182,39 @@ func TestControlAssuranceKeepsAMRFreshnessAndOIDCBindings(t *testing.T) {
 	requireInvitationDenied(t, web, f.token(t, testControlMobile, "2", nil), f.now)
 }
 
+func TestControlMobileConfirmationRestrictsSignedJktType(t *testing.T) {
+	f := controlAssuranceTLS(t)
+	correct := Hash([]byte("synthetic-control-key"))
+	for _, mobile := range []MobileAssuranceACR{"", testControlURN} {
+		provider := f.provider(t, testControlMobile, "2", mobile)
+		for _, cnf := range []map[string]any{{"jkt": correct}, {"jkt": correct, "kc-jkt-type": "DPoP"}} {
+			p := f.verify(t, provider, f.token(t, testControlMobile, testControlURN, map[string]any{"cnf": cnf}))
+			if p.Thumbprint != correct {
+				t.Fatal("verified proof binding changed")
+			}
+		}
+		for index, bad := range []map[string]any{
+			{"cnf": map[string]any{"jkt": correct, "kc-jkt-type": "dpop"}},
+			{"cnf": map[string]any{"jkt": correct, "kc-jkt-type": "DPoP "}},
+			{"cnf": map[string]any{"jkt": correct, "kc-jkt-type": "ABCA"}},
+			{"cnf": map[string]any{"jkt": correct, "kc-jkt-type": nil}},
+			{"cnf": map[string]any{"jkt": correct, "kc-jkt-type": []string{"DPoP"}}},
+			{"cnf": map[string]any{"jkt": correct, "kc-jkt-type": true}},
+			{"cnf": map[string]any{"jkt": correct, "KC-JKT-TYPE": "DPoP"}},
+			{"cnf": map[string]any{"jkt": correct, "x5t#S256": correct}},
+			{"cnf": map[string]any{"jkt": correct, "kc-jkt-type": "DPoP", "extra": false}},
+			{"cnf": map[string]any{"JKT": correct, "kc-jkt-type": "DPoP"}},
+			{"cnf": map[string]any{"jkt": "invalid", "kc-jkt-type": "DPoP"}},
+			{"cnf": map[string]any{"kc-jkt-type": "DPoP"}},
+			{"CNF": map[string]any{"jkt": correct}}, {"AZP": testControlMobile},
+		} {
+			if _, err := provider.Verify(context.Background(), f.token(t, testControlMobile, testControlURN, bad), f.now); err == nil {
+				t.Fatalf("unrecognized mobile proof at case %d", index)
+			}
+		}
+	}
+}
+
 func TestControlAssurancePreservesLegacyAndReloadedKeys(t *testing.T) {
 	key, jwks := rsaFixture(t)
 	metadata := invitationMetadata{keys: jwks}

@@ -72,6 +72,12 @@ HTTPS and verifies its enrollment revision and desired configuration. The
 disposable HTTP identity endpoint may omit Date. In that case the fixture
 uses the shared runner clock. The Android HTTPS client still requires Date.
 
+The pinned issuer includes the exact Keycloak binding marker
+`kc-jkt-type: DPoP` next to `cnf.jkt`. Both exchanges must prove that form.
+The mobile provider also accepts a legacy signed confirmation containing
+only `jkt`. Unknown markers, additional confirmation methods and aliases
+are rejected. Neither form changes the required per-request proof.
+
 ## Evidence boundary
 
 `tools/check_native_publication_evidence.py` consumes the actual Go JSON stream
