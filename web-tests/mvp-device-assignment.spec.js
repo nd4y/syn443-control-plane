@@ -299,6 +299,15 @@ test('published target refresh uses the captured recipient and distinguishes app
  await expect(page.locator('#inventory-application')).toHaveText('Желаемая конфигурация применена с ограничениями.');
  await read({...clone(active), activation: {...active.activation, outcome: 'rolled_back', activePolicyRevision: 23}});
  await expect(page.locator('#inventory-application')).toHaveText('Откат на устройстве · активная политика 23');
+ const rolledBack = {...clone(active), activation: {...active.activation, outcome: 'rolled_back', activePolicyRevision: 0}};
+ await read(rolledBack);
+ await expect(page.locator('#inventory-application')).toHaveText('Откат на устройстве · активной политики нет');
+ await expect(page.locator('#inventory-report')).toContainText('на момент отчёта активной политики не было');
+ await expect(page.locator('#inventory-meta')).toContainText('Активная политика на момент отчётаНет');
+ await expect(page.locator('#inventory-view')).not.toContainText('активная политика 0');
+ await read({...rolledBack, activation: {...rolledBack.activation, state: 'historical'}, reportTiming: undefined});
+ await expect(page.locator('#inventory-application')).toHaveText('Актуальное подтверждение применения ещё не получено.');
+ await expect(page.locator('#inventory-report')).toHaveText('Архивный отчёт · Откат политики 24 · на момент отчёта активной политики не было');
  const historical = {...clone(active), activation: {...active.activation, state: 'historical'}};
  delete historical.reportTiming;
  await read(historical);

@@ -141,6 +141,13 @@ expected.update({
 expected.update({
     'authorized device inventory opens a card without copying identifiers and separates old reports',
     'device inventory pagination is explicit and fits a narrow keyboard scroll region',
+    'phone refuses contradictory active revisions in both the list and the selected card',
+    'phone attention filter distinguishes current degraded and rollback receipts from previous or missing reports',
+    'session favorites use only the authorized list and clear on loss of access',
+    'device favorites survive unrelated prefix searches and expire when their own scope is empty',
+    'reported rollback expires from the visible list and attention filter without another request',
+    'legacy device catalog keeps an explicitly dated snapshot and never retries denied access',
+    'policy incidence groups use observed denominators across an attention filter on a phone',
     'device inventory refuses malformed oversized duplicate and substituted metadata atomically',
     'device inventory clears withdrawn or expired sessions and keeps manual lookup after unavailable discovery',
 })

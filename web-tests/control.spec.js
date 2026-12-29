@@ -1474,6 +1474,20 @@ test('phone honors reduced motion and system colors without losing navigation or
  await expect(page.locator('html')).toHaveCSS('color-scheme','dark');
 });
 
+async function expectSeparateInventoryReports(page){
+ const summary=page.locator('#inventory-view .inventory-summary');
+ const vpn=summary.locator('.pf-v6-c-card:has(#inventory-runtime)');
+ const policy=summary.locator('.pf-v6-c-card:has(#inventory-report)');
+ await expect(vpn.getByRole('heading',{level:3,name:'Состояние VPN',exact:true})).toBeVisible();
+ await expect(vpn.locator('#inventory-runtime')).toBeVisible();
+ await expect(vpn.locator('#inventory-runtime')).toHaveText('Нет отчёта');
+ await expect(vpn.locator('#inventory-runtime-detail')).toBeVisible();
+ await expect(vpn.locator('#inventory-runtime-detail')).toHaveText('Отчёт о VPN приходит отдельно.');
+ await expect(policy.getByRole('heading',{level:3,name:'Применение политики',exact:true})).toBeVisible();
+ await expect(policy.locator('#inventory-report')).toBeVisible();
+ await expect(policy.locator('#inventory-report')).toHaveText('Откат · политика 23');
+}
+
 test('console shell keeps the active section and keyboard focus visible on desktop',async({page,request})=>{
  await reset(request);
  await page.setViewportSize({width:1440,height:960});
@@ -1496,6 +1510,7 @@ test('console shell keeps the active section and keyboard focus visible on deskt
  await expect(page.locator('#inventory-state')).toHaveAttribute('data-tone','success');
  await expect(page.locator('#inventory-issued')).toHaveAttribute('data-tone','info');
  await expect(page.locator('#inventory-report')).toHaveAttribute('data-tone','danger');
+ await expectSeparateInventoryReports(page);
  for(const item of await nav.getByRole('link').all())expect(await rgbContrast(item,'#console-navigation')).toBeGreaterThanOrEqual(4.5);
  for(const heading of await nav.getByRole('heading').all())expect(await rgbContrast(heading,'#console-navigation')).toBeGreaterThanOrEqual(4.5);
  await expect(page.locator('#logout')).toBeEnabled();
@@ -1543,6 +1558,7 @@ test('console shell fits a narrow screen and retains a keyboard scroll region',a
  await page.goto(origin+'/#device=device-a');
  const nav=page.getByRole('navigation',{name:'Разделы управления'});
  await expect(page.locator('#inventory-view')).toBeVisible();
+ await expectSeparateInventoryReports(page);
  const toggle=page.locator('#console-nav-toggle');
  await expect(toggle).toHaveAttribute('aria-expanded','false');
  await expect(nav).toBeHidden();
