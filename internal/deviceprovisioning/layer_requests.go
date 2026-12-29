@@ -72,6 +72,10 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 	case "configuration.inventory.get", "configuration.devices.list", "configuration.users.list", "configuration.runtime.get", revocationReadAction, "configuration.layers.drafts.list", "configuration.protocol.get", rolloutPreflightAction:
 		requiresFreshMFA = false
 	case "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.draft.discard", "configuration.history.get":
+	case revocationApplyAction:
+		if len(receipt.Body) > 1024 {
+			return "", envelope, 0, enrollment.ErrDenied
+		}
 	case promotionPrepareAction:
 	case diagnosticWindowCreate, diagnosticWindowGet, diagnosticWindowCancel, diagnosticWindowResultRead:
 	case supportstatus.RequestGrant, supportstatus.GetGrant, supportstatus.CancelGrant, supportstatus.ReadResultGrant:
@@ -236,6 +240,10 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 	}
 	if envelope.Action == supportstatus.ReconnectRequestGrant && (e == nil || errors.Is(e, catalog.ErrReauthentication)) {
 		return c.supportReconnectOperator(ctx, actor, envelope, authorityUntil, current, receipt, e == nil)
+	}
+	if envelope.Action == revocationApplyAction && (e == nil || errors.Is(e, catalog.ErrReauthentication)) {
+		defer clear(receipt.Body)
+		return c.applyRevocation(ctx, actor, envelope, authorityUntil, current, identity.Hash(receipt.Body), e == nil)
 	}
 	if e != nil {
 		if errors.Is(e, catalog.ErrReauthentication) {

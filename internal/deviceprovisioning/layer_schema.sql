@@ -500,3 +500,131 @@ BEGIN
  RETURN result;
 END $$;
 REVOKE ALL ON FUNCTION public.managed_device_revocation_peer(bigint) FROM PUBLIC;
+
+-- One irreversible transition per registration. A lost HTTP response can
+-- be recovered without storing the operator's request, proof or credentials.
+CREATE TABLE IF NOT EXISTS public.managed_device_revocation_receipts(
+ actor text NOT NULL CHECK(actor ~ '^[A-Za-z0-9_-]{43}$'),
+ request_id text NOT NULL CHECK(request_id ~ '^[A-Za-z0-9_-]{24,128}$'),
+ device text NOT NULL UNIQUE REFERENCES public.identity_devices(id) CHECK(device ~ '^[A-Za-z0-9_-]{1,64}$'),
+ body_hash text NOT NULL CHECK(body_hash ~ '^[A-Za-z0-9_-]{43}$'),
+ recorded_at_ms bigint NOT NULL CHECK(recorded_at_ms BETWEEN 1 AND 9007199254740991),
+ PRIMARY KEY(actor,request_id)
+);
+REVOKE ALL ON public.managed_device_revocation_receipts FROM PUBLIC;
+CREATE INDEX IF NOT EXISTS managed_device_revocation_review
+ ON public.catalog_audit(actor,target,request_id,observed_at DESC)
+ WHERE action='configuration.revocation.get' AND outcome='read' AND service_actor='syn443_control_api';
+
+-- Go authenticates a fresh operator proof even on retry. Only a matching
+-- authorization audit written in this transaction can identify the target.
+CREATE OR REPLACE FUNCTION public.managed_device_revocation_apply(p_audit bigint,p_review text,p_until bigint)
+RETURNS TABLE(outcome text,recorded_at_ms bigint)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+ op record;
+ prior public.managed_device_revocation_receipts%ROWTYPE;
+ account_id text;
+ account_until bigint;
+ read_until bigint;
+ apply_until bigint;
+ deadline bigint;
+ now_second bigint;
+ revoked_ms bigint;
+ reviewed_at bigint;
+ is_active boolean;
+BEGIN
+ IF session_user<>'syn443_control_api' OR current_setting('transaction_isolation')<>'read committed'
+  OR p_review IS NULL OR p_review !~ '^[A-Za-z0-9_-]{24,128}$'
+  OR p_until IS NULL OR p_until NOT BETWEEN 1 AND 9007199254740 THEN RETURN; END IF;
+ SELECT a.actor,a.target,a.request_id,a.before_hash,a.observed_at INTO op
+ FROM public.catalog_audit a
+ WHERE a.id=p_audit AND a.xmin::text::bigint=txid_current()%4294967296
+  AND a.service_actor=session_user AND a.action='configuration.revocation.apply' AND a.outcome='authorized'
+  AND a.actor ~ '^[A-Za-z0-9_-]{43}$' AND a.target ~ '^[A-Za-z0-9_-]{1,64}$'
+  AND a.request_id ~ '^[A-Za-z0-9_-]{24,128}$' AND a.request_id<>p_review
+  AND a.before_hash ~ '^[A-Za-z0-9_-]{43}$' AND a.after_hash=''
+  AND a.observed_at>0 AND a.observed_at<p_until AND a.observed_at>=p_until-180;
+ IF NOT FOUND THEN RETURN; END IF;
+
+ -- Serialize the same operation across different targets. The device row
+ -- separately serializes different operations for the same registration.
+ PERFORM pg_advisory_xact_lock(hashtextextended('device-revocation/'||op.actor||'/'||op.request_id,0));
+ SELECT g.expires INTO read_until FROM public.catalog_acl g
+ WHERE g.actor=op.actor AND g.action IN ('configuration.drafts.read','*')
+  AND g.target_kind IN ('device','*') AND g.target_id IN (op.target,'*')
+ ORDER BY g.expires DESC LIMIT 1 FOR SHARE;
+ IF NOT FOUND THEN RETURN; END IF;
+ SELECT g.expires INTO apply_until FROM public.catalog_acl g
+ WHERE g.actor=op.actor AND g.action='configuration.revocation.apply'
+  AND g.target_kind='device' AND g.target_id=op.target FOR SHARE;
+ IF NOT FOUND THEN RETURN; END IF;
+
+ -- Follow enrollment's lock order. Recheck the immutable device binding
+ -- after taking the account lock and before inspecting prior receipts.
+ SELECT a.owner,a.valid_until INTO account_id,account_until FROM public.identity_accounts a
+ WHERE a.owner=(SELECT d.owner FROM public.identity_devices d WHERE d.id=op.target)
+  AND a.enabled FOR UPDATE;
+ IF NOT FOUND THEN RETURN; END IF;
+ SELECT d.active INTO is_active FROM public.identity_devices d
+ WHERE d.id=op.target AND d.owner=account_id AND d.approved FOR UPDATE;
+ IF NOT FOUND THEN RETURN; END IF;
+ SELECT r.* INTO prior FROM public.managed_device_revocation_receipts r
+ WHERE r.actor=op.actor AND r.request_id=op.request_id;
+ deadline:=least(p_until,read_until,apply_until,account_until);
+ SELECT greatest(floor(extract(epoch FROM clock_timestamp()))::bigint,c.second)
+ INTO now_second FROM public.catalog_clock c WHERE c.id;
+ IF NOT FOUND OR now_second<op.observed_at OR now_second>=deadline THEN RETURN; END IF;
+ IF prior.actor IS NOT NULL THEN
+  IF prior.device<>op.target OR prior.body_hash<>op.before_hash THEN
+   RETURN QUERY SELECT 'conflict'::text,0::bigint;
+  ELSIF NOT is_active THEN
+   RETURN QUERY SELECT 'revoked'::text,prior.recorded_at_ms;
+  END IF;
+  RETURN;
+ END IF;
+ IF NOT is_active THEN RETURN QUERY SELECT 'conflict'::text,0::bigint; RETURN; END IF;
+
+ -- A new revocation requires a previously committed review of this device.
+ SELECT a.observed_at INTO reviewed_at FROM public.catalog_audit a
+ WHERE a.actor=op.actor AND a.target=op.target AND a.request_id=p_review
+  AND a.action='configuration.revocation.get' AND a.outcome='read' AND a.service_actor='syn443_control_api'
+  AND a.xmin::text::bigint<>txid_current()%4294967296
+  AND a.observed_at<=op.observed_at AND a.observed_at>now_second-180
+ ORDER BY a.observed_at DESC LIMIT 1;
+ IF NOT FOUND THEN RETURN; END IF;
+ deadline:=least(deadline,reviewed_at+180);
+ IF current_setting('session_replication_role')<>'origin' OR NOT EXISTS(
+  SELECT 1 FROM pg_catalog.pg_trigger t
+  WHERE t.tgrelid='public.identity_devices'::regclass AND t.tgname='identity_overlay_device_withdrawal'
+   AND t.tgfoid=to_regprocedure('public.identity_overlay_on_device_revoke()')
+   AND t.tgenabled IN ('O','A') AND t.tgtype=17
+ ) THEN RETURN; END IF;
+
+ -- A blocked session, broker row or receipt insert can outlive the review
+ -- or either grant. Roll back all side effects even if the caller commits.
+ BEGIN
+  UPDATE public.identity_devices d SET active=false WHERE d.id=op.target AND d.active;
+  IF NOT FOUND THEN RAISE SQLSTATE 'P0403'; END IF;
+  UPDATE public.identity_sessions s SET active=false WHERE s.device=op.target AND s.active;
+  IF EXISTS(SELECT 1 FROM public.identity_overlay_broker b WHERE b.device=op.target
+    AND (NOT b.retire OR NOT b.withdraw_key OR b.secret IS NOT NULL))
+   OR EXISTS(SELECT 1 FROM public.identity_sessions s WHERE s.device=op.target AND s.active)
+   OR EXISTS(SELECT 1 FROM public.identity_devices d WHERE d.id=op.target AND d.active)
+  THEN RAISE SQLSTATE 'P0403'; END IF;
+  SELECT greatest(floor(extract(epoch FROM clock_timestamp())*1000)::bigint,c.second*1000)
+  INTO revoked_ms FROM public.catalog_clock c WHERE c.id AND c.second BETWEEN 0 AND 9007199254740;
+  IF NOT FOUND OR revoked_ms/1000<op.observed_at OR revoked_ms/1000>=deadline
+  THEN RAISE SQLSTATE 'P0403'; END IF;
+  INSERT INTO public.managed_device_revocation_receipts(actor,request_id,device,body_hash,recorded_at_ms)
+  VALUES(op.actor,op.request_id,op.target,op.before_hash,revoked_ms);
+  IF NOT FOUND THEN RAISE SQLSTATE 'P0403'; END IF;
+  SELECT greatest(floor(extract(epoch FROM clock_timestamp()))::bigint,c.second)
+  INTO now_second FROM public.catalog_clock c WHERE c.id;
+  IF NOT FOUND OR now_second<revoked_ms/1000 OR now_second>=deadline
+  THEN RAISE SQLSTATE 'P0403'; END IF;
+ EXCEPTION WHEN SQLSTATE 'P0403' THEN RETURN;
+ END;
+ RETURN QUERY SELECT 'revoked'::text,revoked_ms;
+END $$;
+REVOKE ALL ON FUNCTION public.managed_device_revocation_apply(bigint,text,bigint) FROM PUBLIC;

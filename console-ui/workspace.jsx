@@ -246,7 +246,7 @@ function Devices() {
         Показывает регистрацию в SYN443 и сведения о пире NetBird.
       </span>
       <p id="inventory-status" role="status" aria-atomic="true" tabIndex={-1}></p>
-      <div id="device-revocation-notice" role="status" aria-atomic="true"></div>
+      <p id="device-revocation-notice" role="status" aria-atomic="true" tabIndex={-1}></p>
       <section id="device-revocation-view" aria-labelledby="device-revocation-title" hidden>
         <Card isCompact>
           <CardTitle component="h3" id="device-revocation-title">Регистрация в SYN443 и NetBird</CardTitle>
@@ -276,6 +276,43 @@ function Devices() {
           </CardBody>
         </Card>
       </section>
+      <Button id="device-revocation-start" type="button" variant="danger" isDisabled hidden
+        aria-expanded="false" aria-controls="device-revocation-review">
+        Заблокировать устройство
+      </Button>
+      <section id="device-revocation-review" aria-labelledby="device-revocation-heading" hidden>
+        <Card isCompact>
+          <CardTitle component="h3" id="device-revocation-heading" tabIndex={-1}>
+            Заблокировать потерянное устройство?
+          </CardTitle>
+          <CardBody>
+            <p id="device-revocation-target">ID устройства - <strong id="device-revocation-review-id"></strong></p>
+            <p id="device-revocation-effect">
+              Действие необратимо. Устройство потеряет доступ к SYN443, а его сеансы в SYN443 завершатся.
+              Запись об устройстве останется в базе.
+            </p>
+            <p>
+              Управляемый пир NetBird отзывается отдельно. Проверьте его статус после блокировки.
+              Работающий VPN и кеш на устройстве могут сохраниться. Доступ к внешним прокси отзовите у провайдера.
+            </p>
+            <p>Потребуется недавнее подтверждение входа с MFA. Проверка ID действует три минуты.</p>
+            <label htmlFor="device-revocation-confirm">Повторите точный ID устройства</label>
+            <TextInput id="device-revocation-confirm" autoComplete="off" spellCheck={false} autoCapitalize="none"
+              aria-describedby="device-revocation-target device-revocation-hint" maxLength={65} isRequired />
+            <p id="device-revocation-hint" role="status" aria-atomic="true"></p>
+            <div className="diagnostic-window-actions">
+              <Button id="device-revocation-cancel" variant="secondary" type="button">Отмена</Button>
+              <Button id="device-revocation-apply" variant="danger" type="button" isDisabled
+                aria-describedby="device-revocation-target device-revocation-effect">
+                Заблокировать безвозвратно
+              </Button>
+            </div>
+          </CardBody>
+        </Card>
+      </section>
+      <Button id="device-revocation-verify" type="button" variant="secondary" isDisabled hidden>
+        <span id="device-revocation-verify-label">Проверить результат</span>
+      </Button>
       <Button id="device-revocation-clear" variant="link" type="button" hidden>
         Очистить проверку
       </Button>

@@ -135,3 +135,35 @@ broker table or retrieve peer identifiers, keys or provider responses.
 Apply the configuration and broker schemas and roles before starting the
 updated API. Verify the owner, restricted grants and locked search path
 as part of the normal migration and runtime checks.
+
+### Block a lost device
+
+Open the registration status view and check one exact device ID. Confirm
+that the device is active. The operator must type that ID again and confirm
+the warning. Leaving the view, changing the device or user, starting another
+login, or exceeding the review window cancels confirmation. If the result
+is uncertain, look up the registration again. The console never resubmits
+a block automatically after login, a timeout or a lost response.
+
+The status read needs `configuration.drafts.read` on the device.
+`configuration.revocation.apply` additionally requires the same operator to
+have an unexpired grant for that exact action, target kind `device` and the
+specific device ID. A wildcard cannot authorize the change. The service
+requires a new DPoP proof and fresh MFA for each attempt. The request names
+the earlier committed status read in `reviewRequestId`. A first change needs
+a matching read by that operator during the preceding 180 seconds and a
+different `requestId`. The signed body is limited to 1024 bytes.
+
+One database transaction deactivates the registration and its sessions,
+removes stored broker delivery material, requests managed provider cleanup
+and records a restricted receipt. The account and sibling devices keep
+their existing access. The control API cannot edit registration state or
+inspect receipts directly. On a lost response, an authenticated retry with
+the same operator, request ID and identical body returns the original
+timestamp. A different request for an already revoked device conflicts.
+The mobile web view offers a fresh read instead of retrying the write.
+
+Check the NetBird broker result separately. No outside provider request
+is made inside the revocation transaction. Previously issued third-party
+credentials and offline VPN state remain outside the scope of the receipt.
+The migration enables the operation without granting any operator access.

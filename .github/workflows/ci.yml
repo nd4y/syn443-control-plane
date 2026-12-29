@@ -172,6 +172,27 @@ jobs:
           jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")] as $events
             | all([
+                "TestRevocationApplySchemaRequiresExactReviewAndConfirmationFields"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Action != "output")] as $events
+            | all([
+                "TestConsoleRevocationApplyBindsConfirmationAndSeparateReview"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action != "output")] as $events
+            | all([
+                "TestRevocationInputFailsBeforeStorageAndReceiptStaysClosed"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")] as $events
+            | all([
                 "TestUserAndDeviceDirectoryMatchCanonicalAccountBindings",
                 "TestDeviceDiscoveryContractHasOnlyAnOptionalBoundedCursor"
               ][];
@@ -1369,6 +1390,24 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
+          jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action != "output")] as $events
+            | all([
+                "TestRevocationApplyRequiresExactGrantFreshReviewAndMFA",
+                "TestRevocationApplyWithdrawsOnlyReviewedDeviceAndReplaysOriginalReceipt",
+                "TestRevocationApplyKeepsStorageOwnerOnly",
+                "TestRevocationApplyRollsBackWhenAuthorityExpiresAtSessionWrite",
+                "TestRevocationApplyRejectsInactiveScopeAndConcurrentDuplicates"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-postgres-tests.jsonl
+          jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Action != "output")] as $events
+            | all([
+                "TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-postgres-tests.jsonl
           jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action != "output")] as $events
             | all([

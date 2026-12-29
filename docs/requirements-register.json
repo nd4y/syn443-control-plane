@@ -221,8 +221,15 @@
       "status": "partial",
       "evidence": [
         "docs/enrollment-pilot.md",
-        "docs/implementation-status.md#evidence-index-and-register-semantics"
-      ]
+        "docs/implementation-status.md#evidence-index-and-register-semantics",
+        "docs/device-runtime-observations.md",
+        "internal/deviceprovisioning/revocation_apply.go",
+        "internal/deviceprovisioning/layer_schema.sql",
+        "internal/deviceprovisioning/revocation_apply_postgres_test.go",
+        "cmd/enrollment-admin/diagnostic_upgrade_postgres_test.go",
+        "web-tests/control-revocation.spec.js"
+      ],
+      "implementationScope": "An exact device grant, fresh MFA and recent review authorize a single registration and session withdrawal. The managed broker records cleanup intent. External proxy withdrawal and live provider cleanup require separate evidence."
     },
     {
       "id": "AUTH-05",
@@ -2559,8 +2566,15 @@
       "evidence": [
         "console-ui/invitations.jsx",
         "internal/invitation/admin.go",
-        "web-tests/invitations.spec.js"
-      ]
+        "web-tests/invitations.spec.js",
+        "docs/device-runtime-observations.md",
+        "internal/deviceprovisioning/revocation_apply.go",
+        "internal/deviceprovisioning/layer_schema.sql",
+        "internal/deviceprovisioning/revocation_apply_postgres_test.go",
+        "cmd/enrollment-admin/diagnostic_upgrade_postgres_test.go",
+        "web-tests/control-revocation.spec.js"
+      ],
+      "implementationScope": "The responsive console asks for a recent status read and explicit re-entry of a device ID before blocking a lost registration. An uncertain reply requires a new lookup. Physical mobile acceptance remains separate."
     },
     {
       "id": "CHAT-01",

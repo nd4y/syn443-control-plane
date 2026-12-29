@@ -304,3 +304,25 @@ assert _result["properties"]["netbirdPeer"]["enum"] == [
     "untracked", "never_issued", "managed", "pending", "blocked", "confirmed"]
 assert _result["properties"]["proxyRevocation"]["const"] == "unsupported"
 print("Scoped five-field revocation status contract verified")
+
+# A write is a separate, explicitly confirmed action. Both device reads and
+# writes continue to use closed, independently versioned reply shapes.
+_apply, = [a for a in _rev["Action"]["oneOf"]
+           if a["properties"]["action"].get("const") == "configuration.revocation.apply"]
+assert _apply["properties"]["version"] == {"const": 1}
+assert _apply["additionalProperties"] is False and set(_apply["required"]) == set(_read["required"])
+_body = _apply["properties"]["payload"]
+assert _body["additionalProperties"] is False
+assert set(_body["properties"]) == set(_body["required"]) == {"id", "confirmDevice", "reviewRequestId"}
+assert _body["properties"]["id"] == _body["properties"]["confirmDevice"] == _payload["properties"]["id"]
+assert _body["properties"]["reviewRequestId"] == _apply["properties"]["requestId"] == _read["properties"]["requestId"]
+_receipt = _rev["ConfigurationRevocationReceipt"]
+assert _receipt["additionalProperties"] is False
+assert set(_receipt["properties"]) == set(_receipt["required"]) == {
+    "device", "requestId", "controlAccess", "recordedAtMs", "proxyRevocation"}
+assert _receipt["properties"]["device"] == _payload["properties"]["id"]
+assert _receipt["properties"]["requestId"] == _apply["properties"]["requestId"]
+assert _receipt["properties"]["recordedAtMs"] == _result["properties"]["observedAtMs"]
+assert _receipt["properties"]["controlAccess"] == {"type": "string", "const": "revoked"}
+assert _receipt["properties"]["proxyRevocation"] == {"type": "string", "const": "unsupported"}
+print("Exact device revocation review, confirmation and restricted receipt verified")

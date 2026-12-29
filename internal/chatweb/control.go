@@ -87,6 +87,16 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 		return len(raw) <= 8192
 	case "telemetry.summary.get":
 		return true
+	case "configuration.revocation.apply":
+		var input struct {
+			ID              string `json:"id"`
+			ConfirmDevice   string `json:"confirmDevice"`
+			ReviewRequestID string `json:"reviewRequestId"`
+		}
+		return len(raw) <= 1024 && supportConsoleRequestID.MatchString(request.RequestID) &&
+			identity.Decode(request.Payload, &input, true) == nil && promotionObjectID.MatchString(input.ID) &&
+			input.ConfirmDevice == input.ID && supportConsoleRequestID.MatchString(input.ReviewRequestID) &&
+			input.ReviewRequestID != request.RequestID
 	case "configuration.revocation.get":
 		// Revoked devices must never fall through to inventory or a wider
 		// payload. The catalog separately enforces the current device ACL.

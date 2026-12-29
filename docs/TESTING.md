@@ -1,5 +1,20 @@
 # Testing and release gates
 
+## Lost-device revocation
+
+Actions requires three named Go tests for the request, console and receipt
+boundaries. Five PostgreSQL cases cover exact authorization and review,
+session withdrawal, concurrent and repeated requests, role separation and
+expiry while a session write is blocked. The owner upgrade test checks the first and
+repeated migration. Six additional browser cases cover explicit mobile
+confirmation, expired or changed targets, cancellation on navigation,
+MFA and denial, uncertain replies and late writes. Fixtures use synthetic
+devices and local broker rows. No external account or registered phone
+is revoked during these tests.
+
+See [registration revocation](device-runtime-observations.md#block-a-lost-device)
+for access requirements and the limits of the confirmation.
+
 ## Device filters and rollback receipts
 
 Required phone-sized Playwright cases combine favorites with the application

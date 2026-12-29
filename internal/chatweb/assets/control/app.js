@@ -23,7 +23,7 @@ let promotionEditor=null,promotionSource=null,promotionReview=null,promotionTime
 let assignmentRequest=null,assignmentChoice=null,assignmentTimer=null,assignmentSourceChoices='';
 let inventoryEpoch=0,cardExpiries=[],cardReceiptTimer;
 let sectionVisit=0,historyEditorFocus=null;
-let revocationRead=null;
+let revocationRead=null,revocationReview=null,revocationTimer;
 let historyRequest=null,historyDecisionRollback=null,historyDeviceRestore=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
 let diagnosticResultRequest=null,diagnosticResultClock=null,diagnosticResultTimer;
@@ -1085,7 +1085,7 @@ function erase(){
  clearSourceSnapshot();
  for(const id of ['sources','inventory-status'])$(id).replaceChildren();
 }
-async function request(path,body,signal,readHeaders){
+async function request(path,body,signal,readHeaders,expectedStatus){
  const epoch=sessionEpoch,checkSession=()=>{if(epoch!==sessionEpoch)throw Error('stale_session');};
  const raw=typeof body==='string'?body:JSON.stringify(body);
  if(path===sourceImportPath?raw.length>14*1024*1024+65536:new TextEncoder().encode(raw).length>278528)throw Error('size');
@@ -1123,6 +1123,7 @@ async function request(path,body,signal,readHeaders){
   if(data?.code==='dns_rule_conflict'&&Object.keys(data).length===1)throw Error('dns_rule_conflict');
  }
  if(!response.ok)throw Error(response.status===409?'conflict':response.status===400?'invalid':response.status===404?'not_found':'network');
+ if(expectedStatus!==undefined&&response.status!==expectedStatus)throw Error('invalid_reply');
  const value=path===assignedRouteResultPath?await readAssignedRouteResultJSON(response,controller.signal):path===routeConditionsPreviewPath?await readRouteConditionsPreviewJSON(response,controller.signal):await response.json();
  checkSession();
  if(signal?.aborted)throw Error('cancelled');
@@ -3459,16 +3460,183 @@ const peerRegistrationLabels={
  blocked:'Операция с пиром заблокирована. Требуется проверка администратора.',
  confirmed:'Отзыв пира подтверждён.'
 };
+function revocationField(key){return $('device-revocation-'+key);}
 function revocationControls(){
- $('device-revocation-read').disabled=busy||!authenticated||!!pending||!!revocationRead;
+ const locked=busy||!authenticated||!!pending||!!revocationRead;
+ revocationField('read').disabled=locked;
+ const review=revocationReview,confirm=revocationField('confirm');
+ revocationField('start').disabled=locked||!review||review.open;
+ confirm.disabled=locked||!review?.open;
+ revocationField('apply').disabled=confirm.disabled||!review?.matched||confirm.value!==review.id;
+ revocationField('verify').disabled=locked;
 }
 function clearDeviceRevocation(){
  const prior=revocationRead;revocationRead=null;prior?.controller.abort();
- $('device-revocation-view').hidden=true;
- $('device-revocation-clear').hidden=true;
- for(const key of ['notice','id','time','access','peer'])$('device-revocation-'+key).replaceChildren();
- $('device-revocation-time').removeAttribute('datetime');
+ clearTimeout(revocationTimer);revocationReview=null;
+ for(const key of ['view','clear','start','review','verify'])revocationField(key).hidden=true;
+ for(const key of ['notice','id','time','access','peer','review-id','hint'])revocationField(key).replaceChildren();
+ for(const key of ['start','apply','verify'])revocationField(key).onclick=null;
+ revocationField('start').setAttribute('aria-expanded','false');
+ revocationField('confirm').value='';
+ revocationField('confirm').removeAttribute('aria-invalid');
+ revocationField('time').removeAttribute('datetime');
  revocationControls();
+}
+function revocationContext(id){
+ return {id,field:$('inventory-device').value,owner:deviceOwner,epoch:inventoryEpoch,here:inventoryVisit(),controller:new AbortController()};
+}
+function sameRevocationContext(record){
+ return record.here()&&record.epoch===inventoryEpoch&&record.owner===deviceOwner&&
+  $('inventory-device').value===record.field&&record.field.trim()===record.id;
+}
+async function requestRevocation(record,operation){
+ // Pair the receipt with this response's HTTP Date. The workstation clock is
+ // only a second elapsed-time bound, never proof of the server's current time.
+ record.startMono=performance.now();
+ record.startWall=Date.now();
+ let rawDate;
+ const result=await request('/control/action',operation,record.controller.signal,headers=>{
+  rawDate=headers.get('Date');
+ },200);
+ const observed=operation.action==='configuration.revocation.get'?result?.observedAtMs:result?.recordedAtMs;
+ if(!supportStatusTimestamp(observed))throw Error('invalid_reply');
+ const lower=Date.parse(rawDate),transit=performance.now()-record.startMono;
+ if(!supportStatusTimestamp(lower)||new Date(lower).toUTCString()!==rawDate||
+  transit<0||observed<lower-30000||observed>lower+1000+transit)throw Error('revocation_time');
+ // A response already aged within the allowed skew cannot grant another full three minutes.
+ record.initialAge=Math.max(0,lower+1000-observed);
+ if(revocationRemaining(record)<=0)throw Error('revocation_time');
+ return result;
+}
+function revocationRemaining(review){
+ // Count the initial lookup itself and include time spent asleep, even when timers were suspended.
+ const mono=performance.now()-review.startMono,wall=Date.now()-review.startWall;
+ return mono>=0&&wall>=0?180000-review.initialAge-Math.max(mono,wall):0;
+}
+function reviewStillValid(review){
+ if(revocationReview!==review)return false;
+ if(!sameRevocationContext(review)||review.owner&&!deviceIds.has(review.id)){
+  clearDeviceRevocation();return false;
+ }
+ if(revocationRemaining(review)>0)return true;
+ const focused=revocationField('review').contains(document.activeElement)||document.activeElement===revocationField('start');
+ clearDeviceRevocation();
+ revocationField('notice').textContent='Три минуты истекли. Нажмите «Статус доступа», чтобы проверить устройство заново.';
+ if(focused)revocationField('notice').focus();
+ return false;
+}
+function offerRevocation(review){
+ revocationReview=review;
+ const start=revocationField('start'),confirm=revocationField('confirm');
+ const expire=()=>{
+  if(reviewStillValid(review))revocationTimer=setTimeout(expire,Math.max(1,Math.ceil(revocationRemaining(review))));
+ };
+ expire();
+ if(revocationReview!==review)return;
+ start.hidden=false;
+ start.onclick=()=>{
+  if(busy||pending||!reviewStillValid(review)||review.open)return;
+  review.open=true;
+  start.setAttribute('aria-expanded','true');
+  revocationField('review-id').textContent=review.id;
+  revocationField('review').hidden=false;
+  revocationField('hint').textContent='Сохраните регистр букв. Не добавляйте пробелы.';
+  revocationControls();
+  revocationField('heading').focus();
+ };
+ revocationField('apply').onclick=()=>{
+  if(busy||pending||!reviewStillValid(review)||!review.open||!review.matched||confirm.value!==review.id)return;
+  const requestId=crypto.randomUUID();
+  if(requestId===review.requestId){clearDeviceRevocation();return;}
+  const payload={id:review.id,confirmDevice:confirm.value,reviewRequestId:review.requestId};
+  // Consume the proof synchronously. Neither a missing response nor the MFA flow may replay it.
+  discardRegistrationCard(review.id);
+  void work(()=>{
+   // Rendering the busy controls can cross the review deadline too.
+   if(revocationRemaining(review)<=0){
+    revocationField('notice').textContent='Три минуты истекли. Нажмите «Статус доступа», чтобы проверить устройство заново.';
+    return;
+   }
+   return submitDeviceRevocation({version:1,action:'configuration.revocation.apply',requestId,payload});
+  });
+ };
+}
+revocationField('confirm').oninput=()=>{
+ const review=revocationReview,field=revocationField('confirm');
+ if(!review?.open||!reviewStillValid(review))return;
+ review.matched=field.value===review.id;
+ field.setAttribute('aria-invalid',String(!!field.value&&!review.matched));
+ revocationField('hint').textContent=review.matched?'ID совпадает.':
+  field.value?'ID не совпадает. Проверьте регистр и пробелы.':'Повторите ID устройства для подтверждения.';
+ revocationControls();
+};
+function cancelDeviceRevocation(){
+ clearDeviceRevocation();revocationField('read').focus();
+}
+revocationField('cancel').onclick=cancelDeviceRevocation;
+revocationField('review').onkeydown=event=>{
+ if(event.key==='Escape'){event.preventDefault();cancelDeviceRevocation();}
+};
+function discardRegistrationCard(id){
+ clearInventory();clearDraftInventory();
+ $('inventory-status').replaceChildren();
+ if(linkedDevice()===id)history.replaceState(null,'','/#inventory-title');
+}
+function retireRevokedDevice(id){
+ deviceFavorites.delete(id);
+ if(!deviceIds.delete(id))return;
+ for(const row of [...$('device-rows').children]){
+  if(row.dataset.id===id){reportExpiries.delete(row);row.remove();}
+ }
+ filterDevices();
+}
+function offerRevocationCheck(op,message){
+ const notice=revocationField('notice'),verify=revocationField('verify');
+ notice.textContent=message;
+ revocationField('clear').hidden=false;
+ revocationField('verify-label').textContent=op.owner?'Снять фильтр пользователя и проверить результат':'Проверить результат';
+ verify.hidden=false;
+ verify.onclick=()=>{
+  if(busy||pending||!sameRevocationContext(op))return;
+  // A retired registration cannot be found in an active owner's inventory.
+  // Leave that scope only on an explicit click. Do not fetch a broader list.
+  if(op.owner){clearUserLookup(true);setDeviceOwner('');clearDevices();}
+  void readDeviceRevocation();
+ };
+ notice.focus();
+}
+async function submitDeviceRevocation(body){
+ const id=body.payload.id,op=revocationContext(id);
+ const current=()=>revocationRead===op&&sameRevocationContext(op);
+ revocationRead=op;
+ revocationField('notice').textContent='Отправляем запрос на блокировку…';
+ try{
+  const result=await requestRevocation(op,body);
+  if(!current())return;
+  const keys=['device','requestId','controlAccess','recordedAtMs','proxyRevocation'];
+  if(!closedObject(result,keys)||Object.keys(result).length!==keys.length||result.device!==id||
+   result.requestId!==body.requestId||result.controlAccess!=='revoked'||result.proxyRevocation!=='unsupported'||
+   !supportStatusTimestamp(result.recordedAtMs))throw Error('invalid_reply');
+  retireRevokedDevice(id);
+  const time=new Intl.DateTimeFormat('ru',{dateStyle:'medium',timeStyle:'medium'}).format(result.recordedAtMs);
+  offerRevocationCheck(op,`Доступ устройства ${id} к SYN443 заблокирован. Сеансы SYN443 завершены. Записано ${time}. Проверьте пир NetBird отдельно. Внешние прокси и кеш могут сохраниться.`);
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message))
+    status('Блокировка не подтверждена. Проверьте права, войдите и заново проверьте статус доступа.','danger');
+   return;
+  }
+  if(error.message==='reauth'){
+   revocationField('notice').textContent='Блокировка не подтверждена. Подтвердите вход и заново нажмите «Статус доступа».';
+   status('Подтвердите вход в Keycloak, затем заново проверьте статус доступа. Блокировка не повторится автоматически.','danger');
+  }else{
+   offerRevocationCheck(op,error.message==='conflict'?
+    'Статус изменился или проверка устарела. Блокировка не подтверждена. Заново проверьте статус доступа.':
+    'Результат блокировки неизвестен. Проверьте статус доступа перед новой попыткой.');
+  }
+ }finally{
+  if(revocationRead===op){if(current())revocationRead=null;else clearDeviceRevocation();}
+ }
 }
 async function readDeviceRevocation(){
  // An inactive registration may have no current inventory card. Authorization
@@ -3485,14 +3653,15 @@ async function readDeviceRevocation(){
   notice.textContent='Введите ID устройства. Допустимы латинские буквы, цифры, дефис и подчёркивание.';
   field.focus();return;
  }
- const owner={session:sessionEpoch,epoch:inventoryEpoch,controller:new AbortController()};
+ const owner={...revocationContext(id),requestId:crypto.randomUUID()};
  revocationRead=owner;revocationControls();
- const current=()=>revocationRead===owner&&owner.session===sessionEpoch&&owner.epoch===inventoryEpoch&&
-  foreground()&&field.value.trim()===id;
+ const current=()=>revocationRead===owner&&sameRevocationContext(owner)&&(!owner.owner||deviceIds.has(id));
  notice.textContent='Проверяем статус доступа…';
  $('device-revocation-clear').hidden=false;
  try{
-  const view=await action('configuration.revocation.get',{id},owner.controller.signal);
+  const view=await requestRevocation(owner,{
+   version:1,action:'configuration.revocation.get',requestId:owner.requestId,payload:{id}
+  });
   if(!current())return;
   const keys=['device','controlAccess','netbirdPeer','proxyRevocation','observedAtMs'];
   if(!closedObject(view,keys)||Object.keys(view).length!==keys.length||view.device!==id||
@@ -3500,6 +3669,14 @@ async function readDeviceRevocation(){
    !Object.hasOwn(peerRegistrationLabels,view.netbirdPeer)||view.proxyRevocation!=='unsupported'||
    (view.controlAccess==='revoked'&&view.netbirdPeer==='managed')||
    !supportStatusTimestamp(view.observedAtMs))throw Error('invalid_reply');
+  if(view.controlAccess==='revoked'){
+   // An explicit check may be the first confirmation after a lost write response.
+   revocationRead=null;
+   if(layerInventory?.device===id||linkedDevice()===id)discardRegistrationCard(id);
+   retireRevokedDevice(id);
+   revocationField('clear').hidden=false;
+   controls();
+  }
   const time=$('device-revocation-time'),observed=inventoryDate(view.observedAtMs);
   time.textContent=new Intl.DateTimeFormat('ru',{dateStyle:'medium',timeStyle:'medium'}).format(view.observedAtMs);
   time.dateTime=observed;
@@ -3510,6 +3687,7 @@ async function readDeviceRevocation(){
   $('device-revocation-peer').textContent=peerRegistrationLabels[view.netbirdPeer];
   $('device-revocation-view').hidden=false;
   notice.textContent='Проверка завершена.';
+  if(view.controlAccess==='active')offerRevocation(owner);
  }catch(error){
   if(!current()){
    if(!authenticated&&['login','denied'].includes(error.message)){
@@ -3519,6 +3697,7 @@ async function readDeviceRevocation(){
    return;
   }
   notice.textContent=({
+   revocation_time:'Не удалось подтвердить время ответа сервера. Проверьте статус доступа заново.',
    not_found:'Устройство не найдено или недоступно для проверки. Проверьте ID и права доступа.',
    invalid:'Проверьте ID устройства и доступность проверки на сервере.',
    invalid_reply:'Сервер вернул некорректный результат. Повторите проверку.',
@@ -3534,7 +3713,9 @@ async function readDeviceRevocation(){
  }
 }
 $('device-revocation-read').onclick=()=>void readDeviceRevocation();
-$('device-revocation-clear').onclick=()=>{clearDeviceRevocation();$('device-revocation-read').focus();};
+$('device-revocation-clear').onclick=cancelDeviceRevocation;
+// Retire a pending lookup before waiting for a replacement session or MFA check.
+for(const id of ['reauthentication-start','reauthentication-check'])$(id).addEventListener('click',clearDeviceRevocation);
 $('inventory-form').addEventListener('reset',clearDeviceRevocation);
 $('inventory-device').addEventListener('change',clearDeviceRevocation);
 for(const name of ['hashchange','pagehide','syn443-console-session-ended'])window.addEventListener(name,clearDeviceRevocation);
