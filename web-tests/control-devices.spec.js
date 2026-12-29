@@ -341,13 +341,24 @@ test('remote device search rejects an answer belonging to a different prefix',as
 });
 
 test('reported rollback expires from the visible list and attention filter without another request',async({page,request})=>{
- await reset(request);await page.setViewportSize({width:360,height:800});
+ await reset(request,{runtimeSecondDevice:true});await page.setViewportSize({width:360,height:800});
  await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
- let calls=0;
+ let calls=0,boundary=false;
+ const observedAtMs=1800000000000,validUntilMs=observedAtMs+10000,opened=[];
+ const activation=device=>({state:'reported',outcome:'degraded',policyRevision:23,activePolicyRevision:23,
+  receivedAtMs:observedAtMs+(device==='device-a'?1:0)});
  await page.route('**/control/action',async route=>{
-  const op=route.request().postDataJSON();if(op.action!=='configuration.devices.list')return route.continue();
+  const op=route.request().postDataJSON();
+  if(boundary&&op.action==='configuration.inventory.get'){
+   opened.push(op.payload.id);expect(op.payload.includeReportExpiry).toBe(true);
+   const response=await route.fetch(),body=await response.json();
+   return route.fulfill({response,json:{...body,activation:activation(op.payload.id),reportTiming:{observedAtMs,validUntilMs}}});
+  }
+  if(op.action!=='configuration.devices.list')return route.continue();
   calls++;expect(op.payload.includeReportExpiry).toBe(true);
-  const observedAtMs=1800000000000;
+  if(boundary)return route.fulfill({json:{next:'',observedAtMs,reportExpiry:true,
+   devices:['device-a','device-b'].map(device=>({device,policyRevision:23,desiredRevision:7,
+    reportValidUntilMs:validUntilMs,report:activation(device)}))}});
   const row=(device,duration)=>({device,policyRevision:3,desiredRevision:2,reportValidUntilMs:observedAtMs+duration,
    report:{state:'reported',outcome:'rolled_back',policyRevision:3,activePolicyRevision:device==='device-a'?0:2,receivedAtMs:observedAtMs-900}});
   return route.fulfill({json:{devices:[row('device-a',10000),row('device-b',20000)],next:'',observedAtMs,reportExpiry:true}});
@@ -369,6 +380,38 @@ test('reported rollback expires from the visible list and attention filter witho
  // A later wake-up with the clock rolled back must not revive either report.
  await page.clock.setSystemTime(new Date('2027-01-01T12:01:01Z'));await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
  await expect(rows.last()).toContainText('Архивный отчёт');await expect(page.locator('#policy-incidents-title')).toContainText('актуальных отчётов нет');expect(calls).toBe(1);
+
+ // The database read can include a receipt one millisecond after the server observation.
+ // The same outcome exactly at the observation is still a current issue.
+ boundary=true;await page.locator('#refresh-devices').click();
+ const stamp=new Date(observedAtMs+1).toISOString(),result='Применена с ограничениями · политика 23';
+ const snapshot='Снимок от '+stamp+' · '+result,badge=page.locator('#inventory-report'),application=page.locator('#inventory-application');
+ await expect(rows.first()).toHaveAttribute('data-report-state','snapshot');
+ await expect(rows.first()).toHaveAttribute('data-attention','false');
+ await expect(rows.first().locator('td').nth(3)).toHaveText(snapshot);
+ await expect(rows.last()).toHaveAttribute('data-report-state','reported');
+ await expect(rows.last()).toHaveAttribute('data-attention','true');
+ await filter.selectOption('attention');await expect(rows.first()).toBeHidden();await expect(rows.last()).toBeVisible();
+ await page.locator('#policy-incidents-title').click();
+ await expect(page.locator('#policy-incidents-rows td')).toHaveText(['2','1','1','0','0','1']);
+ await page.getByRole('button',{name:'Открыть устройство device-b',exact:true}).click();
+ await expect(badge).toHaveText(result);await expect(badge).toHaveAttribute('data-tone','warning');
+ await expect(application).toHaveText('Желаемая конфигурация применена с ограничениями.');
+ await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
+ await page.locator('#return-devices').click();await filter.selectOption('all');
+ await page.getByRole('button',{name:'Открыть устройство device-a',exact:true}).click();
+ const checkSnapshot=async()=>{
+  await expect(badge).toHaveText(snapshot);await expect(badge).toHaveAttribute('data-tone','neutral');
+  await expect(page.locator('#inventory-meta')).toContainText(snapshot);
+  await expect(page.locator('#inventory-report-time')).toHaveAttribute('datetime',stamp);
+  await expect(application).toHaveText('Актуальное подтверждение применения ещё не получено.');
+  await expect(rows.first()).toHaveAttribute('data-report-state','snapshot');
+  await expect(rows.first().locator('td').nth(3)).toHaveText(snapshot);
+ };
+ await checkSnapshot();await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
+ await page.clock.fastForward(10000);
+ await expect(rows.last()).toHaveAttribute('data-report-state','historical');
+ await checkSnapshot();expect(calls).toBe(2);expect(opened).toEqual(['device-b','device-a']);
 });
 
 test('legacy device catalog keeps an explicitly dated snapshot and never retries denied access',async({page,request})=>{

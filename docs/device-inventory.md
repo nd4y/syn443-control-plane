@@ -134,8 +134,13 @@ current reports of degraded application or rollback in that group. Clear the
 status filter with **Все состояния**. The tab keeps favorites in memory and
 clears them when access is lost. No filter sends a policy to a device.
 
-An expired report moves to history. An older response without an expiration
-is labeled with its observation time. Neither counts as a current problem.
+An expired report moves to history. The panel labels a response without
+an expiration with its observation time. A database read can include a report
+that arrived after the server took that observation. Both the list and the
+card show it as a snapshot dated by receipt time. The panel excludes these
+snapshots from the current problem count and application confirmation.
+A receipt exactly at the observation time can still confirm application if
+its deadline and revisions are valid.
 A rollback with active revision zero means the device had no active policy
 when it reported the result. A positive rollback target must precede the
 attempted revision. Successful and degraded outcomes must keep that exact

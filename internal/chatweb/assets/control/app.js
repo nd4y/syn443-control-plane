@@ -1696,6 +1696,15 @@ function consistentActivation(report){
 function rollbackDetail(report){
  return report.outcome==='rolled_back'&&report.activePolicyRevision===0?' · на момент отчёта активной политики не было':'';
 }
+function policyReportResult(report){
+ return `${deviceOutcomes[report.outcome]} · политика ${report.policyRevision}${rollbackDetail(report)}`;
+}
+// A receipt may arrive between the server's observation and the database read.
+// Keep its receipt date and exclude it from the current outcome count.
+function laterPolicySnapshot(report,observed){
+ if(report.state!=='reported'||report.receivedAtMs<=observed)return '';
+ return `Снимок от ${inventoryDate(report.receivedAtMs)} · ${policyReportResult(report)}`;
+}
 function historicalPolicyReport(issued,report){
  const pending=issued>0&&issued!==report.policyRevision?`Применение политики ${issued} не подтверждено. `:'';
  const result=report.outcome==='rolled_back'?`Откат политики ${report.policyRevision}`:
@@ -1733,10 +1742,11 @@ function showInventory(view,startMono,startWall,publication){
   if(['reported','historical'].includes(report.state)){
    if(!Object.hasOwn(deviceOutcomes,report.outcome)||!Number.isSafeInteger(report.policyRevision)||report.policyRevision<1||!Number.isSafeInteger(report.activePolicyRevision)||report.activePolicyRevision<0||!Number.isSafeInteger(report.receivedAtMs)||report.receivedAtMs<1)throw Error('invalid');
    if(!consistentActivation(report)||report.state==='reported'&&report.policyRevision!==policyRevision)throw Error('invalid');
-   const result=`${deviceOutcomes[report.outcome]} · политика ${report.policyRevision}${rollbackDetail(report)}`;
+   const result=policyReportResult(report);
    const historical=historicalPolicyReport(policyRevision,report);
-   const summary=report.state==='historical'?historical:timing?result:result+' · при загрузке карточки';
-   const tone=report.state==='historical'?'warning':{committed:'success',degraded:'warning',rolled_back:'danger'}[report.outcome];
+   const snapshot=timing&&laterPolicySnapshot(report,timing.observedAtMs);
+   const summary=snapshot||(report.state==='historical'?historical:timing?result:result+' · при загрузке карточки');
+   const tone=snapshot?'neutral':report.state==='historical'?'warning':{committed:'success',degraded:'warning',rolled_back:'danger'}[report.outcome];
    inventoryBadge('inventory-report',summary,tone);
    const time=$('inventory-report-time');
    time.dateTime=inventoryDate(report.receivedAtMs);
@@ -1745,7 +1755,7 @@ function showInventory(view,startMono,startWall,publication){
    }).format(report.receivedAtMs);
    time.hidden=false;
    const detail=inventoryPair(meta,'Отчёт устройства',summary);
-   if(timing){
+   if(timing&&!snapshot){
     watchCardExpiry(startMono,startWall,timing.validUntilMs-timing.observedAtMs,()=>{
      inventoryBadge('inventory-report',historical,'warning');
      detail.textContent=historical;
@@ -2115,13 +2125,15 @@ async function loadDevices(more=false,prefix=devicePrefix){
    cell.append(open,favoriteButton(row.device));tr.append(cell);
    tr.dataset.id=row.device;
    tr.dataset.policyRevision=String(row.policyRevision);
-   tr.dataset.reportState=row.report.state==='reported'&&!page.reportExpiry?'snapshot':row.report.state;
-   tr.dataset.attention=String(tr.dataset.reportState==='reported'&&['degraded','rolled_back'].includes(row.report.outcome));
-   const report=row.report;const snapshot=report.state==='reported'&&!page.reportExpiry?' · при загрузке '+inventoryDate(page.observedAtMs):'';
-   const label=report.state==='historical'?historicalPolicyReport(row.policyRevision,report):
-    report.state==='reported'?`${deviceReportStates.reported} ${report.policyRevision} · ${deviceOutcomes[report.outcome]}${rollbackDetail(report)}${snapshot}`:deviceReportStates[report.state];
+   const report=row.report,late=laterPolicySnapshot(report,page.observedAtMs);
+   const legacy=report.state==='reported'&&!page.reportExpiry;
+   tr.dataset.reportState=late||legacy?'snapshot':report.state;
+   tr.dataset.attention=String(tr.dataset.reportState==='reported'&&['degraded','rolled_back'].includes(report.outcome));
+   const snapshot=legacy&&!late?' · при загрузке '+inventoryDate(page.observedAtMs):'';
+   const label=late||(report.state==='historical'?historicalPolicyReport(row.policyRevision,report):
+    report.state==='reported'?`${deviceReportStates.reported} ${report.policyRevision} · ${deviceOutcomes[report.outcome]}${rollbackDetail(report)}${snapshot}`:deviceReportStates[report.state]);
    for(const value of [row.desiredRevision?String(row.desiredRevision):'Слои не назначены',row.policyRevision?String(row.policyRevision):'Не выдана',label,report.receivedAtMs?inventoryDate(report.receivedAtMs):'—']){const td=document.createElement('td');td.textContent=value;tr.append(td);}
-   if(row.reportValidUntilMs){
+   if(tr.dataset.reportState==='reported'){
     const duration=row.reportValidUntilMs-page.observedAtMs;
     reportExpiries.set(tr,{mono:startMono+duration,wall:startWall+duration,historical:historicalPolicyReport(row.policyRevision,report)});
    }
