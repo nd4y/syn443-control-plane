@@ -256,7 +256,7 @@ function Devices() {
           aria-label={'Состояние устройства'}
         >
           <Card isCompact>
-            <CardTitle component="h3">Состояние клиента</CardTitle>
+            <CardTitle component="h3">Состояние VPN</CardTitle>
             <CardBody>
               <p id="inventory-runtime"></p>
               <small id="inventory-runtime-detail"></small>
@@ -282,7 +282,7 @@ function Devices() {
             </CardBody>
           </Card>
           <Card isCompact>
-            <CardTitle component="h3">Последний отчёт Android</CardTitle>
+            <CardTitle component="h3">Применение политики</CardTitle>
             <CardBody>
               <p id="inventory-report"></p>
               <time id="inventory-report-time" hidden></time>

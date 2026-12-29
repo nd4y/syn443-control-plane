@@ -9,6 +9,9 @@ Time changes, page restoration and old replies without a deadline cannot
 promote an archived observation. The suite compares a rollback to a prior
 policy with a rollback to no active policy. A separate case rejects inconsistent
 active revisions in both the catalog and the card before any publication.
+A fourth synthetic preview shows both active filters at 320 by 740 pixels
+with keyboard focus on the favorite control. The narrow card preview checks
+the VPN state independently of the most recent policy activation.
 
 ## Managed NetBird recovery
 

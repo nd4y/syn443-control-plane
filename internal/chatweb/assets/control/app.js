@@ -3535,7 +3535,7 @@ function renderRuntime(){
  engines.hidden=true;
  if(!runtimeReport){
   $('inventory-runtime').textContent='Нет отчёта';delete $('inventory-runtime').dataset.tone;
-  $('inventory-runtime-detail').textContent='Клиент ещё не присылал состояние.';
+  $('inventory-runtime-detail').textContent='Отчёт о VPN приходит отдельно.';
   const time=$('inventory-runtime-time');time.hidden=true;time.removeAttribute('datetime');time.replaceChildren();
   const selected=$('inventory-runtime-selector');selected.hidden=true;selected.replaceChildren();
   return;

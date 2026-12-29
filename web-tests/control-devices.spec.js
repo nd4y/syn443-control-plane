@@ -207,6 +207,18 @@ test('phone attention filter distinguishes current degraded and rollback receipt
  await page.keyboard.press('Space');await expect(only).toBeChecked();
  await expect(filter).toHaveValue('attention');await expect(visible).toHaveCount(1);
  await expect(visible).toContainText('device-c');
+ await expect(filter).toHaveAccessibleDescription('Проблемы применения учитываются только по актуальным отчётам об откате или ограничениях.');
+ const label=page.locator('label:has(> #device-favorites-only)');
+ await page.evaluate(()=>window.scrollTo(0,0));
+ for(const field of [filter,label]){
+  await expect(field).toBeInViewport({ratio:1});
+  const box=await field.boundingBox();
+  expect(box.height).toBeGreaterThanOrEqual(48);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x+box.width).toBeLessThanOrEqual(320);
+ }
+ await expect(only).toBeFocused();
+ await page.screenshot({path:'test-results/console-visual/filters.png',animations:'disabled',timeout:8000});
  await page.locator('#device-search').fill('VICE-B');await expect(visible).toHaveCount(0);
  await expect(page.locator('#devices-status')).toContainText('0 из 5.');
  await page.locator('#device-search').fill('VICE-C');await expect(visible).toHaveCount(1);
