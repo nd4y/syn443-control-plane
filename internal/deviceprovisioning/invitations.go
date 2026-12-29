@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
@@ -39,6 +40,11 @@ func (i *Invitations) Prepare(ctx context.Context, now time.Time) error {
 		}
 		code := "authorization_changed"
 		p, e := i.Invitations.Ready(ctx, ticket.ID, i.Verification, now)
+		// Lack of a result is not a decision about the user's grants. Keep
+		// the same retry fence and recheck all authority on the next pass.
+		if errors.Is(e, invitation.ErrUnavailable) {
+			code = "temporarily_unavailable"
+		}
 		if e == nil {
 			g, exists := i.Grants[p.Owner]
 			// A previous-device exception only renews an existing OIDC binding.

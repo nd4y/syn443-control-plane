@@ -179,7 +179,7 @@ func (s *Store) BindDevice(ctx context.Context, tx *sql.Tx, p Publication, devic
 	if !active || owner != p.Owner || jkt != p.Thumbprint || identity.Hash(raw) != p.enrollmentHash {
 		return ErrDenied
 	}
-	if _, e := tx.ExecContext(ctx, `UPDATE managed_invitations SET device=$2,version=version+1 WHERE id=$1`, p.ID, device); e != nil {
+	if _, e := tx.ExecContext(ctx, `UPDATE managed_invitations SET device=$2,version=version+1,retry_after=0,publication_error='' WHERE id=$1`, p.ID, device); e != nil {
 		return ErrUnavailable
 	}
 	return nil
