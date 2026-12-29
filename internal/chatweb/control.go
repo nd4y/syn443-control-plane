@@ -101,7 +101,7 @@ func validConsoleAction(raw []byte, sourceImport bool, capabilities consoleActio
 		return len(raw) <= 1024 && supportConsoleRequestID.MatchString(request.RequestID) && validPromotionRead(request.Action, request.Payload)
 	case "diagnostics.window.create", "diagnostics.window.get", "diagnostics.window.cancel", "diagnostics.window.result.read", "configuration.rollout.preflight":
 		return len(raw) <= 1024
-	case "source.list", "source.get", "source.snapshot", "source.shares.get", "source.shares.put", "source.put", "source.sync", "job.get", "job.list", "resource.get", "configuration.draft.get", "configuration.draft.put", "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", "configuration.layers.draft.get", "configuration.layers.drafts.list", "configuration.layers.draft.discard", "configuration.history.get":
+	case "source.list", "source.get", "source.snapshot", "source.shares.get", "source.shares.put", "source.put", "source.sync", "job.get", "job.list", "resource.get", "configuration.draft.get", "configuration.draft.put", "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.inventory.get", "configuration.devices.list", "configuration.users.list", "configuration.runtime.get", "configuration.layers.draft.get", "configuration.layers.drafts.list", "configuration.layers.draft.discard", "configuration.history.get":
 		return true
 	}
 	return false

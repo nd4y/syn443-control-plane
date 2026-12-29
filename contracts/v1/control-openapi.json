@@ -2458,6 +2458,50 @@
                 "const": 1
               },
               "action": {
+                "const": "configuration.users.list"
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 24,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]{24,128}$"
+              },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "after": {
+                    "type": "string",
+                    "maxLength": 43,
+                    "pattern": "^([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])?$",
+                    "description": "Empty for the first page, otherwise the exact owner cursor returned by the preceding page."
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 43,
+                    "pattern": "^[A-Za-z0-9_-]{1,43}$",
+                    "description": "Case-insensitive literal prefix of a visible owner ID, applied before pagination."
+                  }
+                },
+                "description": "Lists at most 32 authorized active users with a visible approved device. The result contains users (objects with only owner), next and observedAtMs. There are no global totals, Keycloak subjects, display names or device IDs."
+              }
+            },
+            "required": [
+              "version",
+              "action",
+              "requestId",
+              "payload"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "action": {
                 "const": "configuration.devices.list"
               },
               "requestId": {
@@ -2485,6 +2529,13 @@
                   "includeReportExpiry": {
                     "const": true,
                     "description": "Request reportExpiry=true and a reportValidUntilMs lease boundary on each currently reported device. Absence preserves the original inventory representation."
+                  },
+                  "owner": {
+                    "type": "string",
+                    "minLength": 43,
+                    "maxLength": 43,
+                    "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
+                    "description": "Exact account ID from configuration.users.list. Requires current read grants for that user and each returned device. Device rows never include account identifiers."
                   }
                 }
               }

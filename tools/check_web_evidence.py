@@ -141,6 +141,9 @@ expected.update({
 expected.update({
     'authorized device inventory opens a card without copying identifiers and separates old reports',
     'device inventory pagination is explicit and fits a narrow keyboard scroll region',
+    'phone user lookup pages explicitly and keeps device reads scoped to the selected owner',
+    'user lookup rejects invalid prefixes malformed pages and unscoped device fallback',
+    'user lookup cancels stale pages and clears owner selection on logout or access loss',
     'phone refuses contradictory active revisions in both the list and the selected card',
     'phone attention filter distinguishes current degraded and rollback receipts from previous or missing reports',
     'session favorites use only the authorized list and clear on loss of access',

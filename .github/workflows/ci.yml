@@ -170,6 +170,21 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")] as $events
+            | all([
+                "TestUserAndDeviceDirectoryMatchCanonicalAccountBindings",
+                "TestDeviceDiscoveryContractHasOnlyAnOptionalBoundedCursor"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Action != "output")] as $events
+            | all([
+                "TestConsoleSourceMutationsRemainInTheClosedActionAllowlist"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es '
             map(select(.Action != "output")) as $events
             | all([
                 ["identity", "TestInvitationProviderTransientStartup"],
@@ -1354,6 +1369,19 @@ jobs:
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
+          jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action != "output")] as $events
+            | all([
+                "TestUserInventoryRequiresBothGrantsAndKeepsDeviceListsPrivate",
+                "TestUserInventoryExcludesDisabledExpiredUnapprovedAndInvalidOwners",
+                "TestUserInventoryPaginatesDistinctLiteralPrefixesBeforeTheLimit",
+                "TestUserInventoryScopesDeviceSearchAndContinuationToExactOwner",
+                "TestUserInventoryRejectsMalformedRequestsAndUnauditedReads",
+                "TestUserInventoryRechecksAuthorityAndBothGrantsAfterLockWait",
+                "TestPrivateDraftInventoryIsActorTargetBoundedOrderedAndContainsNoBody"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-postgres-tests.jsonl
           for test in TestInvitationFormattingRedactsPrivateFieldsWithoutChangingWire TestClaimBoundsAndProtectedDataDomains; do
             jq -es --arg test "$test" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/invitation" and .Test == $test and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done

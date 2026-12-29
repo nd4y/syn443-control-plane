@@ -85,13 +85,13 @@ func TestConsolePromotionReadsRequireExactScalarAndBothCapabilities(t *testing.T
 }
 
 func TestConsoleSourceMutationsRemainInTheClosedActionAllowlist(t *testing.T) {
-	for _, action := range []string{"source.put", "source.sync", "source.shares.put", "job.get", "job.list", "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.inventory.get", "configuration.devices.list", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.drafts.list", "configuration.layers.draft.discard", "configuration.history.get"} {
+	for _, action := range []string{"source.put", "source.sync", "source.shares.put", "job.get", "job.list", "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.inventory.get", "configuration.devices.list", "configuration.users.list", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.drafts.list", "configuration.layers.draft.discard", "configuration.history.get"} {
 		raw := []byte(`{"version":1,"action":"` + action + `","requestId":"synthetic-request-123","payload":{}}`)
 		if !validConsoleAction(raw, false, consoleActionCapabilities{}) {
 			t.Fatal("implemented scoped source action rejected")
 		}
 	}
-	for _, action := range []string{"source.delete", "configuration.force-apply", "resource.delete", "users.grant", "/v1/admin"} {
+	for _, action := range []string{"source.delete", "configuration.force-apply", "resource.delete", "users.grant", "configuration.users.get", "configuration.users.put", "/v1/admin"} {
 		raw := []byte(`{"version":1,"action":"` + action + `","requestId":"synthetic-request-123","payload":{}}`)
 		if validConsoleAction(raw, false, consoleActionCapabilities{}) {
 			t.Fatal("unimplemented or arbitrary upstream action admitted")
