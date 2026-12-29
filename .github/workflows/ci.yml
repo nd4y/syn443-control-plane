@@ -1625,6 +1625,7 @@ jobs:
                 "TestSQLInvitationPairCodeVisibleOnlyToClaimant",
                 "TestSQLInvitationPairCodeLockoutIsIdempotentAndReleasesOnlyItsSeat",
                 "TestSQLInvitationPairCodeValidFreshRequestWorksBeforeLockout",
+                "TestSQLInvitationIssueAndRevokeWaitForFreshAuthority",
                 "TestSQLInvitationPairCodeMFAExpiryWhileWaitingNeverCharges",
                 "TestSQLPendingPhoneCodeSurvivesOwnerUpgrade"
               ]) and passed("deviceprovisioning"; [
@@ -1632,6 +1633,7 @@ jobs:
                 "TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice/accepted_counters_require_separate_read_authority_and_preserve_audit",
                 "TestDiagnosticPermitOnlyReachesTheAuthenticatedOptedInDevice/canceled_window_hides_retained_counters",
                 "TestAdvisoryResetRequiresOnlineExactAuthorityAndSpendsNonceOnce",
+                "TestSQLInvitationConsoleActionsRequireValidReadVersionAndCurrentAuthority",
                 "TestSQLInvitationToPublisherToNormalSessionAndCancellation",
                 "TestSQLApprovedInvitationRetrievesBoundPolicyWhileIdPResponds503",
                 "TestSQLApprovedInvitationRetrievesBoundPolicyAfterColdStartWithIdP503",

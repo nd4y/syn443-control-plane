@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/bootstrap"
@@ -72,27 +73,47 @@ func VerifyAdmin(ctx context.Context, verifier Verifier, receipt Receipt, origin
 	return actor, request, e
 }
 func verifyAdmin(ctx context.Context, verifier Verifier, receipt Receipt, origin, acr string, now time.Time) (string, Envelope, int64, error) {
+	actor, request, until, e := checkAdmin(ctx, verifier, receipt, origin, acr, now)
+	if e != nil {
+		return "", request, 0, ErrDenied
+	}
+	return actor, request, until, nil
+}
+
+// The signer only receives the result of verifyAdmin. Only an authenticated
+// interactive request may ask whether fresh MFA would be useful.
+var errStaleMFA = errors.New("invitation_mfa_expired")
+
+func checkAdmin(ctx context.Context, verifier Verifier, receipt Receipt, origin, acr string, now time.Time) (string, Envelope, int64, error) {
 	var request Envelope
 	if verifier == nil || receipt.URI != origin+"/v1/control/action" || receipt.AcceptedAt > now.Unix() || receipt.AcceptedAt < now.Unix()-180 || len(receipt.Token) < 24 || len(receipt.Token) > 16384 || len(receipt.Body) > 65536 || identity.Decode(receipt.Body, &request, true) != nil || request.Version != 1 || !requestID.MatchString(request.RequestID) {
 		return "", request, 0, ErrDenied
 	}
 	p, e := verifier.Verify(ctx, receipt.Token, now)
 	sensitive := request.Action != "invite.get"
-	if e != nil || !p.HasScope("syn443.control") || p.Expires <= now.Unix() || sensitive && p.MFAUntil(acr, now) <= now.Unix() {
+	if e != nil || !p.HasScope("syn443.control") || p.Expires <= now.Unix() {
 		return "", request, 0, ErrDenied
 	}
 	proof, e := identity.VerifyProof(receipt.Proof, identity.ProofContext{Method: "POST", URI: receipt.URI, Token: receipt.Token, BodyHash: identity.Hash(receipt.Body), Now: time.Unix(receipt.AcceptedAt, 0)})
 	if e != nil || p.Thumbprint != proof.Thumbprint {
 		return "", request, 0, ErrDenied
 	}
-	return identity.Hash([]byte(p.Issuer + "\x00" + p.Subject)), request, min(p.Expires, p.MFAUntil(acr, now), receipt.AcceptedAt+180), nil
+	actor := identity.Hash([]byte(p.Issuer + "\x00" + p.Subject))
+	until := p.MFAUntil(acr, now)
+	if sensitive && until <= now.Unix() {
+		return actor, request, min(p.Expires, receipt.AcceptedAt+180), errStaleMFA
+	}
+	return actor, request, min(p.Expires, until, receipt.AcceptedAt+180), nil
 }
 func (s *AdminService) Dispatch(ctx context.Context, token, proof string, raw []byte, now time.Time) (any, error) {
 	if s.Store == nil {
 		return nil, ErrUnavailable
 	}
 	receipt := Receipt{token, proof, s.ControlOrigin + "/v1/control/action", raw, now.Unix()}
-	actor, request, authorityUntil, e := verifyAdmin(ctx, s.Verifier, receipt, s.ControlOrigin, s.AssuranceACR, now)
+	actor, request, authorityUntil, e := checkAdmin(ctx, s.Verifier, receipt, s.ControlOrigin, s.AssuranceACR, now)
+	if e == errStaleMFA {
+		return nil, s.challenge(ctx, actor, request, now, authorityUntil)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -102,7 +123,7 @@ func (s *AdminService) Dispatch(ctx context.Context, token, proof string, raw []
 		if identity.Decode(request.Payload, &issue, true) != nil {
 			return nil, ErrDenied
 		}
-		return s.issue(ctx, actor, request.RequestID, issue, receipt, now)
+		return s.issue(ctx, actor, request.RequestID, issue, receipt, now, authorityUntil)
 	case "invite.approve":
 		var approval Approval
 		if identity.Decode(request.Payload, &approval, true) != nil {
@@ -114,12 +135,12 @@ func (s *AdminService) Dispatch(ctx context.Context, token, proof string, raw []
 		if identity.Decode(request.Payload, &mutation, true) != nil {
 			return nil, ErrDenied
 		}
-		return s.mutate(ctx, actor, request.RequestID, mutation, request.Action == "invite.revoke", now)
+		return s.mutate(ctx, actor, mutation, request.Action == "invite.revoke", now, authorityUntil)
 	default:
 		return nil, ErrDenied
 	}
 }
-func (s *AdminService) issue(ctx context.Context, actor, request string, issue IssueRequest, receipt Receipt, now time.Time) (Issued, error) {
+func (s *AdminService) issue(ctx context.Context, actor, request string, issue IssueRequest, receipt Receipt, now time.Time, authorityUntil int64) (Issued, error) {
 	if !opaque.MatchString(issue.Owner) || !opaque.MatchString(issue.GrantHash) || issue.Expires <= now.Unix() || issue.Expires > now.Unix()+600 {
 		return Issued{}, ErrDenied
 	}
@@ -142,6 +163,16 @@ func (s *AdminService) issue(ctx context.Context, actor, request string, issue I
 	}
 	if !account.Enabled || account.Until < issue.Expires || account.Grant != issue.GrantHash {
 		return Issued{}, ErrDenied
+	}
+	finish := func(reply Issued) (Issued, error) {
+		until := min(authorityUntil, issue.Expires)
+		if e := checkWriteAuthority(ctx, tx, actor, "invitations.issue", issue.Owner, now, until); e != nil {
+			return Issued{}, e
+		}
+		if tx.Commit() != nil {
+			return Issued{}, ErrUnavailable
+		}
+		return reply, nil
 	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "invitation-issue/"+actor+"/"+request); e != nil {
 		return Issued{}, ErrUnavailable
@@ -168,7 +199,7 @@ func (s *AdminService) issue(ctx context.Context, actor, request string, issue I
 		if identity.Decode(plain, &reply, true) != nil {
 			return Issued{}, ErrUnavailable
 		}
-		return reply, tx.Commit()
+		return finish(reply)
 	}
 	if e != sql.ErrNoRows {
 		return Issued{}, ErrUnavailable
@@ -205,7 +236,7 @@ func (s *AdminService) issue(ctx context.Context, actor, request string, issue I
 	if e != nil {
 		return Issued{}, ErrUnavailable
 	}
-	return reply, tx.Commit()
+	return finish(reply)
 }
 func (s *AdminService) approve(ctx context.Context, actor, request string, approval Approval, receipt Receipt, now time.Time, authorityUntil int64) (View, error) {
 	if !opaque.MatchString(approval.ID) || !opaque.MatchString(approval.Thumbprint) || len(approval.PairCode) != 6 || approval.Version < 1 {
@@ -274,7 +305,13 @@ func (s *AdminService) approve(ctx context.Context, actor, request string, appro
 			    revoked=(cardinality(pair_failure_requests)=4),
 			    version=version+CASE WHEN cardinality(pair_failure_requests)=4 THEN 1 ELSE 0 END
 			WHERE id=$1`, r.ID, attempt)
-		if e != nil || tx.Commit() != nil {
+		if e != nil {
+			return View{}, ErrUnavailable
+		}
+		if e = checkWriteAuthority(ctx, tx, actor, "invitations.approve", owner, now, min(authorityUntil, account.Until, r.Expires)); e != nil {
+			return View{}, e
+		}
+		if tx.Commit() != nil {
 			return View{}, ErrUnavailable
 		}
 		return View{}, ErrConflict
@@ -286,6 +323,9 @@ func (s *AdminService) approve(ctx context.Context, actor, request string, appro
 	_, e = tx.ExecContext(ctx, `UPDATE managed_invitations SET approval_actor=$2,approval_request=$3,approval_hash=$4,approval_receipt=$5,approved_at=$6,version=version+1 WHERE id=$1`, r.ID, actor, request, hash, protected, now.Unix())
 	if e != nil {
 		return View{}, ErrUnavailable
+	}
+	if e = checkWriteAuthority(ctx, tx, actor, "invitations.approve", owner, now, min(authorityUntil, account.Until, r.Expires)); e != nil {
+		return View{}, e
 	}
 	r.Version++
 	r.State = "provisioning"
@@ -302,7 +342,7 @@ func lookupOwner(ctx context.Context, tx *sql.Tx, id string) (string, error) {
 	}
 	return owner, nil
 }
-func (s *AdminService) mutate(ctx context.Context, actor, request string, mutation Mutation, revoke bool, now time.Time) (View, error) {
+func (s *AdminService) mutate(ctx context.Context, actor string, mutation Mutation, revoke bool, now time.Time, authorityUntil int64) (View, error) {
 	if !opaque.MatchString(mutation.ID) {
 		return View{}, ErrDenied
 	}
@@ -339,6 +379,11 @@ func (s *AdminService) mutate(ctx context.Context, actor, request string, mutati
 		r.Revoked = true
 		r.Version++
 		r.State = "revoked"
+	}
+	if revoke {
+		if e = checkWriteAuthority(ctx, tx, actor, action, owner, now, authorityUntil); e != nil {
+			return View{}, e
+		}
 	}
 	return r.View, tx.Commit()
 }

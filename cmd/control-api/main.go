@@ -150,18 +150,7 @@ func run() error {
 			return err
 		}
 		service := &invitation.AdminService{Store: is, Verifier: providers, ControlOrigin: c.Origin, AssuranceACR: c.AssuranceACR, Descriptor: ic.Descriptor, Anchor: ic.Anchor}
-		api.Invitations = func(ctx context.Context, token, proof string, raw []byte, now time.Time) (any, error) {
-			value, err := service.Dispatch(ctx, token, proof, raw, now)
-			switch {
-			case errors.Is(err, invitation.ErrDenied), errors.Is(err, invitation.ErrExpired):
-				err = catalog.ErrDenied
-			case errors.Is(err, invitation.ErrConflict):
-				err = catalog.ErrConflict
-			case errors.Is(err, invitation.ErrUnavailable):
-				err = catalog.ErrUnavailable
-			}
-			return value, err
-		}
+		api.Invitations = deviceprovisioning.InvitationCatalogDispatch(service)
 	}
 	server := &http.Server{Addr: c.Listen, Handler: health.Wrap(ctx, api, store.DB.PingContext), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 32768, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() {
