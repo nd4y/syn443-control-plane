@@ -111,6 +111,7 @@ test('NetBird registration stays distinct from connectivity across active device
  });
  await open(page,request);
  const input=page.locator('#inventory-device'),read=field(page,'read'),view=field(page,'view');
+ await expect(input).toHaveAccessibleDescription('Выберите устройство или введите ID из приложения.');
  await expect(read).toHaveAccessibleName('Статус доступа');
  await expect(read).toHaveAccessibleDescription(/регистрацию в SYN443 и сведения о пире NetBird/);
  await expect(read).toHaveAttribute('aria-controls','device-revocation-view');

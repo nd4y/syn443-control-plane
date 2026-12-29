@@ -101,7 +101,6 @@ function Devices() {
       </Title>
       <p id="inventory-help">
         Выберите устройство или введите ID из приложения.
-        Кнопка «Статус доступа» показывает регистрацию в SYN443 и сведения о пире NetBird.
       </p>
       <details id="devices-disclosure" open>
       <summary>Доступные устройства</summary>
@@ -204,10 +203,13 @@ function Devices() {
           <span>Открыть<span className="inventory-action-subject"> карточку</span></span>
         </Button>
         <Button id="device-revocation-read" variant="secondary" type="button" isDisabled
-          aria-describedby="inventory-help" aria-controls="device-revocation-view">
+          aria-describedby="device-access-help" aria-controls="device-revocation-view">
           Статус доступа
         </Button>
       </form>
+      <span id="device-access-help" className="pf-v6-screen-reader">
+        Показывает регистрацию в SYN443 и сведения о пире NetBird.
+      </span>
       <p id="inventory-status" role="status" aria-atomic="true" tabIndex={-1}></p>
       <div id="device-revocation-notice" role="status" aria-atomic="true"></div>
       <section id="device-revocation-view" aria-labelledby="device-revocation-title" hidden>
