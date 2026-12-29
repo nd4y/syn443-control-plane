@@ -32,7 +32,7 @@ func TestPrivateDraftInventoryIsActorTargetBoundedOrderedAndContainsNoBody(t *te
 	if e != nil || empty.Drafts == nil || len(empty.Drafts) != 0 {
 		t.Fatal("empty private inventory", e)
 	}
-	for _, id := range []string{"draft-z", "draft-a"} {
+	for _, id := range []string{"draft-z", "draft-a", "draft_Z", "draft-B", "draft-0"} {
 		proposal := p
 		proposal.DraftID = id
 		if _, e := draftCall(t, n, c, "configuration.layers.draft.put", "save "+id, map[string]any{"draft": ConfigurationDraft{ID: id, Proposal: proposal}}); e != nil {
@@ -57,14 +57,19 @@ func TestPrivateDraftInventoryIsActorTargetBoundedOrderedAndContainsNoBody(t *te
 		t.Fatal(e)
 	}
 	view, e := listPrivateDrafts(t, n, c, p.TargetKind, p.TargetID)
-	if e != nil || view.TargetKind != p.TargetKind || view.TargetID != p.TargetID || len(view.Drafts) != 2 || view.Drafts[0].ID != "draft-a" || view.Drafts[1].ID != "draft-z" || view.Drafts[0].Revision != 2 {
+	if e != nil || view.TargetKind != p.TargetKind || view.TargetID != p.TargetID || len(view.Drafts) != 5 || view.Drafts[0].Revision != 2 {
 		t.Fatal("private inventory binding/order", e)
+	}
+	for i, id := range []string{"draft-0", "draft-B", "draft-a", "draft-z", "draft_Z"} {
+		if view.Drafts[i].ID != id || view.Drafts[i].Revision != 2 {
+			t.Fatal("tied timestamps require the same byte order as the mobile reader")
+		}
 	}
 	raw, _ := json.Marshal(view)
 	if strings.Contains(string(raw), "proposal") || strings.Contains(string(raw), "body") || strings.Contains(string(raw), "bundles") {
 		t.Fatal("inventory exposed draft content")
 	}
-	if strings.Contains(fmt.Sprint(view), p.TargetID) || strings.Contains(fmt.Sprintf("%#v", view.Drafts[0]), "draft-a") {
+	if strings.Contains(fmt.Sprint(view), p.TargetID) || strings.Contains(fmt.Sprintf("%#v", view.Drafts[0]), "draft-0") {
 		t.Fatal("private inventory logging is not redacted")
 	}
 	for _, table := range []string{"managed_configuration_requests", "managed_configuration_previews", "managed_configuration_versions", "managed_configuration_heads"} {

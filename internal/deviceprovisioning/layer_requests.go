@@ -69,7 +69,7 @@ func verifyConfigurationReceipt(ctx context.Context, verifier invitation.Verifie
 	}
 	requiresFreshMFA := true
 	switch envelope.Action {
-	case "configuration.inventory.get", "configuration.devices.list", "configuration.runtime.get", revocationReadAction, "configuration.layers.drafts.list", "configuration.protocol.get", rolloutPreflightAction:
+	case "configuration.inventory.get", "configuration.devices.list", "configuration.users.list", "configuration.runtime.get", revocationReadAction, "configuration.layers.drafts.list", "configuration.protocol.get", rolloutPreflightAction:
 		requiresFreshMFA = false
 	case "configuration.preview.request", "configuration.publish", "configuration.request.get", "configuration.layers.draft.get", "configuration.layers.draft.put", "configuration.layers.draft.discard", "configuration.history.get":
 	case promotionPrepareAction:
@@ -190,6 +190,17 @@ func decodeConfigurationHistory(raw json.RawMessage) (configurationHistoryReques
 		return configurationHistoryRequest{}, enrollment.ErrDenied
 	}
 	return input, nil
+}
+
+// An omitted cursor and an empty cursor both start a new page. An explicit
+// prefix must be nonempty. Each inventory enforces its own identifier bounds.
+func inventoryPage(after, prefix json.RawMessage) (string, string, bool) {
+	var cursor, search string
+	if after != nil && (string(after) == "null" || json.Unmarshal(after, &cursor) != nil) ||
+		prefix != nil && (json.Unmarshal(prefix, &search) != nil || search == "") {
+		return "", "", false
+	}
+	return cursor, search, true
 }
 
 func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string, raw []byte, now time.Time) (any, error) {
@@ -345,23 +356,42 @@ func (c *ConfigurationControl) Dispatch(ctx context.Context, token, proof string
 		}
 		return c.inventory(ctx, actor, input.ID, input.IncludeReportExpiry != nil, authorityUntil, now)
 	}
+	if envelope.Action == "configuration.users.list" {
+		var input struct {
+			After  json.RawMessage `json:"after"`
+			Prefix json.RawMessage `json:"prefix"`
+		}
+		if identity.DecodeConfiguration(envelope.Payload, &input) != nil {
+			return nil, enrollment.ErrDenied
+		}
+		after, prefix, ok := inventoryPage(input.After, input.Prefix)
+		if !ok {
+			return nil, enrollment.ErrDenied
+		}
+		return c.userInventory(ctx, actor, after, prefix, envelope.RequestID, authorityUntil, current())
+	}
 	if envelope.Action == "configuration.devices.list" {
 		var input struct {
-			After               string          `json:"after"`
+			After               json.RawMessage `json:"after"`
 			Prefix              json.RawMessage `json:"prefix"`
+			Owner               json.RawMessage `json:"owner"`
 			IncludeReportExpiry json.RawMessage `json:"includeReportExpiry"`
 		}
 		if identity.DecodeConfiguration(envelope.Payload, &input) != nil {
 			return nil, enrollment.ErrDenied
 		}
-		var prefix string
-		if input.Prefix != nil && (json.Unmarshal(input.Prefix, &prefix) != nil || !configurationObjectID.MatchString(prefix)) {
+		after, prefix, ok := inventoryPage(input.After, input.Prefix)
+		if !ok || input.IncludeReportExpiry != nil && string(input.IncludeReportExpiry) != "true" {
 			return nil, enrollment.ErrDenied
 		}
-		if input.IncludeReportExpiry != nil && string(input.IncludeReportExpiry) != "true" {
-			return nil, enrollment.ErrDenied
+		if input.Owner != nil {
+			var owner string
+			if json.Unmarshal(input.Owner, &owner) != nil || owner == "" {
+				return nil, enrollment.ErrDenied
+			}
+			return c.deviceInventoryForOwner(ctx, actor, after, prefix, owner, envelope.RequestID, input.IncludeReportExpiry != nil, authorityUntil, current())
 		}
-		return c.deviceInventory(ctx, actor, input.After, prefix, envelope.RequestID, input.IncludeReportExpiry != nil, authorityUntil, now)
+		return c.deviceInventory(ctx, actor, after, prefix, envelope.RequestID, input.IncludeReportExpiry != nil, authorityUntil, now)
 	}
 	if envelope.Action == "configuration.history.get" {
 		input, err := decodeConfigurationHistory(envelope.Payload)

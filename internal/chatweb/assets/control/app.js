@@ -38,6 +38,9 @@ let sourceShares=null;
 let providerContext=null,providerEpoch=0;
 let providerEdit=null;
 let devicesNext='',devicePrefix='',deviceIds=new Set(),devicesEpoch=0;
+let deviceOwner='',usersNext='',userRead=null;
+const userPrefix=/^[A-Za-z0-9_-]{1,43}$/;
+const ownerId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value);
 const reportExpiries=new Map();
 let reportExpiryTimer;
 const deviceFavorites=new Set();
@@ -1075,6 +1078,7 @@ function erase(){
  supportArchiveActions=false;supportArchiveDownloads=false;
  assignedRouteActions=false;assignedRouteResults=false;
  clearCohortPreview();$('cohort-device').value='';
+ clearUserLookup(true);setDeviceOwner('');
  resetReplay();clearDevices(true);clearInventory();clearLayers();clearTelemetry();referenceRecipient=null;pending=null;revision=0;opened=null;next='';listedOwner='';clearSource();
  for(const id of ['owner','inventory-device','draft-id','target-id','base-hash','plan','route-check-target','route-check-ip','route-check-digest','route-check-country-class'])$(id).value='';
  $('target-kind').value='device';$('base-revision').value='0';$('draft-version').textContent='Новый черновик';
@@ -1820,6 +1824,109 @@ function showInventory(view,startMono,startWall,publication){
  if(!restrictionList.children.length)textItem(restrictionList,'Ограничения не возвращены.');
  $('inventory-view').hidden=false;
 }
+function userSearchControls(){
+ const blocked=busy||!authenticated||!!pending,query=$('user-search').value;
+ const valid=!query||userPrefix.test(query);
+ $('user-search').disabled=blocked;
+ $('user-search').setAttribute('aria-invalid',String(!valid));
+ $('search-users').disabled=blocked||!!userRead||!valid;
+ $('cancel-users').hidden=!userRead;
+ $('more-users').hidden=!usersNext;
+ $('more-users').disabled=blocked||!!userRead||!usersNext;
+ $('clear-device-owner').disabled=blocked||!deviceOwner;
+ for(const button of $('user-rows').querySelectorAll('button'))button.disabled=blocked||!!userRead;
+}
+function clearUserLookup(close=false){
+ const prior=userRead;userRead=null;prior?.controller.abort();
+ usersNext='';
+ $('user-rows').replaceChildren();$('user-rows').hidden=true;
+ $('users-status').textContent='';
+ if(close){$('user-picker').open=false;$('user-search').value='';}
+ userSearchControls();
+}
+function setDeviceOwner(owner){
+ if(owner!==''&&!ownerId(owner))throw Error('invalid');
+ deviceOwner=owner;
+ $('device-owner-scope').hidden=!owner;
+ $('device-owner-label').textContent=owner?'Устройства пользователя '+owner:'';
+ $('search-devices-label').textContent=owner?'Найти по началу ID у пользователя':'Найти по началу ID во всей базе';
+}
+function clearDeviceSelection(){
+ clearInventory();clearDraftInventory();
+ $('inventory-device').value='';$('inventory-status').textContent='';
+ if(linkedDevice())history.replaceState(null,'','/#inventory-title');
+}
+async function selectDeviceOwner(owner){
+ if(!authenticated||pending)return;
+ clearUserLookup(true);
+ clearDeviceSelection();
+ setDeviceOwner(owner);
+ // A different owner starts with a fresh first page. Keep per-tab favorites,
+ // including those outside this owner's results, but reset the visible filters.
+ $('device-search').value='';$('device-filter').value='all';$('device-favorites-only').checked=false;
+ const here=inventoryVisit();
+ await loadDevices(false,'');
+ if(here()&&deviceOwner===owner&&$('devices-disclosure').open){
+  (owner?$('device-owner-label'):$('devices-disclosure').querySelector('summary')).focus();
+ }
+}
+async function loadUsers(more=false){
+ const prefix=$('user-search').value,after=more?usersNext:'';
+ if(busy||!authenticated||pending||userRead||!$('user-picker').open||!$('devices-disclosure').open||
+    prefix&&!userPrefix.test(prefix)||more&&!ownerId(after))return;
+ const here=inventoryVisit();
+ if(!here())return;
+ clearUserLookup();
+ const read={controller:new AbortController(),session:sessionEpoch};
+ userRead=read;userSearchControls();
+ $('users-status').textContent='Ищем пользователей…';
+ const current=()=>userRead===read&&authenticated&&read.session===sessionEpoch&&here()&&
+  $('user-picker').open&&$('devices-disclosure').open&&$('user-search').value===prefix;
+ try{
+  const page=await action('configuration.users.list',prefix?{after,prefix}:{after},read.controller.signal);
+  if(!current())return;
+  if(!closedObject(page,['users','next','observedAtMs'])||!Array.isArray(page.users)||page.users.length>32||
+     typeof page.next!=='string'||!Number.isSafeInteger(page.observedAtMs)||page.observedAtMs<1)throw Error('invalid_reply');
+  let previous=after;
+  for(const row of page.users){
+   if(!closedObject(row,['owner'])||!ownerId(row.owner)||row.owner<=previous||
+      !row.owner.toLowerCase().startsWith(prefix.toLowerCase()))throw Error('invalid_reply');
+   previous=row.owner;
+  }
+  if(page.next&&(page.users.length!==32||page.next!==previous))throw Error('invalid_reply');
+  const list=$('user-rows'),fragment=document.createDocumentFragment();
+  for(const {owner} of page.users){
+   const item=document.createElement('li'),button=actionButton();
+   button.textContent=owner;
+   button.setAttribute('aria-label','Показать устройства пользователя '+owner);
+   button.onclick=()=>{
+    if(!authenticated||pending||busy||userRead||!list.contains(button)||!$('user-picker').open||
+       !$('devices-disclosure').open||$('user-search').value!==prefix)return;
+    void work(()=>selectDeviceOwner(owner));
+   };
+   item.append(button);fragment.append(item);
+  }
+  list.replaceChildren(fragment);list.hidden=!page.users.length;
+  usersNext=page.next;
+  $('users-status').textContent=page.users.length?
+   'Пользователей на странице: '+page.users.length+'. Выберите ID, чтобы открыть устройства.':
+   'Доступных пользователей не найдено.';
+  if(more&&current())(list.querySelector('button')||$('user-search')).focus();
+ }catch(error){
+  if(!current()){
+   if(!authenticated&&['login','denied'].includes(error.message)){
+    status(error.message==='login'?'Сессия завершена. Войдите снова.':'Доступ отозван или недостаточно прав.','danger');
+    controls();
+   }
+   return;
+  }
+  $('users-status').textContent=error.message==='invalid_reply'?'Сервер вернул некорректный список. Пользователи скрыты.':
+   error.message==='reauth'?'Подтвердите вход и повторите поиск.':'Поиск пользователей недоступен. Повторите попытку.';
+  if(error.message==='reauth')controls();
+ }finally{
+  if(userRead===read){userRead=null;userSearchControls();}
+ }
+}
 function clearDevices(dropPreferences=false){
  devicesEpoch++;clearTimeout(reportExpiryTimer);reportExpiries.clear();
  clearBuildComparison();
@@ -1840,6 +1947,7 @@ function clearDevices(dropPreferences=false){
  }
 }
 function deviceSearchControls(){
+ userSearchControls();
  const query=$('device-search').value.trim(),blocked=busy||!authenticated||!!pending;
  $('build-incidents-load').disabled=blocked||!buildTargets.length||buildTargets.length>buildComparisonLimit;
  $('search-all-devices').disabled=blocked||!deviceID.test(query)||query.toLowerCase()===devicePrefix.toLowerCase();
@@ -2019,12 +2127,12 @@ function filterDevices(){
  renderPolicyIncidents(policyGroups,unissued);
  setBuildScope(targets,mode);
  $('devices-region').hidden=visible===0;
- $('device-filters').hidden=!deviceIds.size&&!devicePrefix;
+ $('device-filters').hidden=!deviceIds.size&&!devicePrefix&&!deviceOwner;
  deviceSearchControls();
  if(!deviceIds.size&&devicePrefix){
   $('devices-status').textContent=`Доступных устройств с началом ID «${devicePrefix}» нет.`;
  }else if(!deviceIds.size){
-  $('devices-status').textContent='Доступных устройств нет. Проверьте назначение и срок доступа.';
+  $('devices-status').textContent=deviceOwner?'У пользователя нет доступных устройств.':'Доступных устройств нет. Проверьте назначение и срок доступа.';
  }else if(!query&&mode==='all'&&!favoritesOnly){
   $('devices-status').textContent=`Загружено устройств: ${deviceIds.size}.`;
  }else{
@@ -2074,25 +2182,30 @@ function updateDeviceReportAges(){
  if(Number.isFinite(next)&&!document.hidden)reportExpiryTimer=setTimeout(expireDeviceReports,Math.min(2147483647,Math.max(1,Math.ceil(next))));
 }
 async function loadDevices(more=false,prefix=devicePrefix){
- if(prefix&&!deviceID.test(prefix))throw Error('invalid');
+ const owner=deviceOwner;
+ if(owner&&!ownerId(owner)||prefix&&!deviceID.test(prefix))throw Error('invalid');
  clearBuildComparison();
  const after=more?devicesNext:'';
  if(more&&!after)throw Error('invalid');
- if(!more){clearDevices();devicePrefix=prefix;}
+ if(!more){
+  if(owner&&$('inventory-device').value)clearDeviceSelection();
+  clearDevices();devicePrefix=prefix;
+ }
  const epoch=devicesEpoch;
  $('devices-disclosure').open=true;
  $('devices-status').textContent='Загружаем устройства…';
  try{
   const payload=prefix?{after,prefix}:{after};
+  if(owner)payload.owner=owner;
   const startMono=performance.now(),startWall=Date.now();
   let page;
   try{page=await action('configuration.devices.list',{...payload,includeReportExpiry:true});}
   catch(error){
-   // Older control schemas reject the optional field before dispatch.
-   if(error.message!=='invalid'||epoch!==devicesEpoch||!authenticated)throw error;
+   // Only the original unfiltered-by-owner protocol has a legacy variant.
+   if(owner||error.message!=='invalid'||epoch!==devicesEpoch||!authenticated)throw error;
    page=await action('configuration.devices.list',payload);
   }
-  if(epoch!==devicesEpoch||!authenticated)return;
+  if(epoch!==devicesEpoch||deviceOwner!==owner||!authenticated)return;
   if(!closedObject(page,['devices','next','observedAtMs','reportExpiry'])||Object.hasOwn(page,'reportExpiry')&&page.reportExpiry!==true||!Array.isArray(page.devices)||page.devices.length>32||typeof page.next!=='string'||page.next&&!deviceID.test(page.next)||!Number.isSafeInteger(page.observedAtMs)||page.observedAtMs<1)throw Error('invalid');
   const seen=more?new Set(deviceIds):new Set();let previous=after;
   for(const row of page.devices){
@@ -2115,6 +2228,7 @@ async function loadDevices(more=false,prefix=devicePrefix){
    const tr=document.createElement('tr'),cell=document.createElement('td'),open=actionButton();
    open.type='button';open.textContent=row.device;open.setAttribute('aria-label',`Открыть устройство ${row.device}`);
    open.onclick=()=>work(async()=>{
+    if(!authenticated||pending||epoch!==devicesEpoch||owner!==deviceOwner||!deviceIds.has(row.device))return;
     const field=$('inventory-device');
     if(field.value.trim()!==row.device)clearDraftInventory();
     field.value=row.device;
@@ -2141,7 +2255,8 @@ async function loadDevices(more=false,prefix=devicePrefix){
   }
   if(!more)$('device-rows').replaceChildren();$('device-rows').append(fragment);
   deviceIds=seen;devicesNext=page.next;$('more-devices').hidden=!devicesNext;
-  if(!devicesNext){
+  // Absence from one owner's page says nothing about favorites belonging to others.
+  if(!devicesNext&&!owner){
    const searchedPrefix=prefix.toLowerCase();
    for(const id of deviceFavorites){
     if(id.toLowerCase().startsWith(searchedPrefix)&&!seen.has(id))deviceFavorites.delete(id);
@@ -2149,9 +2264,12 @@ async function loadDevices(more=false,prefix=devicePrefix){
   }
   filterDevices();
  }catch(error){
-  if(epoch!==devicesEpoch||!authenticated){if(['login','denied'].includes(error.message))throw error;return;}
-  clearDevices(true);
-  $('devices-status').textContent=error.message==='invalid'?'Сервер вернул некорректный список. Устройства скрыты.':'Список устройств недоступен. Можно открыть карточку по ID.';
+  if(epoch!==devicesEpoch||owner!==deviceOwner||!authenticated){if(['login','denied'].includes(error.message))throw error;return;}
+  clearDevices(!owner);
+  if(owner){
+   clearDeviceSelection();
+   $('devices-status').textContent='Не удалось получить устройства пользователя. Фильтр сохранён. Обновите список или сбросьте фильтр.';
+  }else $('devices-status').textContent=error.message==='invalid'?'Сервер вернул некорректный список. Устройства скрыты.':'Список устройств недоступен. Можно открыть карточку по ID.';
   if(['login','denied'].includes(error.message))throw error;
  }
 }
@@ -3359,6 +3477,10 @@ async function readDeviceRevocation(){
  if(!foreground()||busy||pending||revocationRead)return;
  clearDeviceRevocation();
  const field=$('inventory-device'),id=field.value.trim(),notice=$('device-revocation-notice');
+ if(deviceOwner&&!deviceIds.has(id)){
+  notice.textContent='Выберите устройство из списка пользователя или сбросьте фильтр.';
+  return;
+ }
  if(!deviceID.test(id)){
   notice.textContent='Введите ID устройства. Допустимы латинские буквы, цифры, дефис и подчёркивание.';
   field.focus();return;
@@ -3418,7 +3540,7 @@ $('inventory-device').addEventListener('change',clearDeviceRevocation);
 for(const name of ['hashchange','pagehide','syn443-console-session-ended'])window.addEventListener(name,clearDeviceRevocation);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearDeviceRevocation();});
 async function loadInventory(fromList=false){
- const device=$('inventory-device').value.trim();
+ const device=$('inventory-device').value.trim(),owner=deviceOwner;
  if(!deviceID.test(device))throw Error('invalid');
  const here=inventoryVisit();
  clearInventory();
@@ -3436,7 +3558,16 @@ async function loadInventory(fromList=false){
   }
   if(epoch!==inventoryEpoch||!authenticated||$('inventory-device').value.trim()!==device)return;
   openingCard=false;
-  if(view?.device!==device)throw Error('invalid');
+  if(view?.device!==device||owner!==deviceOwner)throw Error('invalid');
+  if(owner&&view.owner!==owner){
+   // A device can change owners between listing and opening the card.
+   // Retire that page before offering another read in the same scope.
+   if(deviceIds.has(device)){
+    clearDevices();
+    $('devices-status').textContent='Не удалось подтвердить владельца устройства. Обновите список.';
+   }
+   throw Error('owner_mismatch');
+  }
   if(publication){
    if(publication!==layerPublishedEditor?.receipt||publication.session!==sessionEpoch)throw Error('invalid');
    if(view.owner!==publication.owner){
@@ -3465,9 +3596,10 @@ async function loadInventory(fromList=false){
    history.replaceState(null,'','/#inventory-title');
    throw Error('linked_card_denied');
   }
-  if(authenticated&&['timeout','not_found'].includes(error.message)){
+  if(authenticated&&['timeout','not_found','owner_mismatch'].includes(error.message)){
    const feedback=$('inventory-status');
-   feedback.textContent=error.message==='timeout'?'Сервер не ответил вовремя. Откройте карточку ещё раз.':
+   feedback.textContent=error.message==='owner_mismatch'?'Карточка не соответствует выбранному пользователю. Обновите список или сбросьте фильтр.':
+    error.message==='timeout'?'Сервер не ответил вовремя. Откройте карточку ещё раз.':
     'Карточка недоступна. Проверить статус доступа по ID можно отдельно.';
    if(fromList&&here()){
     feedback.focus({preventScroll:true});
@@ -4114,7 +4246,24 @@ async function saveSource(){
  pendingKind='source';pending=JSON.stringify({version:1,action:'source.put',requestId:crypto.randomUUID()}).slice(0,-1)+',"payload":{"source":'+JSON.stringify(source)+',"secret":'+secret+'}}';await retry();
 }
 $('login').onclick=()=>work(async()=>{const device=linkedDevice();const result=await request('/login',device?{device}:{});const target=new URL(result.url);if(target.protocol!=='https:'&&!(location.hostname==='127.0.0.1'&&target.protocol==='http:'&&target.hostname==='127.0.0.1'))throw Error('invalid');location.assign(target.href);});
-$('logout').onclick=()=>work(async()=>{clearDeviceRevocation();try{await request('/logout',{});}finally{authenticated=false;erase();if(linkedDevice())history.replaceState(null,'','/#inventory-title');}status('Вы вышли. Локальная копия черновика очищена.');});
+$('logout').onclick=()=>work(async()=>{clearUserLookup(true);clearDeviceRevocation();try{await request('/logout',{});}finally{authenticated=false;erase();if(linkedDevice())history.replaceState(null,'','/#inventory-title');}status('Вы вышли. Локальная копия черновика очищена.');});
+$('user-search').oninput=()=>{
+ clearUserLookup();
+ const query=$('user-search').value;
+ if(query&&!userPrefix.test(query))$('users-status').textContent='Введите до 43 знаков. Допустимы латинские буквы, цифры, дефис и подчёркивание.';
+};
+$('user-search').onkeydown=event=>{
+ if(event.key==='Enter'&&!event.isComposing){event.preventDefault();void loadUsers();}
+};
+$('search-users').onclick=()=>void loadUsers();
+$('more-users').onclick=()=>void loadUsers(true);
+$('cancel-users').onclick=()=>{clearUserLookup();$('user-search').focus();};
+$('clear-device-owner').onclick=()=>{if(deviceOwner)void work(()=>selectDeviceOwner(''));};
+for(const id of ['user-picker','devices-disclosure']){
+ $(id).addEventListener('toggle',()=>{if(!$(id).open)clearUserLookup(true);});
+}
+for(const name of ['pagehide','hashchange'])window.addEventListener(name,()=>clearUserLookup(true));
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&userRead)clearUserLookup();});
 $('device-search').oninput=filterDevices;
 $('search-all-devices').onclick=()=>work(()=>loadDevices(false,$('device-search').value.trim()));
 $('device-search').onkeydown=event=>{

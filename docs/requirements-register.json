@@ -2464,9 +2464,12 @@
         "web-tests/control-devices.spec.js",
         "web-tests/mvp-device-assignment.spec.js",
         "web-tests/control.spec.js",
-        "tools/check_web_evidence.py"
+        "tools/check_web_evidence.py",
+        "internal/deviceprovisioning/user_inventory.go",
+        "internal/deviceprovisioning/user_inventory_postgres_test.go",
+        "internal/catalog/device_inventory_contract_test.go"
       ],
-      "implementationScope": "The mobile web console supports scoped search, device selection, runtime freshness, build comparisons, assignments, publication history, restoration and activation readback. A paired pilot confirmed application and restoration on one separate client. Browser tests verify that confirmation follows the reviewed device, owner, revision and hash and distinguish archived reports from current activation. A rollback to no active policy is distinct from a positive prior revision. List and card both reject incompatible outcome and revision pairs.",
+      "implementationScope": "The mobile web console supports scoped search, device selection, runtime freshness, build comparisons, assignments, publication history, restoration and activation readback. A paired pilot confirmed application and restoration on one separate client. Browser tests verify that confirmation follows the reviewed device, owner, revision and hash and distinguish archived reports from current activation. A rollback to no active policy is distinct from a positive prior revision. List and card both reject incompatible outcome and revision pairs. The operator can page through authorized users by opaque ID prefix. Each result and each device page requires independent live grants on the account and a visible device.",
       "remainingScope": "Complete native mobile operations, all diagnostic actions and physical readback of the runtime comparisons."
     },
     {
@@ -2526,9 +2529,12 @@
         "web-tests/control-devices.spec.js",
         "internal/deviceprovisioning/device_inventory_postgres_test.go",
         "docs/device-inventory.md",
-        "tools/check_web_evidence.py"
+        "tools/check_web_evidence.py",
+        "internal/deviceprovisioning/user_inventory.go",
+        "internal/deviceprovisioning/user_inventory_postgres_test.go",
+        "internal/catalog/device_inventory_contract_test.go"
       ],
-      "implementationScope": "The PatternFly console searches loaded, authorized device IDs, filters current degraded and rolled-back activation reports, and keeps explicit favorites in memory in the current tab. Pagination and card selection work with the keyboard on a narrow display. An explicit case-insensitive ID prefix search runs on the server across all permitted devices before pagination. Every returned row retains the card ACL and account and device validity checks. Favorites combine with the status filter and search. Undated legacy snapshots and expired reports stay outside the current issue counts. The status filter preserves the comparison denominator, and focus returns to a usable control when the filtered row or region disappears.",
+      "implementationScope": "The PatternFly console searches loaded, authorized device IDs, filters current degraded and rolled-back activation reports, and keeps explicit favorites in memory in the current tab. Pagination and card selection work with the keyboard on a narrow display. An explicit case-insensitive ID prefix search runs on the server across all permitted devices before pagination. Every returned row retains the card ACL and account and device validity checks. Favorites combine with the status filter and search. Undated legacy snapshots and expired reports stay outside the current issue counts. The status filter preserves the comparison denominator, and focus returns to a usable control when the filtered row or region disappears. User selection resets device pagination and stale card data. Search and continuation keep the selected owner, with explicit removal of the filter.",
       "remainingScope": "Cross-session favorites, direct maintenance actions and physical mobile UX acceptance."
     },
     {

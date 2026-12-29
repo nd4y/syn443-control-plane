@@ -102,8 +102,38 @@ function Devices() {
       <p id="inventory-help">
         Выберите устройство или введите ID из приложения.
       </p>
+      <div id="device-owner-scope" hidden>
+        <p id="device-owner-label" role="status" aria-atomic="true" tabIndex={-1}></p>
+        <Button id="clear-device-owner" type="button" variant="link" isDisabled>
+          Показать все доступные устройства
+        </Button>
+      </div>
       <details id="devices-disclosure" open>
       <summary>Доступные устройства</summary>
+      <details id="user-picker">
+        <summary>Найти пользователя</summary>
+        <div className="device-filters">
+          <div>
+            <label htmlFor="user-search">Пользователь по ID</label>
+            <TextInput id="user-search" type="search" autoComplete="off" spellCheck={false}
+              aria-describedby="user-search-help" />
+            <p id="user-search-help">Введите ID целиком или его начало. Оставьте поле пустым для списка доступных пользователей.</p>
+          </div>
+          <div>
+            <Button id="search-users" type="button" variant="secondary" aria-controls="user-rows" isDisabled>
+              Найти пользователей
+            </Button>
+            <Button id="cancel-users" type="button" variant="link" hidden>
+              Отменить поиск
+            </Button>
+          </div>
+        </div>
+        <p id="users-status" role="status" aria-atomic="true"></p>
+        <ul id="user-rows" aria-label="Выберите пользователя для просмотра устройств" hidden></ul>
+        <Button id="more-users" type="button" variant="secondary" aria-controls="user-rows" isDisabled hidden>
+          Следующие пользователи
+        </Button>
+      </details>
       <Button id="refresh-devices" variant="secondary" isDisabled>
         Обновить список
       </Button>
@@ -126,7 +156,7 @@ function Devices() {
           </label>
         </div>
         <Button id="search-all-devices" type="button" variant="secondary" isDisabled>
-          Найти по началу ID во всей базе
+          <span id="search-devices-label">Найти по началу ID во всей базе</span>
         </Button>
         <Button id="clear-device-prefix" type="button" variant="link" hidden>
           Сбросить поиск по базе

@@ -3,6 +3,217 @@ const origin='http://127.0.0.1:17851';
 const reset=(request,body={})=>request.post(origin+'/fixture/reset',{data:body});
 const favoritesOnly=page=>page.getByRole('checkbox',{name:'Только избранные в этой вкладке',exact:true});
 
+const ownerAt=index=>'Op_'+String(index).padStart(2,'0')+'x'.repeat(37)+'A';
+const ownersPage=(ids,next='')=>({users:ids.map(owner=>({owner})),next,observedAtMs:1800000000000});
+const ownerDevices=(ids,next='')=>({devices:ids.map(device=>({device,policyRevision:0,desiredRevision:0,
+ report:{state:'not_issued',activePolicyRevision:0}})),reportExpiry:true,next,observedAtMs:1800000000000});
+
+test('phone user lookup pages explicitly and keeps device reads scoped to the selected owner',async({page,request})=>{
+ await reset(request);await page.setViewportSize({width:320,height:740});
+ const owners=Array.from({length:33},(_,i)=>ownerAt(i)),owner=owners.at(-1);
+ const devices=Array.from({length:32},(_,i)=>'device-'+String(i).padStart(2,'0'));
+ const users=[],lists=[];
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON(),payload=op.payload;
+  if(op.action==='configuration.users.list'){
+   expect(op.version).toBe(1);users.push(payload);
+   return route.fulfill({json:payload.after?ownersPage([owner]):ownersPage(owners.slice(0,32),owners[31])});
+  }
+  if(op.action==='configuration.devices.list'){
+   lists.push(payload);
+   if(payload.owner)return route.fulfill({json:payload.prefix||payload.after?
+    ownerDevices(['device-a']):ownerDevices(devices,devices.at(-1))});
+  }
+  if(op.action==='configuration.inventory.get'&&lists.at(-1)?.owner){
+   const response=await route.fetch();
+   return route.fulfill({response,json:{...await response.json(),owner}});
+  }
+  return route.continue();
+ });
+ await page.goto(origin);
+ const favorite=page.getByRole('button',{name:'Избранное для device-a',exact:true});
+ const open=page.getByRole('button',{name:'Открыть устройство device-a',exact:true});
+ await favorite.click();await open.click();await expect(page.locator('#inventory-view')).toBeVisible();
+ await page.locator('#return-devices').click();
+ const picker=page.locator('#user-picker > summary'),input=page.getByLabel('Пользователь по ID',{exact:true});
+ await picker.press('Enter');await input.fill('oP_');
+ await expect(page.locator('#search-users')).toBeEnabled();expect(users).toEqual([]);
+ await input.press('Enter');
+ await expect(page.locator('#user-rows button')).toHaveCount(32);
+ await expect(page.locator('#more-users')).toBeEnabled();
+ expect(users).toEqual([{after:'',prefix:'oP_'}]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.locator('#more-users').press('Enter');
+ const choice=page.getByRole('button',{name:'Показать устройства пользователя '+owner,exact:true});
+ await expect(choice).toBeFocused();await expect(page.locator('#user-rows button')).toHaveCount(1);
+ await expect(page.locator('#more-users')).toBeHidden();
+ expect(users).toEqual([{after:'',prefix:'oP_'},{after:owners[31],prefix:'oP_'}]);
+ expect(lists).toEqual([{after:'',includeReportExpiry:true}]);
+ await choice.press('Enter');
+ await expect(page.locator('#device-owner-label')).toBeFocused();
+ await expect(page.locator('#device-owner-label')).toContainText(owner);
+ await expect(page.locator('#inventory-device')).toHaveValue('');
+ await expect(page.locator('#inventory-view')).toBeHidden();await expect(page.locator('#inventory-meta')).toBeEmpty();
+ await expect(page.locator('#user-rows')).toBeEmpty();await expect(page.locator('#user-search')).toHaveValue('');
+ await expect(page.locator('#device-rows tr')).toHaveCount(32);
+ await expect(page.locator('#search-all-devices')).toContainText('у пользователя');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.locator('#more-devices').click();await expect(page.locator('#device-rows tr')).toHaveCount(33);
+ await expect(favorite).toHaveAttribute('aria-pressed','true');
+ const search=page.locator('#device-search');
+ await search.fill('DEVICE-A');await search.press('Enter');
+ await expect(page.locator('#device-rows tr')).toHaveCount(1);
+ await page.locator('#refresh-devices').click();await expect(open).toBeEnabled();
+ await open.click();await expect(page.locator('#inventory-meta')).toContainText(owner);
+ await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
+ await page.locator('#return-devices').click();await page.locator('#clear-device-prefix').click();
+ await expect(page.locator('#device-rows tr')).toHaveCount(32);
+ await expect(page.locator('#inventory-view')).toBeHidden();
+ const first={after:'',owner,includeReportExpiry:true},prefix={...first,prefix:'DEVICE-A'};
+ expect(lists.slice(1)).toEqual([first,{...first,after:devices.at(-1)},prefix,prefix,first]);
+ await page.locator('#clear-device-owner').click();
+ await expect(page.locator('#device-owner-scope')).toBeHidden();await expect(favorite).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('#more-devices')).toBeHidden();
+ expect(lists.at(-1)).toEqual({after:'',includeReportExpiry:true});expect(users).toHaveLength(2);
+ expect(page.url()).not.toContain(owner);
+ expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
+});
+
+test('user lookup rejects invalid prefixes malformed pages and unscoped device fallback',async({page,request})=>{
+ await reset(request);
+ const owner=ownerAt(0),next=ownerAt(1),all=Array.from({length:33},(_,i)=>ownerAt(i));
+ let reply=ownersPage([owner]),reject=true;
+ const lists=[],lookups=[],runtime=[];
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action==='configuration.users.list'){
+   lookups.push(op.payload);return route.fulfill({json:reply});
+  }
+  if(op.action==='configuration.devices.list'){
+   lists.push(op.payload);
+   if(op.payload.owner)return route.fulfill(reject?{status:400,json:{}}:{json:ownerDevices(['device-a'])});
+  }
+  if(op.action==='configuration.inventory.get'){
+   const response=await route.fetch();
+   return route.fulfill({response,json:{...await response.json(),owner:next}});
+  }
+  if(op.action==='configuration.runtime.get')runtime.push(op.payload);
+  return route.continue();
+ });
+ await page.goto(origin);await expect(page.locator('#device-rows tr')).toHaveCount(1);
+ await page.locator('#user-picker > summary').click();
+ const input=page.locator('#user-search'),find=page.locator('#search-users'),status=page.locator('#users-status');
+ for(const bad of ['%','*',' user','я','A'.repeat(44)]){
+  await input.fill(bad);await expect(input).toHaveAttribute('aria-invalid','true');
+  await expect(find).toBeDisabled();await input.press('Enter');
+ }
+ expect(lookups).toEqual([]);
+ await input.fill('op_');await find.click();await expect(page.locator('#user-rows button')).toHaveCount(1);
+ const invalid=[
+  {...ownersPage([owner]),extra:true},ownersPage([owner,owner]),ownersPage([next,owner]),ownersPage(all),
+  ownersPage([owner],owner),ownersPage(all.slice(0,32),all[32]),ownersPage([owner,'Z'+next.slice(1)]),
+  ownersPage([owner,owner.slice(0,42)+'B']),ownersPage([owner.slice(1)]),
+  {...ownersPage([owner]),users:[{owner},{owner:next,name:'unexpected'}]},
+  {...ownersPage([owner]),observedAtMs:0},{...ownersPage([owner]),next:null}
+ ];
+ for(const bad of invalid){
+  reply=bad;await find.click();
+  await expect(status).toContainText('Пользователи скрыты');
+  await expect(page.locator('#user-rows')).toBeEmpty();await expect(page.locator('#more-users')).toBeHidden();
+ }
+ expect(lookups).toHaveLength(1+invalid.length);
+ reply=ownersPage(all.slice(0,32),all[31]);await find.click();
+ await expect(page.locator('#user-rows button')).toHaveCount(32);
+ reply=ownersPage([all[31]]);await page.locator('#more-users').click();
+ await expect(status).toContainText('Пользователи скрыты');await expect(page.locator('#user-rows')).toBeEmpty();
+ expect(lookups.at(-1)).toEqual({after:all[31],prefix:'op_'});
+ expect(lists).toEqual([{after:'',includeReportExpiry:true}]);
+ reply=ownersPage([]);await input.fill('absent');await find.click();await expect(status).toContainText('не найдено');
+ reply=ownersPage([owner]);await input.fill(owner.toUpperCase());await find.click();
+ await page.locator('#user-rows button').click();
+ await expect(page.locator('#devices-status')).toContainText('Фильтр сохранён');
+ await expect(page.locator('#device-owner-label')).toContainText(owner);
+ await expect(page.locator('#device-rows')).toBeEmpty();
+ expect(lookups.at(-1)).toEqual({after:'',prefix:owner.toUpperCase()});
+ expect(lists).toEqual([{after:'',includeReportExpiry:true},{after:'',owner,includeReportExpiry:true}]);
+ reject=false;await page.locator('#refresh-devices').click();
+ await page.getByRole('button',{name:'Открыть устройство device-a',exact:true}).click();
+ await expect(page.locator('#inventory-status')).toContainText('Карточка не соответствует выбранному пользователю');
+ await expect(page.locator('#inventory-meta')).toBeEmpty();await expect(page.locator('#inventory-view')).toBeHidden();
+ await expect(page.locator('#device-rows')).toBeEmpty();await expect(page.locator('#device-owner-label')).toContainText(owner);
+ expect(runtime).toEqual([]);expect(lists.slice(1)).toEqual(Array(2).fill({after:'',owner,includeReportExpiry:true}));
+});
+
+test('user lookup cancels stale pages and clears owner selection on logout or access loss',async({page,request})=>{
+ const owner=ownerAt(2),requests=[];
+ let deferred,denyUsers=false,expireDevices=false;
+ await page.route('**/control/action',async route=>{
+  const op=route.request().postDataJSON();
+  if(op.action==='configuration.users.list'){
+   requests.push(op.payload);
+   const hold=deferred;
+   if(hold){
+    deferred=null;hold.start();await hold.gate;
+    try{await route.fulfill({json:ownersPage([ownerAt(1)])});}catch{/* Cancelled in the browser. */}
+    finally{hold.done();}
+    return;
+   }
+   return route.fulfill(denyUsers?{status:403,json:{}}:{json:ownersPage([owner])});
+  }
+  if(op.action==='configuration.devices.list'&&op.payload.owner){
+   expect(op.payload.owner).toBe(owner);
+   return route.fulfill(expireDevices?{status:401,json:{}}:{json:ownerDevices(['device-a'])});
+  }
+  return route.continue();
+ });
+ const picker=page.locator('#user-picker > summary'),input=page.locator('#user-search');
+ const find=page.locator('#search-users'),rows=page.locator('#user-rows'),scope=page.locator('#device-owner-label');
+ const open=async()=>{
+  await reset(request);await page.goto(origin);
+  await expect(page.locator('#refresh-devices')).toBeEnabled();
+  await picker.click();await expect(input).toHaveValue('');
+ };
+ const choose=async()=>{
+  await find.click();await rows.locator('button').click();
+  await expect(scope).toContainText(owner);await expect(page.locator('#refresh-devices')).toBeEnabled();
+ };
+ const erased=async()=>{
+  await expect(page.locator('#workspace')).toBeHidden();await expect(page.locator('#login')).toBeEnabled();
+  await expect(rows).toBeEmpty();await expect(input).toHaveValue('');await expect(scope).toBeEmpty();
+  await expect(page.locator('#device-rows')).toBeEmpty();await expect(page.locator('#more-users')).toBeHidden();
+  await expect(page.locator('#inventory-view')).toBeHidden();await expect(page.locator('#inventory-device')).toHaveValue('');
+ };
+ await open();expect(requests).toEqual([]);
+ for(const operation of ['cancel','replace','logout']){
+  let start,release,done;
+  const started=new Promise(resolve=>{start=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const finished=new Promise(resolve=>{done=resolve;});
+  deferred={start,gate,done};
+  try{
+   await input.fill('Op_');await find.click();await started;
+   await expect(find).toBeDisabled();await expect(page.locator('#cancel-users')).toBeVisible();
+   if(operation==='cancel'){
+    await page.locator('#cancel-users').click();await expect(input).toBeFocused();
+   }else if(operation==='replace'){
+    await input.fill('Op_02');await choose();
+    await picker.click();await expect(input).toHaveValue('');
+   }else{
+    await page.locator('#logout').click();await erased();
+   }
+  }finally{release();await finished;}
+  await expect(rows).toBeEmpty();await expect(page.locator('#users-status')).toBeEmpty();
+  if(operation==='replace')await expect(scope).toContainText(owner);
+ }
+ await erased();
+ expect(requests.map(p=>p.prefix)).toEqual(['Op_','Op_','Op_02','Op_']);
+ await open();await choose();expect(requests.at(-1)).toEqual({after:''});
+ await picker.click();denyUsers=true;await find.click();await erased();
+ await expect(page.locator('#status')).toContainText('Доступ отозван');
+ denyUsers=false;await open();await choose();expireDevices=true;
+ await page.locator('#refresh-devices').click();await erased();
+ await expect(page.locator('#status')).toContainText('Сессия завершена');
+});
+
 test('authorized device inventory opens a card without copying identifiers and separates old reports',async({page,request})=>{
  await reset(request);await page.goto(origin);
  await expect(page.locator('#device-rows tr')).toHaveCount(1);

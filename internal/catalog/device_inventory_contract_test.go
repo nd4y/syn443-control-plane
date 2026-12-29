@@ -33,3 +33,42 @@ func TestDeviceDiscoveryContractHasOnlyAnOptionalBoundedCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestUserAndDeviceDirectoryMatchCanonicalAccountBindings(t *testing.T) {
+	schema, err := loadControlSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stem := strings.Repeat("a", 42)
+	lookup := func(action, payload string, accept bool) {
+		t.Helper()
+		var value any
+		raw := `{"version":1,"action":"` + action + `","requestId":"synthetic-user-directory-identifier","payload":` + payload + `}`
+		if err = json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatal(err)
+		}
+		if (schema.Validate(value) == nil) != accept {
+			t.Fatal("account discovery schema boundary", action, accept)
+		}
+	}
+	const users = "configuration.users.list"
+	const devices = "configuration.devices.list"
+	for _, valid := range []string{`{}`, `{"after":""}`, `{"prefix":"A_-0"}`, `{"after":"","prefix":"` + stem + `B"}`} {
+		lookup(users, valid, true)
+	}
+	for _, end := range "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" {
+		id := stem + string(end)
+		canonical := strings.ContainsRune("AEIMQUYcgkosw048", end)
+		lookup(users, `{"after":"`+id+`","prefix":"A"}`, canonical)
+		lookup(devices, `{"owner":"`+id+`","after":"phone-a","prefix":"p","includeReportExpiry":true}`, canonical)
+	}
+	for _, invalid := range []string{`{"prefix":""}`, `{"prefix":"*"}`, `{"prefix":"` + stem + `AA"}`,
+		`{"after":"not-an-owner"}`, `{"after":null}`, `{"prefix":null}`, `{"owner":"` + stem + `A"}`,
+		`{"includeReportExpiry":true}`, `{"limit":64}`, `{"search":"user"}`} {
+		lookup(users, invalid, false)
+	}
+	for _, invalid := range []string{`null`, `false`, `42`, `""`, `"*"`, `[]`, `{}`, `"` + stem + `="`, `"` + stem + `AA"`} {
+		lookup(devices, `{"owner":`+invalid+`}`, false)
+	}
+	lookup("configuration.users.get", `{}`, false)
+}

@@ -7,7 +7,7 @@ when discovery is unavailable. No mutation, policy publication or VPN connection
 is triggered by listing or selecting a device.
 
 The action accepts an optional `after` device identifier, an optional
-case-insensitive ID prefix and a flag to include report expiration. Each page contains
+case-insensitive ID prefix, an optional exact owner ID and a flag for report expiration. Each page contains
 at most 32 devices in bytewise identifier order and an exclusive cursor. There
 is no global device count. The ordinary, separate control audience and DPoP
 verification remain mandatory. Metadata reads do not require another MFA prompt.
@@ -55,6 +55,36 @@ exact subsequent build.
 This contributes to web administration. Friendly names, user management, native
 administrative screens, current online heartbeats and the full M2/M3 milestone
 remain separate requirements.
+
+## Find a user and their devices
+
+Open **Найти пользователя** in the device list. Enter the first characters of
+an account ID or leave the field empty to request the first page. Select the
+user to load their visible devices. Searching by device ID and moving to the
+next page keep that account selected. Clear the account filter explicitly to
+return to all authorized devices.
+
+The console requests `configuration.users.list` only on an explicit search or
+page change. The optional prefix contains 1 to 43 base64url characters. It is
+case-insensitive and treats hyphens and underscores literally. The server
+applies it before pagination. Each page contains up to 32 distinct `users`
+with only an opaque `owner` field, an exclusive `next` cursor and an
+`observedAtMs` timestamp. The cursor is empty on the last page. Server order
+uses the original ASCII bytes. Account IDs are the existing 43-character
+canonical digests. The directory has no email, name or Keycloak subject search.
+
+Both the user grant and a separate device grant must permit
+`configuration.drafts.read` for the current operator. The account must be
+enabled and unexpired. At least one visible device must be active and approved.
+These checks run again for each page, including each owner-filtered
+`configuration.devices.list` call. A missing grant or inaccessible account
+yields an empty list. No implicit unfiltered retry follows a failed search.
+The audit records a read against the static target `users` or `devices`.
+A failed audit or expired authority prevents delivery.
+
+The configuration card compares its recipient with the selected owner.
+A successful selection grants no publication rights. Private drafts with the
+same save timestamp use bytewise ID order, matching the native editor.
 
 ### Issued route order
 
