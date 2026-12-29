@@ -309,6 +309,12 @@ expected.update({
     'NetBird registration stays distinct from connectivity across active devices and screen sizes',
     'revocation discards late reads on ID change, clear, navigation and logout',
     'revocation hides prior results on denied or expired sessions',
+    'lost device block binds a fresh review and retires only that device on mobile',
+    'lost device review expires from the start of the lookup',
+    'lost device review is cleared on cancellation, target, owner and navigation changes',
+    'lost device MFA and denial never replay a write',
+    'lost device conflict and uncertain receipts require another explicit check',
+    'lost device late write cannot update another visit',
 })
 require_chat_cases(cases)
 expected.update({

@@ -313,6 +313,15 @@ func TestWebProofIsBoundToMethodURIKeyBodyAndNonce(t *testing.T) {
 	now := time.Now()
 	raw := []byte(`{"test":true}`)
 	token := "synthetic-access-token-0123456789"
+	other, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, unsupported := range []*ecdsa.PrivateKey{nil, {}, other} {
+		if proof, err := sign(unsupported, "POST", "https://api.example.invalid/v1/admin/chat/self", token, "nonce", raw, now); err == nil || proof != "" {
+			t.Fatal("unsupported proof key was admitted")
+		}
+	}
 	proof, e := sign(key, "POST", "https://api.example.invalid/v1/admin/chat/self", token, "nonce", raw, now)
 	if e != nil {
 		t.Fatal(e)

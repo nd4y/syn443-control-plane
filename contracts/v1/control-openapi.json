@@ -121,7 +121,7 @@
         },
         "responses": {
           "200": {
-            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization. Support status request, get and cancel return closed metadata. Only support.status.result.read can return the accepted coarse snapshot. The fixed support.route-diagnostic.request returns SupportRouteDiagnosticMetadata. support.archive.get returns SupportArchiveCommandState. configuration.promotion.prepare returns ConfigurationPromotionPreparation. configuration.revocation.get returns ConfigurationRevocationStatus."
+            "description": "Scoped result, never a secret mask. Diagnostic window reads use DiagnosticWindowCounterResult. Advisory reset authorization uses RouteHealthAdvisoryResetAuthorization. Support status request, get and cancel return closed metadata. Only support.status.result.read can return the accepted coarse snapshot. The fixed support.route-diagnostic.request returns SupportRouteDiagnosticMetadata. support.archive.get returns SupportArchiveCommandState. configuration.promotion.prepare returns ConfigurationPromotionPreparation. configuration.revocation.get returns ConfigurationRevocationStatus. configuration.revocation.apply returns ConfigurationRevocationReceipt."
           },
           "400": {
             "description": "Closed or bounded request rejected"
@@ -2949,6 +2949,60 @@
                 "const": 1
               },
               "action": {
+                "const": "configuration.revocation.apply"
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 24,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]{24,128}$"
+              },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "confirmDevice": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "reviewRequestId": {
+                    "type": "string",
+                    "minLength": 24,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_-]{24,128}$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "confirmDevice",
+                  "reviewRequestId"
+                ],
+                "description": "Confirm the same device ID and reference a different, committed revocation status read by this operator within 180 seconds. Requires device read access, a device-specific revocation grant and fresh MFA. Retries require the identical signed body and new authorization."
+              }
+            },
+            "required": [
+              "version",
+              "action",
+              "requestId",
+              "payload"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "action": {
                 "const": "configuration.runtime.get"
               },
               "requestId": {
@@ -4366,6 +4420,45 @@
           "revision",
           "proposal",
           "savedAtMs"
+        ]
+      },
+      "ConfigurationRevocationReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Committed deactivation of this device registration and its sessions. Provider cleanup must be checked separately. Neither offline VPN state nor proxy credential withdrawal is acknowledged.",
+        "properties": {
+          "device": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "requestId": {
+            "type": "string",
+            "minLength": 24,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]{24,128}$"
+          },
+          "controlAccess": {
+            "type": "string",
+            "const": "revoked"
+          },
+          "recordedAtMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "proxyRevocation": {
+            "type": "string",
+            "const": "unsupported"
+          }
+        },
+        "required": [
+          "device",
+          "requestId",
+          "controlAccess",
+          "recordedAtMs",
+          "proxyRevocation"
         ]
       },
       "ConfigurationRevocationStatus": {

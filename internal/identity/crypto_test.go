@@ -160,7 +160,28 @@ func TestProofBinding(t *testing.T) {
 	}
 }
 func TestJWKStrict(t *testing.T) {
-	j := PublicJWK(&ec(t).PublicKey)
+	public := &ec(t).PublicKey
+	j := PublicJWK(public)
+	roundTrip, err := j.Public()
+	if err != nil || !roundTrip.Equal(public) || len(j.X) != 43 || len(j.Y) != 43 {
+		t.Fatal("public key serialization changed the binding")
+	}
+	other, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oversized := new(big.Int).Lsh(big.NewInt(1), 256)
+	for _, bad := range []*ecdsa.PublicKey{
+		nil, {}, {Curve: elliptic.P256()}, &other.PublicKey,
+		{Curve: elliptic.P256(), X: oversized, Y: public.Y},
+		{Curve: elliptic.P256(), X: public.X, Y: oversized},
+		{Curve: elliptic.P256(), X: new(big.Int), Y: new(big.Int)},
+	} {
+		value := PublicJWK(bad)
+		if _, err := value.Thumbprint(); err == nil || value != (JWK{}) {
+			t.Fatal("invalid public key produced a binding")
+		}
+	}
 	for _, change := range []func(*JWK){func(j *JWK) { j.Kty = "RSA" }, func(j *JWK) { j.Crv = "P-384" }, func(j *JWK) { j.X += "=" }, func(j *JWK) { j.X = b64.EncodeToString(make([]byte, 32)); j.Y = j.X }, func(j *JWK) { j.Y = "" }} {
 		v := j
 		change(&v)

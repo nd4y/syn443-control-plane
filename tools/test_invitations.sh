@@ -107,9 +107,10 @@ GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeo
 GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 2 -tags postgres -race -count=1 -timeout=3m \
   -coverpkg=./internal/invitation -coverprofile=invitation-coverage.out ./internal/invitation
 
-# The full provisioning suite adds real archive SQL and HTTP round trips.
-# The package watchdog covers every case. Individual fixtures retain their own deadlines.
-GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=14m \
+# More than 640 serial cases share this watchdog, including real SQL and HTTP.
+# A hosted runner reached the last case at 835 s. Allow for runner variance
+# while keeping every per-fixture, lock and request deadline unchanged.
+GOMAXPROCS=2 GOMEMLIMIT=384MiB go test -p 1 -tags postgres -race -count=1 -timeout=18m \
   -coverpkg=./internal/invitation,./internal/deviceprovisioning,./internal/enrollment,./internal/supportstatusstore,./internal/supportreconnectstore,./internal/supportdiagnosticstore \
   -coverprofile=provisioning-coverage.out ./internal/deviceprovisioning
 

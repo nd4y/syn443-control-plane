@@ -33,9 +33,11 @@ func TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess(t *testing.T) {
 	}
 	var originalSchema bool
 	if err := db.QueryRow(`SELECT to_regclass('public.managed_diagnostic_windows') IS NULL
-		AND to_regprocedure('public.diagnostic_window_support_result(bigint,text,text,text)') IS NULL`).
+		AND to_regprocedure('public.diagnostic_window_support_result(bigint,text,text,text)') IS NULL
+		AND to_regclass('public.managed_device_revocation_receipts') IS NULL
+		AND to_regprocedure('public.managed_device_revocation_apply(bigint,text,bigint)') IS NULL`).
 		Scan(&originalSchema); err != nil || !originalSchema {
-		t.Fatal("expected a baseline without diagnostic objects", err)
+		t.Fatal("expected a baseline without diagnostic or revocation objects", err)
 	}
 	snapshot := func(t *testing.T) string {
 		t.Helper()
@@ -64,11 +66,27 @@ func TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess(t *testing.T) {
 	}
 	t.Cleanup(func() { runtime.Close() })
 	checkPriorUpgradeRoles(t, runtime)
+	installedOnce := false
 	for _, name := range []string{"first_upgrade", "idempotent_upgrade"} {
 		t.Run(name, func(t *testing.T) {
+			if name == "idempotent_upgrade" {
+				// A focused -run may have skipped first_upgrade.
+				if !installedOnce {
+					if err := upgrade(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// Simulate stale grants in this disposable database. CREATE OR REPLACE
+				// alone would preserve the extra executor and the column grant.
+				if _, err := db.Exec(`GRANT SELECT(device) ON public.managed_device_revocation_receipts TO syn443_control_api;
+					GRANT EXECUTE ON FUNCTION public.managed_device_revocation_apply(bigint,text,bigint) TO syn443_identity_api`); err != nil {
+					t.Fatal("seed stale revocation grants", err)
+				}
+			}
 			if err := upgrade(); err != nil {
 				t.Fatal(err)
 			}
+			installedOnce = true
 			if snapshot(t) != before {
 				t.Fatal("historical identity, publication, session or grant changed")
 			}
@@ -77,6 +95,7 @@ func TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess(t *testing.T) {
 				t.Fatal("owner upgrade promoted a historical device", err)
 			}
 			checkPriorUpgradeRoles(t, runtime)
+			checkRevocationUpgradeRoles(t, db)
 			var installed, isolated bool
 			err := db.QueryRow(`SELECT
 				(SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN (
@@ -104,6 +123,37 @@ func TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess(t *testing.T) {
 				t.Fatal("owner status storage missing or exposed to runtime roles", err)
 			}
 		})
+	}
+}
+
+func checkRevocationUpgradeRoles(t *testing.T, db *sql.DB) {
+	t.Helper()
+	// Check direct grants, including PUBLIC and column-only access, as well
+	// as effective privileges for every service role present in this fixture.
+	var installed, private, execution bool
+	err := db.QueryRow(`SELECT
+		c.relkind='r' AND c.relowner=d.datdba AND p.proowner=d.datdba
+		 AND p.prosecdef AND p.proretset AND p.prorettype='record'::regtype
+		 AND EXISTS(SELECT 1 FROM unnest(p.proconfig) s(v) WHERE replace(v,' ','')='search_path=pg_catalog,pg_temp')
+		 AND NOT EXISTS(SELECT 1 FROM public.managed_device_revocation_receipts),
+		NOT EXISTS(SELECT 1 FROM aclexplode(c.relacl) g WHERE g.grantee<>c.relowner)
+		 AND NOT EXISTS(SELECT 1 FROM pg_attribute a CROSS JOIN LATERAL aclexplode(a.attacl) g
+		  WHERE a.attrelid=c.oid AND g.grantee<>c.relowner)
+		 AND NOT EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname ~ '^syn443_' AND
+		  (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+		   OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))),
+		p.proacl IS NOT NULL AND has_function_privilege(p.proowner,p.oid,'EXECUTE')
+		 AND has_function_privilege('syn443_control_api',p.oid,'EXECUTE')
+		 AND NOT EXISTS(SELECT 1 FROM aclexplode(p.proacl) g WHERE g.grantee<>p.proowner
+		  AND (g.grantee<>'syn443_control_api'::regrole::oid OR g.is_grantable))
+		 AND NOT EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname ~ '^syn443_'
+		  AND r.rolname<>'syn443_control_api' AND has_function_privilege(r.oid,p.oid,'EXECUTE'))
+		FROM pg_database d, pg_class c, pg_proc p
+		WHERE d.datname=current_database() AND c.oid='public.managed_device_revocation_receipts'::regclass
+		 AND p.oid='public.managed_device_revocation_apply(bigint,text,bigint)'::regprocedure`).
+		Scan(&installed, &private, &execution)
+	if err != nil || !installed || !private || !execution {
+		t.Fatal("revocation installation, receipt privacy or execution grants differ", installed, private, execution, err)
 	}
 }
 

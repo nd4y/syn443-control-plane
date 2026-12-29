@@ -68,3 +68,29 @@ REVOKE ALL(command_id,approval,approval_hash,permit,permit_hash,issued_at_ms,exp
  ON managed_support_status_permits FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
 REVOKE ALL ON FUNCTION managed_support_status_immutable(),managed_support_status_consistent()
  FROM syn443_control_api,syn443_identity_api,syn443_identity_publisher,syn443_source_worker;
+
+-- The control API may call the bounded operation but cannot read its
+-- private receipts or directly alter session, device or broker state.
+REVOKE ALL ON public.managed_device_revocation_receipts FROM PUBLIC;
+REVOKE ALL(actor,request_id,device,body_hash,recorded_at_ms) ON public.managed_device_revocation_receipts FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.managed_device_revocation_apply(bigint,text,bigint) FROM PUBLIC;
+-- CREATE OR REPLACE preserves prior grants. Remove every non-owner ACL,
+-- including column grants and optional roles absent on a fresh install.
+DO $$ DECLARE role_name text; BEGIN
+ FOR role_name IN SELECT rolname FROM pg_catalog.pg_roles WHERE oid IN (
+  SELECT a.grantee FROM pg_catalog.pg_class t CROSS JOIN LATERAL pg_catalog.aclexplode(t.relacl) a
+   WHERE t.oid='public.managed_device_revocation_receipts'::regclass AND a.grantee<>t.relowner
+  UNION
+  SELECT a.grantee FROM pg_catalog.pg_class t JOIN pg_catalog.pg_attribute c ON c.attrelid=t.oid
+   CROSS JOIN LATERAL pg_catalog.aclexplode(c.attacl) a
+   WHERE t.oid='public.managed_device_revocation_receipts'::regclass AND a.grantee<>t.relowner
+  UNION
+  SELECT a.grantee FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+   WHERE p.oid='public.managed_device_revocation_apply(bigint,text,bigint)'::regprocedure AND a.grantee<>p.proowner
+ ) LOOP
+  EXECUTE format('REVOKE ALL ON public.managed_device_revocation_receipts FROM %I',role_name);
+  EXECUTE format('REVOKE ALL(actor,request_id,device,body_hash,recorded_at_ms) ON public.managed_device_revocation_receipts FROM %I',role_name);
+  EXECUTE format('REVOKE ALL ON FUNCTION public.managed_device_revocation_apply(bigint,text,bigint) FROM %I',role_name);
+ END LOOP;
+END $$;
+GRANT EXECUTE ON FUNCTION public.managed_device_revocation_apply(bigint,text,bigint) TO syn443_control_api;

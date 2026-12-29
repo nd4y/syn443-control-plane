@@ -701,3 +701,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"control-openapi[.]json": "79ee2300c2b5c37687b3fc3d0e286c0aa76a4e6be17b749720bf3d55fa431ad0",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public control-openapi.json device revocation receipt contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "996406cf487465f9245ef7d218f807403633c8522131afe5822482273ede5d56",?\s*$''']
