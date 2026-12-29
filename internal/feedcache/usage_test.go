@@ -116,7 +116,7 @@ func TestLimitedFeedUsageReaderSealAndScope(t *testing.T) {
 	if err != nil {
 		t.Fatal("independent source not restored")
 	}
-	s.clock = func() time.Time { return time.Unix(10000, 0) }
+	s.clock = func() feedTime { return readFeedTime(time.Unix(10000, 0)) }
 	s.fetch = func(_ context.Context, cfg subscriptions.FetchConfig, _ subscriptions.Cache, started time.Time) (subscriptions.Fetched, error) {
 		if cfg.URL != second.Credential.URL {
 			t.Fatal("wrong source selected")
@@ -142,7 +142,7 @@ func TestLimitedFeedUsageNegotiationAndPrivacy(t *testing.T) {
 	}
 	for _, c := range []config{fixture(), usageFixture()} {
 		s := openUsageFixture(t, c)
-		s.clock = func() time.Time { return now }
+		s.clock = func() feedTime { return readFeedTime(now) }
 		calls := 0
 		s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
 			calls++
@@ -167,7 +167,7 @@ func TestLimitedFeedUsageNegotiationAndPrivacy(t *testing.T) {
 			t.Fatal("negotiating usage changed provider cadence")
 		}
 		item := s.readers[sha256.Sum256(bytes.Repeat([]byte{2}, 32))]
-		for _, obj := range []any{s, c.Sources[0], c.Sources[0].UsageReader, item, item.snapshot(now)} {
+		for _, obj := range []any{s, c.Sources[0], c.Sources[0].UsageReader, item, item.snapshot(readFeedTime(now))} {
 			for _, format := range []string{"%v", "%+v", "%#v"} {
 				out := fmt.Sprintf(format, obj)
 				if strings.Contains(out, "1844674407370955161") || strings.Contains(out, c.Sources[0].Readers[1]) {
@@ -184,7 +184,7 @@ func TestLimitedFeedUsageRevalidationAndAge(t *testing.T) {
 	s := openUsageFixture(t, c)
 	first := time.Unix(10000, 0)
 	now := first
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	calls := 0
 	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, started time.Time) (subscriptions.Fetched, error) {
 		calls++
@@ -247,7 +247,7 @@ func TestLimitedFeedUsageRestrictionsAndRollback(t *testing.T) {
 	s := openUsageFixture(t, usageFixture())
 	first := time.Unix(10000, 0)
 	now := first
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	calls := 0
 	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, started time.Time) (subscriptions.Fetched, error) {
 		calls++
@@ -291,7 +291,7 @@ func TestLimitedFeedUsageRestrictionsAndRollback(t *testing.T) {
 	// Start without an expiry to isolate a rollback within the provider call.
 	// Even after the clock catches up, this measurement has no reliable age.
 	s = openUsageFixture(t, usageFixture())
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, started time.Time) (subscriptions.Fetched, error) {
 		now = now.Add(-time.Second)
 		q := subscriptions.Quota{Known: true, Used: 10, Limit: 10, ObservedAt: started.Unix()}
@@ -307,11 +307,11 @@ func TestLimitedFeedUsageConcurrentReaders(t *testing.T) {
 	const readers = 12
 	var clocks, calls atomic.Int32
 	entered := make(chan struct{})
-	s.clock = func() time.Time {
+	s.clock = func() feedTime {
 		if clocks.Add(1) == readers {
 			close(entered)
 		}
-		return time.Unix(10000, 0)
+		return readFeedTime(time.Unix(10000, 0))
 	}
 	s.fetch = func(ctx context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, started time.Time) (subscriptions.Fetched, error) {
 		calls.Add(1)
