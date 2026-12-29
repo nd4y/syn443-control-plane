@@ -639,5 +639,14 @@ renew a lease, identify individual devices or replace a route measurement.
 The worker never forwards the original usage header or provider validators.
 Invalid readers cannot observe these claims or trigger provider refreshes.
 
+The worker derives wall and monotonic readings from a single clock sample.
+It uses the longer elapsed duration for reported ages, wall time for the
+provider's absolute expiry and monotonic time for the next provider check.
+A backward step in either reading between requests suppresses successful
+projections and all ages until both readings catch up. A backward step
+during a request invalidates that response for renewal, preserves restrictions
+and starts the full retry delay at completion. Moving wall time forward can
+retire an expired grant or a counter. It cannot authorize an early request.
+
 Changing the template or credential requires explicit review and a new local
 import. Tests use synthetic responses and a loopback TLS listener.

@@ -149,7 +149,7 @@ func TestLimitedFeedRequiresBoundCapability(t *testing.T) {
 func TestLimitedFeedCoalescesReadersAndRevalidates(t *testing.T) {
 	s := service(t)
 	now := time.Unix(10000, 0)
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	var calls atomic.Int32
 	s.fetch = func(_ context.Context, c subscriptions.FetchConfig, previous subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
 		if c.URL != "https://upstream.example/fixture" || c.ClientID != fixture().Sources[0].Credential.ClientID {
@@ -221,7 +221,7 @@ func TestLimitedFeedStopsAtQuotaAndRejectsCold304(t *testing.T) {
 	for _, cold := range []bool{false, true} {
 		now := time.Unix(50000, 0)
 		s := service(t)
-		s.clock = func() time.Time { return now }
+		s.clock = func() feedTime { return readFeedTime(now) }
 		count := 0
 		s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
 			count++
@@ -246,7 +246,7 @@ func TestLimitedFeedPreservesExpiryAndCancellation(t *testing.T) {
 	s := service(t)
 	item := s.readers[sha256.Sum256(bytes.Repeat([]byte{1}, 32))]
 	now := time.Unix(4000, 0)
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	calls := 0
 	s.fetch = func(_ context.Context, c subscriptions.FetchConfig, _ subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
 		calls++
@@ -281,7 +281,7 @@ func TestLimitedFeedPreservesExpiryAndCancellation(t *testing.T) {
 func TestLimitedFeedRevocationNeverRevalidatesOrDisclosesMetadata(t *testing.T) {
 	s := service(t)
 	now := time.Unix(50000, 0)
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	calls := 0
 	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
 		calls++
@@ -347,7 +347,7 @@ func TestLimitedFeedPreservesBothRestrictionsUntilFullRenewal(t *testing.T) {
 	s := service(t)
 	first := time.Unix(10000, 0)
 	now := first
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	calls := 0
 	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
 		calls++
@@ -394,7 +394,7 @@ func TestLimitedFeedPreservesBothRestrictionsUntilFullRenewal(t *testing.T) {
 func TestLimitedFeedDeadlineCrossingAndRenewal(t *testing.T) {
 	s := service(t)
 	now := time.Unix(4000, 0)
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	calls := 0
 	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
 		calls++
@@ -430,7 +430,7 @@ func TestLimitedFeedDeadlineCrossingAndRenewal(t *testing.T) {
 func TestLimitedFeedRejectedProjectionCanOnlyShortenKnownLease(t *testing.T) {
 	s := service(t)
 	now := time.Unix(1000, 0)
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	calls := 0
 	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
 		calls++
@@ -458,7 +458,7 @@ func TestLimitedFeedRejectedProjectionCanOnlyShortenKnownLease(t *testing.T) {
 func TestLimitedFeedMeasuresAgeFromUpstreamRequestAndRenewsOn304(t *testing.T) {
 	s := service(t)
 	now := time.Unix(50000, 0)
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	calls := 0
 	s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
 		calls++
@@ -492,7 +492,7 @@ func TestLimitedFeedNeverReissuesInheritedExpiryAsRenewal(t *testing.T) {
 			state = "ok"
 		}
 		now := time.Unix(1000, 0)
-		s.clock = func() time.Time { return now }
+		s.clock = func() feedTime { return readFeedTime(now) }
 		count := 0
 		s.fetch = func(_ context.Context, _ subscriptions.FetchConfig, prev subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
 			count++
@@ -520,7 +520,7 @@ func TestLimitedFeedNeverReissuesInheritedExpiryAsRenewal(t *testing.T) {
 func TestLimitedFeedUsesOldestEvidenceForCombinedRestrictions(t *testing.T) {
 	s := service(t)
 	now := time.Unix(1000, 0)
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	calls := 0
 	s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
 		calls++
@@ -556,7 +556,7 @@ func TestLimitedFeedBoundsAgeIndependentlyAtSevenDays(t *testing.T) {
 		s := service(t)
 		start := time.Unix(1000, 0)
 		now := start
-		s.clock = func() time.Time { return now }
+		s.clock = func() feedTime { return readFeedTime(now) }
 		calls := 0
 		s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
 			calls++
@@ -614,7 +614,7 @@ func TestLimitedFeedBoundsStayUnknownAcrossClockRollback(t *testing.T) {
 	s := service(t)
 	start := time.Unix(1000, 0)
 	now := start
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
 		if now.After(start) {
 			now = now.Add(-time.Second)
@@ -638,7 +638,7 @@ func TestLimitedFeedKeepsRestrictionsBeyondAgeWindow(t *testing.T) {
 		s := service(t)
 		start := time.Unix(1000, 0)
 		now := start
-		s.clock = func() time.Time { return now }
+		s.clock = func() feedTime { return readFeedTime(now) }
 		access := "v1;quota=spent;expires=0"
 		q := subscriptions.Quota{Known: true, Limit: 10, Used: 10}
 		err := subscriptions.ErrExhausted
@@ -670,7 +670,7 @@ func TestLimitedFeedKeepsRestrictionsBeyondAgeWindow(t *testing.T) {
 func TestLimitedFeedClockRollbackKeepsDenialWithoutFabricatingAge(t *testing.T) {
 	s := service(t)
 	now := time.Unix(1000, 0)
-	s.clock = func() time.Time { return now }
+	s.clock = func() feedTime { return readFeedTime(now) }
 	s.fetch = func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error) {
 		now = now.Add(-time.Second)
 		q := subscriptions.Quota{Known: true, Limit: 10, Used: 10}
@@ -686,12 +686,12 @@ func TestLimitedFeedConcurrentReadersShareRestrictionAndAge(t *testing.T) {
 	s := service(t)
 	var clocks, calls atomic.Int32
 	entered := make(chan struct{})
-	s.clock = func() time.Time {
+	s.clock = func() feedTime {
 		// Hold the provider until every reader has entered load under the lock.
 		if clocks.Add(1) == readers {
 			close(entered)
 		}
-		return time.Unix(1000, 0)
+		return readFeedTime(time.Unix(1000, 0))
 	}
 	s.fetch = func(ctx context.Context, _ subscriptions.FetchConfig, _ subscriptions.Cache, _ time.Time) (subscriptions.Fetched, error) {
 		calls.Add(1)

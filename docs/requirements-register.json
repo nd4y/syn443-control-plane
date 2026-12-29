@@ -470,9 +470,10 @@
         "internal/catalog/provider_traffic_postgres_test.go",
         "web-tests/provider-traffic.spec.js",
         "internal/feedcache/service.go",
-        "internal/feedcache/usage_test.go"
+        "internal/feedcache/usage_test.go",
+        "internal/feedcache/clock_test.go"
       ],
-      "implementationScope": "The console shows provider usage, allowance, remaining bytes, expiry and the time of the provider report. Refreshing a snapshot without new quota data preserves the original observation. Decimal counters preserve the full provider uint64 range. An optional single-reader grant on a sealed address source permits a negotiated aggregate provider usage header for one refresh interval without changing access decisions.",
+      "implementationScope": "The console shows provider usage, allowance, remaining bytes, expiry and the time of the provider report. Refreshing a snapshot without new quota data preserves the original observation. Decimal counters preserve the full provider uint64 range. An optional single-reader grant on a sealed address source permits a negotiated aggregate provider usage header for one refresh interval without changing access decisions. Independent elapsed and wall readings enforce display freshness while only elapsed time advances the provider retry interval.",
       "remainingScope": "Device-side usage attribution and cost-aware selection require separate evidence."
     },
     {

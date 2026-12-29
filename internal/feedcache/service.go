@@ -78,9 +78,44 @@ type source struct {
 func (source) String() string     { return "Source([redacted])" }
 func (s source) GoString() string { return s.String() }
 
+// The sampling instant retains time.Now's monotonic clock for rate limits.
+// Its wall reading must be independent: Time.Before and Sub silently prefer
+// monotonic time when both arguments have it, even after a wall clock step.
+type feedTime struct {
+	instant time.Time
+	wall    time.Time
+}
+
+func readFeedTime(t time.Time) feedTime {
+	return feedTime{instant: t, wall: t.Round(0)}
+}
+
+func (t feedTime) regressed(last feedTime) bool {
+	return t.instant.Before(last.instant) || t.wall.Before(last.wall)
+}
+
+// Retain both high-water marks after a clock change during a request.
+// In particular, a later monotonic finish still starts the entire backoff.
+func (t feedTime) clamp(last feedTime) feedTime {
+	if t.instant.Before(last.instant) {
+		t.instant = last.instant
+	}
+	if t.wall.Before(last.wall) {
+		t.wall = last.wall
+	}
+	return t
+}
+
+func (t feedTime) age(start feedTime) time.Duration {
+	if start.wall.IsZero() || start.instant.IsZero() || t.regressed(start) {
+		return -1
+	}
+	return max(t.instant.Sub(start.instant), t.wall.Sub(start.wall))
+}
+
 type Service struct {
 	readers map[[32]byte]*entry
-	clock   func() time.Time
+	clock   func() feedTime
 	fetch   func(context.Context, subscriptions.FetchConfig, subscriptions.Cache, time.Time) (subscriptions.Fetched, error)
 }
 
@@ -96,10 +131,10 @@ type entry struct {
 	mu          sync.Mutex
 	busy        chan struct{}
 	next        time.Time
-	last        time.Time
-	fetchedAt   time.Time
-	expirySeen  time.Time
-	spentSeen   time.Time
+	last        feedTime
+	fetchedAt   feedTime
+	expirySeen  feedTime
+	spentSeen   feedTime
 	freshExpiry bool
 	data        []byte
 	validators  subscriptions.Cache
@@ -159,7 +194,7 @@ func parse(raw []byte) (*Service, error) {
 	if len(raw) == 0 || len(raw) > maxBytes || identity.DecodeConfiguration(raw, &c) != nil || c.Version != 1 || len(c.Sources) < 1 || len(c.Sources) > 32 {
 		return nil, ErrInvalid
 	}
-	srv := &Service{readers: make(map[[32]byte]*entry), clock: time.Now, fetch: subscriptions.Fetch}
+	srv := &Service{readers: make(map[[32]byte]*entry), clock: func() feedTime { return readFeedTime(time.Now()) }, fetch: subscriptions.Fetch}
 	origins := map[string]bool{}
 	ids := map[string]bool{}
 	for _, s := range c.Sources {
@@ -292,9 +327,9 @@ func spent(q subscriptions.Quota) bool {
 
 // Round up from the start of the provider request. Unknown age must be
 // distinguishable from a fresh observation in the same millisecond.
-func projectionAge(now, start time.Time, limit time.Duration) string {
-	elapsed := now.Sub(start)
-	if start.IsZero() || elapsed < 0 || elapsed > limit {
+func projectionAge(now, start feedTime, limit time.Duration) string {
+	elapsed := now.age(start)
+	if elapsed < 0 || elapsed > limit {
 		return ""
 	}
 	return strconv.FormatInt((elapsed + time.Millisecond - 1).Milliseconds(), 10)
@@ -317,7 +352,7 @@ func boundAge(age string) string {
 
 // A rejected projection may have shortened the old lease. A failure can
 // still report that bound without returning addresses or affirming quota.
-func (item *entry) unavailable(now time.Time) projection {
+func (item *entry) unavailable(now feedTime) projection {
 	p := projection{status: http.StatusServiceUnavailable}
 	if item.quota.ExpiresAt > 0 {
 		p.access = "v1;quota=unknown;expires=" + strconv.FormatInt(item.quota.ExpiresAt, 10)
@@ -330,9 +365,9 @@ func (item *entry) unavailable(now time.Time) projection {
 // quota can outlive that response, so use the time of its own observation.
 // Stop showing counters at the configured interval, including rounding up.
 // A restriction, unlike a counter, is never lifted merely by age.
-func (item *entry) usage(now, observed time.Time) string {
+func (item *entry) usage(now, observed feedTime) string {
 	q := item.quota
-	if item.usageReader == nil || !q.Known || q.ExpiresAt > 0 && q.ExpiresAt <= now.Unix() {
+	if item.usageReader == nil || !q.Known || q.ExpiresAt > 0 && q.ExpiresAt <= now.wall.Unix() {
 		return ""
 	}
 	age := projectionAge(now, observed, item.refresh-time.Millisecond)
@@ -342,7 +377,7 @@ func (item *entry) usage(now, observed time.Time) string {
 	return "v1;used=" + strconv.FormatUint(q.Used, 10) + ";total=" + strconv.FormatUint(q.Limit, 10) + ";ageMs=" + age
 }
 
-func (item *entry) snapshot(now time.Time) projection {
+func (item *entry) snapshot(now feedTime) projection {
 	if item.revoked {
 		return projection{status: http.StatusGone}
 	}
@@ -354,7 +389,7 @@ func (item *entry) snapshot(now time.Time) projection {
 	}
 	expiry := strconv.FormatInt(item.quota.ExpiresAt, 10)
 	access := "v1;quota=" + state + ";expires=" + expiry
-	if item.quota.Restriction(now) != nil {
+	if item.quota.Restriction(now.wall) != nil {
 		const maxAge = 7 * 24 * time.Hour
 		p := projection{status: http.StatusNoContent, access: access}
 		if !spent(item.quota) {
@@ -373,7 +408,7 @@ func (item *entry) snapshot(now time.Time) projection {
 		p.bounds = "v1;quota=" + boundAge(quotaAge) + ";expires=" + boundAge(expiryAge)
 		if quotaAge != "" && expiryAge != "" {
 			p.age = expiryAge
-			if item.spentSeen.Before(item.expirySeen) {
+			if now.age(item.spentSeen) > now.age(item.expirySeen) {
 				p.age = quotaAge
 			}
 		}
@@ -396,7 +431,7 @@ func (item *entry) snapshot(now time.Time) projection {
 
 // A missing deadline cannot extend an earlier one. A new approved projection
 // and affirmative evidence are both required to retire a restriction.
-func (item *entry) reconcile(q subscriptions.Quota, started, now time.Time, err error) error {
+func (item *entry) reconcile(q subscriptions.Quota, started, now feedTime, err error) error {
 	prior := item.quota
 	reported := q.ExpiresAt
 	confirmed := err == nil || errors.Is(err, subscriptions.ErrExpired) || errors.Is(err, subscriptions.ErrExhausted)
@@ -407,13 +442,13 @@ func (item *entry) reconcile(q subscriptions.Quota, started, now time.Time, err 
 		if spent(prior) && !q.Known {
 			err = subscriptions.ErrExhausted
 		} else {
-			err = q.Restriction(now)
+			err = q.Restriction(now.wall)
 		}
 		if err == nil {
 			if reported > 0 {
 				item.expirySeen = started
 			}
-			item.spentSeen = time.Time{}
+			item.spentSeen = feedTime{}
 			item.quota = q
 			return nil
 		}
@@ -443,7 +478,7 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 			item.mu.Unlock()
 			return unavailable
 		}
-		if now.Before(item.last) {
+		if now.regressed(item.last) {
 			// A clock rollback cannot make an earlier denial disappear.
 			p := item.snapshot(item.last)
 			if p.status == http.StatusOK {
@@ -463,11 +498,11 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 			}
 		}
 		item.last = now
-		if item.quota.Restriction(now) != nil {
+		if item.quota.Restriction(now.wall) != nil {
 			item.data = nil
 			item.validators = subscriptions.Cache{}
 		}
-		if item.revoked || now.Before(item.next) {
+		if item.revoked || now.instant.Before(item.next) {
 			p := item.snapshot(now)
 			item.mu.Unlock()
 			return p
@@ -476,7 +511,7 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 		item.busy = make(chan struct{})
 		item.mu.Unlock()
 		step, cancel := context.WithTimeout(ctx, 12*time.Second)
-		result, err := s.fetch(step, item.config, cached, now)
+		result, err := s.fetch(step, item.config, cached, now.wall)
 		cancel()
 		var body []byte
 		if err == nil && !result.NotModified {
@@ -486,16 +521,16 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 		item.mu.Lock()
 		started := now
 		finished := s.clock()
-		if finished.Before(now) {
+		if finished.regressed(now) {
 			if err == nil {
 				err = ErrInvalid
 			}
-			started = time.Time{}
-			finished = now
+			started = feedTime{}
+			finished = finished.clamp(now)
 		}
 		item.last = finished
 		if err == nil && result.NotModified {
-			if len(item.data) == 0 || cached.ETag == "" && cached.LastModified == "" || item.quota.Restriction(finished) != nil {
+			if len(item.data) == 0 || cached.ETag == "" && cached.LastModified == "" || item.quota.Restriction(finished.wall) != nil {
 				err = ErrInvalid
 				result.Quota = subscriptions.Quota{}
 			}
@@ -508,21 +543,21 @@ func (s *Service) load(ctx context.Context, item *entry) projection {
 			// A hard denial never results in a fast retry. Only a 410 is
 			// terminal. A normal scheduled read can prove renewal later.
 			item.revoked = errors.Is(err, subscriptions.ErrRevoked)
-			if errors.Is(err, subscriptions.ErrAccess) || item.quota.Restriction(finished) != nil {
+			if errors.Is(err, subscriptions.ErrAccess) || item.quota.Restriction(finished.wall) != nil {
 				delay = item.refresh
 			}
-			item.next = finished.Add(delay)
+			item.next = finished.instant.Add(delay)
 			item.validators = subscriptions.Cache{}
 			item.data = nil
 		} else {
 			item.fetchedAt = now
 			item.freshExpiry = result.Quota.ExpiresAt > 0
 			item.data, item.validators = body, result.Cache
-			item.next = finished.Add(item.refresh)
+			item.next = finished.instant.Add(item.refresh)
 			item.failures = 0
 		}
 		answer := item.snapshot(finished)
-		if started.IsZero() {
+		if started.wall.IsZero() {
 			answer.forgetAges()
 		}
 		close(item.busy)
