@@ -223,8 +223,19 @@ func (j JWK) Thumbprint() (string, error) {
 	raw, _ := json.Marshal(map[string]string{"crv": j.Crv, "kty": j.Kty, "x": j.X, "y": j.Y})
 	return Hash(raw), nil
 }
+
+// PublicJWK returns an empty, invalid JWK if the key cannot be encoded for
+// ES256. Validate the public key before extracting its fixed-width fields.
 func PublicJWK(key *ecdsa.PublicKey) JWK {
-	return JWK{"EC", "P-256", b64.EncodeToString(key.X.FillBytes(make([]byte, 32))), b64.EncodeToString(key.Y.FillBytes(make([]byte, 32)))}
+	if key == nil || key.Curve != elliptic.P256() || key.X == nil || key.Y == nil ||
+		key.X.BitLen() > 256 || key.Y.BitLen() > 256 || key.X.Sign() < 0 || key.Y.Sign() < 0 {
+		return JWK{}
+	}
+	point, err := key.Bytes()
+	if err != nil || len(point) != 65 || point[0] != 4 {
+		return JWK{}
+	}
+	return JWK{"EC", "P-256", b64.EncodeToString(point[1:33]), b64.EncodeToString(point[33:])}
 }
 func parts(raw string) ([]byte, []byte, []byte, string, error) {
 	if len(raw) > 16384 {

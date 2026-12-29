@@ -170,6 +170,14 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
           jq -es '
+            [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/identity" and .Action != "output")] as $events
+            | all([
+                "TestJWKStrict",
+                "TestProofBinding"
+              ][];
+              . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")] as $events
             | all([
                 "TestRevocationApplySchemaRequiresExactReviewAndConfirmationFields"
@@ -179,7 +187,8 @@ jobs:
           jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Action != "output")] as $events
             | all([
-                "TestConsoleRevocationApplyBindsConfirmationAndSeparateReview"
+                "TestConsoleRevocationApplyBindsConfirmationAndSeparateReview",
+                "TestWebProofIsBoundToMethodURIKeyBodyAndNonce"
               ][];
               . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
           ' exit-country-core-tests.jsonl

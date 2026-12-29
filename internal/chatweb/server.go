@@ -605,7 +605,14 @@ func safeNonce(s string) bool {
 	return len(s) > 0 && len(s) <= 256 && strings.IndexFunc(s, func(c rune) bool { return c < 33 || c > 126 }) < 0
 }
 func sign(key *ecdsa.PrivateKey, method, uri, token, nonce string, body []byte, now time.Time) (string, error) {
-	header, _ := json.Marshal(map[string]any{"typ": "dpop+jwt", "alg": "ES256", "jwk": identity.PublicJWK(&key.PublicKey)})
+	if key == nil {
+		return "", invalid
+	}
+	public := identity.PublicJWK(&key.PublicKey)
+	if public == (identity.JWK{}) {
+		return "", invalid
+	}
+	header, _ := json.Marshal(map[string]any{"typ": "dpop+jwt", "alg": "ES256", "jwk": public})
 	claims := identity.ProofClaims{Jti: random(), Htm: method, Htu: uri, Iat: now.Unix(), Nonce: nonce}
 	if token != "" {
 		claims.Ath = identity.Hash([]byte(token))
@@ -650,6 +657,11 @@ func (s *Server) beginLogin(w http.ResponseWriter, r *http.Request, parent, owne
 		fail(w, 503)
 		return
 	}
+	thumb, e := identity.PublicJWK(&key.PublicKey).Thumbprint()
+	if e != nil {
+		fail(w, 503)
+		return
+	}
 	p := pending{verifier: random(), cookie: random(), device: device, parentSession: parent, owner: owner, key: key, expires: s.clock().Add(5 * time.Minute)}
 	state := random()
 	s.mu.Lock()
@@ -666,7 +678,6 @@ func (s *Server) beginLogin(w http.ResponseWriter, r *http.Request, parent, owne
 	}
 	s.pending[state] = p
 	s.mu.Unlock()
-	thumb, _ := identity.PublicJWK(&key.PublicKey).Thumbprint()
 	// Access-token identity is verified by the pinned API audience, issuer, client
 	// and DPoP key. We request OAuth authorization, never use an unverified ID token.
 	q := url.Values{"client_id": {s.config.ClientID}, "response_type": {"code"}, "redirect_uri": {s.config.Origin + "/callback"}, "state": {state}, "code_challenge": {identity.Hash([]byte(p.verifier))}, "code_challenge_method": {"S256"}, "dpop_jkt": {thumb}}
@@ -864,8 +875,8 @@ func (s *Server) token(ctx context.Context, v *session, form url.Values) error {
 		if e != nil || p.Expires <= 0 {
 			return invalid
 		}
-		thumb, _ := identity.PublicJWK(&v.key.PublicKey).Thumbprint()
-		if p.Thumbprint != thumb || s.config.ControlConsole && !p.HasScope("syn443.control") || (v.principal.Subject != "" && (p.Issuer != v.principal.Issuer || p.Subject != v.principal.Subject || p.Thumbprint != v.principal.Thumbprint)) {
+		thumb, thumbErr := identity.PublicJWK(&v.key.PublicKey).Thumbprint()
+		if thumbErr != nil || p.Thumbprint != thumb || s.config.ControlConsole && !p.HasScope("syn443.control") || (v.principal.Subject != "" && (p.Issuer != v.principal.Issuer || p.Subject != v.principal.Subject || p.Thumbprint != v.principal.Thumbprint)) {
 			return invalid
 		}
 		until := requestedAt.Add(time.Duration(token.Expires) * time.Second)
