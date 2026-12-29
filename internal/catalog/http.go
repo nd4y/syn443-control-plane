@@ -276,6 +276,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		value, e = a.authorizeAdvisoryReset(ctx, actor, action, identity.Hash(raw), now)
 	} else if strings.HasPrefix(action.Action, "invite.") {
+		if action.Action == "invite.recipient.get" && len(raw) > 1024 {
+			apiFailure(w, ErrInvalid)
+			return
+		}
 		if a.Invitations == nil {
 			apiFailure(w, ErrDenied)
 			return

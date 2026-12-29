@@ -2,10 +2,15 @@
 
 ## Mobile and desktop console
 
-Open **Приглашения** to issue a link for one new device. Use the recipient ID and
-current grant fingerprint from the account assignment, plus the service ID and
-revision of its signed bootstrap descriptor. The default lifetime is ten
-minutes. Review the recipient and confirm issuance. The console displays the
+Open **Приглашения** to issue a link for one new device. Choose the user
+selected in the directory or enter the full recipient ID. The ID also works
+for a first device, before the directory has a device to show. Choose
+**Проверить назначение** to read the current grant fingerprint, service ID,
+signed bootstrap revision and time limit. This step does not issue a link.
+Check the recipient and the expiration time before confirming issuance.
+If the service predates recipient lookup, choose **Ввести параметры вручную** and enter the values
+from the current account assignment and signed bootstrap descriptor.
+The console displays the
 exact returned link and generates its QR inside the browser. A link that exceeds
 QR capacity can still be delivered as text.
 
@@ -76,7 +81,17 @@ but return no session, profile, subscription or chat access. The administrator
 must explicitly confirm the matching key/pair code and current version. Database
 constraints prevent owner/key/approval/device/session substitution and revival.
 
-The control API exposes closed invite.issue/get/approve/revoke actions. The
+The control API exposes closed invite.recipient.get, invite.issue,
+invite.get, invite.approve and invite.revoke actions. The recipient read
+uses a version-one envelope of at most 1,024 bytes with one owner ID.
+It requires a fresh proof, MFA and the same user-scoped invitations.issue
+grant as issuance. It acquires shared account and grant locks and checks
+time again after any waits using the request, database and catalog clocks.
+The six response fields omit contact details, account limits and device IDs.
+The maximum expiration is the earliest of observation plus ten minutes,
+the account deadline and the signed descriptor expiration. Times are Unix
+seconds. Issuance independently rechecks the grant, descriptor, operator
+authority and expiration. No lookup can approve or create an invitation. The
 identity API exposes POST /v1/invitations/{claim,status,complete,abandon}, with no
 browser Origin or bearer authorization, strict8KiB JSON, body/key/nonce-bound
 proofs, bounded admission and durable replay rejection. Both APIs remain disabled

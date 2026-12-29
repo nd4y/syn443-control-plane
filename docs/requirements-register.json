@@ -2568,6 +2568,11 @@
       "evidence": [
         "console-ui/invitations.jsx",
         "internal/invitation/admin.go",
+        "internal/invitation/recipient.go",
+        "internal/invitation/recipient_test.go",
+        "internal/invitation/recipient_postgres_test.go",
+        "internal/catalog/recipient_contract_test.go",
+        "internal/chatweb/recipient_test.go",
         "internal/invitation/challenge.go",
         "internal/invitation/admin_write_deadline_postgres_test.go",
         "internal/deviceprovisioning/invitation_console.go",

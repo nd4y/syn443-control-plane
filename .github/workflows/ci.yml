@@ -180,6 +180,7 @@ jobs:
           jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action != "output")] as $events
             | all([
+                "TestRecipientLookupSchemaIsOwnerOnly",
                 "TestRevocationApplySchemaRequiresExactReviewAndConfirmationFields"
               ][];
               . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
@@ -187,6 +188,7 @@ jobs:
           jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Action != "output")] as $events
             | all([
+                "TestConsoleRecipientLookupIsAnExactBoundedRead",
                 "TestConsoleRevocationApplyBindsConfirmationAndSeparateReview",
                 "TestWebProofIsBoundToMethodURIKeyBodyAndNonce"
               ][];
@@ -561,6 +563,7 @@ jobs:
           python3 tools/check_route_fixture_evidence.py exit-country-core-tests.jsonl
           python3 tools/check_route_conditions_preview.py exit-country-core-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleProfileValidationUsesCanonicalGatesWithoutProbing" and .Action == "pass")) | length == 1' exit-country-core-tests.jsonl
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/invitation" and .Test == "TestRecipientLookupInputAndDisplayAreClosed" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/chatweb" and .Test == "TestConsoleInvitationActionsAreBoundedAndSeparateFromImport" and .Action == "pass")) | length == 1' exit-country-core-tests.jsonl
           python3 tools/check_admin_bootstrap_evidence.py exit-country-core-tests.jsonl
           python3 tools/check_enrollment_queue_evidence.py exit-country-core-tests.jsonl
@@ -1631,6 +1634,8 @@ jobs:
                 "TestSQLInvitationPairCodeLockoutIsIdempotentAndReleasesOnlyItsSeat",
                 "TestSQLInvitationPairCodeValidFreshRequestWorksBeforeLockout",
                 "TestSQLInvitationIssueAndRevokeWaitForFreshAuthority",
+                "TestSQLInvitationRecipientUsesCurrentAccountAndSignedService",
+                "TestSQLInvitationRecipientRejectsMFAExpiredDuringAccountWait",
                 "TestSQLInvitationPairCodeMFAExpiryWhileWaitingNeverCharges",
                 "TestSQLPendingPhoneCodeSurvivesOwnerUpgrade"
               ]) and passed("deviceprovisioning"; [

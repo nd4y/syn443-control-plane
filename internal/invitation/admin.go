@@ -111,6 +111,9 @@ func (s *AdminService) Dispatch(ctx context.Context, token, proof string, raw []
 	}
 	receipt := Receipt{token, proof, s.ControlOrigin + "/v1/control/action", raw, now.Unix()}
 	actor, request, authorityUntil, e := checkAdmin(ctx, s.Verifier, receipt, s.ControlOrigin, s.AssuranceACR, now)
+	if request.Action == "invite.recipient.get" && len(raw) > 1024 {
+		return nil, ErrDenied
+	}
 	if e == errStaleMFA {
 		return nil, s.challenge(ctx, actor, request, now, authorityUntil)
 	}
@@ -118,6 +121,12 @@ func (s *AdminService) Dispatch(ctx context.Context, token, proof string, raw []
 		return nil, e
 	}
 	switch request.Action {
+	case "invite.recipient.get":
+		owner, err := recipientOwner(request.Payload)
+		if err != nil {
+			return nil, err
+		}
+		return s.recipient(ctx, actor, owner, now, authorityUntil)
 	case "invite.issue":
 		var issue IssueRequest
 		if identity.Decode(request.Payload, &issue, true) != nil {

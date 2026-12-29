@@ -125,19 +125,26 @@ func checkInvitationDeadline(ctx context.Context, tx *sql.Tx, now time.Time, acc
 	return nil
 }
 
-func authorize(ctx context.Context, tx *sql.Tx, actor, action, owner string, now int64) error {
-	var target string
+const invitationScope = `actor=$1 AND (action=$2 OR action='*') AND (target_kind='user' OR target_kind='*') AND (target_id=$3 OR target_id='*') AND expires>$4`
+
+func lockInvitationGrant(ctx context.Context, tx *sql.Tx, actor, action, owner string, now int64) (int64, error) {
 	if !opaque.MatchString(actor) {
-		return ErrDenied
+		return 0, ErrDenied
 	}
-	e := tx.QueryRowContext(ctx, `SELECT target_id FROM catalog_acl WHERE actor=$1 AND (action=$2 OR action='*') AND (target_kind='user' OR target_kind='*') AND (target_id=$3 OR target_id='*') AND expires>$4 ORDER BY target_id LIMIT 1 FOR SHARE`, actor, action, owner, now).Scan(&target)
+	var until int64
+	e := tx.QueryRowContext(ctx, `SELECT expires FROM catalog_acl WHERE `+invitationScope+` ORDER BY target_id LIMIT 1 FOR SHARE`, actor, action, owner, now).Scan(&until)
 	if e == sql.ErrNoRows {
-		return ErrDenied
+		return 0, ErrDenied
 	}
 	if e != nil {
-		return ErrUnavailable
+		return 0, ErrUnavailable
 	}
-	return nil
+	return until, nil
+}
+
+func authorize(ctx context.Context, tx *sql.Tx, actor, action, owner string, now int64) error {
+	_, err := lockInvitationGrant(ctx, tx, actor, action, owner, now)
+	return err
 }
 
 type View struct {
