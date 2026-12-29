@@ -13,19 +13,20 @@ import (
 // RuntimeConfig is read only from an owner-protected process file. It is never
 // an administrative API DTO. Neither runtime role owns migrations or ACL grants.
 type RuntimeConfig struct {
-	Database           string   `json:"database"`
-	EncryptionKey      string   `json:"encryptionKey"`
-	Listen             string   `json:"listen,omitempty"`
-	Origin             string   `json:"origin,omitempty"`
-	Issuer             string   `json:"issuer,omitempty"`
-	Audience           string   `json:"audience,omitempty"`
-	ClientIDs          []string `json:"clientIds,omitempty"`
-	AssuranceACR       string   `json:"assuranceAcr,omitempty"`
-	Certificate        string   `json:"certificate,omitempty"`
-	CertificateKey     string   `json:"certificateKey,omitempty"`
-	FixtureHTTP        bool     `json:"fixtureHttp,omitempty"`
-	FixtureLoopback    bool     `json:"fixtureLoopback,omitempty"`
-	DeviceFetchEnabled bool     `json:"deviceFetchEnabled,omitempty"`
+	Database           string                      `json:"database"`
+	EncryptionKey      string                      `json:"encryptionKey"`
+	Listen             string                      `json:"listen,omitempty"`
+	Origin             string                      `json:"origin,omitempty"`
+	Issuer             string                      `json:"issuer,omitempty"`
+	Audience           string                      `json:"audience,omitempty"`
+	ClientIDs          []string                    `json:"clientIds,omitempty"`
+	AssuranceACR       string                      `json:"assuranceAcr,omitempty"`
+	MobileAssuranceACR identity.MobileAssuranceACR `json:"mobileAssuranceAcr,omitempty"`
+	Certificate        string                      `json:"certificate,omitempty"`
+	CertificateKey     string                      `json:"certificateKey,omitempty"`
+	FixtureHTTP        bool                        `json:"fixtureHttp,omitempty"`
+	FixtureLoopback    bool                        `json:"fixtureLoopback,omitempty"`
+	DeviceFetchEnabled bool                        `json:"deviceFetchEnabled,omitempty"`
 }
 
 func (RuntimeConfig) String() string   { return "CatalogRuntimeConfig([redacted])" }
@@ -70,7 +71,7 @@ func OpenStore(c RuntimeConfig) (*Store, error) {
 	return s, e
 }
 func (c RuntimeConfig) ValidateAdmin() error {
-	if c.Audience != "syn443-control-api" || len(c.ClientIDs) < 1 || len(c.ClientIDs) > 2 || c.Issuer == "" || c.AssuranceACR == "" {
+	if c.Audience != "syn443-control-api" || len(c.ClientIDs) < 1 || len(c.ClientIDs) > 2 || c.Issuer == "" || c.AssuranceACR == "" || !c.MobileAssuranceACR.ValidFor(c.ClientIDs) || c.MobileAssuranceACR != "" && len(c.AssuranceACR) > 128 {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}

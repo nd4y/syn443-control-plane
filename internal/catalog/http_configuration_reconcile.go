@@ -75,7 +75,7 @@ func (a *API) serveConfigurationReconcile(w http.ResponseWriter, r *http.Request
 		apiFailure(w, ErrDenied)
 		return
 	}
-	actor := Actor{ID: identity.Hash([]byte(p.Issuer + "\x00" + p.Subject)), SessionUntil: p.Expires, MFAUntil: p.MFAUntil(a.AssuranceACR, now)}
+	actor := Actor{ID: identity.Hash([]byte(p.Issuer + "\x00" + p.Subject)), SessionUntil: p.Expires, MFAUntil: p.ControlMFAUntil(a.AssuranceACR, now)}
 	if e = a.Store.ConsumeAdminProof(ctx, actor, proof, now); e != nil {
 		apiFailure(w, e)
 		return

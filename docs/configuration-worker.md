@@ -109,7 +109,32 @@ The runtime JSON has exactly two members:
 }
 ```
 
-These are placeholders, not a deployable configuration. Reuse the matching layer
+A deployment with different web and native authentication contexts can use
+the following settings in the protected API, configuration and invitation
+files. The full client list and both ACR values must agree across the API
+and its receipt verifiers.
+
+```json
+{
+  "clientIds": ["syn443-control-web", "syn443-control-mobile"],
+  "assuranceAcr": "2",
+  "mobileAssuranceAcr": "urn:syn443:loa:2"
+}
+```
+
+Omitting `mobileAssuranceAcr` preserves the common exact ACR for all configured
+clients. The optional value requires an explicit mobile client and accepts
+only the URN shown here. Null, empty strings and aliases are rejected. The
+verifier matches the authorized party in the signed access token. A fresh
+strong authentication method and the live SQL grants are still required for
+protected actions. This setting grants no role and enables no client by itself.
+
+Upgrade the API and all receipt verifiers before editing these files. Apply
+the reviewed changes together after pending approvals settle. For rollback,
+restore the prior files together before rolling binaries back. A mismatch
+at API startup is an error.
+
+These examples use placeholders. Reuse the matching layer
 and source keys from their existing compartments. The layer store receives only
 the layer key; the source store receives only the source key. No identity
 encryption key, enrollment config/grants, invitation file or overlay credential

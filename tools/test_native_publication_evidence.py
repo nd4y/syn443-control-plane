@@ -15,10 +15,12 @@ class NativePublicationEvidenceTest(unittest.TestCase):
     def verify(self, rows):
         return report(json.dumps(row) for row in rows)
 
-    def test_complete_trace_retains_only_five_public_names(self):
+    def test_complete_trace_retains_only_six_public_names(self):
         rows = self.rows()
         rows.insert(4, dict(Action='output', Package=PACKAGE, Test=ROOT, Output='synthetic-private-value'))
         result = self.verify(rows)
+        self.assertEqual(6, len(REQUIRED))
+        self.assertIn("native_refresh_rotates_same_dpop_key_and_reads_scoped_inventory", CASES)
         self.assertEqual({'schemaVersion': 1, 'package': PACKAGE, 'passed': list(REQUIRED)}, result)
         self.assertNotIn('synthetic-private-value', json.dumps(result))
 

@@ -99,7 +99,7 @@ func checkAdmin(ctx context.Context, verifier Verifier, receipt Receipt, origin,
 		return "", request, 0, ErrDenied
 	}
 	actor := identity.Hash([]byte(p.Issuer + "\x00" + p.Subject))
-	until := p.MFAUntil(acr, now)
+	until := p.ControlMFAUntil(acr, now)
 	if sensitive && until <= now.Unix() {
 		return actor, request, min(p.Expires, receipt.AcceptedAt+180), errStaleMFA
 	}

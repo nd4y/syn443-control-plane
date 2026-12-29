@@ -33,9 +33,9 @@ const MaxManifest = 6144
 
 // Fixed administrative OAuth protocol, never selected by descriptor fields.
 const (
-	AdminClientID     = "syn443-control-mobile"
-	AdminAudience     = "syn443-control-api"
-	AdminAssuranceACR = "urn:syn443:loa:2"
+	AdminClientID     = identity.ControlMobileClient
+	AdminAudience     = identity.ControlAudience
+	AdminAssuranceACR = identity.ControlMobileACR
 	AdminScope        = "openid syn443.control"
 	AdminCallback     = "syn443://admin/oauth/callback"
 )

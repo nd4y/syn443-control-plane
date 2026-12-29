@@ -20,6 +20,7 @@ type Provider struct {
 	client    *http.Client
 	loaded    time.Time
 	attempted time.Time
+	assurance controlAssurance
 }
 
 var errProviderOffline = errors.New("identity provider unavailable")
@@ -145,7 +146,7 @@ func (p *Provider) Verify(ctx context.Context, token string, now time.Time) (Pri
 			return Principal{}, ErrInvalid
 		}
 	}
-	result, e := p.oidc.Verify(token, now)
+	result, e := p.verifyToken(token, now)
 	if e == nil {
 		return result, nil
 	}
@@ -154,7 +155,7 @@ func (p *Provider) Verify(ctx context.Context, token string, now time.Time) (Pri
 		if e = p.reload(ctx, time.Now()); e != nil {
 			return result, ErrInvalid
 		}
-		return p.oidc.Verify(token, now)
+		return p.verifyToken(token, now)
 	}
 	return result, e
 }

@@ -245,7 +245,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		apiFailure(w, ErrDenied)
 		return
 	}
-	actor := Actor{ID: identity.Hash([]byte(p.Issuer + "\x00" + p.Subject)), SessionUntil: p.Expires, MFAUntil: p.MFAUntil(a.AssuranceACR, now)}
+	actor := Actor{ID: identity.Hash([]byte(p.Issuer + "\x00" + p.Subject)), SessionUntil: p.Expires, MFAUntil: p.ControlMFAUntil(a.AssuranceACR, now)}
 	// The closed trial admission consumes its proof atomically with its own
 	// witness/admission/audit transaction. Every existing action retains the
 	// original consumption path. This is not a generic callback exemption.

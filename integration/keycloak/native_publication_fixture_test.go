@@ -107,7 +107,7 @@ func prepareNativeAuthorization(t *testing.T, f *fixture) *nativeAuthorization {
 	scopeID := scopePath[strings.LastIndex(scopePath, "/")+1:]
 	t.Cleanup(func() { requireStatus(t, f.api("DELETE", "/client-scopes/"+scopeID, nil), 204) })
 	requireStatus(t, f.api("PUT", "/clients/"+clientID+"/optional-client-scopes/"+scopeID, nil), 204)
-	provider, err := identity.NewProvider(t.Context(), f.issuer, bootstrap.AdminAudience, bootstrap.AdminClientID, nil, true)
+	provider, err := identity.NewControlProvider(t.Context(), f.issuer, bootstrap.AdminAudience, bootstrap.AdminClientID, nil, true, "2", bootstrap.AdminAssuranceACR)
 	if err != nil {
 		t.Fatal("native real issuer initialization failed")
 	}
@@ -143,9 +143,10 @@ func (a *nativeAuthorization) nextOTP(t *testing.T) string {
 
 // No JWT is minted by the fixture. ACR, AMR and auth_time come from completed
 // real Keycloak authenticators, and the production Provider verifies them.
-func (a *nativeAuthorization) login(t *testing.T, strong bool) string {
-	t.Helper()
-	f := a.f
+func (a *nativeAuthorization) login(t *testing.T, strong bool) nativeTokenPair {
+	// Keep the failing source line visible in the redacted Actions receipt.
+	f := *a.f
+	f.t = t
 	verifier, state, nonce := random(), random(), random()
 	thumb, err := identity.PublicJWK(&a.key.PublicKey).Thumbprint()
 	if err != nil {
@@ -181,58 +182,30 @@ func (a *nativeAuthorization) login(t *testing.T, strong bool) string {
 	if page.status != 302 && page.status != 303 {
 		t.Fatal("native authentication did not redirect")
 	}
-	u, err := url.Parse(page.headers.Get("Location"))
-	if err != nil || u.Scheme != "syn443" || u.Host != "admin" || u.Path != "/oauth/callback" ||
-		u.Query().Get("state") != state || u.Query().Get("code") == "" {
+	location := page.headers.Get("Location")
+	u, err := url.Parse(location)
+	if err != nil || len(location) > 8192 || !strings.HasPrefix(location, bootstrap.AdminCallback+"?") ||
+		u.Scheme != "syn443" || u.Host != "admin" || u.Path != "/oauth/callback" || strings.Contains(location, "#") {
+		t.Fatal("native callback origin failed")
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil || query.Get("state") != state {
+		t.Fatal("native state mismatch")
+	}
+	if query.Get("iss") != f.issuer {
+		t.Fatal("native callback issuer mismatch")
+	}
+	if query.Get("code") == "" || len(query.Get("code")) > 4096 {
 		t.Fatal("native callback binding failed")
 	}
-	endpoint := f.issuer + "/protocol/openid-connect/token"
-	formBody := url.Values{"grant_type": {"authorization_code"}, "client_id": {bootstrap.AdminClientID},
-		"redirect_uri": {"syn443://admin/oauth/callback"}, "code_verifier": {verifier}, "code": {u.Query().Get("code")}}.Encode()
-	challenge := ""
-	for attempt := 0; attempt < 2; attempt++ {
-		req, _ := http.NewRequestWithContext(t.Context(), "POST", endpoint, strings.NewReader(formBody))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("DPoP", signFixtureProof(t, a.key, identity.ProofClaims{Jti: random(), Htm: "POST", Htu: endpoint, Iat: time.Now().Unix(), Nonce: challenge}))
-		res, err := browser.Do(req)
-		if err != nil {
-			t.Fatal("native token transport failed")
+	for name, values := range query {
+		if len(values) != 1 || name != "code" && name != "iss" && name != "state" && name != "session_state" {
+			t.Fatal("unexpected native callback field")
 		}
-		raw, err := io.ReadAll(io.LimitReader(res.Body, 65537))
-		res.Body.Close()
-		if err != nil || len(raw) > 65536 {
-			t.Fatal("native token reply bound failed")
-		}
-		challenge = res.Header.Get("DPoP-Nonce")
-		if len(challenge) > 256 {
-			t.Fatal("native token nonce bound failed")
-		}
-		if res.StatusCode == 401 && attempt == 0 && challenge != "" {
-			continue
-		}
-		requireStatus(t, reply{res.StatusCode, res.Header, raw}, 200)
-		value := object(t, raw)
-		token, ok := value["access_token"].(string)
-		if !ok || value["token_type"] != "DPoP" {
-			t.Fatal("native token was not key bound")
-		}
-		idToken, ok := value["id_token"].(string)
-		if !ok {
-			t.Fatal("native ID token missing")
-		}
-		id := f.verified(idToken)
-		if id["aud"] != bootstrap.AdminClientID || id["nonce"] != nonce {
-			t.Fatal("native ID token callback binding failed")
-		}
-		principal, err := a.provider.Verify(t.Context(), token, time.Now())
-		if err != nil || principal.Subject != f.userID || principal.Thumbprint != thumb || !principal.HasScope("syn443.control") ||
-			(principal.MFAUntil(bootstrap.AdminAssuranceACR, time.Now()) > 0) != strong {
-			t.Fatal("native signed assurance mismatch")
-		}
-		return token
 	}
-	t.Fatal("native token nonce retry exhausted")
-	return ""
+	body := url.Values{"grant_type": {"authorization_code"}, "client_id": {bootstrap.AdminClientID},
+		"redirect_uri": {bootstrap.AdminCallback}, "code_verifier": {verifier}, "code": {query.Get("code")}}.Encode()
+	return a.exchange(t, body, nonce, thumb, strong, nil)
 }
 
 func ephemeralBox(t *testing.T) []byte {
@@ -247,11 +220,16 @@ func ephemeralBox(t *testing.T) []byte {
 
 func nativeBody(t *testing.T, action, requestID string, payload any) []byte {
 	t.Helper()
+	return nativeEnvelope(t, 2, action, requestID, payload)
+}
+
+func nativeEnvelope(t *testing.T, version int, action, requestID string, payload any) []byte {
+	t.Helper()
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal("native payload encoding failed")
 	}
-	body, err := json.Marshal(invitation.Envelope{Version: 2, Action: action, RequestID: requestID, Payload: raw})
+	body, err := json.Marshal(invitation.Envelope{Version: version, Action: action, RequestID: requestID, Payload: raw})
 	if err != nil {
 		t.Fatal("native envelope encoding failed")
 	}
@@ -263,7 +241,7 @@ func nativeBody(t *testing.T, action, requestID string, payload any) []byte {
 func nativeStatus(t *testing.T, stage string, r reply, want int) {
 	t.Helper()
 	switch stage {
-	case "password_only", "draft_save", "preview_queue", "preview_read", "lookup", "revoked_lookup":
+	case "password_only", "draft_save", "preview_queue", "preview_read", "lookup", "refresh_read", "revoked_lookup":
 	default:
 		t.Fatal("native HTTP diagnostic stage invalid")
 	}
