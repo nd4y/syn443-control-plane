@@ -518,6 +518,32 @@ Saving requires `configuration.drafts.write`. Publication checks recipient
 access independently. The console does not rewrite other drafts, adaptive
 plans, layers or issued settings.
 
+### Stage a replacement for one assigned device
+
+After saving the changed personal plan, open the current device card and
+go to **Публикация**. In **Замена профиля**, compare the device and its
+revision, both source/profile pairs and every affected tag. Choose
+**Перенести замену профиля в слой**. Recheck the new layer proposal, save
+it and request a preview. Publication still needs a separate confirmation.
+
+The plan must be based on the displayed revision and hash. One device
+layer must set the complete graph and both fields of every changed
+reference. All occurrences of the same pair must change together. The
+console checks every other field against the effective document, including
+the network, activation checks, groups and chain order. It retains all
+other layers, permissions, the network mode and the assignment deadline.
+It advances only the device layer's proposed revision.
+
+The button requests fresh reads of the draft, both source records, the
+replacement snapshot and the assigned device. It checks the source mode,
+expiry, age, quota and profile availability. Leaving the page cancels the
+operation. A draft with unsaved edits cannot be overwritten. Access to a
+source in the console does not prove a recipient grant. The publisher must
+still validate that grant and the complete dependency set.
+
+This transfer excludes inherited or split references, changes to several
+different pairs, adaptive plans, group edits and bulk replacement.
+
 ### Disable a source
 
 Clear **Включён**, review **Отключение источника**, select

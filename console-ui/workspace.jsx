@@ -1498,6 +1498,21 @@ function Publication() {
           Сохраните план для текущей версии устройства. В его слое должны совпадать сеть, проверки мобильной сети, правила выбора, профили и привязка NetBird. Кнопка меняет только путь в редакторе слоя.
         </p>
       </div>
+      <Card id="layer-profile-plan" isCompact hidden aria-labelledby="layer-profile-title">
+        <CardTitle component="h2" id="layer-profile-title">Замена профиля</CardTitle>
+        <CardBody>
+          <p id="layer-profile-review" hidden></p>
+          <p id="layer-profile-help">
+            Сохраните в личном плане замену одного профиля во всех его выходах.
+            Оба поля ссылки должны принадлежать слою этого устройства.
+            После проверки откроется новый черновик. Устройство получит изменения после публикации.
+          </p>
+          <Button id="layer-from-profile-plan" variant="secondary" isDisabled aria-describedby="layer-profile-review layer-profile-help">
+            Перенести замену профиля в слой
+          </Button>
+          <p id="layer-profile-status" role="status" aria-atomic="true"></p>
+        </CardBody>
+      </Card>
       <p id="layer-unsaved-hint" hidden>
         Сохраните текущий черновик или очистите поле предложения слоёв перед началом новой правки.
       </p>

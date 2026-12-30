@@ -1405,7 +1405,7 @@ jobs:
           retention-days: 14
       - name: Scan synthetic console previews
         run: |
-          for name in desktop mobile signin filters; do
+          for name in desktop mobile signin filters profile; do
             test -s "web-tests/test-results/console-visual/$name.png"
           done
           python3 tools/check_public_data.py web-tests/test-results/console-visual
@@ -1418,6 +1418,7 @@ jobs:
             web-tests/test-results/console-visual/mobile.png
             web-tests/test-results/console-visual/signin.png
             web-tests/test-results/console-visual/filters.png
+            web-tests/test-results/console-visual/profile.png
           if-no-files-found: error
           retention-days: 7
   invitations:

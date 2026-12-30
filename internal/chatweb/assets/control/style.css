@@ -246,7 +246,7 @@ input[type=checkbox] { accent-color: var(--action); margin-inline-end: 0.375rem;
 }
 .workspace-page .pf-v6-c-form-control { min-inline-size: 0; max-inline-size: 100%; }
 #source-replace, #source-retire { overflow-wrap: anywhere; min-inline-size: 0; }
-#route-profile-apply, #source-replace-apply, #source-retire-reload, #source-replace-preview {
+#route-profile-apply, #source-replace-apply, #source-retire-reload, #source-replace-preview, #layer-from-profile-plan {
   margin-inline-end: 0;
   max-inline-size: 100%;
 }
@@ -268,7 +268,9 @@ pre:not(:empty) {
   border-radius: 0.25rem;
   padding: 0.75rem;
 }
-#layer-promotion { min-inline-size: 0; margin-block: 1rem; overflow-wrap: anywhere; }
+#layer-promotion, #layer-profile-plan { min-inline-size: 0; margin-block: 1rem; overflow-wrap: anywhere; }
+#layer-profile-review { font-weight: 600; }
+#layer-profile-plan p:empty { margin: 0; }
 #pending { border-inline-start: 3px solid var(--warning); }
 
 #device-revocation-notice:empty { display: none; }
