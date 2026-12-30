@@ -210,7 +210,9 @@ the publication lease to current source freshness, validity and quota expiry.
 A signer must call `Lock` in its final SQL transaction. Revocation, new heads,
 sharing changes, provider disable/rotation and deadline expiration then prevent
 publication, while an authorized last-known-good snapshot survives a transient
-refresh failure. This component is not yet wired into configuration publication.
+refresh failure. The network compiler resolves static and adaptive references
+through the catalog. It rejects a missing profile and checks the selection again
+under lock before committing the publication.
 No device/API caller may supply its own owner or inferred group membership.
 
 The optional identity publisher role can read only compiler-required columns;
@@ -476,7 +478,69 @@ policy. Previously enrolled clients retain their earlier configuration.
 
 ## Replacing a subscription profile in use
 
-Open a source in the console to see all its profile IDs used by published routes, displayed in groups of 32. Use **Обновить зависимости** to refresh the list while editing. A pending historical check is shown separately from an empty result.
+In **Настроить источник**, open **Профили в маршрутах**. With `sources.read`
+for the source owner, you can see distinct profile IDs in groups of 32.
+**Обновить зависимости** refreshes this list without discarding source edits.
+
+The preview counts indexed device/profile pairs and recorded layer references
+separately. Two devices using the same profile contribute two pairs but only one
+profile ID. The preview omits recipient identities, layer names and configuration
+bodies. Older servers can return the list without counts. An incomplete index
+makes the published count a lower bound. An unavailable preview leaves usage
+unknown, even when the previous list was empty. A count of zero in the
+layer registry does not establish that all layers have been checked. Check
+the intended device and the effective plan before disabling the source.
+
+After a successful save, the source list retains the other rows and the
+current page. The saved row shows its new revision. Closing the old profile
+snapshot prevents it from being mistaken for the new version. If another
+change superseded a disable receipt, reload the list for the current state.
+
+### Replace a profile in a personal draft
+
+1. Open a saved personal draft with a static plan. Save any edits first.
+   Return to the source settings. **Замена в открытом черновике** requires
+   complete dependencies and an exact source and profile match in the draft.
+2. Select the old profile, enter the ID of a different source and its profile
+   ID, then choose **Показать замену**. Review the draft revision and the
+   affected outbound tags.
+3. Choose **Заменить в открытом черновике**. The console reads the original
+   source and dependencies again, checks the saved draft and verifies the new
+   profile in the active snapshot. It checks the source revision, active
+   snapshot ID and expiry deadlines again before editing the local plan.
+4. Choose **К личному черновику** to review the plan. Only the matching
+   references change. Tags, chains, balancers, routing rules and identical
+   profile IDs in other sources remain intact. Save and publish separately.
+
+These reads require `sources.read` for both owners and
+`configuration.drafts.read` for the target in your own draft namespace.
+Saving requires `configuration.drafts.write`. Publication checks recipient
+access independently. The console does not rewrite other drafts, adaptive
+plans, layers or issued settings.
+
+### Disable a source
+
+Clear **Включён**, review **Отключение источника**, select
+**Подтверждаю отключение источника** and choose **Сохранить источник**.
+The console warns about incomplete history and allows an explicit decision.
+If dependencies are unknown, refresh them first. Before the initial write,
+the console reads the binding, revision and dependency summary again.
+A change cancels that submission. The API checks the source revision during
+the write. The dependency preview is a separate read and can change concurrently.
+
+Disabling requires `sources.write` for the owner. Device fetch also requires
+`sources.receive` on the bound device. Removing a stored fetch credential
+requires fresh MFA. Existing sources can be stopped after expiry without
+renewal. A stopped Remnawave panel still requires `resources.bind` and allows
+only the existing enabled source to be disabled with its binding, name,
+format, refresh interval and network modes preserved. Keep the secret and
+leave validity and maximum staleness unchanged or shorten them.
+
+The server marks queued and running jobs as cancelled and blocks new
+issuance from that source. Devices can keep previously issued settings until their
+existing limits take effect. Replace or disable the affected routes separately.
+
+### Published references
 
 When a feed drops a profile in a published configuration, the worker quarantines
 the candidate. Manual approval checks the same current references. Publish a

@@ -252,7 +252,7 @@ const server=http.createServer(async(req,res)=>{
   if(options.providerLostReply){options.providerLostReply=false;send(503,{});}else send(200,value);
   break;
  }
- case 'source.get':{const source=sources.get(p.id);send(source?200:403,source||{});break;}
+ case 'source.get':{const source=sources.get(p.id);send(source?200:403,source?{...source,routeDependencies:{profileIds:[],incomplete:false,publishedReferences:0,layerReferences:0}}:{});break;}
  case 'source.shares.get':{
   if(!sources.has(p.id)){send(403,{});break;}
   send(200,shares.get(p.id)||{revision:0,recipients:[]});break;

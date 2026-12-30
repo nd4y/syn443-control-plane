@@ -181,6 +181,9 @@ test('source provider types distinguish all fetch modes without entering writes'
   await page.locator('#save-source').click();
   await expect(page.locator('#source-version')).toContainText('Версия источника: 8');
   await expect(page.locator('#source-provider-kind')).toHaveText(labels[index]);
+  await expect(page.locator('#sources li')).toHaveCount(rows.length);
+  await expect(item).toContainText('Edited '+source.id);
+  await expect(item).toContainText('v8');
   expect(writes[index]).toMatchObject({id:source.id,mode:source.mode,revision:7});
   expect(writes[index]).not.toHaveProperty('providerType');
  }
@@ -527,4 +530,250 @@ test('mobile device source history separates handset and server attempts',async(
  await expect(items.nth(2)).toContainText('на сервере 1/8');
  await expect(items.nth(3)).toContainText('попыток 0');
  await expect(items.nth(3)).not.toContainText('на устройстве');
+});
+
+const replacementNow=1800000000;
+const replacementReads=[
+ ['source.get',{id:boundSource.id}],
+ ['configuration.draft.get',{id:'draft-a'}],
+ ['source.get',{id:'next-source'}],
+ ['source.snapshot',{id:'next-source',snapshot:'next-active'}],
+ ['source.get',{id:'next-source'}],
+];
+async function replacementSection(page,section){
+ await page.locator('#console-nav-toggle').click();
+ await page.locator('#console-nav a[href="#'+section+'-title"]').click();
+ await expect(page.locator('#'+section+'-title')).toBeFocused();
+}
+async function openReplacement(page,request,width,minimal=false){
+ await request.post(origin+'/fixture/reset',{data:{chatEmpty:true}});
+ await page.setViewportSize({width,height:820});
+ await page.clock.setFixedTime(new Date(replacementNow*1000));
+ const old={sourceId:boundSource.id,profileId:'old-profile'};
+ const plan={schemaVersion:1,graph:{
+  profiles:{primary:old,backup:old,similar:{...old,profileId:'old-profile-2'},foreign:{...old,sourceId:'other-source'}},
+  chains:{work:{dialOrder:['similar','primary']}},
+  balancers:{pool:{type:'selector',members:['backup','foreign'],default:'backup',interruptExisting:false}},final:'pool'},
+  network:{schemaVersion:1,requiredNetworks:['tcp'],dnsFinal:'system',dnsStrategy:'prefer_ipv4',
+   rules:[{id:'work-rule',match:{domainSuffixes:['example.invalid']},action:'route',outbound:'work',matchAll:false}]},
+  activation:{timeoutSeconds:30,checks:[{id:'internet',type:'https_204',target:'https://health.example.invalid/generate_204',required:true}]}};
+ if(minimal){
+  plan.graph.chains=null;delete plan.graph.balancers;plan.graph.final='primary';delete plan.network.rules;
+ }
+ const data={
+  source:{...boundSource,routeDependencies:{profileIds:['old-profile','old-profile-2','unused'],incomplete:false}},
+  draft:{id:'draft-a',targetKind:'device',targetId:'device-a',revision:4,baseRevision:0,baseHash:'',plan},
+  target:{...boundSource,id:'next-source',externalUserId:'43',revision:9,activeSnapshot:'next-active',validUntil:replacementNow+600},
+  view:{snapshot:{id:'next-active',sourceId:'next-source',sourceRevision:9,state:'active',count:1,
+   observedAt:replacementNow-60,validUntil:replacementNow+300,quota:{expiresAt:replacementNow+400}},
+   profiles:[{id:'next-profile',kind:'http',name:'Synthetic proxy'}]},
+ };
+ const reads=[],writes=[];
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action==='source.list')return route.fulfill({json:{sources:[data.source],next:''}});
+  if(action==='configuration.draft.get'||action==='source.get'||action==='source.snapshot'){
+   reads.push([action,payload]);
+   if(action==='configuration.draft.get')return route.fulfill({json:data.draft});
+   if(action==='source.snapshot'){
+    if(data.denied)return route.fulfill({status:403,json:{code:'catalog_denied'}});
+    return route.fulfill({json:data.view});
+   }
+   if(payload.id===boundSource.id)return route.fulfill({json:data.source});
+   const afterSnapshot=reads.at(-2)?.[0]==='source.snapshot';
+   return route.fulfill({json:afterSnapshot&&data.head?data.head:data.target});
+  }
+  if(action.startsWith('source.')||action.startsWith('configuration.draft.')||
+     action==='configuration.publish'||action==='configuration.layers.draft.put'||action==='configuration.preview.request'){
+   writes.push(action);return route.fulfill({status:400,json:{}});
+  }
+  return route.fallback();
+ });
+ await page.goto(origin+'/#draft-title');
+ await page.locator('#draft-id').fill(data.draft.id);await page.locator('#open-draft').click();
+ const text=JSON.stringify(plan,null,2);
+ await expect(page.locator('#plan')).toHaveValue(text);
+ await replacementSection(page,'sources');
+ await page.locator('#owner').fill(data.source.owner);await page.locator('#load-sources').click();
+ await page.getByRole('button',{name:'Настроить источник'}).click();
+ const field=id=>page.locator('#source-replace-'+id);
+ await expect(field('profile')).toBeEnabled();
+ await field('profile').selectOption(old.profileId);
+ await field('source').fill(data.target.id);await field('target').fill('next-profile');
+ await expect(field('preview')).toBeEnabled();
+ reads.length=0;
+ return {data,reads,writes,text,field};
+}
+
+test('source replacement preserves absent and null optional route maps',async({page,request})=>{
+ const {reads,writes,text,field}=await openReplacement(page,request,360,true);
+ await field('preview').click();
+ await field('apply').click();
+ await expect(field('status')).toContainText('Профиль заменён в личном черновике');
+ const expected=JSON.parse(text);
+ for(const tag of ['primary','backup'])expected.graph.profiles[tag]={sourceId:'next-source',profileId:'next-profile'};
+ expect(JSON.parse(await page.locator('#plan').inputValue())).toEqual(expected);
+ expect(reads).toEqual(replacementReads);expect(writes).toEqual([]);
+});
+
+test('mobile source replacement edits only matching tags in the open draft without writing',async({page,request})=>{
+ const {data,reads,writes,text,field}=await openReplacement(page,request,390);
+ await expect(field('profile').locator('option')).toHaveText(['old-profile','old-profile-2']);
+ await field('source').fill(boundSource.id);await expect(field('preview')).toBeDisabled();
+ await field('source').fill(data.target.id);
+ await field('preview').click();
+ await expect(field('summary')).toContainText('draft-a (версия 4)');
+ await expect(field('summary')).toContainText('source-bound/old-profile на next-source/next-profile');
+ await expect(field('tags').locator('li')).toHaveText(['primary','backup']);
+ await expect(page.locator('#plan')).toHaveValue(text);
+ expect(reads).toEqual([]);
+ await field('apply').click();
+ await expect(field('status')).toContainText('Профиль заменён в личном черновике');
+ await expect(field('review')).toBeHidden();
+ expect(reads).toEqual(replacementReads);
+ await page.locator('#source-replace a[href="#draft-title"]').click();
+ await expect(page.locator('#draft-title')).toBeFocused();
+ const expected=JSON.parse(text);
+ for(const tag of ['primary','backup'])expected.graph.profiles[tag]={sourceId:'next-source',profileId:'next-profile'};
+ expect(JSON.parse(await page.locator('#plan').inputValue())).toEqual(expected);
+ await expect(page.locator('#draft-version')).toContainText('Версия черновика: 4');
+ await expect(page.locator('#save-draft')).toBeEnabled();
+ expect(writes).toEqual([]);
+});
+
+test('mobile source replacement rejects stale dependencies drafts and target profiles',async({page,request})=>{
+ const {data,reads,writes,text,field}=await openReplacement(page,request,320);
+ const initial=structuredClone(data);
+ for(const [name,count,change] of [
+  ['source revision',1,d=>d.source.revision++],
+  ['missing reference',1,d=>d.source.routeDependencies.profileIds=['old-profile-2']],
+  ['partial dependencies',1,d=>d.source.routeDependencies.incomplete=true],
+  ['new draft revision',2,d=>d.draft.revision++],
+  ['changed draft recipient',2,d=>d.draft.targetId='device-b'],
+  ['changed draft plan',2,d=>d.draft.plan.graph.final='foreign'],
+  ['expired source',3,d=>d.target.validUntil=replacementNow],
+  ['revoked source',3,d=>d.target.state='revoked'],
+  ['similar profile only',4,d=>d.view.profiles[0].id='next-profile-2'],
+  ['foreign snapshot',4,d=>d.view.snapshot.sourceId='other-source'],
+  ['previous revision',4,d=>d.view.snapshot.sourceRevision--],
+  ['partial profile list',4,d=>d.view.snapshot.count++],
+  ['inactive snapshot',4,d=>d.view.snapshot.state='quarantined'],
+  ['head advanced',5,d=>d.head={...d.target,activeSnapshot:'different'}],
+  ['revision advanced',5,d=>d.head={...d.target,revision:d.target.revision+1}],
+  ['profile deadline',5,d=>d.view.snapshot.validUntil=replacementNow],
+  ['quota deadline',5,d=>d.view.snapshot.quota.expiresAt=replacementNow],
+ ]){
+  await test.step(name,async()=>{
+   Object.assign(data,structuredClone(initial),{head:null});reads.length=0;
+   await field('preview').click();await expect(field('apply')).toBeEnabled();
+   change(data);
+   await field('apply').click();
+   await expect(field('status')).toContainText(count<=2?'Черновик или зависимости изменились':'Не удалось подтвердить замену');
+   await expect(field('review')).toBeHidden();await expect(field('apply')).toBeDisabled();
+   await expect(page.locator('#plan')).toHaveValue(text);
+   expect(reads).toEqual(replacementReads.slice(0,count));
+   expect(writes).toEqual([]);
+  });
+ }
+});
+
+test('mobile source replacement requires complete matching dependencies and a clean personal draft',async({page,request})=>{
+ const {data,reads,writes,text,field}=await openReplacement(page,request,320);
+ const dependencies=data.source.routeDependencies,refresh=page.locator('#source-dependencies-refresh');
+ await field('preview').click();await expect(field('apply')).toBeEnabled();
+ for(const invalid of [{...dependencies,incomplete:true},{profileIds:[],incomplete:false},
+  {profileIds:['old-profile','old-profile'],incomplete:false},null]){
+  data.source.routeDependencies=invalid;
+  await refresh.click();await expect(refresh).toBeEnabled();
+  await expect(page.locator('#source-replace')).toBeHidden();
+  await expect(field('review')).toBeHidden();await expect(field('apply')).toBeDisabled();
+ }
+ data.source.routeDependencies={profileIds:['unrelated'],incomplete:false};
+ await refresh.click();await expect(field('status')).toContainText('нет этих профилей');
+ await expect(field('fields')).toBeHidden();
+ data.source.routeDependencies=dependencies;
+ await refresh.click();await expect(field('profile')).toBeEnabled();
+ await replacementSection(page,'draft');
+ const changed=JSON.parse(text);changed.network.dnsStrategy='ipv4_only';
+ const unsaved=JSON.stringify(changed,null,2);
+ await page.locator('#plan').fill(unsaved);
+ await replacementSection(page,'sources');
+ await expect(field('status')).toContainText('сначала сохраните');
+ await expect(field('fields')).toBeHidden();
+ await expect(page.locator('#plan')).toHaveValue(unsaved);
+ await replacementSection(page,'draft');await page.locator('#open-draft').click();
+ await expect(page.locator('#plan')).toHaveValue(text);
+ await page.locator('#draft-id').fill('another-draft');
+ await replacementSection(page,'sources');
+ await expect(field('status')).toContainText('Откройте сохранённый личный черновик');
+ await expect(field('fields')).toBeHidden();
+ expect(reads.map(([action])=>action)).toEqual([...Array(6).fill('source.get'),'configuration.draft.get']);
+ expect(writes).toEqual([]);
+});
+
+test('mobile source replacement ignores stale clicks and late reads after switching drafts',async({page,request})=>{
+ const {data,reads,writes,text,field}=await openReplacement(page,request,390);
+ await field('preview').click();
+ const obsolete=await field('apply').evaluateHandle(button=>button.onclick);
+ await replacementSection(page,'draft');
+ data.draft={...data.draft,id:'draft-b',targetId:'device-b'};
+ await page.locator('#draft-id').fill(data.draft.id);await page.locator('#open-draft').click();
+ await expect(page.locator('#target-id')).toHaveValue('device-b');
+ await replacementSection(page,'sources');
+ await expect(field('review')).toBeHidden();
+ await field('preview').click();await expect(field('summary')).toContainText('draft-b');
+ reads.length=0;
+ await obsolete.evaluate(invoke=>invoke());await obsolete.dispose();
+ await expect(field('apply')).toBeEnabled();expect(reads).toEqual([]);
+
+ // Hold the final verified response body even if the caller later aborts the request.
+ await page.evaluate(()=>{
+  const original=window.fetch.bind(window);
+  let heads=0;
+  window.fetch=async(url,options)=>{
+   const response=await original(url,options);
+   if(url!=='/control/action')return response;
+   const {action,payload}=JSON.parse(options.body);
+   if(action==='source.get'&&payload.id==='next-source'&&++heads===2){
+    const read=response.json.bind(response);
+    response.json=async()=>{
+     const body=await read();
+     await new Promise(resolve=>{window.releaseReplacement=resolve;});
+     return body;
+    };
+   }
+   return response;
+  };
+ });
+ try{
+  await field('apply').click();
+  await page.waitForFunction(()=>typeof window.releaseReplacement==='function');
+  await expect(field('apply')).toBeDisabled();
+  await page.locator('#source-replace a[href="#draft-title"]').click();
+  await expect(page.locator('#draft-title')).toBeFocused();
+ }finally{await page.evaluate(()=>window.releaseReplacement?.());}
+ await expect(page.locator('#open-draft')).toBeEnabled();
+ await expect(page.locator('#plan')).toHaveValue(text);
+ await expect(page.locator('#draft-id')).toHaveValue('draft-b');
+ await replacementSection(page,'sources');
+ await expect(field('review')).toBeHidden();
+ await expect(field('status')).not.toContainText('Профиль заменён');
+ const expected=structuredClone(replacementReads);expected[1][1].id='draft-b';
+ expect(reads).toEqual(expected);expect(writes).toEqual([]);
+});
+
+test('mobile source replacement clears private data when profile access is lost',async({page,request})=>{
+ const {data,reads,writes,field}=await openReplacement(page,request,320);
+ await field('preview').click();await expect(field('apply')).toBeEnabled();
+ data.denied=true;
+ await field('apply').click();
+ await expect(page.locator('#login')).toBeEnabled();
+ await expect(page.locator('#status')).toContainText('Доступ отозван или недостаточно прав');
+ await expect(page.locator('#workspace')).toBeHidden();
+ for(const id of ['draft-id','plan','source-id','source-replace-source','source-replace-target']){
+  await expect(page.locator('#'+id)).toHaveValue('');
+ }
+ await expect(field('summary')).toHaveText('');await expect(field('tags').locator('li')).toHaveCount(0);
+ await expect(field('apply')).toBeDisabled();
+ expect(reads).toEqual(replacementReads.slice(0,4));expect(writes).toEqual([]);
 });

@@ -489,10 +489,17 @@
         "internal/catalog/published_references.go",
         "internal/deviceprovisioning/profile_dependencies.go",
         "internal/deviceprovisioning/profile_dependencies_postgres_test.go",
-        "web-tests/source-review.spec.js"
+        "web-tests/source-review.spec.js",
+        "internal/catalog/http_postgres_test.go",
+        "internal/catalog/resource_postgres_test.go",
+        "internal/catalog/network_draft.go",
+        "internal/catalog/selection.go",
+        "internal/deviceprovisioning/network.go",
+        "internal/deviceprovisioning/network_postgres_test.go",
+        "console-ui/workspace.jsx"
       ],
-      "implementationScope": "The source editor can disable an existing server or device source after expiry without renewing it and discard the current fetch credential. The job reader fences previous revisions. The console labels expired, revoked, quota-exhausted and disabled sources. Committed effective static and adaptive profile references block automatic promotion and administrative approval of a subscription that removes a current dependency. A replacement removes obsolete references transactionally. An idle publisher recovers earlier heads from the original signed approval. The source editor shows all used profile IDs in batches of 32, identifies incomplete historical coverage and preserves unsaved fields when the administrator refreshes the preview.",
-      "remainingScope": "Dependency replacement or cascade previews across recipients and Android end-user expiration display remain separate."
+      "implementationScope": "The source editor shows distinct profile IDs, indexed device/profile pairs and recorded layer references without listing recipients. It marks incomplete history and rechecks the summary before sending a confirmed disable request. An unchanged, saved personal draft can preview and replace exact source/profile pairs in its static graph after fresh reads of the draft, both sources and the active target snapshot. Saving, publishing and disabling are separate actions. Existing sources can be disabled after expiry, including a bound source on a stopped Remnawave panel. The catalog protects committed static and adaptive references during feed updates, recovers historical references and checks profile eligibility again at publication. The console distinguishes expiry, revocation, exhausted quota and disablement.",
+      "remainingScope": "Replacement across recipients, layers and adaptive plans remains open. The source write checks its revision separately from the dependency preview. The preview cannot establish a recipient's right to use the replacement. Android end-user expiry messaging and deployed end-to-end behavior require separate evidence."
     },
     {
       "id": "EXT-01",

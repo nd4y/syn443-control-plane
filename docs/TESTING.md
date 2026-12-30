@@ -103,6 +103,35 @@ and synthetic assignments.
 EXT-06 and EXT-10 defer running a second panel and implementing any new
 adapter. These results do not certify a live provider or a deployed release.
 
+### Source retirement (SUB-12, partial)
+
+The [source editor](control-catalog.md#replacing-a-subscription-profile-in-use)
+has separate checks for dependency visibility, local replacement and disablement.
+
+- `TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource` checks the
+  source read grant, 5,000 distinct IDs, repeated layer references, an empty
+  result and rejection of a 5,001st distinct ID without a partial response.
+- `TestSQLPublishedReferencesProtectSourceUntilRouteReplacement` follows a
+  published chain through replacement and candidate approval. It checks a
+  shared profile on two devices, a separate layer reference, incomplete
+  indexing and omission of recipient and layer identifiers.
+- `TestSQLResourceBindingBelongsToItsSourceOwner` covers stopping a bound
+  source after its panel stops, including expiry, revision conflicts, replay,
+  job cancellation, missing grants, credential changes and attempted renewal.
+  `TestSQLWithdrawFetchCredentialWithoutRenewingSource` covers server and
+  device fetch credentials.
+- `web-tests/source-review.spec.js` uses 320 px and 390 px viewports and a
+  fixed clock. The replacement cases compare the entire draft, check the exact
+  read sequence and reject unsolicited writes. They cover changed drafts,
+  incomplete dependencies, stale profile IDs and revisions, expiry boundaries,
+  delayed replies, obsolete clicks and loss of access.
+- `web-tests/control.spec.js` checks that disabling a source requires explicit
+  confirmation even with zero known dependencies. The credential removal
+  request must omit the abandoned replacement value.
+
+These cases use synthetic data. CI results for this change, deployed behavior
+and the Android user's expiry message require separate evidence.
+
 ### Source profile identity
 
 For SUB-07, the [pull request](https://github.com/nd4y/syn443-control-plane/actions/runs/50849790837)

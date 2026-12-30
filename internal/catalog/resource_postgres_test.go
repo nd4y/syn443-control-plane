@@ -125,10 +125,12 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 	first := sourceExample(now)
 	first.Mode, first.ResourceID, first.ExternalUserID = "resource", resource.ID, "42"
 	first.Name = "Same display name"
+	first.NetworkModes = []string{"wifi", "home_wifi"}
 	second := first
 	second.ID, second.Owner, second.ExternalUserID = "other-source", "other-owner", "43"
+	second.ValidUntil = now.Add(time.Second).Unix()
 	stored := mustSource(t, api, admin, first, "bind-first", now)
-	mustSource(t, api, admin, second, "bind-second", now)
+	other := mustSource(t, api, admin, second, "bind-second", now)
 	reader := admin
 	reader.ID = "scoped-reader"
 	_, err = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES($1,'sources.read','user',$2,$3)`, reader.ID, first.Owner, reader.SessionUntil)
@@ -164,6 +166,136 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 	exact, err := api.GetSource(ctx, reader, first.ID, now)
 	if err != nil || exact.Revision != stored.Revision || exact.Owner != first.Owner || exact.ResourceID != first.ResourceID || exact.ExternalUserID != first.ExternalUserID {
 		t.Fatal("binding changed after rejected edits", err)
+	}
+
+	queued, err := api.Queue(ctx, admin, first.ID, stored.Revision, "before-stop", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	panel, impact, err := api.GetResource(ctx, admin, resource.ID, now)
+	if err != nil || impact.Sources != 2 {
+		t.Fatal("missing bound sources", err)
+	}
+	keep := SecretPatch{Operation: "keep"}
+	panel = resourceDraft(panel)
+	panel.Enabled = false
+	if _, err = api.PutResource(ctx, admin, panel, keep, impact.Hash, "stop-panel", now); err != nil {
+		t.Fatal(err)
+	}
+	// The source read grant is sufficient for the flag, even before resources.bind.
+	if current, err := api.sourceDetail(ctx, reader, first.ID, now); err != nil || !current.ResourceDisabled || current.State != "resource_disabled" || !current.Enabled {
+		t.Fatal("stopped panel missing from bound source", err)
+	}
+	retire := first
+	retire.Enabled, retire.Revision = false, stored.Revision
+	writer := admin
+	writer.ID = "scoped-writer"
+	if _, err = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES
+		($1,'resources.bind','resource',$2,$5),($3,'sources.write','user',$4,$5)`, reader.ID, resource.ID, writer.ID, first.Owner, admin.SessionUntil); err != nil {
+		t.Fatal(err)
+	}
+	for _, partial := range []Actor{reader, writer} {
+		if _, err = api.PutSource(ctx, partial, retire, keep, "missing-grant", now); !errors.Is(err, ErrDenied) {
+			t.Fatal("retirement without both grants", err)
+		}
+	}
+	noMFA := admin
+	noMFA.MFAUntil = now.Unix()
+	remove := SecretPatch{Operation: "delete"}
+	if _, err = api.PutSource(ctx, noMFA, retire, remove, "remove-secret", now); !errors.Is(err, ErrReauthentication) {
+		t.Fatal("retirement bypassed secret assurance", err)
+	}
+	if _, err = api.PutSource(ctx, admin, retire, remove, "remove-with-mfa", now); !errors.Is(err, ErrDenied) {
+		t.Fatal("retirement accepted a secret operation", err)
+	}
+	for key, mutate := range map[string]func(*Source){
+		"create":  func(s *Source) { s.ID, s.Revision, s.ExternalUserID = "new-source", 0, "44" },
+		"active":  func(s *Source) { s.ID, s.Revision, s.ExternalUserID, s.Enabled = "new-active", 0, "45", true },
+		"enabled": func(s *Source) { s.Enabled = true },
+		"renew":   func(s *Source) { s.ValidUntil++ },
+		"stale":   func(s *Source) { s.MaxStaleSeconds++ },
+		"add":     func(s *Source) { s.NetworkModes = []string{"wifi", "home_wifi", "cellular"} },
+		"swap":    func(s *Source) { s.NetworkModes = []string{"wifi", "cellular"} },
+		"name":    func(s *Source) { s.Name = "Other name" },
+		"format":  func(s *Source) { s.Format = "base64" },
+		"refresh": func(s *Source) { s.RefreshSeconds++ },
+	} {
+		changed := retire
+		mutate(&changed)
+		if _, err = api.PutSource(ctx, admin, changed, keep, "stopped-"+key, now); !errors.Is(err, ErrDenied) {
+			t.Fatalf("stopped panel accepted %s: %v", key, err)
+		}
+	}
+	rebound := retire
+	rebound.ExternalUserID = second.ExternalUserID
+	if _, err = api.PutSource(ctx, admin, rebound, keep, "rebind", now); !errors.Is(err, ErrConflict) {
+		t.Fatal("retirement changed binding", err)
+	}
+
+	retire.NetworkModes = []string{"home_wifi", "wifi"}
+	retire.ValidUntil--
+	retire.MaxStaleSeconds--
+	disabled := mustSource(t, api, admin, retire, "retire", now)
+	if disabled.Enabled || disabled.State != "disabled" || disabled.Revision != stored.Revision+1 ||
+		disabled.ValidUntil != retire.ValidUntil || disabled.MaxStaleSeconds != retire.MaxStaleSeconds {
+		t.Fatal("retirement did not preserve the shorter limits")
+	}
+	if replay := mustSource(t, api, admin, retire, "retire", now); replay.Revision != disabled.Revision {
+		t.Fatal("retirement replay advanced revision")
+	}
+	if _, err = api.PutSource(ctx, admin, retire, keep, "old-revision", now); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale retirement did not conflict", err)
+	}
+	retire.Revision = disabled.Revision
+	if _, err = api.PutSource(ctx, admin, retire, keep, "repeat-edit", now); !errors.Is(err, ErrDenied) {
+		t.Fatal("stopped panel allowed editing a retired source", err)
+	}
+	retire.Enabled = true
+	if _, err = api.PutSource(ctx, admin, retire, keep, "resume", now); !errors.Is(err, ErrDenied) {
+		t.Fatal("retired source resumed on a stopped panel", err)
+	}
+	read, err := api.sourceDetail(ctx, reader, first.ID, now)
+	if err != nil || read.Enabled || read.State != "disabled" || !read.ResourceDisabled || read.Revision != disabled.Revision ||
+		read.Owner != first.Owner || read.ResourceID != resource.ID || read.ExternalUserID != first.ExternalUserID {
+		t.Fatal("retired source lost its binding", err)
+	}
+	if view, err := api.GetJob(ctx, admin, queued.ID, now); err != nil || view.Job.Phase != "cancelled" || view.Job.Reason != "source_changed" {
+		t.Fatal("retirement left a job pending", err)
+	}
+	unaffected, err := api.GetSource(ctx, admin, second.ID, now)
+	if err != nil || !unaffected.Enabled || unaffected.State != "resource_disabled" || unaffected.Revision != other.Revision {
+		t.Fatal("retirement changed another owner's source", err)
+	}
+	atExpiry := now.Add(time.Second)
+	if current, err := api.sourceDetail(ctx, admin, second.ID, atExpiry); err != nil || current.State != "expired" || !current.ResourceDisabled {
+		t.Fatal("stopped panel hid the deadline", err)
+	}
+	second.Enabled, second.Revision = false, other.Revision
+	expired := mustSource(t, api, admin, second, "expire", atExpiry.Add(time.Second))
+	if expired.Enabled || expired.State != "disabled" || expired.ValidUntil != second.ValidUntil || expired.Revision != other.Revision+1 {
+		t.Fatal("source could not retire after expiry without renewal")
+	}
+
+	// A panel restart changes only its own flag on the same source revision.
+	restart := atExpiry.Add(2 * time.Second)
+	panel, impact, err = api.GetResource(ctx, admin, resource.ID, restart)
+	if err != nil || panel.Enabled {
+		t.Fatal("stopped panel lookup", err)
+	}
+	panel = resourceDraft(panel)
+	panel.Enabled = true
+	if _, err = api.PutResource(ctx, admin, panel, keep, impact.Hash, "restart-panel", restart); err != nil {
+		t.Fatal("restart panel", err)
+	}
+	after, err := api.sourceDetail(ctx, reader, first.ID, restart)
+	if err != nil || after.ResourceDisabled || after.Enabled || after.State != "disabled" || after.Revision != read.Revision {
+		t.Fatal("restarting the panel changed the retired source or left the flag stale", err)
+	}
+	for _, detail := range []SourceDetail{read, after} {
+		body, err := json.Marshal(detail)
+		if err != nil || !strings.Contains(string(body), `"resourceDisabled":`+strconv.FormatBool(detail.ResourceDisabled)) {
+			t.Fatal("source detail omitted the explicit panel flag", err)
+		}
 	}
 }
 

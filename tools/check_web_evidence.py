@@ -339,6 +339,22 @@ expected.update({
     'a late history preflight cannot redirect a later visit or create a draft',
     'owner search, profile lookup and source settings move to the requested result',
 })
+expected.update({
+    'retirement rechecks published and layer counts and preserves the exact resource binding on mobile',
+    'retirement treats malformed and missing impact as unknown and labels incomplete coverage',
+    'retirement invalidates a failed read and rejects changed identity or revision',
+    'leaving the sources workspace cancels an outstanding retirement review',
+    'retirement replays only the unacknowledged write and keeps follow-up reads separate',
+    'retirement of a disabled provider retains the original name and blocks impossible refreshes',
+    'a replayed retirement receipt cannot present an older state as current',
+    'an expired or disabled manual source never starts an import',
+    'source replacement preserves absent and null optional route maps',
+    'mobile source replacement edits only matching tags in the open draft without writing',
+    'mobile source replacement rejects stale dependencies drafts and target profiles',
+    'mobile source replacement requires complete matching dependencies and a clean personal draft',
+    'mobile source replacement ignores stale clicks and late reads after switching drafts',
+    'mobile source replacement clears private data when profile access is lost',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,6 +207,28 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 	if err := publisher.RunOnce(ctx, n.f.now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	_, call := configurationHTTPCaller(t, n, c)
+	const secondDevice = "synthetic-second-recipient"
+	const layer = "synthetic-private-layer"
+	assertPreview := func(stage string, published, layers int64, incomplete bool, profiles ...string) {
+		t.Helper()
+		raw := call("source.get", stage, map[string]string{"id": n.source.ID}, 200)
+		var detail catalog.SourceDetail
+		if err := json.Unmarshal(raw, &detail); err != nil {
+			t.Fatal("invalid source detail", err)
+		}
+		refs := detail.RouteDependencies
+		slices.Sort(profiles)
+		if refs.Incomplete != incomplete || refs.PublishedReferences != published || refs.LayerReferences != layers ||
+			!slices.Equal(refs.ProfileIDs, profiles) {
+			t.Fatal("unexpected dependency preview", stage, refs.PublishedReferences, refs.LayerReferences, refs.Incomplete)
+		}
+		for _, hidden := range []string{n.target.Device, secondDevice, layer, "foreign-profile"} {
+			if bytes.Contains(raw, []byte(hidden)) {
+				t.Fatal("source preview exposed unrelated or recipient metadata", stage)
+			}
+		}
+	}
 	assertRefs := func(wantEntry, wantExit int) {
 		t.Helper()
 		var entries, exits int
@@ -215,6 +238,7 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 		}
 	}
 	assertRefs(1, 1)
+	assertPreview("published-chain", 2, 0, false, entry.ProfileID, n.ref.ProfileID)
 
 	// One missing profile out of six is below the mass-removal threshold.
 	n.f.now = n.f.now.Add(2 * time.Second)
@@ -249,6 +273,7 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 	}
 	n.f.now = n.f.now.Add(2 * time.Second)
 	assertRefs(0, 1)
+	assertPreview("replacement-chain", 1, 0, false, n.ref.ProfileID)
 	approved, err := n.api.ReviewSnapshot(ctx, n.actor, review, "approved-removal", n.f.now)
 	if err != nil || approved.State != "active" {
 		t.Fatal("old reference survived current route replacement", err)
@@ -258,6 +283,38 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 		t.Fatal("review did not promote the exact candidate", err)
 	}
 	assertRefs(0, 1)
+	assertPreview("retired-entry", 1, 0, false, n.ref.ProfileID)
+
+	// A second head references the same exit. Its unrelated source must not
+	// change the preview, and a layer can independently reference that exit.
+	seedConfigurationDevice(t, storedLayersFixture{n: n}, secondDevice, true)
+	if _, err := fixtureOwner.Exec(`WITH extra AS (
+		INSERT INTO managed_configuration_versions(device,revision,owner,jkt,grant_hash,actor,preview,body_hash,approved_at_ms,approval_receipt)
+		SELECT d.id,1,d.owner,d.jkt,v.grant_hash,v.actor,v.preview,v.body_hash,v.approved_at_ms,decode(repeat('00',29),'hex')
+		FROM managed_configuration_versions v JOIN identity_devices d ON d.id=$2 WHERE v.device=$1 AND v.revision=2
+		RETURNING device,revision,body_hash
+	) INSERT INTO managed_configuration_heads(device,revision,body_hash,indexed_profile_revision)
+	SELECT device,revision,body_hash,revision FROM extra`, n.target.Device, secondDevice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtureOwner.Exec(`INSERT INTO managed_configuration_profile_refs(device,source_id,profile_id)
+		VALUES($1,$2,$3),($1,'foreign-source','foreign-profile')`, secondDevice, n.source.ID, n.ref.ProfileID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_dependencies(owner,layer_id,layer_revision,source_id,profile_id)
+		VALUES($1,$2,1,$3,$4)`, n.source.Owner, layer, n.source.ID, n.ref.ProfileID); err != nil {
+		t.Fatal(err)
+	}
+	assertRefs(0, 2)
+	assertPreview("shared-exit", 2, 1, false, n.ref.ProfileID)
+
+	// A legacy writer invalidates the second index. The first head is still
+	// known, so show the lower bound without counting stale rows or the marker.
+	if _, err := fixtureOwner.Exec(`UPDATE managed_configuration_heads SET indexed_profile_revision=0 WHERE device=$1`, secondDevice); err != nil {
+		t.Fatal(err)
+	}
+	assertRefs(0, 1)
+	assertPreview("partial-index", 1, 1, true, n.ref.ProfileID)
 }
 
 func TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal(t *testing.T) {
