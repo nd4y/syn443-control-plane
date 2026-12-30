@@ -193,18 +193,22 @@ func trialJourneyPreview(t *testing.T, f *trialAdmissionFixture, p LayerProposal
 }
 
 func TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery(t *testing.T) {
-	runConfirmedTrialJourney(t, false, false)
+	runConfirmedTrialJourney(t, false, false, false)
 }
 
 func TestLocalTrialJourneyWithCommittedAdmissionRouter(t *testing.T) {
-	runConfirmedTrialJourney(t, true, false)
+	runConfirmedTrialJourney(t, true, false, false)
 }
 
 func TestLocalTrialJourneyWithIndependentReaders(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true)
+	runConfirmedTrialJourney(t, true, true, false)
 }
 
-func runConfirmedTrialJourney(t *testing.T, routed, independent bool) {
+func TestLocalTrialJourneyWithPreparedOwners(t *testing.T) {
+	runConfirmedTrialJourney(t, true, true, true)
+}
+
+func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic bool) {
 	t.Helper()
 	// Use a normal publication and a single advancing clock from the start.
 	started := time.Now()
@@ -249,6 +253,15 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool) {
 		t.Fatal("witness exceeded the installed descriptor or baseline")
 	}
 	f.request.WitnessID = witness.WitnessID
+	x.id = identity.Hash([]byte(localtrial.Action + "\x00" + n.actor.ID + "\x00" + f.requestID))
+	if automatic {
+		x.bindTrialPolicyOwners(t, trialClockPolicyForTest(1, 30_000, 60_000), authority, nil)
+		enableTrialReady(t, control)
+		config, policy := trialPreparationOwners(t, x)
+		if err := control.InstallLocalTrialPreparation(config, policy); err != nil {
+			t.Fatal("install distinct owners", err)
+		}
+	}
 
 	// A genuine proof over a different request ID must not use the witness,
 	// even though every other field and both identities remain unchanged.
@@ -261,8 +274,14 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool) {
 	before := f.now().UnixMilli()
 	admission := trialAdmissionView(t, f.call(t))
 	after := f.now().UnixMilli()
-	x.id = identity.Hash([]byte(localtrial.Action + "\x00" + n.actor.ID + "\x00" + f.requestID))
+	if automatic {
+		x.check(t, 1, 1, 1)
+	}
+	committed := trialReviewAudit(t)
 	retry := trialAdmissionView(t, f.call(t))
+	if trialReviewAudit(t) != committed {
+		t.Fatal("exact retry changed the committed audit")
+	}
 	if admission.AdmissionID != x.id || retry.AdmissionID != x.id || retry.ExpiresAtMs != admission.ExpiresAtMs ||
 		admission.ExpiresAtMs > min(preview.ExpiresAtMs, witness.ExpiresAtMs) || admission.ExpiresAtMs <= after+30_000 {
 		t.Fatal("admission retry changed the original operation or deadlines")
@@ -270,7 +289,9 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool) {
 	f.counts(t, 1, 1, 2)
 
 	// These are the separate internal owners, never device signing endpoints.
-	x.bindTrialPolicyOwners(t, trialClockPolicyForTest(1, 30_000, 60_000), authority, nil)
+	if !automatic {
+		x.bindTrialPolicyOwners(t, trialClockPolicyForTest(1, 30_000, 60_000), authority, nil)
+	}
 	if x.ordinary != ordinary {
 		t.Fatal("the preview or admission altered active configuration")
 	}
@@ -278,11 +299,16 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool) {
 	x.signer.key.D.SetInt64(0)
 	c.issuer, _ = x.issuer(t, control.Verifier)
 	c.issue(t)
+	if automatic && trialReviewAudit(t) != committed {
+		t.Fatal("owners did not finish in the admitting call")
+	}
 	reader := c.reader(t)
 	var source enrollment.LocalTrialDeliverySource = reader
 	opened := 0
 	if routed {
-		enableTrialReady(t, control)
+		if !automatic {
+			enableTrialReady(t, control)
+		}
 		var fresh LocalTrialReaderFactory
 		if independent {
 			fresh = trialReaderInputsFor(x).factory(t)

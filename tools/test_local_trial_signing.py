@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_local_trial_signing import COVERAGE, OWNER_DDL, OWNER_ENTRY, PREFIX, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_read_wiring, verify_source
+from check_local_trial_signing import COVERAGE, OWNER_DDL, OWNER_ENTRY, PREFIX, PREPARATION, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_read_wiring, verify_source
 
 
 def rows(stage):
@@ -69,7 +69,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
 
     def copy_sources(self, target):
         root = Path(__file__).resolve().parent.parent
-        paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, READER_ENTRY, 'tools/test_invitations.sh']
+        paths = list(PREPARATION) + [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, READER_ENTRY, 'tools/test_invitations.sh']
         for name in paths:
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,6 +159,24 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                                                encoding='utf-8')
             with self.assertRaisesRegex(AssertionError, 'Trial reader factory unexpectedly installed'):
                 verify_source(target)
+
+    def test_preparation_does_not_enable_signing_or_register_itself(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            for path, declarations in PREPARATION.items():
+                source = target / path
+                body = source.read_text(encoding="utf-8")
+                for binding in declarations:
+                    for case in (body.replace(binding, ''), body + '\n' + binding + '\n'):
+                        source.write_text(case, encoding="utf-8")
+                        with self.assertRaisesRegex(AssertionError, 'Expected one exact preparation declaration'):
+                            verify_source(target)
+                    source.write_text(body, encoding="utf-8")
+            for name in ('InstallLocalTrialPreparation', 'NewLocalTrialConfigPreparation', 'NewLocalTrialPolicyPreparation'):
+                (target / 'cmd/unreviewed.go').write_text('var start = owner.' + name + '\n', encoding='utf-8')
+                with self.assertRaisesRegex(AssertionError, 'Trial preparation unexpectedly installed'):
+                    verify_source(target)
 
     def test_owner_upgrade_is_required_scoped_atomic_and_never_installs_runtime(self):
         with tempfile.TemporaryDirectory() as temp:

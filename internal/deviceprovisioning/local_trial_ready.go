@@ -85,7 +85,7 @@ SELECT actor,request_id FROM candidates WHERE (SELECT count(*) FROM candidates)=
 		return zero, enrollment.ErrDenied
 	}
 	id := identity.Hash([]byte(localtrial.Action + "\x00" + actor + "\x00" + request))
-	ready, err := localTrialRouteAudits(ctx, tx, req, actor, request, id)
+	stages, err := localTrialRouteAudits(ctx, tx, req, actor, request, id)
 	if err != nil {
 		return zero, err
 	}
@@ -107,12 +107,17 @@ SELECT actor,request_id FROM candidates WHERE (SELECT count(*) FROM candidates)=
 	if !live(until) {
 		return zero, enrollment.ErrDenied
 	}
-	return localTrialDestination{id: id, untilMs: until, ready: ready}, nil
+	return localTrialDestination{id: id, untilMs: until, ready: stages.permit != ""}, nil
 }
+
+type trialAuditState struct{ approval, permit string }
+
+func (trialAuditState) String() string     { return "trialAuditState([redacted])" }
+func (v trialAuditState) GoString() string { return v.String() }
 
 // Read all committed stages in one statement. The definer records the database
 // owner as service_actor. An ordinary catalog insert cannot attest a stage.
-func localTrialRouteAudits(ctx context.Context, tx *sql.Tx, req enrollment.LocalTrialDeliveryRequest, actor, request, id string) (bool, error) {
+func localTrialRouteAudits(ctx context.Context, tx *sql.Tx, req enrollment.LocalTrialDeliveryRequest, actor, request, id string) (trialAuditState, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT action,
  CASE WHEN octet_length(before_hash)=43 THEN before_hash ELSE '' END,
  CASE WHEN octet_length(after_hash)=43 THEN after_hash ELSE '' END,
@@ -132,7 +137,7 @@ func localTrialRouteAudits(ctx context.Context, tx *sql.Tx, req enrollment.Local
   'configuration.local-trial.project','configuration.local-trial.issue')) LIMIT 7`,
 		req.WitnessID, actor, request, id, req.TargetDevice, req.Owner)
 	if err != nil {
-		return false, localTrialSQLFailure(err)
+		return trialAuditState{}, localTrialSQLFailure(err)
 	}
 	defer rows.Close()
 	type link struct{ before, after string }
@@ -142,21 +147,21 @@ func localTrialRouteAudits(ctx context.Context, tx *sql.Tx, req enrollment.Local
 		var hashes link
 		var valid bool
 		if err = rows.Scan(&action, &hashes.before, &hashes.after, &valid); err != nil {
-			return false, localTrialSQLFailure(err)
+			return trialAuditState{}, localTrialSQLFailure(err)
 		}
 		if _, duplicate := seen[action]; duplicate || !valid || !archiveAdmissionDigest(hashes.before) || !archiveAdmissionDigest(hashes.after) {
-			return false, enrollment.ErrDenied
+			return trialAuditState{}, enrollment.ErrDenied
 		}
 		seen[action] = hashes
 	}
 	if err = rows.Err(); err != nil {
-		return false, localTrialSQLFailure(err)
+		return trialAuditState{}, localTrialSQLFailure(err)
 	}
 	if seen["configuration.local-trial.witness"].before != req.BaselineEnvelopeHash || seen[localtrial.Action].before != req.WitnessID {
-		return false, enrollment.ErrDenied
+		return trialAuditState{}, enrollment.ErrDenied
 	}
 	if len(seen) == 2 {
-		return false, nil
+		return trialAuditState{}, nil
 	}
 	// CONFIG commits retention, approval and projection together. Both
 	// projection and POLICY issuance refer to the same approval compact.
@@ -165,7 +170,7 @@ func localTrialRouteAudits(ctx context.Context, tx *sql.Tx, req enrollment.Local
 	projection, projected := seen["configuration.local-trial.project"]
 	permit, issued := seen["configuration.local-trial.issue"]
 	if !retained || !approved || !projected || projection.before != approval.after || (issued && permit.before != approval.after) {
-		return false, enrollment.ErrDenied
+		return trialAuditState{}, enrollment.ErrDenied
 	}
-	return issued, nil
+	return trialAuditState{approval: approval.after, permit: permit.after}, nil
 }

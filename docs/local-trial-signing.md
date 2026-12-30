@@ -232,6 +232,37 @@ The source gate permits the reviewed bindings exactly once inside this
 factory. It rejects a second constructor, a signer or automatic startup.
 No command enables the factory. The HTTP tests run in isolation.
 
+## Optional preparation after admission
+
+The application owner may install distinct CONFIG and POLICY handlers
+before serving a preflight-enabled Control API. Neither handler is
+installed by default. Control first commits the existing admission and
+rechecks the original fence. The handlers receive a locator, the pinned
+security epoch, the effective time limit, any previously observed approval
+and permit hashes, and the current time. Cancellation and the shorter
+deadline propagate. Request context values and credentials stay in Control.
+
+Each handler opens only its own authenticated owner. CONFIG reconstructs
+the original proof and verifies the device baseline before signing.
+POLICY verifies the retained projection independently. The dispatcher
+checks the database audit links, live epoch, time and original installation
+before dispatch and again after each result. A callback cannot attest
+its own work. The original delivery checks remain mandatory.
+
+A timeout or uncertainty yields no successful response. The committed
+admission remains available for an exact retry with a fresh proof.
+A complete CONFIG projection skips the CONFIG writer. A previously
+observed permit must match an independent read and cannot trigger issuance.
+A partial projection or a missing original clock fails closed. These
+checks assume the integrity of the owner database and its audit history.
+
+The orchestrator spends at most ten seconds waiting for cooperative
+handlers and applies a nine-second ceiling per call. The original request
+deadline and admission lifetime can only shorten those limits. No goroutine
+continues the operation after returning a response. Production still needs
+an explicit binding to isolated signing services and their operational
+limits. The local adapters are used in PostgreSQL tests only.
+
 ## One device through both reads
 
 The PostgreSQL journey installs a synthetic signed descriptor before the
