@@ -487,7 +487,14 @@ separately. Two devices using the same profile contribute two pairs but only one
 profile ID. The preview omits recipient identities, layer names and configuration
 bodies. Older servers can return the list without counts. An incomplete index
 makes the published count a lower bound. An unavailable preview leaves usage
-unknown, even when the previous list was empty.
+unknown, even when the previous list was empty. A count of zero in the
+layer registry does not establish that all layers have been checked. Check
+the intended device and the effective plan before disabling the source.
+
+After a successful save, the source list retains the other rows and the
+current page. The saved row shows its new revision. Closing the old profile
+snapshot prevents it from being mistaken for the new version. If another
+change superseded a disable receipt, reload the list for the current state.
 
 ### Replace a profile in a personal draft
 

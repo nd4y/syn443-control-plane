@@ -1269,8 +1269,9 @@ test('retirement rechecks published and layer counts and preserves the exact res
  const {state,confirm,save,summary}=await openRetirement(page,request);
  const original=state.source;
  await expect(summary).toContainText('Используемые профили - 2');
- await expect(summary).toContainText('Пары «устройство и профиль» - 4. Ссылки в слоях - 2.');
- await expect(page.locator('#source-dependencies-summary')).toContainText('Ссылки в слоях - 2.');
+ await expect(summary).toContainText('Отдельные слои могут быть не учтены');
+ await expect(summary).toContainText('Пары «устройство и профиль» - 4. Учтённые ссылки в слоях - 2.');
+ await expect(page.locator('#source-dependencies-summary')).toContainText('Учтённые ссылки в слоях - 2.');
  await confirm.focus();await page.keyboard.press('Space');await expect(save).toBeEnabled();
  await page.locator('#owner').fill('another-owner');
  await expect(confirm).toBeDisabled();await expect(confirm).not.toBeChecked();await expect(save).toBeDisabled();
@@ -1287,7 +1288,7 @@ test('retirement rechecks published and layer counts and preserves the exact res
  await expect(page.locator('#source-name')).toHaveValue('Revised source');
  expect(state.writes).toEqual([]);
  await confirm.check();state.impact.layerReferences++;await save.click();
- await expect(summary).toContainText('Ссылки в слоях - 3.');
+ await expect(summary).toContainText('Учтённые ссылки в слоях - 3.');
  await expect(confirm).not.toBeChecked();await expect(save).toBeDisabled();
  expect(state.writes).toEqual([]);
  const fits=await page.locator('#source-retire').evaluate(el=>[el,...el.querySelectorAll('button,label,p')].every(node=>{
@@ -1300,7 +1301,7 @@ test('retirement rechecks published and layer counts and preserves the exact res
  await expect(page.locator('#status')).toContainText('Активные политики меняются отдельной публикацией');
  await expect(page.locator('#source-retire')).toBeHidden();
  await expect(page.locator('#sync-source')).toBeDisabled();
- await expect(page.locator('#source-dependencies-summary')).toContainText('Ссылки в слоях - 3.');
+ await expect(page.locator('#source-dependencies-summary')).toContainText('Учтённые ссылки в слоях - 3.');
  expect(state.reads).toBe(5);expect(state.writes).toHaveLength(1);
  const {payload}=JSON.parse(state.writes[0]);
  const {state:previousState,...stored}=original;
@@ -1335,7 +1336,7 @@ test('retirement treats malformed and missing impact as unknown and labels incom
  state.impact={profileIds:['profile-a'],incomplete:false};
  await reload.click();await expect(confirm).toBeEnabled();
  await expect(summary).toContainText('Используемые профили - 1');
- await expect(summary).not.toContainText('Ссылки в слоях');expect(state.writes).toEqual([]);
+ await expect(summary).not.toContainText('Учтённые ссылки в слоях');expect(state.writes).toEqual([]);
 });
 
 test('retirement invalidates a failed read and rejects changed identity or revision',async({page,request})=>{
@@ -1381,7 +1382,7 @@ test('retirement replays only the unacknowledged write and keeps follow-up reads
  await expect(page.locator('#source-enabled')).not.toBeChecked();await expect(page.locator('#source-retire')).toBeHidden();
  await expect(page.locator('#source-version')).toContainText('Версия источника: 8');
  state.readFailure=false;await page.locator('#source-dependencies-refresh').click();
- await expect(page.locator('#source-dependencies-summary')).toContainText('Ссылки в слоях - 2.');
+ await expect(page.locator('#source-dependencies-summary')).toContainText('Учтённые ссылки в слоях - 2.');
  expect(state.writes).toHaveLength(2);expect(state.writes[1]).toBe(state.writes[0]);
  expect(state.reads).toBe(4);
 });
@@ -1404,7 +1405,10 @@ test('retirement of a disabled provider retains the original name and blocks imp
  await expect(page.locator('#source-history')).toBeEnabled();
  await expect(page.locator('#source-enabled')).toBeDisabled();await expect(save).toBeDisabled();
  await expect(page.locator('#source-resource-disabled')).toBeVisible();
- await expect(page.locator('#sources li')).toHaveCount(0);
+ await expect(page.locator('#sources li')).toHaveCount(1);
+ await expect(page.locator('#sources li')).toContainText('Источник отключён · v8');
+ await expect(page.locator('#sources li')).toContainText('Настроить источник');
+ await expect(page.locator('#sources li')).not.toContainText('Показать профили');
  await expect(page.locator('#source-details')).toBeHidden();
  state.stoppedProvider=false;await page.locator('#source-dependencies-refresh').click();
  await expect(page.locator('#source-enabled')).toBeEnabled();await expect(page.locator('#source-enabled')).not.toBeChecked();

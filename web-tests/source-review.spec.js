@@ -181,6 +181,9 @@ test('source provider types distinguish all fetch modes without entering writes'
   await page.locator('#save-source').click();
   await expect(page.locator('#source-version')).toContainText('Версия источника: 8');
   await expect(page.locator('#source-provider-kind')).toHaveText(labels[index]);
+  await expect(page.locator('#sources li')).toHaveCount(rows.length);
+  await expect(item).toContainText('Edited '+source.id);
+  await expect(item).toContainText('v8');
   expect(writes[index]).toMatchObject({id:source.id,mode:source.mode,revision:7});
   expect(writes[index]).not.toHaveProperty('providerType');
  }

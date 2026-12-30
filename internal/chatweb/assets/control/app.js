@@ -4048,28 +4048,45 @@ async function sources(more=false){
  if(!Array.isArray(page.sources)||typeof page.next!=='string'||page.sources.some(source=>!validSourceBinding(source)||source.owner!==owner))throw Error('invalid');
  if(!more)$('sources').replaceChildren();
  listedOwner=owner;next=page.next;
- for(const source of page.sources){
+ for(const source of page.sources)$('sources').append(sourceListItem(owner,source));
+ status(page.sources.length?'Источники загружены.':'Источников для этого пользователя нет.');
+}
+function sourceListItem(owner,source){
   const kind=sourceProviderLabels[sourceProviderTypes[source.mode]];
-  const li=textItem($('sources'),`${source.name} (${source.id}) · ${kind} · ${sourceStateLabel(source.state)} · v${source.revision}`);
+  const li=document.createElement('li');
+  li.dataset.sourceId=source.id;
+  li.textContent=`${source.name} (${source.id}) · ${kind} · ${sourceStateLabel(source.state)} · v${source.revision}`;
   const button=actionButton();button.textContent='Показать профили';button.onclick=()=>work(async()=>{
+   if(!li.isConnected||source.enabled===false||listedOwner!==owner||owner!==$('owner').value.trim())return;
    clearSourceSnapshot();const selection=sourceSnapshotEpoch;
    const view=await action('source.snapshot',{id:source.id,snapshot:source.activeSnapshot||''});
-   if(!authenticated||selection!==sourceSnapshotEpoch||owner!==$('owner').value.trim())return;
+   if(!li.isConnected||!authenticated||selection!==sourceSnapshotEpoch||owner!==$('owner').value.trim())return;
    showSourceSnapshot(source,view);
    status('Метаданные профилей загружены. Учётные данные прокси не выводятся.');
    revealSource($('profiles').childElementCount?'profiles':'source-details-title');
   });const edit=actionButton();edit.textContent='Настроить источник';edit.onclick=()=>work(async()=>{
+    if(!li.isConnected||listedOwner!==owner||owner!==$('owner').value.trim())return;
     const selection=sourceSnapshotEpoch;
     sourceDetailLoading=true;controls();
     try{
      const details=await action('source.get',{id:source.id});
-     if(!authenticated||selection!==sourceSnapshotEpoch||owner!==$('owner').value.trim())return;
+     if(!li.isConnected||!authenticated||selection!==sourceSnapshotEpoch||owner!==$('owner').value.trim())return;
      showSource(details,source);status('Параметры загружены. Прежний секрет не возвращается.');
      revealSource('source-editor-title');
     }finally{sourceDetailLoading=false;}
-  });li.append(document.createElement('br'),button,edit);
+  });
+  li.append(document.createElement('br'));
+  if(source.enabled!==false)li.append(button);
+  li.append(edit);
+  return li;
+}
+function replaceListedSource(source,forget=false){
+ if(!listedOwner||listedOwner!==source.owner||listedOwner!==$('owner').value.trim())return;
+ for(const item of Array.from($('sources').children)){
+  if(item.dataset.sourceId!==source.id)continue;
+  if(forget)item.remove();
+  else item.replaceWith(sourceListItem(listedOwner,source));
  }
- status(page.sources.length?'Источники загружены.':'Источников для этого пользователя нет.');
 }
 function revealSource(id){
  const result=$(id);
@@ -4139,7 +4156,7 @@ async function retry(){
   // A replayed receipt proves a write, not the current snapshot of the list.
   const stoppedProvider=sourceIdentity?.resourceDisabled;
   showSource(result,wanted);
-  clearSourceSnapshot();$('sources').replaceChildren();next='';listedOwner='';
+  clearSourceSnapshot();replaceListedSource(result);
   if(stoppedProvider)sourceIdentity.resourceDisabled=true;
   pending=null;
   if(stopped){
@@ -4148,10 +4165,11 @@ async function retry(){
    catch(error){
     if(['login','denied','reauth','stale_session'].includes(error.message))throw error;
     if(error.message==='conflict'){
-     clearSource();
+     replaceListedSource(result,true);clearSource();
      status('После отключения источник изменился. Откройте настройки заново, чтобы увидеть текущее состояние.','warning');
      return;
     }
+    replaceListedSource(result,true);
     status('Источник отключён. Не удалось обновить зависимости. Перечитайте их перед дальнейшими изменениями.','warning');
     return;
    }
@@ -4196,7 +4214,7 @@ function impactCounts(value){
  if(!value||value.publishedReferences===undefined)return '';
  const counts=new Intl.NumberFormat('ru');
  return 'Пары «устройство и профиль» - '+(value.incomplete?'не менее ':'')+counts.format(value.publishedReferences)+
-  '. Ссылки в слоях - '+counts.format(value.layerReferences)+'.';
+  '. Учтённые ссылки в слоях - '+counts.format(value.layerReferences)+'. Отдельные слои могут быть не учтены.';
 }
 function providerStopped(source){
  return source?.mode==='resource'&&(source.resourceDisabled===true||source.state==='resource_disabled');
@@ -4464,6 +4482,7 @@ async function refreshSourceDependencies(){
  if(!authenticated||sourceIdentity!==owner||sourceRevision!==revision)return;
  if(!validSourceBinding(source)||!sameSourceBinding(source,owner)||source.revision!==revision||source.enabled!==owner.enabled)throw Error('conflict');
  updateSourceReviewAccess(source);
+ replaceListedSource(source);
  showSourceDependencies(source.routeDependencies,true);
 }
 function clearSource(){showSourceDependencies(null,false);resetSourceReview(false);sourceRevision=0;sourceIdentity=null;sourceJob='';clearSourceHistory();clearSourceShares();for(const id of ['source-id','source-owner','source-name','source-device','source-resource','source-external','source-until','source-secret','source-import-file'])$(id).value='';$('source-mode').value='server';$('source-format').value='uri';$('source-refresh').value='3600';$('source-stale').value='86400';$('source-enabled').checked=true;$('source-secret-operation').value='keep';for(const option of $('source-modes').options)option.selected=option.value==='wifi';$('source-version').textContent='Источник не выбран';$('job-status').replaceChildren();}
