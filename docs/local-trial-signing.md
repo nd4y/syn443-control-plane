@@ -286,6 +286,30 @@ fence. The PostgreSQL journey tests both the complete path and a lost
 response after projection. This library does not open a port at startup,
 issue certificates or install signing keys.
 
+## Read-only delivery to Enrollment
+
+A separate private listener accepts one canonical projection of the
+committed device witness. Both peers verify TLS 1.3, the private root
+and a pinned public key on each request. The client sends no cookies,
+device token, DPoP proof, client-selected admission or administrator
+credentials. The router resolves the admission and rechecks its epoch
+and authority before and after the readers run. Signing and preparation
+stay on their separate channels.
+
+The response has an exact length. A four-byte network-order size
+precedes a canonical header of at most 8 KiB. That header binds the
+request digest, retained permit, trial, review and effective deadline.
+The remaining 1 to 262144 bytes are the compiled candidate. Both peers
+verify the complete candidate. The listener clears its buffer on exit.
+Enrollment owns the other copy only after a complete, timely read and
+successful close. It independently checks the signature, witness,
+authority and current device session before a public response.
+
+One call is limited to ten seconds or the remaining authority, whichever
+is shorter. Each listener accepts up to four concurrent calls. A lost
+reply requires a new authenticated device request. No public endpoint,
+service identity or deployment setting is enabled by this library.
+
 ## One device through both reads
 
 The PostgreSQL journey installs a synthetic signed descriptor before the

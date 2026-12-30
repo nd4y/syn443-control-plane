@@ -152,6 +152,10 @@ def verify_read_wiring(relative, source):
 
 
 PREPARATION = {
+    'internal/deviceprovisioning/local_trial_delivery_transport.go': (
+        'func NewLocalTrialDeliveryServer(router *LocalTrialRouter, clock func(context.Context) (time.Time, error), clientRoots *x509.CertPool, certificate tls.Certificate, clientPins ...[sha256.Size]byte) (*http.Server, error) {',
+        'func NewLocalTrialDeliveryClient(origin string, serverRoots *x509.CertPool, certificate tls.Certificate, serverPin [sha256.Size]byte) (enrollment.LocalTrialDeliverySource, error) {',
+    ),
     'internal/deviceprovisioning/local_trial_prepare_transport.go': (
         'func NewLocalTrialPreparationServer(stage LocalTrialPreparationStage, clock func(context.Context) (time.Time, error), clientRoots *x509.CertPool, certificate tls.Certificate, clientPins ...[sha256.Size]byte) (*http.Server, error) {',
         'func NewLocalTrialPreparationClients(configOrigin, policyOrigin string, serverRoots *x509.CertPool, certificate tls.Certificate, configPin, policyPin [sha256.Size]byte) (LocalTrialPreparationStage, LocalTrialPreparationStage, error) {',
@@ -190,7 +194,7 @@ def verify_source(root):
         if relative in PREPARATION:
             preparation = re.sub(r'^// InstallLocalTrialPreparation must be called during configuration of one$', '',
                                  preparation, count=1, flags=re.M)
-        assert not re.search(r'\b(?:InstallLocalTrialPreparation|NewLocalTrial(?:Config|Policy)Preparation|NewLocalTrialPreparation(?:Server|Clients))\b',
+        assert not re.search(r'\b(?:InstallLocalTrialPreparation|NewLocalTrial(?:Config|Policy)Preparation|NewLocalTrialPreparation(?:Server|Clients)|NewLocalTrialDelivery(?:Server|Client))\b',
                              preparation), 'Trial preparation unexpectedly installed'
         # Only the reviewed, explicit owner command can install both definitions.
         # All other references in the same file remain subject to every check.
