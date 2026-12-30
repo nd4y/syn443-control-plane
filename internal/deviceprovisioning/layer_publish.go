@@ -81,8 +81,9 @@ func (s *configurationLayerSnapshot) publish(ctx context.Context, tx *sql.Tx, w 
 		if fences[i].sources != nil {
 			refs = fences[i].sources.ProfileReferences()
 		}
-		if e = replaceProfileReferences(ctx, tx, target.Device, revision, refs); e != nil {
-			return nil, e
+		origins, e := fences[i].origins.rows(refs, b.Layers)
+		if e != nil {
+			return nil, enrollment.ErrDenied
 		}
 		if _, e = tx.ExecContext(ctx, `DELETE FROM managed_configuration_assignments WHERE device=$1`, target.Device); e != nil {
 			return nil, enrollment.ErrUnavailable
@@ -95,6 +96,9 @@ func (s *configurationLayerSnapshot) publish(ctx context.Context, tx *sql.Tx, w 
 			if _, e = tx.ExecContext(ctx, `INSERT INTO managed_configuration_assignments(device,position,kind,id,revision,body_hash,configuration_revision) VALUES($1,$2,$3,$4,$5,$6,$7)`, target.Device, position, layer.Kind, layer.ID, layer.Revision, configurationHash(raw), revision); e != nil {
 				return nil, enrollment.ErrUnavailable
 			}
+		}
+		if e = replaceProfileReferences(ctx, tx, target.Device, revision, refs, origins); e != nil {
+			return nil, e
 		}
 		result, e = tx.ExecContext(ctx, `UPDATE identity_devices SET refresh_after=0,retry_after=0,publication_error='' WHERE id=$1 AND owner=$2 AND jkt=$3 AND active AND approved`, target.Device, target.Owner, target.Thumbprint)
 		if e != nil {

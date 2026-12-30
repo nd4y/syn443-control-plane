@@ -57,3 +57,4 @@ GRANT SELECT,INSERT,UPDATE ON catalog_network_drafts TO syn443_control_api;
 REVOKE ALL ON FUNCTION catalog_network_draft_guard() FROM PUBLIC;
 
 GRANT SELECT ON catalog_published_references TO syn443_control_api,syn443_source_worker;
+GRANT SELECT ON catalog_assigned_layer_references TO syn443_control_api;

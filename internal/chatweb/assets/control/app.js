@@ -4216,7 +4216,7 @@ function impactCounts(value){
  if(!value||value.publishedReferences===undefined)return '';
  const counts=new Intl.NumberFormat('ru');
  return 'Пары «устройство и профиль» - '+(value.incomplete?'не менее ':'')+counts.format(value.publishedReferences)+
-  '. Учтённые ссылки в слоях - '+counts.format(value.layerReferences)+'. Отдельные слои могут быть не учтены.';
+  '. Учтённые ссылки в слоях - '+(value.incomplete?'не менее ':'')+counts.format(value.layerReferences)+'. Отдельные слои могут быть не учтены.';
 }
 function providerStopped(source){
  return source?.mode==='resource'&&(source.resourceDisabled===true||source.state==='resource_disabled');

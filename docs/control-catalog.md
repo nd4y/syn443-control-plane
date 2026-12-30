@@ -482,14 +482,24 @@ In **Настроить источник**, open **Профили в маршр�
 for the source owner, you can see distinct profile IDs in groups of 32.
 **Обновить зависимости** refreshes this list without discarding source edits.
 
-The preview counts indexed device/profile pairs and recorded layer references
-separately. Two devices using the same profile contribute two pairs but only one
-profile ID. The preview omits recipient identities, layer names and configuration
-bodies. Older servers can return the list without counts. An incomplete index
-makes the published count a lower bound. An unavailable preview leaves usage
-unknown, even when the previous list was empty. A count of zero in the
-layer registry does not establish that all layers have been checked. Check
-the intended device and the effective plan before disabling the source.
+The preview counts device/profile pairs and layer references separately.
+For example, if two devices inherit the same profile from the same revision
+of a template, the preview shows one profile, two device/profile pairs and
+one layer reference. A second alias on the same device does not increase
+these counts. Different contributing versions of the same layer count separately.
+
+The publisher records the effective source and profile fields of static routes.
+If different layers supplied those fields, each contributes a reference.
+Adaptive candidates use the origin of the encoded bindings. Independent catalog
+records contribute to the same counter. These older records omit the layer
+kind, so an administrator cannot infer a unique number of layers from the total.
+
+The preview omits recipient identities, layer names and configuration bodies.
+It excludes drafts and superseded fields. Older servers can return the list
+without counts. While the publisher verifies earlier configurations, both
+counts are lower bounds. An unavailable preview leaves usage unknown even
+if the previous list was empty. Check the recipient and effective plan before
+disabling the source.
 
 After a successful save, the source list retains the other rows and the
 current page. The saved row shows its new revision. Closing the old profile
@@ -577,10 +587,14 @@ on the current revision.
 
 After upgrading the catalog and configuration schemas, the configuration worker
 indexes one historical head on each idle iteration. It opens the stored proposal
-and verifies the original signed preview. While a head awaits recovery, removals
-from an active feed stay in quarantine. Additions can still be evaluated.
-A failed historical verification leaves the removal fence in place and delays
-that head's next attempt for 15 minutes. Reindexing preserves the device key,
+and verifies the original signed preview. A pending device/profile index
+keeps removals in quarantine. The publisher can still evaluate additions.
+An older publication with verified device/profile pairs can lack layer origins.
+In that case the removal check still uses the verified pairs, while the
+console marks dependency counts as incomplete. The publisher replaces the
+two indexes in one transaction. If it cannot verify the historical evidence,
+it leaves the existing indexes in place and delays that configuration's next
+attempt for 15 minutes. Reindexing preserves the device key,
 configuration revision, approval time and offline lease.
 
 ## Device subscription retry history
