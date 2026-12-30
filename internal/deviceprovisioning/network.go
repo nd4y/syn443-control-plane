@@ -211,6 +211,7 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 		return nil, e
 	}
 	until := approved.UntilMs
+	var subscriptionExpiresMs int64
 	var selection *catalog.PreparedSelection
 	if len(refs) > 0 {
 		if plan.Adaptive != nil {
@@ -222,6 +223,9 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 			return nil, e
 		}
 		until = min(until, selection.ValidUntil()*1000)
+		if expires := selection.SubscriptionExpiresMs(); expires == until {
+			subscriptionExpiresMs = expires
+		}
 	}
 	compiled, e := configuration.CompileNetworkPlan(ctx, plan, func(ref configuration.ProfileReference) (subscriptions.Profile, error) {
 		if selection != nil {
@@ -313,8 +317,9 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 		measurements = confirmedMeasurementContext(approved, effective, plan, rolloutEnabled)
 	}
 	return &enrollment.PreparedConfiguration{EngineConfig: compiled.EngineConfig, Activation: compiled.Activation,
-		MeasurementContext:   measurements,
-		RequiredCapabilities: required, AlgorithmRevision: algorithmRevision, DecisionProgram: decisionProgram, UntilMs: until, Source: approved.Source,
+		MeasurementContext:    measurements,
+		SubscriptionExpiresMs: subscriptionExpiresMs,
+		RequiredCapabilities:  required, AlgorithmRevision: algorithmRevision, DecisionProgram: decisionProgram, UntilMs: until, Source: approved.Source,
 		Fence: &networkFence{layers: approved.Fence, sources: selection, origins: origins, untilMs: until}}, nil
 }
 
@@ -355,17 +360,26 @@ type networkFence struct {
 }
 
 func (f *networkFence) Lock(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	_, err := f.LockWithSubscriptionExpiry(ctx, tx, now)
+	return err
+}
+
+func (f *networkFence) LockWithSubscriptionExpiry(ctx context.Context, tx *sql.Tx, now time.Time) (int64, error) {
 	if ctx == nil || tx == nil || f == nil || f.layers == nil || f.untilMs <= now.UnixMilli() {
-		return enrollment.ErrDenied
+		return 0, enrollment.ErrDenied
 	}
 	if e := ctx.Err(); e != nil {
-		return e
+		return 0, e
 	}
 	if e := f.layers.Lock(ctx, tx, now); e != nil {
-		return e
+		return 0, e
 	}
-	if f.sources != nil {
-		return f.sources.Lock(ctx, tx, now)
+	if f.sources == nil {
+		return 0, nil
 	}
-	return nil
+	expires, err := f.sources.LockWithSubscriptionExpiry(ctx, tx, now)
+	if err != nil || expires != f.untilMs {
+		return 0, err
+	}
+	return expires, nil
 }

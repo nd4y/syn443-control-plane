@@ -90,3 +90,37 @@ The header contains a compact ES256 JWS of at most 2048 ASCII bytes. Its protect
 Clients treat a missing, duplicated, stale or invalid header as an unknown measurement scope. A matching scope allows comparison of diagnostic durations only after independent checks of the active program, link, route and probe result. Routing decisions, cooldowns and permission to send traffic still come from the current device policy and local observations.
 
 For a cross-language test, set `SYN443_MEASUREMENT_INTEROP_OUTPUT` to an unused temporary file path and run `bash tools/test_enrollment.sh --measurement-scope`. The disposable PostgreSQL test writes the synthetic policy and witness from an authenticated HTTP response, the public verification key and the verification time. The Android verifier can consume these same bytes on the runner. CI keeps this file outside build artifacts.
+
+## Reporting an expiry supplied by the subscription provider
+
+The catalog may retain a conservative access limit across an incomplete refresh.
+An inherited date still limits access. Only a positive expiry explicitly supplied
+in this observation can support an expiry notice. A conditional refresh without
+a date, a manual profile or a pending replacement cannot supply that evidence.
+Existing rows without the internal marker stay usable under their current limits.
+
+During publication the configuration compiler finds the earliest confirmed
+deadline among the selected profiles. A shared recipient never learns a source
+owner's deadlines. The recorded deadline must equal both the approved plan
+boundary and the final policy cutoff. The publisher checks authorization again
+under the normal locks. Losing authorization aborts publication. Losing only
+the optional confirmation omits the label. An earlier grant or offline lease
+is never presented as the provider's deadline.
+
+A device opts in with a single `X-SYN443-Accept-Subscription-Expiry: 1` on
+`GET /v1/device/policy`. A successful response may include one
+`X-SYN443-Subscription-Expiry`. It is a compact ES256 document with type
+`syn443-subscription-expiry+jws` signed by the same policy key. It binds the
+digest of the exact signed response body, device, key thumbprint, revision
+and whole-second cutoff. Its closed payload is defined in
+`contracts/v1/enrollment-openapi.json`. The response body, ETag and other
+opt-ins are unchanged. This receipt never grants access or extends the lease.
+
+The publisher stores the encrypted receipt with the policy in one transaction.
+A reader omits an obsolete, unreadable or unverifiable receipt, including one
+left behind by an older publisher. A publication error suppresses delivery of
+the label. A client accepts it only inside the confirmed time window. A later
+delivery without a valid receipt clears that evidence. Display requires the
+same committed assignment and trusted lower time bound reaching the deadline.
+After a rollback, account change or loss of trusted time no notice is justified.
+A failed connection alone is never evidence of expiry.

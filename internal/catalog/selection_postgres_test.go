@@ -583,3 +583,193 @@ func TestSQLSourceSelectionCancellationAndStorageOutageFailClosed(t *testing.T) 
 		t.Fatal("nil publication transaction accepted")
 	}
 }
+
+func TestSQLSelectionSubscriptionExpiryRechecksOwnerSharesAndActiveSnapshot(t *testing.T) {
+	ctx := t.Context()
+	api, worker, actor, now := databaseFixture(t)
+	reader := *api
+	reader.DB = fixturePublisher
+	target := SelectionTarget{"owner-a", "device-a"}
+	create := func(owner, id string) Source {
+		t.Helper()
+		source := sourceExample(now)
+		source.ID, source.Mode, source.Owner = id, "server", owner
+		patch := SecretPatch{Operation: "replace", Value: []byte(`{"url":"https://feed.example.invalid/subscription"}`)}
+		stored, err := api.PutSource(ctx, actor, source, patch, "create-"+id, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	refresh := func(source Source, request, host, state string, expiry int64) ProfileReference {
+		t.Helper()
+		queued, err := api.Queue(ctx, actor, source.ID, source.Revision, request, nil, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		job, err := worker.Claim(ctx, now)
+		if err != nil || job.ID != queued.ID {
+			t.Fatal("expected queued feed", err)
+		}
+		_, salt, _, _, err := worker.JobInput(ctx, job, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profiles, err := subscriptions.Import(source.ID, salt, "uri", []byte("http://"+host+".example.invalid:443"))
+		if err != nil || len(profiles) != 1 {
+			t.Fatal("synthetic feed", err)
+		}
+		quota := subscriptions.Quota{Known: true, ExpiresAt: expiry, ObservedAt: now.Unix()}
+		snapshot, err := worker.Complete(ctx, job, profiles, quota, subscriptions.Cache{}, now)
+		if err != nil || snapshot.State != state {
+			t.Fatal("unexpected candidate state", state, err)
+		}
+		return ProfileReference{source.ID, profiles[0].ID}
+	}
+	locked := func(p *PreparedSelection, want int64) {
+		t.Helper()
+		tx, err := fixturePublisher.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if got, err := p.LockWithSubscriptionExpiry(ctx, tx, now); err != nil || got != want {
+			t.Fatalf("locked expiry got %d, want %d: %v", got, want, err)
+		}
+	}
+	prepare := func(until, want int64, refs ...ProfileReference) *PreparedSelection {
+		t.Helper()
+		p, err := reader.PrepareSelection(ctx, target, refs, "wifi", until, now)
+		if err != nil || p.SubscriptionExpiresMs() != want {
+			t.Fatal("incorrect prepared subscription deadline", err)
+		}
+		locked(p, want)
+		return p
+	}
+	first, second := now.Unix()+300, now.Unix()+600
+	a, b := create(target.Owner, "source-a"), create(target.Owner, "source-b")
+	refA := refresh(a, "feed-a", "a", "active", second)
+	refB := refresh(b, "feed-b", "b", "active", first)
+	prepare(first-1, 0, refB, refA)
+	prepare(first, first*1000, refA, refB)
+	before := prepare(second, first*1000, refB, refA)
+	// A quarantined replacement leaves the authorized head and its deadline
+	// intact, but the provider's current expiry is no longer unambiguous.
+	refresh(b, "pending-b", "replacement", "quarantined", second)
+	locked(before, 0)
+	if err := lockSelection(t, before, now); err != nil {
+		t.Fatal("missing reason denied an otherwise valid publication", err)
+	}
+	if current := prepare(second, 0, refB); current.ValidUntil() != first {
+		t.Fatal("the pending candidate changed the issued limit")
+	}
+	if next := refresh(b, "renew-b", "b", "active", second); next != refB {
+		t.Fatal("renewal changed profile identity")
+	}
+	if err := lockSelection(t, before, now); !errors.Is(err, ErrConflict) {
+		t.Fatal("renewed snapshot reused the old proof", err)
+	}
+	prepare(second, second*1000, refA, refB)
+	other := create("owner-b", "shared-source")
+	shared := refresh(other, "feed-shared", "shared", "active", second)
+	shares, err := api.SetShares(ctx, actor, other.ID, other.Revision, Shares{Recipients: []Recipient{{Kind: "device", ID: target.Device}}}, "grant-device", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare(second, 0, shared)
+	mixed := prepare(second, 0, refA, shared)
+	if _, err := api.SetShares(ctx, actor, other.ID, other.Revision, Shares{Revision: shares.Revision}, "remove-device", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := lockSelection(t, mixed, now); !errors.Is(err, ErrDenied) {
+		t.Fatal("shared route survived grant revocation", err)
+	}
+}
+
+func TestSQLSelectionSubscriptionExpiryRequiresProviderDateAfterURLChangeAndRevalidation(t *testing.T) {
+	ctx := t.Context()
+	api, worker, actor, now := databaseFixture(t)
+	reader := *api
+	reader.DB = fixturePublisher
+	source := sourceExample(now)
+	source.Mode = "server"
+	target := SelectionTarget{source.Owner, "device-a"}
+	deadline := now.Unix() + 300
+	cache := subscriptions.Cache{ETag: `"accepted"`}
+	var ref ProfileReference
+	for _, step := range []struct {
+		name, host string
+		known      bool
+		expires    int64
+		wantMs     int64
+	}{
+		{"initial", "original", true, deadline, deadline * 1000},
+		{"new-url-no-date", "replacement", true, 0, 0},
+		{"revalidated-with-date", "", true, deadline, deadline * 1000},
+		{"revalidated-no-quota", "", false, 0, 0},
+		{"revalidated-zero", "", true, 0, 0},
+		{"renewed", "", true, deadline + 60, (deadline + 60) * 1000},
+	} {
+		var sent *subscriptions.Cache
+		if step.host != "" {
+			patch := SecretPatch{Operation: "replace", Value: []byte(`{"url":"https://` + step.host + `.example.invalid/subscription"}`)}
+			updated, err := api.PutSource(ctx, actor, sourceDraft(source), patch, "put-"+step.host, now)
+			if err != nil {
+				t.Fatal(step.name, err)
+			}
+			source = updated
+		} else {
+			sent = &cache
+		}
+		queued, err := api.Queue(ctx, actor, source.ID, source.Revision, step.name, nil, now)
+		if err != nil {
+			t.Fatal(step.name, err)
+		}
+		job, err := worker.Claim(ctx, now)
+		if err != nil || job.ID != queued.ID {
+			t.Fatal(step.name, "expected queued source", err)
+		}
+		var profiles []subscriptions.Profile
+		if sent == nil {
+			_, salt, _, _, err := worker.JobInput(ctx, job, now)
+			if err != nil {
+				t.Fatal(step.name, err)
+			}
+			profiles, err = subscriptions.Import(source.ID, salt, "uri", []byte("http://same.example.invalid:443"))
+			if err != nil || len(profiles) != 1 {
+				t.Fatal(step.name, "profile", err)
+			}
+			if ref.ProfileID == "" {
+				ref = ProfileReference{source.ID, profiles[0].ID}
+			}
+		}
+		quota := subscriptions.Quota{Known: step.known, ExpiresAt: step.expires, ObservedAt: now.Unix()}
+		current, err := worker.complete(ctx, job, profiles, quota, cache, sent, now)
+		until := max(deadline, step.expires)
+		if err != nil || current.State != "active" || current.Quota.ExpiresAt != until || current.ValidUntil != until {
+			t.Fatal(step.name, "access limit", err)
+		}
+		view, err := api.GetSnapshot(ctx, actor, source.ID, current.ID, now)
+		if err != nil || view.Snapshot.Quota != current.Quota {
+			t.Fatal(step.name, "public quota", err)
+		}
+		raw, err := json.Marshal(view)
+		if err != nil || strings.Contains(string(raw), "providerExpiry") {
+			t.Fatal(step.name, "private evidence in public snapshot", err)
+		}
+		p, err := reader.PrepareSelection(ctx, target, []ProfileReference{ref}, "wifi", deadline+600, now)
+		if err != nil || p.ValidUntil() != until || p.SubscriptionExpiresMs() != step.wantMs {
+			t.Fatal(step.name, "wrong publication limit or subscription expiry", err)
+		}
+		tx, err := fixturePublisher.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := p.LockWithSubscriptionExpiry(ctx, tx, now)
+		tx.Rollback()
+		if err != nil || got != step.wantMs {
+			t.Fatalf("%s: locked expiry got %d, want %d: %v", step.name, got, step.wantMs, err)
+		}
+		now = now.Add(time.Second)
+	}
+}

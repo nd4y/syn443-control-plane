@@ -36,6 +36,9 @@ type PreparedConfiguration struct {
 	UntilMs            int64
 	Fence              ApprovalFence
 	Source             ConfigurationSource
+	// Optional provider-reported boundary for the selected, owned subscription.
+	// Effective policy validity is computed independently of this annotation.
+	SubscriptionExpiresMs int64
 }
 
 // ConfigurationSource identifies the approved desired snapshot that the

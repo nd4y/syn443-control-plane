@@ -18,6 +18,8 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/policy"
 )
 
+const acceptSubscriptionExpiry = "X-SYN443-Accept-Subscription-Expiry"
+const subscriptionExpiryHeader = "X-SYN443-Subscription-Expiry"
 const acceptAdaptiveXMux = "X-SYN443-Accept-Adaptive-XMux"
 const acceptCellularDetection = "X-SYN443-Accept-Cellular-Detection"
 const acceptRestrictedNetBird = "X-SYN443-Accept-NetBird-Restricted"
@@ -662,11 +664,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
-	optIn := r.Header.Values(acceptMeasurementScope)
-	permitOptIn := r.Header.Values(policy.DiagnosticWindowAcceptHeader)
 	permitStarted := time.Now()
-	publication, e := a.Store.publication(ctx, binding, token, proof, now, len(optIn) == 1 && optIn[0] == "1",
-		len(permitOptIn) == 1 && permitOptIn[0] == "1")
+	publication, e := a.Store.publication(ctx, binding, token, proof, now, publicationRequest{
+		measurement:        acceptedFeature(r, acceptMeasurementScope),
+		diagnostic:         acceptedFeature(r, policy.DiagnosticWindowAcceptHeader),
+		subscriptionExpiry: acceptedFeature(r, acceptSubscriptionExpiry) && now.Unix() == wall.Unix(),
+	})
 	if e != nil {
 		failure(w, e)
 		return
@@ -690,6 +693,15 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if witness != "" {
 		if _, err := policy.VerifyMeasurementScope(witness, bundle, assigned, a.Roots, now); err == nil {
 			w.Header().Set(measurementScopeHeader, witness)
+		}
+	}
+	if publication.subscriptionExpiry != "" {
+		// Only offer this label while the policy and delivery grant are both
+		// live. Count fractional seconds and any time spent waiting for locks.
+		at := wall.Add(time.Since(millisecondStarted))
+		if err := policy.VerifySubscriptionExpiry(publication.subscriptionExpiry, bundle, assigned, a.Roots, at); err == nil &&
+			wall.Add(time.Since(millisecondStarted)).UnixMilli() < min(assigned.OfflineUntilMs, publication.subscriptionAuthUntil*1000) {
+			w.Header().Set(subscriptionExpiryHeader, publication.subscriptionExpiry)
 		}
 	}
 	if publication.diagnostic != "" {

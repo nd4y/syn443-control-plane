@@ -28,6 +28,48 @@ type SelectionDependency struct {
 	ValidUntil       int64  `json:"validUntil"`
 }
 
+// Keep provider dates out of public dependencies and the approval hash.
+// A shared recipient is entitled to the approved route only. Suppress the
+// optional reason for the entire selection, including ties with owned feeds.
+type subscriptionLimit struct {
+	earliest int64
+	shared   bool
+}
+
+func selectionQuota(raw []byte) (subscriptions.Quota, bool, error) {
+	var stored snapshotQuota
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		// A malformed optional marker cannot deny an otherwise valid lease.
+		var quota subscriptions.Quota
+		err = json.Unmarshal(raw, &quota)
+		return quota, false, err
+	}
+	return stored.Quota, stored.ProviderExpiry && stored.Known && stored.ObservedAt > 0 && stored.ExpiresAt > 0, nil
+}
+
+func (l *subscriptionLimit) include(target SelectionTarget, source Source, snapshot Snapshot, confirmed bool) {
+	if source.Owner != target.Owner {
+		l.shared = true
+		return
+	}
+	// The signer can still use a permitted older snapshot during a pending
+	// change. Do not attribute its deadline to a different or disputed feed.
+	if !confirmed || source.Mode == "manual" || snapshot.SourceRevision != source.Revision ||
+		source.CandidateSnapshot != "" && source.CandidateSnapshot != snapshot.ID {
+		return
+	}
+	if expiry := snapshot.Quota.ExpiresAt; expiry > 0 && (l.earliest == 0 || expiry < l.earliest) {
+		l.earliest = expiry
+	}
+}
+
+func (l subscriptionLimit) atDeadline(until int64) int64 {
+	if l.shared || until <= 0 || until > 9007199254740991/1000 || l.earliest != until {
+		return 0
+	}
+	return until * 1000
+}
+
 // PreparedSelection has no signing authority. The signer must repeat Lock in
 // its final publication transaction, after its account/config authority fence.
 // Credentials remain process-private and never enter ordinary inventory/diff.
@@ -40,6 +82,7 @@ type PreparedSelection struct {
 	profiles        map[ProfileReference]subscriptions.Profile
 	until           int64
 	validationLimit int
+	subscription    subscriptionLimit
 }
 
 func (SelectionTarget) String() string      { return "SelectionTarget([redacted])" }
@@ -53,6 +96,12 @@ func (p *PreparedSelection) ProfileReferences() []ProfileReference {
 	return append([]ProfileReference{}, p.refs...)
 }
 func (p *PreparedSelection) ValidUntil() int64 { return p.until }
+
+// SubscriptionExpiresMs describes a confirmed cause of this exact deadline.
+// A source lease, snapshot age or plan deadline alone cannot establish it.
+func (p *PreparedSelection) SubscriptionExpiresMs() int64 {
+	return p.subscription.atDeadline(p.until)
+}
 func (p *PreparedSelection) Profile(ref ProfileReference) (subscriptions.Profile, bool) {
 	value, ok := p.profiles[ref]
 	value.Outbound = append(json.RawMessage(nil), value.Outbound...)
@@ -91,7 +140,7 @@ func sourceSelectionValid(source Source, snapshot Snapshot, mode string, now tim
 	}
 	return until, nil
 }
-func (s *Store) selectionSource(ctx context.Context, tx *sql.Tx, target SelectionTarget, id, mode string, now time.Time) (SelectionDependency, error) {
+func (s *Store) selectionSource(ctx context.Context, tx *sql.Tx, target SelectionTarget, id, mode string, now time.Time, subscription *subscriptionLimit) (SelectionDependency, error) {
 	// All sharing/source/snapshot mutations serialize on this parent row.
 	var locked string
 	e := tx.QueryRowContext(ctx, `SELECT id FROM catalog_sources WHERE id=$1 FOR SHARE`, id).Scan(&locked)
@@ -128,7 +177,12 @@ func (s *Store) selectionSource(ctx context.Context, tx *sql.Tx, target Selectio
 	if e == sql.ErrNoRows {
 		return SelectionDependency{}, ErrDenied
 	}
-	if e != nil || len(quota) > 4096 || json.Unmarshal(quota, &snapshot.Quota) != nil {
+	if e != nil || len(quota) > 4096 {
+		return SelectionDependency{}, ErrUnavailable
+	}
+	var confirmed bool
+	snapshot.Quota, confirmed, e = selectionQuota(quota)
+	if e != nil {
 		return SelectionDependency{}, ErrUnavailable
 	}
 	until, e := sourceSelectionValid(source, snapshot, mode, now)
@@ -138,6 +192,7 @@ func (s *Store) selectionSource(ctx context.Context, tx *sql.Tx, target Selectio
 	if e = resourceCurrent(ctx, tx, Job{ResourceRevision: snapshot.ResourceRevision}, source); e != nil {
 		return SelectionDependency{}, e
 	}
+	subscription.include(target, source, snapshot, confirmed)
 	return SelectionDependency{id, source.Revision, snapshot.ID, snapshot.Hash, shares, snapshot.ResourceRevision, until}, nil
 }
 func validSelection(target SelectionTarget, refs []ProfileReference, mode string, until int64, now time.Time) error {
@@ -202,7 +257,7 @@ func (s *Store) prepareSelection(ctx context.Context, target SelectionTarget, re
 	defer tx.Rollback()
 	remaining := 16 * 1024 * 1024
 	for _, source := range sources {
-		dependency, e := s.selectionSource(ctx, tx, target, source, mode, now)
+		dependency, e := s.selectionSource(ctx, tx, target, source, mode, now, &p.subscription)
 		if e != nil {
 			return nil, e
 		}
@@ -260,20 +315,32 @@ func (s *Store) prepareSelection(ctx context.Context, target SelectionTarget, re
 	return p, nil
 }
 func (p *PreparedSelection) Lock(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	_, err := p.LockWithSubscriptionExpiry(ctx, tx, now)
+	return err
+}
+
+// LockWithSubscriptionExpiry repeats the ordinary authorization checks and
+// derives the optional reason from the snapshots under those same locks.
+func (p *PreparedSelection) LockWithSubscriptionExpiry(ctx context.Context, tx *sql.Tx, now time.Time) (int64, error) {
 	if p == nil || p.store == nil || ctx == nil || tx == nil || p.until <= now.Unix() {
-		return ErrDenied
+		return 0, ErrDenied
 	}
 	if validSelectionBound(p.target, p.refs, p.mode, p.until, now, p.validationLimit) != nil {
-		return ErrDenied
+		return 0, ErrDenied
 	}
+	var subscription subscriptionLimit
 	for _, old := range p.dependencies {
-		current, e := p.store.selectionSource(ctx, tx, p.target, old.SourceID, p.mode, now)
+		current, e := p.store.selectionSource(ctx, tx, p.target, old.SourceID, p.mode, now, &subscription)
 		if e != nil {
-			return e
+			return 0, e
 		}
 		if current != old {
-			return ErrConflict
+			return 0, ErrConflict
 		}
 	}
-	return nil
+	expires := subscription.atDeadline(p.until)
+	if expires != p.SubscriptionExpiresMs() {
+		return 0, nil
+	}
+	return expires, nil
 }

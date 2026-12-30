@@ -168,7 +168,30 @@ jobs:
       - name: Run complete race suite with actual country outcome evidence
         run: |
           set -euo pipefail
+          export SYN443_OPERATION_OWNED
+          SYN443_OPERATION_OWNED="$(mktemp -d "$RUNNER_TEMP/syn443-operation-wire.XXXXXXXX")"
+          export SYN443_SUBSCRIPTION_EXPIRY_INTEROP_OUTPUT="$SYN443_OPERATION_OWNED/subscription-expiry.json"
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
+          test -s "$SYN443_SUBSCRIPTION_EXPIRY_INTEROP_OUTPUT"
+          test "$(stat -c '%a:%h' "$SYN443_SUBSCRIPTION_EXPIRY_INTEROP_OUTPUT")" = 600:1
+          unset SYN443_SUBSCRIPTION_EXPIRY_INTEROP_OUTPUT SYN443_OPERATION_OWNED
+          jq -es --arg pkg "github.com/nd4y/syn443-control-plane/internal/policy" '
+            [.[] | select(.Package == $pkg and .Action != "output")] as $events |
+            all([
+              "TestSubscriptionExpiryBindsExactPolicyWithoutExtendingLease",
+              "TestSubscriptionExpiryRequiresSamePolicyKeyAndPurpose",
+              "TestSubscriptionExpiryRejectsIneligiblePolicyOrProviderDeadline",
+              "TestSubscriptionExpiryRejectsNoncanonicalOrChangedClaims",
+              "TestSubscriptionExpiryGoInteropSpecimen"
+            ][]; . as $test | [$events[] | select(.Test == $test) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
+          jq -es --arg pkg "github.com/nd4y/syn443-control-plane/internal/catalog" '
+            [.[] | select(.Package == $pkg and .Action != "output")] as $events |
+            all([
+              "TestSelectionSubscriptionExpiryRequiresExplicitSafeProviderDeadline",
+              "TestSelectionQuotaRequiresPositiveProviderEvidenceWithoutChangingAccess"
+            ][]; . as $test | [$events[] | select(.Test == $test) | .Action] == ["run","pass"])
+          ' exit-country-core-tests.jsonl
           jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Action != "output")] as $events
             | all([
@@ -1288,6 +1311,13 @@ jobs:
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action == "pass" and .Test == "TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource")' adaptive-catalog-postgres-tests.jsonl
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action == "pass" and .Test == "TestSQLSourceRetirementRequiresCurrentAuthorizedImpact")' adaptive-catalog-postgres-tests.jsonl
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action == "pass" and .Test == "TestSQLSourceRetirementChecksLayerChangesAndReplaysReceipt")' adaptive-catalog-postgres-tests.jsonl
+          jq -es --arg pkg "github.com/nd4y/syn443-control-plane/internal/catalog" '
+            [.[] | select(.Package == $pkg and .Action != "output")] as $events |
+            all([
+              "TestSQLSelectionSubscriptionExpiryRechecksOwnerSharesAndActiveSnapshot",
+              "TestSQLSelectionSubscriptionExpiryRequiresProviderDateAfterURLChangeAndRevalidation"
+            ][]; . as $test | [$events[] | select(.Test == $test) | .Action] == ["run","pass"])
+          ' adaptive-catalog-postgres-tests.jsonl
           jq -es 'map(select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Action == "pass")) | map(.Test) | contains(["TestSQLRetirementRechecksTimeAfterLocks","TestSQLRetirementRechecksTimeAfterLocks/acl","TestSQLRetirementRechecksTimeAfterLocks/session","TestSQLRetirementRechecksTimeAfterLocks/extension","TestSQLRetirementRechecksTimeAfterLocks/source","TestSQLRetirementRechecksTimeAfterLocks/receipt","TestSQLRetirementRechecksTimeAfterLocks/replay-acl","TestSQLRetirementRechecksTimeAfterLocks/unchanged","TestSQLSourceWriteRetainsSubsecondRequestTime"])' adaptive-catalog-postgres-tests.jsonl
           python3 tools/check_operation_reconcile_evidence.py adaptive-catalog-postgres-tests.jsonl --stage catalog
           python3 tools/check_operation_version_evidence.py adaptive-catalog-postgres-tests.jsonl --stage catalog
@@ -1718,6 +1748,13 @@ jobs:
                 ("TestSQLRemnawaveAndTwoIndependentFeedsPublishOneBoundPolicy" + .) as $name
                 | [$events[] | select(.Test == $name) | .Action] == ["run", "pass"])
           ' exit-country-postgres-tests.jsonl
+          jq -es --arg pkg "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" '
+            [.[] | select(.Package == $pkg and .Action != "output")] as $events |
+            all([
+              "TestSQLNetworkSubscriptionExpiryTracksOnlyCompiledProviderProfiles",
+              "TestSQLNetworkAuthorityCompilesApprovedLayersAuthorizedSnapshotsAndSignsActualDevice"
+            ][]; . as $test | [$events[] | select(.Test == $test) | .Action] == ["run","pass"])
+          ' exit-country-postgres-tests.jsonl
           jq -es 'any(.[]; .Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Action == "pass" and .Test == "TestSQLNetworkAuthorityIssuesOnlyNegotiatedHTTPSStatus")' exit-country-postgres-tests.jsonl
       - run: python3 tools/check_invitation_coverage.py
       - name: Scan invitation evidence
@@ -1874,6 +1911,22 @@ jobs:
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           done
           test -s "$RUNNER_TEMP/measurement-scope-interop.json"
+          jq -es --arg pkg "github.com/nd4y/syn443-control-plane/internal/enrollment" '
+            [.[] | select(.Package == $pkg and .Action != "output")] as $events |
+            all([
+              "TestSQLSubscriptionExpiryReceiptRequiresExactOptInAndPublication",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/missing",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/earlier-configuration",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/earlier-grant",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/unlinked",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/unlink-after-managed",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/legacy-fence",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/missing-on-recheck",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/changed-on-recheck",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/denied-on-recheck"
+            ][]; . as $test | [$events[] | select(.Test == $test) | .Action] == ["run","pass"])
+          ' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestSQLMeasurementScopePolicyOptInAndBinding" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestConfigurationCanaryIsolatesLegacyDevicesAndFencesStalePublishers" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/enrollment" and .Test == "TestTelemetryLateBatchesPreserveFirstReceiptAndObservation" and .Action != "output") | .Action] == ["run","pass"]' session-boundary-postgres-tests.jsonl
