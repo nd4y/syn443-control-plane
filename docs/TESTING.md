@@ -343,6 +343,19 @@ PostgreSQL jobs.
 - `TestLocalTrialPreparationOwnersCannotFillMissingEvidence`
 - `TestLocalTrialJourneyWithPreparedOwners`
 
+Private owner transport tests use disposable certificates and listeners.
+A lost CONFIG response must leave the projection intact. An exact retry
+uses the retained approval and contacts only POLICY. The required tests are
+
+- `TestLocalTrialPreparationWirePinsRoleVersionAndWindow`
+- `TestLocalTrialPreparationWireRejectsExtraInput`
+- `TestLocalTrialPreparationTransportRequiresDistinctPinnedPeers`
+- `TestLocalTrialPreparationTransportChecksEachCredentialAndRole`
+- `TestLocalTrialPreparationTransportRevokesLateOrCancelledReplies`
+- `TestLocalTrialPreparationTransportRequiresOneEmptyNoStoreResponse`
+- `TestLocalTrialPreparationTransportRecoversCommittedProjection`
+- `TestLocalTrialJourneyWithMutuallyAuthenticatedOwners`
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the
