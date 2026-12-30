@@ -393,6 +393,9 @@ for shape, fields in [
     assert shape["type"] == "object" and shape["additionalProperties"] is False
     assert set(shape["required"]) == set(shape["properties"]) == fields
 assert request["properties"]["schemaVersion"] == {"const": 2}
+# Enrolled endpoints also enforce the session device minimum. The generic
+# trial object alone permits shorter subjects, including synthetic vectors.
+assert request["properties"]["targetDevice"] == {"type": "string", "pattern": "^[a-zA-Z0-9_-]{24,64}$"}
 assert result["properties"]["schemaVersion"] == {"const": 1}
 assert result["properties"]["permit"]["maxLength"] == 4096
 assert result["properties"]["candidate"]["maxLength"] == len(base64.urlsafe_b64encode(bytes(262144)).rstrip(b"="))

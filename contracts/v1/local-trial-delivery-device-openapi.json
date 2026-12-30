@@ -98,7 +98,8 @@
                     "const": 2
                   },
                   "targetDevice": {
-                    "$ref": "local-trial.schema.json#/$defs/device"
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{24,64}$"
                   },
                   "trialId": {
                     "$ref": "local-trial.schema.json#/$defs/digest"
