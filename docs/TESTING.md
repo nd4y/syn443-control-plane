@@ -324,6 +324,25 @@ reader and the device calls. A missing first approval must stay missing.
 - `TestLocalTrialReaderFactoryNeverCreatesClockOrPermit`
 - `TestLocalTrialJourneyWithIndependentReaders`
 
+The isolated journey can finish both signing steps during admission.
+Control releases the original transaction first. It verifies committed
+evidence and live authority after each owner, including after a lost reply.
+The following names are mandatory in the corresponding ordinary and
+PostgreSQL jobs.
+
+- `TestLocalTrialPreparationRequiresDistinctInstalledOwners`
+- `TestLocalTrialPreparationDropsCredentialsAndPropagatesCancellation`
+- `TestLocalTrialPreparationRejectsLateSuccessAndOwnerDetails`
+- `TestLocalTrialPreparationOwnersRejectInvalidJobsBeforeOpening`
+- `TestLocalTrialPreparationOwnersRejectUntrustedFactories`
+- `TestLocalTrialPreparationNeverTrustsAnOwnerCallback`
+- `TestLocalTrialPreparationResumesAtPolicyAfterLostConfigReply`
+- `TestLocalTrialPreparationStopsAtChangedEpochOrInstallation`
+- `TestLocalTrialPreparationOwnersIssueAndReplayWithoutSigning`
+- `TestLocalTrialPreparationOwnersRejectForeignScopeAndLateAuthority`
+- `TestLocalTrialPreparationOwnersCannotFillMissingEvidence`
+- `TestLocalTrialJourneyWithPreparedOwners`
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the

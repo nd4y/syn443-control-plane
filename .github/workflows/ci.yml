@@ -680,6 +680,11 @@ jobs:
             TestLocalTrialRouterDropsPartialResponsesWithoutRetry \
             TestLocalTrialReaderFactoryRequiresUnboundScopeAndSeparateRoots \
             TestLocalTrialReaderFactoryDeniesRetention \
+            TestLocalTrialPreparationRequiresDistinctInstalledOwners \
+            TestLocalTrialPreparationDropsCredentialsAndPropagatesCancellation \
+            TestLocalTrialPreparationRejectsLateSuccessAndOwnerDetails \
+            TestLocalTrialPreparationOwnersRejectInvalidJobsBeforeOpening \
+            TestLocalTrialPreparationOwnersRejectUntrustedFactories \
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","run"],["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","pass"]]' exit-country-core-tests.jsonl
           done
@@ -1598,6 +1603,13 @@ jobs:
             TestLocalTrialReaderFactoryRejectsChangedOwnersAndEpoch \
             TestLocalTrialReaderFactoryNeverCreatesClockOrPermit \
             TestLocalTrialJourneyWithIndependentReaders \
+            TestLocalTrialPreparationNeverTrustsAnOwnerCallback \
+            TestLocalTrialPreparationResumesAtPolicyAfterLostConfigReply \
+            TestLocalTrialPreparationStopsAtChangedEpochOrInstallation \
+            TestLocalTrialPreparationOwnersIssueAndReplayWithoutSigning \
+            TestLocalTrialPreparationOwnersRejectForeignScopeAndLateAuthority \
+            TestLocalTrialPreparationOwnersCannotFillMissingEvidence \
+            TestLocalTrialJourneyWithPreparedOwners \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \

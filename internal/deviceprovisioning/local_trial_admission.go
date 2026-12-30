@@ -132,11 +132,11 @@ func localTrialSQLFailure(err error) error {
 	return enrollment.ErrUnavailable
 }
 
-func (c *ConfigurationControl) requestLocalTrialAdmission(ctx context.Context, receipt invitation.Receipt, current func() time.Time) (any, error) {
+func (c *ConfigurationControl) requestLocalTrialAdmission(parent context.Context, receipt invitation.Receipt, current func() time.Time) (any, error) {
 	if c.LocalTrialAdmission == nil {
 		return nil, enrollment.ErrDenied
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	scope, err := verifyLocalTrialAdmission(ctx, c.Verifier, receipt, c.Origin, c.AssuranceACR, current())
 	if err != nil {
@@ -227,6 +227,23 @@ func (c *ConfigurationControl) requestLocalTrialAdmission(ctx context.Context, r
 	if err != nil || after != epoch || current().UnixMilli() >= min(cutoff, readUntil) || ctx.Err() != nil {
 		return nil, enrollment.ErrUnavailable
 	}
-	view.replyDeadline = time.Now().Add(time.Duration(min(cutoff, readUntil)-current().UnixMilli()) * time.Millisecond)
+	until := min(cutoff, readUntil)
+	if work := c.localTrialPreparation; work != nil {
+		// The admission transaction and independent read are both committed.
+		// End their child scope. Neither database locks nor caller credentials
+		// travel to the two independently bounded owners.
+		cancel()
+		until, err = work.run(parent, c, LocalTrialPreparation{AdmissionID: scope.id, Epoch: epoch, UntilMs: until},
+			trialPreparationFence{actor: scope.actor, request: scope.requestID, witness: input.WitnessID, device: recipient.Device, owner: recipient.Owner}, current)
+		if err != nil {
+			return nil, enrollment.ErrUnavailable
+		}
+	}
+	end := time.Now()
+	remaining := until - current().UnixMilli()
+	if parent.Err() != nil || remaining <= 0 || remaining > 180000 {
+		return nil, enrollment.ErrUnavailable
+	}
+	view.replyDeadline = end.Add(time.Duration(remaining) * time.Millisecond)
 	return view, nil
 }

@@ -151,6 +151,17 @@ def verify_read_wiring(relative, source):
     assert not re.search(r'\b(?:Install|New)LocalTrial(?:Delivery|Review)\b', source), 'Unexpected trial read wiring'
 
 
+PREPARATION = {
+    'internal/deviceprovisioning/local_trial_prepare.go': (
+        'func (c *ConfigurationControl) InstallLocalTrialPreparation(config, policy LocalTrialPreparationStage) error {',
+    ),
+    'internal/deviceprovisioning/local_trial_prepare_owners.go': (
+        'func NewLocalTrialConfigPreparation(open LocalTrialConfigSignerFactory) (LocalTrialPreparationStage, error) {',
+        'func NewLocalTrialPolicyPreparation(open LocalTrialPolicyIssuerFactory) (LocalTrialPreparationStage, error) {',
+    ),
+}
+
+
 def verify_source(root):
     for group in REQUIRED.values():
         for path, expected in group.items():
@@ -160,12 +171,23 @@ def verify_source(root):
     assert (root / 'tools/test_invitations.sh').read_text(encoding='utf-8').count(
         'LocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1, 'Missing POLICY owner upgrade test'
     assert (root / READER_ENTRY).is_file(), 'Missing independent trial reader'
+    assert all((root / p).is_file() for p in PREPARATION), 'Missing preparation stage'
     allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
     for path in root.rglob('*.go'):
         if path.name.endswith('_test.go'):
             continue
         relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding='utf-8')
+        # The declarations allow isolated owners to be wired in tests only.
+        preparation = source
+        for binding in PREPARATION.get(relative, ()):
+            assert source.splitlines().count(binding) == 1, 'Expected one exact preparation declaration'
+            preparation = preparation.replace(binding, '', 1)
+        if relative in PREPARATION:
+            preparation = re.sub(r'^// InstallLocalTrialPreparation must be called during configuration of one$', '',
+                                 preparation, count=1, flags=re.M)
+        assert not re.search(r'\b(?:InstallLocalTrialPreparation|NewLocalTrial(?:Config|Policy)Preparation)\b',
+                             preparation), 'Trial preparation unexpectedly installed'
         # Only the reviewed, explicit owner command can install both definitions.
         # All other references in the same file remain subject to every check.
         if relative == OWNER_ENTRY:
