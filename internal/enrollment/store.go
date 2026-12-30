@@ -576,16 +576,25 @@ func (s *Store) Refresh(ctx context.Context, b Binding, token, id, bodyHash stri
 	return s.finishSession(tx, a, b.Jkt, result, now, started, current.RefreshUntil)
 }
 func (s *Store) Publication(ctx context.Context, b Binding, token string, proof identity.Proof, now time.Time) (string, error) {
-	value, err := s.publication(ctx, b, token, proof, now, false, false)
+	value, err := s.publication(ctx, b, token, proof, now, publicationRequest{})
 	return value.bundle, err
 }
 
-type policyPublication struct{ bundle, witness, diagnostic string }
+type publicationRequest struct{ measurement, diagnostic, subscriptionExpiry bool }
+
+type policyPublication struct {
+	bundle, witness, diagnostic, subscriptionExpiry string
+	subscriptionAuthUntil                           int64
+}
+
+func subscriptionExpiryAAD(device string, revision int64, bundle string) string {
+	return "publication-subscription-expiry/v1/" + device + "/" + formatInt(revision) + "/" + identity.Hash([]byte(bundle))
+}
 
 func (policyPublication) String() string   { return "PolicyPublication([redacted])" }
 func (policyPublication) GoString() string { return "PolicyPublication([redacted])" }
 
-func (s *Store) publication(ctx context.Context, b Binding, token string, proof identity.Proof, now time.Time, withScope, withDiagnostic bool) (policyPublication, error) {
+func (s *Store) publication(ctx context.Context, b Binding, token string, proof identity.Proof, now time.Time, want publicationRequest) (policyPublication, error) {
 	started := time.Now()
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
@@ -603,19 +612,24 @@ func (s *Store) publication(ctx context.Context, b Binding, token string, proof 
 	if hash != identity.Hash([]byte(token)) {
 		return policyPublication{}, ErrDenied
 	}
-	var raw, sealedScope []byte
+	var raw, sealedScope, sealedExpiry []byte
 	var revision int64
 	var problem string
 	e = tx.QueryRowContext(ctx, `SELECT publication,revision,publication_error,
-		CASE WHEN $2::boolean THEN publication_measurement_scope END FROM identity_devices WHERE id=$1`, b.Device, withScope).Scan(&raw, &revision, &problem, &sealedScope)
+		CASE WHEN $2::boolean THEN publication_measurement_scope END,
+		CASE WHEN $3::boolean AND approved AND publication_error='' AND publication_grant_hash=$4
+			AND publication_source_policy_revision=revision AND publication_source_revision>0
+			THEN publication_subscription_expiry END
+		FROM identity_devices WHERE id=$1`, b.Device, want.measurement, want.subscriptionExpiry, account.Grant).
+		Scan(&raw, &revision, &problem, &sealedScope, &sealedExpiry)
 	if e != nil {
 		return policyPublication{}, e
 	}
 	var permit string
-	diagAuthUntil := min(account.Until, session.AccessUntil, session.RefreshUntil)
-	if withDiagnostic && len(raw) > 0 {
+	deliveryUntil := min(account.Until, session.AccessUntil, session.RefreshUntil)
+	if want.diagnostic && len(raw) > 0 {
 		at := now.Add(time.Since(started))
-		if at.Unix() < diagAuthUntil {
+		if at.Unix() < deliveryUntil {
 			permit, e = optionalDeviceDiagnosticPermit(ctx, tx, session.Device, session.Jkt, account.Grant, at)
 			if e != nil {
 				return policyPublication{}, e
@@ -625,7 +639,7 @@ func (s *Store) publication(ctx context.Context, b Binding, token string, proof 
 	if e = tx.Commit(); e != nil {
 		return policyPublication{}, e
 	}
-	if now.Add(time.Since(started)).Unix() >= diagAuthUntil {
+	if now.Add(time.Since(started)).Unix() >= deliveryUntil {
 		permit = ""
 	}
 	if raw == nil {
@@ -645,7 +659,16 @@ func (s *Store) publication(ctx context.Context, b Binding, token string, proof 
 			witness = string(opened)
 		}
 	}
-	return policyPublication{bundle: bundle, witness: witness, diagnostic: permit}, nil
+	var expiry string
+	if len(sealedExpiry) != 0 && now.Add(time.Since(started)).Unix() < deliveryUntil {
+		if opened, err := s.Open(sealedExpiry, subscriptionExpiryAAD(b.Device, revision, bundle)); err == nil {
+			expiry = string(opened)
+		}
+	}
+	return policyPublication{
+		bundle: bundle, witness: witness, diagnostic: permit,
+		subscriptionExpiry: expiry, subscriptionAuthUntil: deliveryUntil,
+	}, nil
 }
 func (s *Store) Revoke(ctx context.Context, b Binding, token, id, bodyHash string, proof identity.Proof, now time.Time) error {
 	if !idPattern.MatchString(id) {

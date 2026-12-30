@@ -435,6 +435,13 @@
             "description": "A single value of 1 opts in to a signed diagnostic measurement scope on this delivery. Other or duplicate values leave the ordinary policy response intact."
           },
           {
+            "name": "X-SYN443-Accept-Subscription-Expiry",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "const": "1" },
+            "description": "Send exactly one value of 1 to request a signed subscription expiry receipt for this delivery. A missing, malformed, combined or repeated value suppresses only this receipt. This opt-in is independent of measurement scope, diagnostic window and other headers. It grants no access and leaves all policy read requirements in force."
+          },
+          {
             "name": "X-SYN443-Accept-Diagnostic-Window",
             "in": "header",
             "required": false,
@@ -538,6 +545,27 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 2048
+                }
+              },
+              "X-SYN443-Subscription-Expiry": {
+                "description": "Optional on a successful, authenticated read of a valid current schemaVersion 2 configure publication. At publication the earliest confirmed provider expiry for a selected subscription must equal offlineUntilMs and every selected source must belong to the recipient. Plan, grant or freshness limits alone never qualify. This receipt describes the published deadline only. It grants no access and changes neither policy bytes, ETag, lease nor other headers. Verify the policy and its device and key binding first. Require one compact JWS with canonical unpadded base64url segments, the same trusted P-256 signer and a JCS protected header containing exactly alg ES256, typ syn443-subscription-expiry+jws and the policy kid. Require the exact JCS payload below. Ignore a missing, repeated, malformed, unverified or mismatched receipt without rejecting an otherwise valid policy. Accept only if the trusted time interval starts at or after notBeforeMs and its upper bound is strictly below expiresAtMs. Display confirmed subscription expiry only for that same active policy with a previously verified receipt once the trusted lower bound reaches expiresAtMs. If time is uncertain, make no expiry claim.",
+                "schema": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                },
+                "x-syn443-payload-schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["schemaVersion", "policySha256", "targetDevice", "keyThumbprint", "policyRevision", "expiresAtMs"],
+                  "properties": {
+                    "schemaVersion": {"type": "integer", "const": 1},
+                    "policySha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Lowercase SHA-256 hex of the exact compact policy response body including its protected header and signature."},
+                    "targetDevice": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{8,64}$", "description": "Exact targetDevice of the verified policy."},
+                    "keyThumbprint": {"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$", "description": "Exact keyThumbprint of the verified policy, 32 bytes encoded as canonical unpadded base64url."},
+                    "policyRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Exact revision of the verified policy."},
+                    "expiresAtMs": {"type": "integer", "minimum": 1000, "maximum": 9007199254740991, "multipleOf": 1000, "description": "Unix milliseconds equal to the verified policy offlineUntilMs and strictly later than its positive notBeforeMs."}
+                  }
                 }
               },
               "X-SYN443-Diagnostic-Window": {

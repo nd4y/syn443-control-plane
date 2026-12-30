@@ -162,7 +162,7 @@ func TestSQLNetworkAuthorityCompilesApprovedLayersAuthorizedSnapshotsAndSignsAct
 	if e != nil {
 		t.Fatal(e)
 	}
-	if prepared.UntilMs != n.f.now.Add(time.Hour).UnixMilli() || !bytes.Contains(prepared.EngineConfig, []byte("proxy.example.invalid")) || bytes.Contains(prepared.EngineConfig, []byte("sourceId")) {
+	if prepared.UntilMs != n.f.now.Add(time.Hour).UnixMilli() || prepared.SubscriptionExpiresMs != 0 || !bytes.Contains(prepared.EngineConfig, []byte("proxy.example.invalid")) || bytes.Contains(prepared.EngineConfig, []byte("sourceId")) {
 		t.Fatal("snapshot lease/compilation boundary")
 	}
 	if e = n.publisher.RunOnce(context.Background(), n.f.now); e != nil {
@@ -217,6 +217,9 @@ func TestSQLNetworkAuthorityCompilesApprovedLayersAuthorizedSnapshotsAndSignsAct
 		t.Fatal(e)
 	}
 	defer tx.Rollback()
+	if direct.SubscriptionExpiresMs != 0 {
+		t.Fatal("direct configuration inherited a subscription deadline")
+	}
 	if e = direct.Fence.Lock(context.Background(), tx, n.f.now); e != nil {
 		t.Fatal(e)
 	}
@@ -595,4 +598,70 @@ func TestSQLNetworkAuthorityFinalLayerSourceAndExpiryFencesRetainUnsignedDevice(
 			}
 		})
 	}
+}
+
+func TestSQLNetworkSubscriptionExpiryTracksOnlyCompiledProviderProfiles(t *testing.T) {
+	n := newNetworkFixture(t)
+	ctx, now := t.Context(), n.f.now
+	external := importExternalRoute(t, n, "expiry-panel")
+	prepare := func(want int64) *enrollment.PreparedConfiguration {
+		t.Helper()
+		value, err := n.authority.Prepare(ctx, n.target, now)
+		if err != nil || value.SubscriptionExpiresMs != want {
+			t.Fatal("unexpected subscription expiry on prepared configuration", err)
+		}
+		tx, err := fixtureSigner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		locked, err := value.Fence.(*networkFence).LockWithSubscriptionExpiry(ctx, tx, now)
+		if err != nil || locked != want {
+			t.Fatalf("locked expiry got %d, want %d: %v", locked, want, err)
+		}
+		return value
+	}
+	original := n.approved.Layers[0].Changes[1].Value
+	var graph configuration.Graph
+	if err := json.Unmarshal(original, &graph); err != nil {
+		t.Fatal(err)
+	}
+	graph.Profiles["proxy"], graph.Profiles["alias"] = external, external
+	encoded, err := json.Marshal(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.approved.Layers[0].Changes[1].Value = encoded
+	before := prepare(0)
+	view, err := n.api.GetSnapshot(ctx, n.actor, external.SourceID, "", now)
+	if err != nil || len(view.Profiles) != 1 || view.Profiles[0].ID != external.ProfileID {
+		t.Fatal("initial provider snapshot", err)
+	}
+	worker, err := catalog.NewStore(fixtureSourceWorker, bytes.Repeat([]byte{81}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := n.api.Queue(ctx, n.actor, external.SourceID, view.Snapshot.SourceRevision, "refresh-expiry-panel", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := worker.Claim(ctx, now)
+	if err != nil || job.ID != queued.ID {
+		t.Fatal("queued provider refresh", err)
+	}
+	deadline := now.Unix() + 300
+	quota := subscriptions.Quota{Known: true, ExpiresAt: deadline, ObservedAt: now.Unix()}
+	if current, err := worker.Complete(ctx, job, view.Profiles, quota, subscriptions.Cache{}, now); err != nil || current.State != "active" {
+		t.Fatal("refreshed provider snapshot", err)
+	}
+	after := prepare(deadline * 1000)
+	if after.UntilMs != deadline*1000 || !bytes.Equal(before.EngineConfig, after.EngineConfig) {
+		t.Fatal("subscription metadata changed compiled route bytes or missed its deadline")
+	}
+	n.approved.UntilMs = deadline*1000 - 1
+	prepare(0)
+	n.approved.UntilMs = deadline * 1000
+	prepare(deadline * 1000)
+	n.approved.Layers[0].Changes[1].Value = original
+	prepare(0)
 }

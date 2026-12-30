@@ -13,6 +13,13 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic"
 )
 
+// A configuration author may confirm the selected provider boundary only
+// inside the usual final lock of this exact managed publication.
+type subscriptionExpiryFence interface {
+	ApprovalFence
+	LockWithSubscriptionExpiry(ctx context.Context, tx *sql.Tx, now time.Time) (int64, error)
+}
+
 // Grant is operator-owned immutable input. API has only its hash, never the signing key.
 type Grant struct {
 	OverlayGroups map[string][]string `json:"overlayGroups,omitempty"`
@@ -345,6 +352,7 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 	var configurationSource ConfigurationSource
 	var decisionProgram *policy.FailoverProgram
 	var measurementContext string
+	var subscriptionExpiresMs int64
 	if s.ManagedRequired && p.Configurations == nil {
 		return ErrConfigurationUnassigned
 	}
@@ -367,6 +375,9 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 		}
 		configurationFence = prepared.Fence
 		configurationSource = prepared.Source
+		if configurationSource.Revision > 0 && prepared.SubscriptionExpiresMs == prepared.UntilMs {
+			subscriptionExpiresMs = prepared.SubscriptionExpiresMs
+		}
 		if prepared.DecisionProgram != nil {
 			if !caps[policy.DecisionBundleCapability] || !prepared.DecisionProgram.Valid() ||
 				payload.AlgorithmRevision != policy.ConfirmedFailoverAlgorithm || !hasCapability(payload.RequiredCapabilities, policy.RouteDecision) {
@@ -410,6 +421,14 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 	routeOptionsRaw, e := json.Marshal(routeOptions)
 	if e != nil {
 		return e
+	}
+	// Sign optional metadata outside the transaction. An earlier grant, lease or
+	// plan cutoff must never become evidence of provider expiry.
+	var encryptedExpiry []byte
+	if subscriptionExpiresMs > 0 && subscriptionExpiresMs == payload.OfflineUntilMs {
+		if witness, err := policy.IssueSubscriptionExpiry(bundle, payload, subscriptionExpiresMs, p.KeyID, p.Key); err == nil {
+			encryptedExpiry = p.Store.Seal([]byte(witness), subscriptionExpiryAAD(id, payload.Revision, bundle))
+		}
 	}
 	var encryptedScope []byte
 	if measurementContext != "" && !hasCapability(payload.RequiredCapabilities, "overlay.credentials.v1") {
@@ -482,7 +501,17 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 		if payload.OfflineUntilMs <= commitNow.UnixMilli() {
 			return ErrDenied
 		}
-		if e = configurationFence.Lock(ctx, tx, commitNow); e != nil {
+		if fence, ok := configurationFence.(subscriptionExpiryFence); ok && len(encryptedExpiry) != 0 {
+			var confirmed int64
+			confirmed, e = fence.LockWithSubscriptionExpiry(ctx, tx, commitNow)
+			if confirmed != subscriptionExpiresMs {
+				encryptedExpiry = nil
+			}
+		} else {
+			encryptedExpiry = nil
+			e = configurationFence.Lock(ctx, tx, commitNow)
+		}
+		if e != nil {
 			return e
 		}
 	}
@@ -507,9 +536,9 @@ func (p *Publisher) publish(ctx context.Context, id string, now time.Time) error
 		sourcePolicyRevision = payload.Revision
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE identity_devices SET approved=true,publication=$2,revision=$3,refresh_after=$4,offline_until=$5,publication_error='',retry_after=0,publication_grant_hash=$6,publication_source_policy_revision=$7,publication_source_revision=$8,publication_source_hash=$9,publication_view=CASE WHEN $10::jsonb<>'null'::jsonb
-			THEN jsonb_build_object('settings',$10::jsonb,'envelopeHash',encode(sha256($2::bytea),'hex'),'routeDiagnosticOptions',$12::jsonb) END,publication_measurement_scope=$11 WHERE id=$1`,
+			THEN jsonb_build_object('settings',$10::jsonb,'envelopeHash',encode(sha256($2::bytea),'hex'),'routeDiagnosticOptions',$12::jsonb) END,publication_measurement_scope=$11,publication_subscription_expiry=$13 WHERE id=$1`,
 		id, encrypted, payload.Revision, payload.RefreshAfterMs/1000, payload.OfflineUntilMs/1000, s.Grant,
-		sourcePolicyRevision, configurationSource.Revision, configurationSource.Hash, view, encryptedScope, routeOptionsRaw)
+		sourcePolicyRevision, configurationSource.Revision, configurationSource.Hash, view, encryptedScope, routeOptionsRaw, encryptedExpiry)
 	if e != nil {
 		return e
 	}

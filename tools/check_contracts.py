@@ -47,7 +47,24 @@ for path, methods in enrollment_api["paths"].items():
             marker, = proof_marker
             assert marker["in"] == "header" and marker["required"] is False
             assert marker["schema"] == {"type": "string", "const": "1"}
+        policy_get = method == "get" and path == "/v1/device/policy"
+        expiry = [p for p in action.get("parameters", []) if p.get("name", "").lower() == "x-syn443-accept-subscription-expiry"]
+        assert len(expiry) == int(policy_get)
+        if policy_get:
+            assert expiry[0]["in"] == "header" and expiry[0]["required"] is False
+            assert expiry[0]["schema"] == {"type": "string", "const": "1"}
         for status, response in action.get("responses", {}).items():
+            receipts = [v for k, v in response.get("headers", {}).items() if k.lower() == "x-syn443-subscription-expiry"]
+            assert len(receipts) == int(policy_get and status == "200")
+            if receipts:
+                assert receipts[0]["schema"] == {"type": "string", "minLength": 1, "maxLength": 2048}
+                fields = receipts[0]["x-syn443-payload-schema"]
+                assert fields["type"] == "object" and fields["additionalProperties"] is False
+                expected_keys = {"schemaVersion", "policySha256", "targetDevice", "keyThumbprint", "policyRevision", "expiresAtMs"}
+                assert set(fields["required"]) == set(fields["properties"]) == expected_keys
+                assert len(fields["required"]) == len(expected_keys)
+                assert fields["properties"]["schemaVersion"]["const"] == 1
+                assert fields["properties"]["expiresAtMs"]["multipleOf"] == 1000
             header = response.get("headers", {}).get(hint)
             expected = method == "get" and (
                 (path == "/v1/device/policy" and status in {"200", "409"})

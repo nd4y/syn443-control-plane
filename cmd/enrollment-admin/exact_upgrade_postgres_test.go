@@ -47,6 +47,7 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 
 	const newColumns = `FROM information_schema.columns WHERE table_schema='public' AND
 		(table_name,column_name) IN (('identity_devices','publication_measurement_scope'),
+		('identity_devices','publication_subscription_expiry'),
 		('identity_devices','managed_configuration_required'),
 		('identity_runtime_observations','selected_route'),('managed_configuration_previews','review'),
 		('managed_invitations','pair_failure_requests'))`
@@ -61,7 +62,7 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 	snapshot := func(t *testing.T) string {
 		t.Helper()
 		var rows string
-		err := db.QueryRow(`SELECT jsonb_build_array(to_jsonb(a),to_jsonb(d)-'publication_measurement_scope'-'managed_configuration_required',
+		err := db.QueryRow(`SELECT jsonb_build_array(to_jsonb(a),to_jsonb(d)-'publication_measurement_scope'-'publication_subscription_expiry'-'managed_configuration_required',
 			to_jsonb(s),to_jsonb(o)-'selected_route',to_jsonb(p)-'review',
 			to_jsonb(i)-'pair_failure_requests',to_jsonb(g))::text
 			FROM identity_accounts a, identity_devices d, identity_sessions s,
@@ -88,9 +89,10 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 			var shape, missingValues, grantScope, ownerOnly bool
 			err := db.QueryRow(`SELECT (SELECT count(*) `+newColumns+` AND
 					(column_name,data_type,is_nullable) IN (('publication_measurement_scope','bytea','YES'),
+					('publication_subscription_expiry','bytea','YES'),
 					('managed_configuration_required','boolean','NO'),('selected_route','jsonb','YES'),
-					('review','bytea','YES'),('pair_failure_requests','ARRAY','NO')))=5,
-				(SELECT publication_measurement_scope IS NULL AND NOT managed_configuration_required
+					('review','bytea','YES'),('pair_failure_requests','ARRAY','NO')))=6,
+				(SELECT publication_measurement_scope IS NULL AND publication_subscription_expiry IS NULL AND NOT managed_configuration_required
 				 FROM identity_devices WHERE id='fixture-device')
 					AND (SELECT selected_route IS NULL FROM identity_runtime_observations WHERE device='fixture-device')
 					AND (SELECT review IS NULL FROM managed_configuration_previews WHERE id='fixture-preview')
@@ -112,6 +114,13 @@ func TestExactPublicBaselineOwnerUpgradePreservesRowsAndScopedGrants(t *testing.
 				role, table, column, privilege string
 				allowed                        bool
 			}{
+				{"syn443_identity_publisher", "identity_devices", "publication_subscription_expiry", "UPDATE", true},
+				{"syn443_identity_api", "identity_devices", "publication_subscription_expiry", "UPDATE", false},
+				{"syn443_identity_api", "identity_devices", "publication_subscription_expiry", "INSERT", false},
+				{"syn443_control_api", "identity_devices", "publication_subscription_expiry", "SELECT", true},
+				{"syn443_control_api", "identity_devices", "publication_subscription_expiry", "INSERT", false},
+				{"syn443_control_api", "identity_devices", "publication_subscription_expiry", "UPDATE", false},
+				{"syn443_source_worker", "identity_devices", "publication_subscription_expiry", "SELECT", false},
 				{"syn443_identity_publisher", "identity_devices", "publication_measurement_scope", "UPDATE", true},
 				{"syn443_identity_api", "identity_devices", "publication_measurement_scope", "UPDATE", false},
 				{"syn443_control_api", "identity_devices", "publication_measurement_scope", "UPDATE", false},

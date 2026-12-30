@@ -9,6 +9,13 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
 
+// Only the stored snapshot distinguishes a date supplied in this response
+// from a retained access limit. Public snapshots still use subscriptions.Quota.
+type snapshotQuota struct {
+	subscriptions.Quota
+	ProviderExpiry bool `json:"providerExpiry,omitempty"`
+}
+
 func (s *Store) readSnapshot(ctx context.Context, tx *sql.Tx, source, id string) (Snapshot, []subscriptions.Profile, error) {
 	var result Snapshot
 	var protected, quota []byte
@@ -295,7 +302,12 @@ func (s *Store) complete(ctx context.Context, job Job, profiles []subscriptions.
 		result.State = "quarantined"
 		result.Reason = "quota_exhausted"
 	}
-	quotaRaw, _ := json.Marshal(result.Quota)
+	// Use the original response even for a 304. Inheritance above can keep
+	// an older deadline across a credential change without confirming it.
+	quotaRaw, _ := json.Marshal(snapshotQuota{
+		Quota:          result.Quota,
+		ProviderExpiry: source.Mode != "manual" && quota.Known && quota.ObservedAt > 0 && quota.ExpiresAt > 0 && quota.ExpiresAt == result.Quota.ExpiresAt,
+	})
 	_, e = tx.ExecContext(ctx, `INSERT INTO catalog_snapshots(id,source_id,source_revision,content_hash,observed_at,valid_until,count,profiles,state,reason,quota,resource_revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, result.ID, result.SourceID, result.SourceRevision, result.Hash, result.ObservedAt, result.ValidUntil, result.Count, protected, result.State, result.Reason, quotaRaw, result.ResourceRevision)
 	if e != nil {
 		return Snapshot{}, ErrUnavailable

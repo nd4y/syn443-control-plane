@@ -83,6 +83,9 @@ ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS publication_view jsonb;
 -- Optional encrypted diagnostic scope bound to the exact signed publication.
 ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS publication_measurement_scope bytea
  CHECK (octet_length(publication_measurement_scope) BETWEEN 29 AND 2076);
+-- Encrypted, same-publication provider deadline confirmation for the owner.
+ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS publication_subscription_expiry bytea
+ CHECK (octet_length(publication_subscription_expiry) BETWEEN 29 AND 2076);
 ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS managed_configuration_required boolean NOT NULL DEFAULT false;
 -- Separate from the identity trigger so rerunning a preceding release's
 -- identity DDL cannot remove the managed publication guard.
@@ -119,6 +122,11 @@ BEGIN
     OR NEW.revision<OLD.revision
     OR (NEW.publication_measurement_scope IS DISTINCT FROM OLD.publication_measurement_scope
         AND (NEW.revision<=OLD.revision OR NEW.publication IS NOT DISTINCT FROM OLD.publication))
+    OR (NEW.publication_subscription_expiry IS DISTINCT FROM OLD.publication_subscription_expiry
+        AND (NEW.revision<=OLD.revision OR NEW.publication IS NOT DISTINCT FROM OLD.publication
+             OR (NEW.publication_subscription_expiry IS NOT NULL AND
+                (NEW.publication IS NULL OR NEW.publication_source_policy_revision<>NEW.revision
+                 OR NEW.publication_source_revision<=0))))
     OR (NEW.publication_view IS DISTINCT FROM OLD.publication_view
         AND (NEW.revision<=OLD.revision OR NEW.publication IS NOT DISTINCT FROM OLD.publication
              OR (NEW.publication_view IS NOT NULL

@@ -679,7 +679,7 @@ description = "Verified SHA-256 of the public enrollment-openapi.json optional s
 condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
-regexes = ['''^\s*"enrollment-openapi[.]json": "ad39d5da2c878617c7147c06d8fd5ef4a821725dc64e8336bc7efac486841722",?\s*$''']
+regexes = ['''^\s*"enrollment-openapi[.]json": "b4ef1f672ac2efdc369d223180e2726fca8004c32168b4f4a8a728b4a2c66fab",?\s*$''']
 
 [[rules.allowlists]]
 description = "Verified SHA-256 of the public control-openapi.json device revocation read contract"
