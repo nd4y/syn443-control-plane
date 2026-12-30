@@ -1,0 +1,185 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SYN443 local trial delivery to the enrolled device",
+    "version": "1.0.0",
+    "description": "Disabled by default. A read does not issue, publish, activate or extend a policy."
+  },
+  "paths": {
+    "/v1/device/local-trial/delivery": {
+      "post": {
+        "operationId": "readLocalTrialForOwnDevice",
+        "description": "Repeat the exact canonical v2 witness assertion with a fresh proof for this POST and its body. No browser Origin. The same active session must still own the acknowledged baseline and original service bootstrap. Do not retain, log or cache either direction.",
+        "security": [
+          {
+            "deviceDPoP": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Fresh device proof bound to the exact request bytes and active opaque device session."
+          }
+        ],
+        "x-syn443-max-request-bytes": 1024,
+        "x-syn443-max-success-response-bytes": 353718,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "adminIntentHash",
+                  "baselineActivationGeneration",
+                  "baselineEnvelopeHash",
+                  "baselinePolicyRevision",
+                  "installedBootstrap",
+                  "schemaVersion",
+                  "targetDevice",
+                  "trialId"
+                ],
+                "properties": {
+                  "adminIntentHash": {
+                    "$ref": "local-trial.schema.json#/$defs/digest"
+                  },
+                  "baselineActivationGeneration": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "baselineEnvelopeHash": {
+                    "$ref": "local-trial.schema.json#/$defs/digest"
+                  },
+                  "baselinePolicyRevision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "installedBootstrap": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "anchorHash",
+                      "descriptorHash",
+                      "descriptorRevision",
+                      "serviceAuthority",
+                      "serviceId"
+                    ],
+                    "properties": {
+                      "anchorHash": {
+                        "$ref": "local-trial.schema.json#/$defs/digest"
+                      },
+                      "descriptorHash": {
+                        "$ref": "local-trial.schema.json#/$defs/digest"
+                      },
+                      "descriptorRevision": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "serviceAuthority": {
+                        "$ref": "local-trial.schema.json#/$defs/digest"
+                      },
+                      "serviceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                      }
+                    }
+                  },
+                  "schemaVersion": {
+                    "const": 2
+                  },
+                  "targetDevice": {
+                    "$ref": "local-trial.schema.json#/$defs/device"
+                  },
+                  "trialId": {
+                    "$ref": "local-trial.schema.json#/$defs/digest"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed permit and exact candidate. Device verification, foreground consent and rollback admission are still required.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schemaVersion",
+                    "permit",
+                    "candidate"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "const": 1
+                    },
+                    "permit": {
+                      "type": "string",
+                      "maxLength": 4096,
+                      "pattern": "^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$",
+                      "description": "The first compact POLICY permit for this exact admission."
+                    },
+                    "candidate": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 349526,
+                      "pattern": "^[A-Za-z0-9_-]+$",
+                      "description": "Canonical unpadded base64url of the approved engine configuration, 1 to 262144 bytes. Verify the signed content hash before use."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid request, nonce or proof."
+          },
+          "403": {
+            "description": "The device is no longer authorized."
+          },
+          "404": {
+            "description": "The optional operation is unavailable."
+          },
+          "409": {
+            "description": "The original witness cannot be used."
+          },
+          "429": {
+            "description": "Request limit reached."
+          },
+          "503": {
+            "description": "No current delivery could be verified."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "deviceDPoP": {
+        "type": "http",
+        "scheme": "DPoP",
+        "description": "Active opaque device access token, bound to the enrolled key."
+      }
+    }
+  }
+}

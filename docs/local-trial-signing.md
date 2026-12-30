@@ -105,6 +105,38 @@ The [authenticated CONFIG authority](local-trial-config-approval.md#authenticate
 checks the exact MFA/DPoP receipt, installed bootstrap and current acknowledged
 baseline on a scoped admission. Its installation remains a deployment step.
 Production retention and audit grants, current-authority and trusted clock
-installation, delivery, explicit Android consent, single-use execution, candidate
+installation, production delivery, explicit Android consent, single-use execution, candidate
 management-path checks and native rollback remain separate work. A signed permit
 alone provides no evidence of a successful device trial or restored connectivity.
+
+## Reading an existing permit on its original device
+
+The optional [delivery operation](../contracts/v1/local-trial-delivery-device-openapi.json)
+is a POST to `/v1/device/local-trial/delivery`. Enrollment has to enable the
+v2 witness and explicitly bind a delivery source before it starts serving.
+The source is scoped to one admission. Production commands and gateways
+do not enable this operation.
+
+1. Repeat the exact canonical v2 witness body. Generate a fresh DPoP proof
+   over the delivery URL, body and current access token. A delivery does not
+   create a witness or accept an admission identifier from the caller.
+2. Enrollment checks the same key, session generation, approved bootstrap,
+   acknowledged baseline, security epoch and retained witness. It consumes
+   the proof and releases its database locks before asking the source.
+3. CONFIG reproduces the candidate from the reviewed preview. Both the
+   complete artifact and the candidate have to match the first commitments.
+   On each side of compilation, the read capability verifies the existing
+   POLICY compact, approval, authority, sources and audit. No signing key
+   or creation operation is required by the delivery method.
+4. Enrollment verifies the permit signature and candidate hash. It checks
+   the session, witness, installed service and epoch again after the source
+   returns. A deadline also bounds the write. A successful response contains
+   version 1, the first permit and the unpadded base64url candidate. The
+   response is private to the caller and carries `Cache-Control: no-store`.
+
+A lost response can be requested again with a fresh proof while the original
+authority and time window remain valid. Receiving the bytes neither starts
+a local experiment nor acknowledges a new assignment. The normal publication,
+acknowledged VPN and original expiry remain unchanged. Production installation,
+review on the device, explicit consent and physical rollback still require
+separate acceptance.

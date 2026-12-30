@@ -26,6 +26,7 @@ type authenticatedTrialPolicyFixture struct {
 	signer    *LocalTrialConfigSigner
 	roots     map[string]*ecdsa.PublicKey
 	policyKey *ecdsa.PrivateKey
+	witness   []byte
 }
 
 // Real v2 witness, signed acknowledged baseline, admin receipt, separate mTLS
@@ -104,7 +105,7 @@ func authenticatedTrialPolicyFromAdmission(t *testing.T, f *trialAdmissionFixtur
 	if err != nil {
 		t.Fatal("CONFIG signer", err)
 	}
-	return &authenticatedTrialPolicyFixture{f, id, ordinary, source, signer, roots, trialOwnerKey(t)}
+	return &authenticatedTrialPolicyFixture{f, id, ordinary, source, signer, roots, trialOwnerKey(t), body}
 }
 
 func (x *authenticatedTrialPolicyFixture) approve(t *testing.T) LocalTrialSignedApproval {

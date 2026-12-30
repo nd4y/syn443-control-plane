@@ -88,6 +88,14 @@ func (s *Store) captureLocalTrialDeviceWitness(ctx context.Context,
 func (s *Store) captureLocalTrialDeviceWitnessRecorded(ctx context.Context,
 	origin, token, compact string, raw []byte, roots map[string]*ecdsa.PublicKey, now time.Time, runtime *localTrialWitnessRuntime,
 ) (localTrialDeviceWitness, error) {
+	return s.captureTrialDeviceEvidence(ctx, origin, token, compact, raw, roots, now, runtime, false)
+}
+
+// Both paths validate the installed service, active assignment and requesting
+// key under the same device locks. Delivery must address an existing v2 record.
+func (s *Store) captureTrialDeviceEvidence(ctx context.Context,
+	origin, token, compact string, raw []byte, roots map[string]*ecdsa.PublicKey, now time.Time, runtime *localTrialWitnessRuntime, delivery bool,
+) (localTrialDeviceWitness, error) {
 	var zero localTrialDeviceWitness
 	if s == nil || s.DB == nil || s.telemetryOnly || ctx == nil || ctx.Err() != nil ||
 		len(origin) > 2048 || len(token) < 24 || len(token) > 128 || len(compact) > 16384 ||
@@ -108,7 +116,7 @@ func (s *Store) captureLocalTrialDeviceWitnessRecorded(ctx context.Context,
 	if err != nil {
 		return zero, err
 	}
-	if input.SchemaVersion == 2 && (runtime == nil || !runtime.bootstrap) {
+	if (delivery && input.SchemaVersion != 2) || input.SchemaVersion == 2 && (runtime == nil || !runtime.bootstrap) {
 		return zero, ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -123,9 +131,13 @@ func (s *Store) captureLocalTrialDeviceWitnessRecorded(ctx context.Context,
 			return zero, ErrDenied
 		}
 	}
+	path := localTrialDeviceWitnessPath
+	if delivery {
+		path = localTrialDeviceDeliveryPath
+	}
 	bodyHash := identity.Hash(body)
 	proof, err := identity.RequestProof(compact, identity.ProofContext{
-		Method: "POST", URI: origin + localTrialDeviceWitnessPath, Token: token, BodyHash: bodyHash, Now: current(),
+		Method: "POST", URI: origin + path, Token: token, BodyHash: bodyHash, Now: current(),
 	})
 	if err != nil {
 		return zero, ErrDenied
@@ -168,7 +180,12 @@ func (s *Store) captureLocalTrialDeviceWitnessRecorded(ctx context.Context,
 					result.bootstrap = ref
 					result.untilMs = min(result.untilMs, ref.untilMs)
 				}
-				view, err := runtime.record(ctx, tx, auth, result, proof, epoch, current())
+				var view localTrialWitnessView
+				if delivery {
+					view, err = deliveryWitness(ctx, tx, result, auth.transactionAnchor)
+				} else {
+					view, err = runtime.record(ctx, tx, auth, result, proof, epoch, current())
+				}
 				if err != nil {
 					return DeviceResult{}, err
 				}

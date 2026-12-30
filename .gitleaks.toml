@@ -542,6 +542,13 @@ paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"support-assigned-route-diagnostic-device-openapi[.]json": "dc84926a9cf020d08721d38e6b0d2f489a96b18fbb4e4b0a4aa3c3f2c6f47692",?\s*$''']
 
 [[rules.allowlists]]
+description = "Verified SHA-256 of the public local trial device delivery contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"local-trial-delivery-device-openapi[.]json": "642b2fa660fde0ea8e360705097c408155e05b67eb052b96e292df55230570bd",?\s*$''']
+
+[[rules.allowlists]]
 description = "Verified SHA-256 of the public assigned-route diagnostic Control admission contract"
 condition = "AND"
 regexTarget = "line"

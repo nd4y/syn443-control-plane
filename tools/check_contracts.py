@@ -365,3 +365,45 @@ for _key in ("owner", "grantHash", "serviceId", "bootstrapRevision"):
     assert _recipient["properties"][_key] == _inputs[_key]
 assert _recipient["properties"]["observedAt"] == _recipient["properties"]["maximumExpires"] == _inputs["expires"]
 print("Owner-only invitation lookup and six review fields verified")
+
+# A request has the bytes of a v2 bootstrap witness and a new DPoP purpose.
+delivery_file = "local-trial-delivery-device-openapi.json"
+assert delivery_file in lock["files"]
+delivery = json.loads((root / "contracts/v1" / delivery_file).read_bytes())
+path = "/v1/device/local-trial/delivery"
+assert delivery["openapi"] == "3.1.0" and set(delivery["paths"]) == {path}
+assert set(delivery["paths"][path]) == {"post"}
+op = delivery["paths"][path]["post"]
+assert delivery["components"]["securitySchemes"] == status_transport["components"]["securitySchemes"]
+assert op["security"] == [{"deviceDPoP": []}] and op["parameters"] == status_transport["paths"][offer_path]["post"]["parameters"]
+assert op["x-syn443-max-request-bytes"] == 1024 and op["x-syn443-max-success-response-bytes"] == 353718
+assert op["requestBody"]["required"] is True
+request = op["requestBody"]["content"]["application/json"]["schema"]
+bootstrap = request["properties"]["installedBootstrap"]
+success = op["responses"]["200"]
+assert set(op["responses"]) == {"200", "401", "403", "404", "409", "429", "503"}
+assert success["headers"]["Cache-Control"]["schema"]["const"] == "no-store"
+result = success["content"]["application/json"]["schema"]
+for shape, fields in [
+    (request, {"schemaVersion", "trialId", "targetDevice", "adminIntentHash", "baselinePolicyRevision",
+               "baselineEnvelopeHash", "baselineActivationGeneration", "installedBootstrap"}),
+    (bootstrap, {"serviceId", "descriptorRevision", "descriptorHash", "anchorHash", "serviceAuthority"}),
+    (result, {"schemaVersion", "candidate", "permit"}),
+]:
+    assert shape["type"] == "object" and shape["additionalProperties"] is False
+    assert set(shape["required"]) == set(shape["properties"]) == fields
+assert request["properties"]["schemaVersion"] == {"const": 2}
+assert result["properties"]["schemaVersion"] == {"const": 1}
+assert result["properties"]["permit"]["maxLength"] == 4096
+assert result["properties"]["candidate"]["maxLength"] == len(base64.urlsafe_b64encode(bytes(262144)).rstrip(b"="))
+# Approval, delivery and runtime installation are independent changes.
+for folder in ("internal", "cmd"):
+    for file in (root / folder).rglob("*.go"):
+        if file.name.endswith("_test.go"):
+            continue
+        passage = file.read_text(encoding="utf-8")
+        if file != root / "internal/enrollment/local_trial_delivery.go":
+            assert not re.search(r"\bInstallLocalTrialDelivery\s*\(", passage), "Unexpected trial delivery installation"
+        if file != root / "internal/deviceprovisioning/local_trial_delivery.go":
+            assert not re.search(r"\bNewLocalTrialDelivery\s*\(", passage), "Unexpected trial delivery wiring"
+print("Local trial delivery keeps the exact witness, device proof and closed response fields")
