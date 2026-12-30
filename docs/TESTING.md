@@ -409,6 +409,20 @@ must reject anonymous requests without writing to the registry.
 - `TestEnrollmentLocalTrialStartupDiscardsPartialInstallationPostgres`
 - `TestEnrollmentLocalTrialStartupRejectsPrivilegeDriftPostgres`
 
+Control also runs six client setup checks and three isolated PostgreSQL
+startup checks. They exercise explicit migration, advertised capability
+and rejection of a partial installation before the public listener starts.
+
+- `TestControlLocalTrialStartupDisabledWithoutExplicitFile`
+- `TestControlLocalTrialStartupKeepsLiveEpochAndClearsKey`
+- `TestControlLocalTrialStartupRequiresExactConfigAndOrigins`
+- `TestControlLocalTrialStartupBoundsPrivateFilesAndPaths`
+- `TestControlLocalTrialStartupRejectsInvalidPinsAndCredentials`
+- `TestControlLocalTrialStartupRejectsUnavailableOrCancelledAuthority`
+- `TestControlLocalTrialStartupRequiresExplicitUpgradePostgres`
+- `TestControlLocalTrialStartupAdvertisesOnlyInstalledPairPostgres`
+- `TestControlLocalTrialStartupRejectsPartialInstallationPostgres`
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the

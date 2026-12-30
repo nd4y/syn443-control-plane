@@ -7,6 +7,14 @@ import re
 PREFIX = 'github.com/nd4y/syn443-control-plane/'
 REQUIRED = {
     'ordinary': {
+        'cmd/control-api/local_trial_startup_test.go': (
+            'TestControlLocalTrialStartupDisabledWithoutExplicitFile',
+            'TestControlLocalTrialStartupKeepsLiveEpochAndClearsKey',
+            'TestControlLocalTrialStartupRequiresExactConfigAndOrigins',
+            'TestControlLocalTrialStartupBoundsPrivateFilesAndPaths',
+            'TestControlLocalTrialStartupRejectsInvalidPinsAndCredentials',
+            'TestControlLocalTrialStartupRejectsUnavailableOrCancelledAuthority',
+        ),
         'cmd/enrollment-api/local_trial_startup_test.go': (
             'TestEnrollmentLocalTrialStartupDisabledWithoutExplicitFile',
             'TestEnrollmentLocalTrialStartupKeepsLiveEpochAndClearsKey',
@@ -37,6 +45,11 @@ REQUIRED = {
         ),
     },
     'postgres': {
+        'cmd/control-api/local_trial_startup_postgres_test.go': (
+            'TestControlLocalTrialStartupRequiresExplicitUpgradePostgres',
+            'TestControlLocalTrialStartupAdvertisesOnlyInstalledPairPostgres',
+            'TestControlLocalTrialStartupRejectsPartialInstallationPostgres',
+        ),
         'cmd/enrollment-api/local_trial_startup_postgres_test.go': (
             'TestEnrollmentLocalTrialStartupRequiresExplicitUpgradePostgres',
             'TestEnrollmentLocalTrialStartupExposesOnlyAuthenticatedRoutesPostgres',
@@ -106,7 +119,60 @@ STARTUP_BINDINGS = (
     '\tif api.InstallLocalTrialDelivery(check, trial.source) != nil || check.Err() != nil {\n',
 )
 ENROLLMENT_MAIN = 'cmd/enrollment-api/main.go'
+CONTROL_MAIN = 'cmd/control-api/main.go'
+CONTROL_ENTRY = 'cmd/control-api/local_trial_startup.go'
+CONTROL_BINDINGS = (
+    '\tconfig, policy, err := deviceprovisioning.NewLocalTrialPreparationClients(cfg.ConfigOrigin, cfg.PolicyOrigin, trust, cert, configPin, policyPin)\n',
+    '\tadmission, err := deviceprovisioning.NewLocalTrialAdmissionControl(check, layers.DB, trial.head, roots)\n',
+    '\tservice.LocalTrialAdmission = admission\n',
+    '\tif service.EnableLocalTrialPreflight(check) != nil ||\n',
+    '\t\tservice.InstallLocalTrialPreparation(trial.config, trial.policy) != nil || check.Err() != nil {\n',
+)
 STARTUP_BLOCKS = {
+    CONTROL_MAIN: (
+        '\tconfigurationPath := os.Getenv("SYN443_CONFIGURATION_CONFIG")\n'
+        '\ttrial, e := loadControlTrial(ctx, os.Getenv(controlTrialEnvironment), configurationPath, c, enrollment.PrivateFile, time.Now())\n'
+        '\tif e != nil {\n\t\treturn identity.ErrInvalid\n\t}\n',
+        '\tif configurationPath != "" {\n'
+        '\t\tcc, err := deviceprovisioning.ReadConfigurationRuntime(configurationPath)\n'
+        '\t\tif err != nil || !sameConfigurationPolicy(c, cc) {\n\t\t\treturn identity.ErrInvalid\n\t\t}\n'
+        '\t\tcheck, cancel := context.WithTimeout(ctx, 5*time.Second)\n'
+        '\t\tlayers, err := cc.LayerStore(check, store.DB, false)\n'
+        '\t\tcancel()\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n'
+        '\t\tservice, err := newConfigurationWithLocalTrial(ctx, layers, providers, c, cc, trial)\n'
+        '\t\tif err != nil {\n\t\t\treturn identity.ErrInvalid\n\t\t}\n',
+        '\t\tapi.Configurations = service.ControlAction\n',
+    ),
+    CONTROL_ENTRY: (
+        'const controlTrialEnvironment = "SYN443_LOCAL_TRIAL_CONTROL_CONFIG"\n',
+        'func loadControlTrial(ctx context.Context, path, configurationPath string, c catalog.RuntimeConfig, read func(string, int64) ([]byte, error), now time.Time) (*controlTrialStartup, error) {\n'
+        '\tif path == "" {\n\t\treturn nil, nil\n\t}\n'
+        '\tissuerOrigin, err := trialtransport.IssuerOrigin(c.Origin, c.Issuer, c.FixtureHTTP || c.FixtureLoopback)\n'
+        '\tif err != nil || now.IsZero() || !trialtransport.Paths(path, configurationPath) {\n'
+        '\t\treturn nil, identity.ErrInvalid\n\t}\n',
+        '\thead, err := loadControlSupportStatusEpoch(ctx, configurationPath, cfg.EpochFile)\n'
+        '\tif err != nil || head == nil || ctx.Err() != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n'
+        '\ttrust, cert, err := trialtransport.ClientTLS(ctx, read, cfg.CAFile, cfg.CertificateFile, cfg.KeyFile, now, configPin, policyPin)\n'
+        '\tif err != nil || ctx.Err() != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n' +
+        CONTROL_BINDINGS[0] +
+        '\tif err != nil || config == nil || policy == nil || ctx.Err() != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n'
+        '\treturn &controlTrialStartup{origin: cfg.Origin, issuer: cfg.Issuer, head: head, config: config, policy: policy}, nil\n'
+        '}\n',
+        'func newConfigurationWithLocalTrial(ctx context.Context, layers *enrollment.Store, providers catalog.VerifierGroup, c catalog.RuntimeConfig,\n'
+        '\tcc deviceprovisioning.ConfigurationRuntimeConfig, trial *controlTrialStartup) (*deviceprovisioning.ConfigurationControl, error) {\n'
+        '\tservice := &deviceprovisioning.ConfigurationControl{Store: layers, Verifier: providers, Origin: c.Origin, AssuranceACR: c.AssuranceACR, ConfigurationRequestVersion: cc.ConfigurationRequestVersion}\n'
+        '\tif trial == nil {\n\t\treturn service, nil\n\t}\n'
+        '\tif _, err := trialtransport.IssuerOrigin(c.Origin, c.Issuer, c.FixtureHTTP || c.FixtureLoopback); err != nil || ctx == nil || ctx.Err() != nil ||\n'
+        '\t\ttrial.origin != c.Origin || trial.issuer != c.Issuer || trial.head == nil || trial.config == nil || trial.policy == nil ||\n'
+        '\t\t!sameConfigurationPolicy(c, cc) || cc.ConfigurationRequestVersion != 2 || layers == nil || layers.DB == nil {\n'
+        '\t\treturn nil, identity.ErrInvalid\n\t}\n'
+        '\troots, err := cc.PublicRoots()\n\tif err != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n'
+        '\tcheck, cancel := context.WithTimeout(ctx, 5*time.Second)\n\tdefer cancel()\n' +
+        CONTROL_BINDINGS[1] +
+        '\tif err != nil || admission == nil || check.Err() != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n' +
+        CONTROL_BINDINGS[2] + CONTROL_BINDINGS[3] + CONTROL_BINDINGS[4] +
+        '\t\treturn nil, identity.ErrInvalid\n\t}\n\treturn service, nil\n}\n',
+    ),
     ENROLLMENT_MAIN: (
         '\ttrial, e := loadEnrollmentTrial(ctx, os.Getenv(enrollmentTrialEnvironment), c, enrollment.PrivateFile, time.Now())\n'
         '\tif e != nil {\n\t\treturn e\n\t}\n',
@@ -132,7 +198,14 @@ STARTUP_BLOCKS = {
     ),
 }
 DELIVERY_CLIENT_DECLARATION = 'func NewLocalTrialDeliveryClient(origin string, serverRoots *x509.CertPool, certificate tls.Certificate, serverPin [sha256.Size]byte) (enrollment.LocalTrialDeliverySource, error) {'
+PREPARATION_CLIENT_DECLARATION = 'func NewLocalTrialPreparationClients(configOrigin, policyOrigin string, serverRoots *x509.CertPool, certificate tls.Certificate, configPin, policyPin [sha256.Size]byte) (LocalTrialPreparationStage, LocalTrialPreparationStage, error) {'
+PREPARATION_INSTALL_DECLARATION = 'func (c *ConfigurationControl) InstallLocalTrialPreparation(config, policy LocalTrialPreparationStage) error {'
 STARTUP_DECLARATIONS = {
+    'internal/deviceprovisioning/local_trial_prepare_transport.go': (PREPARATION_CLIENT_DECLARATION,),
+    'internal/deviceprovisioning/local_trial_prepare.go': (PREPARATION_INSTALL_DECLARATION,),
+    'internal/deviceprovisioning/local_trial_protocol.go': (
+        'func (c *ConfigurationControl) EnableLocalTrialPreflight(ctx context.Context) error {',
+    ),
     'internal/enrollment/local_trial_device_admission.go': (
         'func (a *API) InstallLocalTrialWitness(ctx context.Context, head supportstatusauthority.EpochHead) error {',
         'func (a *API) InstallLocalTrialBootstrapWitness(ctx context.Context, head supportstatusauthority.EpochHead) error {',
@@ -148,21 +221,23 @@ STARTUP_DECLARATIONS = {
 
 
 def verify_startup_wiring(relative, source):
-    """Allow one ordered Enrollment startup, never an independent installer or alias."""
-    if relative == STARTUP_ENTRY:
+    """Only the explicit, complete Enrollment and Control startup paths may install a trial."""
+    control = relative in (CONTROL_MAIN, CONTROL_ENTRY)
+    if relative in (STARTUP_ENTRY, CONTROL_ENTRY):
         lines = source.splitlines(keepends=True)
         previous = -1
-        for binding in STARTUP_BINDINGS:
+        for binding in (CONTROL_BINDINGS if control else STARTUP_BINDINGS):
             assert lines.count(binding) == 1 and source.count(binding) == 1, 'Expected one exact trial startup binding'
             position = lines.index(binding)
             assert position > previous, 'Trial startup order changed'
             previous = position
     blocks = STARTUP_BLOCKS.get(relative, ())
     previous = -1
+    owner = 'Control' if control else 'Enrollment'
     for block in blocks:
-        assert source.count('\n' + block) == 1 and source.count(block) == 1, 'Expected one exact Enrollment startup block'
+        assert source.count('\n' + block) == 1 and source.count(block) == 1, f'Expected one exact {owner} startup block'
         position = source.index(block)
-        assert position > previous, 'Enrollment startup blocks reordered'
+        assert position > previous, f'{owner} startup blocks reordered'
         previous = position
     for block in blocks:
         source = source.replace(block, '', 1)
@@ -171,9 +246,22 @@ def verify_startup_wiring(relative, source):
     source = re.sub(r'(?m)^[ \t]*//[^\n]*', '', source)
     assert not re.search(r'\b(?:loadEnrollmentTrial|newEnrollmentAPIWithLocalTrial|enrollmentTrialEnvironment|SYN443_LOCAL_TRIAL_READER_CONFIG)\b',
                          source), 'Unexpected Enrollment startup reference'
-    assert not re.search(r'\b(?:InstallLocalTrial(?:BootstrapWitness|Witness|Delivery)|NewLocalTrial(?:AdmissionControl|DeliveryClient))\b',
+    assert not re.search(r'\b(?:loadControlTrial|newConfigurationWithLocalTrial|controlTrialEnvironment|SYN443_LOCAL_TRIAL_CONTROL_CONFIG)\b',
+                         source), 'Unexpected Control startup reference'
+    assert not re.search(r'\b(?:InstallLocalTrial(?:BootstrapWitness|Witness|Delivery|Preparation)|NewLocalTrial(?:AdmissionControl|DeliveryClient|PreparationClients)|EnableLocalTrialPreflight)\b',
                          source), 'Unexpected runtime installation'
+    assert not re.search(r'\bLocalTrialAdmission\s*(?:[,:]|=(?!=))', source), 'Unexpected trial admission assignment'
+    if relative.startswith('cmd/'):
+        assert not re.search(r'\bLocalTrialAdmission\b|\.\s*ControlAction\b|\bConfigurationControl\s*\{|\bapi\s*\.\s*Configurations\s*=(?!=)', source), 'Unexpected Control service wiring'
+    if relative == CONTROL_ENTRY:
+        assert not re.search(r'\breturn\s+service\b|\bfunc\s+init\s*\(', source), 'Unexpected trial service exposure'
     return source
+
+
+def verify_startup_files(root):
+    for path in STARTUP_BLOCKS:
+        owner = 'Control' if path in (CONTROL_MAIN, CONTROL_ENTRY) else 'Enrollment'
+        assert (root / path).is_file(), f'Missing trial {owner} startup'
 
 
 def verify_source(root):
@@ -184,7 +272,7 @@ def verify_source(root):
     workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
     assert all(workflow.count(marker) == 1 for marker in MARKERS), 'Admission or prior gate missing'
     assert (root / 'tools/test_invitations.sh').read_text(encoding='utf-8').count('LocalTrialAdmissionOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1
-    assert all((root / p).is_file() for p in STARTUP_BLOCKS), 'Missing trial Enrollment startup'
+    verify_startup_files(root)
     for path in root.rglob('*.go'):
         if not path.name.endswith('_test.go'):
             verify_startup_wiring(path.relative_to(root).as_posix(), path.read_text(encoding='utf-8'))

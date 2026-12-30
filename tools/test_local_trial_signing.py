@@ -3,7 +3,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_local_trial_admission import ENROLLMENT_MAIN, STARTUP_BINDINGS, STARTUP_ENTRY
+from check_local_trial_admission import (
+    CONTROL_BINDINGS, CONTROL_ENTRY, CONTROL_MAIN, ENROLLMENT_MAIN, STARTUP_BINDINGS, STARTUP_BLOCKS, STARTUP_ENTRY,
+)
 from check_local_trial_signing import COVERAGE, FACTORY_BINDINGS, FACTORY_ENTRY, OWNER_DDL, OWNER_ENTRY, PREFIX, PREPARATION, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_read_wiring, verify_source
 
 
@@ -70,7 +72,8 @@ class TrialSigningEvidenceTest(unittest.TestCase):
 
     def copy_sources(self, target):
         root = Path(__file__).resolve().parent.parent
-        paths = list(PREPARATION) + [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, READER_ENTRY, FACTORY_ENTRY, STARTUP_ENTRY, ENROLLMENT_MAIN, 'tools/test_invitations.sh']
+        paths = list(PREPARATION) + [path for group in REQUIRED.values() for path in group]
+        paths += ['.github/workflows/ci.yml', OWNER_ENTRY, READER_ENTRY, FACTORY_ENTRY, *STARTUP_BLOCKS, 'tools/test_invitations.sh']
         for name in paths:
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +159,51 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                     'owner.NewLocalTrialDeliveryClient', 'owner.NewLocalTrialDelivery', 'api.InstallLocalTrialReview'):
             with self.subTest(ref=ref), self.assertRaises(AssertionError):
                 verify_read_wiring(STARTUP_ENTRY, source + f'\nvar extra = {ref}\n')
+
+    def test_control_contract_checks_the_exact_opt_in_and_no_method_capture(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in (CONTROL_MAIN, CONTROL_ENTRY):
+            source = (root / name).read_text(encoding='utf-8')
+            verify_read_wiring(name, source)
+            for other in (ENROLLMENT_MAIN, STARTUP_ENTRY, 'cmd/other/local_trial_startup.go', 'internal/misplaced.go'):
+                with self.subTest(name=name, other=other), self.assertRaises(AssertionError):
+                    verify_read_wiring(other, source)
+            for ref in ('loadControlTrial', 'newConfigurationWithLocalTrial', 'owner.NewLocalTrialAdmissionControl',
+                        'service.EnableLocalTrialPreflight', 'owner.NewLocalTrialPreparationClients',
+                        'service.InstallLocalTrialPreparation', 'service.LocalTrialAdmission', 'service.ControlAction'):
+                with self.subTest(name=name, ref=ref), self.assertRaises(AssertionError):
+                    verify_read_wiring(name, source + f'\nvar extra = {ref}\n')
+            with self.assertRaises(AssertionError):
+                verify_read_wiring(name, source + '\napi.Configurations = other\n')
+            if name == CONTROL_ENTRY:
+                for binding in CONTROL_BINDINGS:
+                    for changed in (source.replace(binding, ''), source + binding):
+                        with self.subTest(binding=binding), self.assertRaises(AssertionError):
+                            verify_read_wiring(name, changed)
+
+    def test_control_startup_never_installs_a_signer_reader_or_listener(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            verify_source(target)
+            startup = target / CONTROL_ENTRY
+            source = startup.read_text(encoding='utf-8')
+            startup.unlink()
+            with self.assertRaisesRegex(AssertionError, 'Missing trial Control startup'):
+                verify_source(target)
+            for ref in ('NewLocalTrialPreparationClients', 'InstallLocalTrialPreparation',
+                        'NewLocalTrialConfigPreparation', 'NewLocalTrialPolicyPreparation',
+                        'NewLocalTrialPreparationServer', 'NewLocalTrialDeliveryServer',
+                        'NewLocalTrialConfigSignerFactory', 'NewLocalTrialPolicyIssuerFactory',
+                        'NewLocalTrialReaderFactory', 'NewLocalTrialDeliveryClient', 'InstallLocalTrialDelivery'):
+                startup.write_text(source + f'\nvar extra = owner.{ref}\n', encoding='utf-8')
+                with self.subTest(ref=ref), self.assertRaises(AssertionError):
+                    verify_source(target)
+            startup.write_text(source, encoding='utf-8')
+            other = startup.with_name('other.go')
+            other.write_text(source, encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                verify_source(target)
 
     def test_enrollment_startup_cannot_enable_additional_trial_owners(self):
         with tempfile.TemporaryDirectory() as temp:
