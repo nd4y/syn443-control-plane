@@ -320,3 +320,37 @@ func TestSQLStoredLayersRolesImmutabilityAndLatePrivilegeContamination(t *testin
 		t.Fatal("proposal logging")
 	}
 }
+
+func TestSQLProfileOriginAccessIsLimitedToPublisher(t *testing.T) {
+	ctx := t.Context()
+	for _, probe := range []struct {
+		name, grant, restore string
+		db                   *sql.DB
+		publisher            bool
+	}{
+		{"read-recipient", "GRANT SELECT(device) ON managed_configuration_layer_profile_refs TO syn443_control_api", "REVOKE SELECT(device) ON managed_configuration_layer_profile_refs FROM syn443_control_api", fixtureControl, false},
+		{"update-index", "GRANT UPDATE(profile_id) ON managed_configuration_profile_refs TO syn443_identity_publisher", "REVOKE UPDATE(profile_id) ON managed_configuration_profile_refs FROM syn443_identity_publisher", fixtureSigner, true},
+		{"missing-write", "REVOKE INSERT ON managed_configuration_layer_profile_refs FROM syn443_identity_publisher", "GRANT INSERT ON managed_configuration_layer_profile_refs TO syn443_identity_publisher", fixtureSigner, true},
+		{"missing-marker", "REVOKE UPDATE(indexed_layer_revision) ON managed_configuration_heads FROM syn443_identity_publisher", "GRANT UPDATE(indexed_layer_revision) ON managed_configuration_heads TO syn443_identity_publisher", fixtureSigner, true},
+	} {
+		t.Run(probe.name, func(t *testing.T) {
+			if err := ConfigurationRuntimeRole(ctx, probe.db, probe.publisher); err != nil {
+				t.Fatal("baseline", err)
+			}
+			if _, err := fixtureOwner.Exec(probe.grant); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if _, err := fixtureOwner.Exec(probe.restore); err != nil {
+					t.Fatal(err)
+				}
+				if err := ConfigurationRuntimeRole(ctx, probe.db, probe.publisher); err != nil {
+					t.Fatal("restore", err)
+				}
+			})
+			if err := ConfigurationRuntimeRole(ctx, probe.db, probe.publisher); !errors.Is(err, enrollment.ErrDenied) {
+				t.Fatal("unexpected access to the profile index", err)
+			}
+		})
+	}
+}

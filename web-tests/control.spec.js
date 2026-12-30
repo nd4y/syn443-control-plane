@@ -1329,6 +1329,7 @@ test('retirement treats malformed and missing impact as unknown and labels incom
  state.impact={profileIds:['profile-a'],incomplete:true,publishedReferences:2,layerReferences:1};
  await reload.click();
  await expect(summary).toContainText('не менее 2');await expect(summary).toContainText('Могут быть другие зависимости');
+ await expect(summary).toContainText('Учтённые ссылки в слоях - не менее 1.');
  await expect(page.locator('#source-replace')).toBeHidden();
  await confirm.check();await expect(save).toBeEnabled();
  await enabled.check();await expect(page.locator('#source-retire')).toBeHidden();

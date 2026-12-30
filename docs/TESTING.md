@@ -124,8 +124,17 @@ has separate checks for dependency visibility, local replacement and disablement
   result and rejection of a 5,001st distinct ID without a partial response.
 - `TestSQLPublishedReferencesProtectSourceUntilRouteReplacement` follows a
   published chain through replacement and candidate approval. It checks a
-  shared profile on two devices, a separate layer reference, incomplete
+  shared profile on two devices, independent catalog references, incomplete
   indexing and omission of recipient and layer identifiers.
+- Static and adaptive origin tests cover split field ownership, repeated
+  aliases, swapped recipients and layer revision mismatches.
+  `TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal` also exercises
+  origin recovery on a previously indexed device without changing approval.
+- `TestSQLProfileOriginAccessIsLimitedToPublisher` checks unexpected API
+  column reads, publisher updates and missing index privileges. The SQL
+  publication test injects an error on origin insertion and checks that no
+  partial indexes, approvals or assignments survive. The owner upgrade test
+  checks rollback and a second application of the schema.
 - `TestSQLResourceBindingBelongsToItsSourceOwner` covers stopping a bound
   source after its panel stops, including expiry, revision conflicts, replay,
   job cancellation, missing grants, credential changes and attempted renewal.

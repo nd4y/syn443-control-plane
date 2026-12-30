@@ -245,6 +245,32 @@ CREATE OR REPLACE VIEW catalog_published_references AS
  SELECT r.source_id,r.profile_id FROM managed_configuration_profile_refs r JOIN managed_configuration_heads h USING(device)
  WHERE h.indexed_profile_revision=h.revision
  UNION ALL SELECT NULL::text,NULL::text WHERE EXISTS(SELECT 1 FROM managed_configuration_heads WHERE indexed_profile_revision<>revision);
+-- Index the contributing layer versions independently of the older device
+-- projection. Older installations already have valid device/profile rows.
+-- A stale layer stamp must not discard those or require a new publication.
+ALTER TABLE managed_configuration_heads ADD COLUMN IF NOT EXISTS indexed_layer_revision bigint NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS managed_configuration_origin_pending ON managed_configuration_heads(profile_retry_after_ms,device)
+ WHERE indexed_profile_revision<>revision OR indexed_layer_revision<>revision;
+CREATE TABLE IF NOT EXISTS managed_configuration_layer_profile_refs(
+ device text NOT NULL,source_id text NOT NULL,profile_id text NOT NULL,
+ kind text NOT NULL CHECK(kind IN('template','group','user','device','local')),
+ id text NOT NULL,revision bigint NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
+ PRIMARY KEY(device,source_id,profile_id,kind,id,revision),
+ FOREIGN KEY(device,source_id,profile_id) REFERENCES managed_configuration_profile_refs(device,source_id,profile_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS managed_configuration_origin_source
+ ON managed_configuration_layer_profile_refs(source_id,profile_id,kind,id,revision);
+-- Aggregate by immutable origin before removing identifiers. A template used
+-- by several devices contributes once for each profile in that revision.
+CREATE OR REPLACE VIEW catalog_assigned_layer_references AS
+ SELECT source_id,profile_id FROM (
+  SELECT DISTINCT r.source_id,r.profile_id,r.kind,r.id,r.revision
+  FROM managed_configuration_layer_profile_refs r JOIN managed_configuration_heads h USING(device)
+  WHERE h.indexed_profile_revision=h.revision AND h.indexed_layer_revision=h.revision
+ ) origins
+ UNION ALL SELECT NULL::text,NULL::text WHERE EXISTS(
+  SELECT 1 FROM managed_configuration_heads WHERE indexed_profile_revision<>revision OR indexed_layer_revision<>revision
+ );
 -- Administrative requests only. These rows authorize neither capture nor upload.
 CREATE TABLE IF NOT EXISTS managed_diagnostic_windows(
  id text PRIMARY KEY, device text NOT NULL REFERENCES identity_devices(id) ON DELETE CASCADE,

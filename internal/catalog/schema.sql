@@ -184,4 +184,11 @@ DO $$BEGIN
    EXECUTE 'CREATE VIEW catalog_published_references AS SELECT NULL::text AS source_id,NULL::text AS profile_id WHERE EXISTS (SELECT 1 FROM managed_configuration_heads)';
   END IF;
  END IF;
+ IF to_regclass('public.catalog_assigned_layer_references') IS NULL THEN
+  IF to_regclass('public.managed_configuration_heads') IS NULL THEN
+   EXECUTE 'CREATE VIEW catalog_assigned_layer_references AS SELECT NULL::text AS source_id,NULL::text AS profile_id WHERE false';
+  ELSE
+   EXECUTE 'CREATE VIEW catalog_assigned_layer_references AS SELECT NULL::text AS source_id,NULL::text AS profile_id WHERE EXISTS (SELECT 1 FROM managed_configuration_heads)';
+  END IF;
+ END IF;
 END$$;

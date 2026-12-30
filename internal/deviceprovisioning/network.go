@@ -100,28 +100,35 @@ func adaptiveNetworkAvailable(plan configuration.NetworkPlan, target enrollment.
 // Own and sort one selection for the entire compilation. The separate532
 // lane is only used with a validated <=500 adaptive and <=32 static plan.
 func networkSelectionReferences(plan configuration.NetworkPlan) ([]catalog.ProfileReference, error) {
+	refs, _, err := networkReferencePaths(plan)
+	return refs, err
+}
+
+// Keep each contributing leaf, including aliases of an already selected pair.
+func networkReferencePaths(plan configuration.NetworkPlan) ([]catalog.ProfileReference, map[catalog.ProfileReference][]string, error) {
 	if len(plan.Graph.Profiles) > 32 {
-		return nil, configuration.ErrInvalid
+		return nil, nil, configuration.ErrInvalid
 	}
 	refs := []catalog.ProfileReference{}
-	seen := map[catalog.ProfileReference]bool{}
-	add := func(ref configuration.ProfileReference) {
+	paths := map[catalog.ProfileReference][]string{}
+	add := func(ref configuration.ProfileReference, fields ...string) {
 		value := catalog.ProfileReference{SourceID: ref.SourceID, ProfileID: ref.ProfileID}
-		if !seen[value] {
+		if _, seen := paths[value]; !seen {
 			refs = append(refs, value)
-			seen[value] = true
 		}
+		paths[value] = append(paths[value], fields...)
 	}
-	for _, ref := range plan.Graph.Profiles {
-		add(ref)
+	for tag, ref := range plan.Graph.Profiles {
+		base := "/graph/profiles/" + tag
+		add(ref, base+"/sourceId", base+"/profileId")
 	}
 	if plan.Adaptive != nil {
 		decoded, err := configuration.DecodeAdaptivePlan(*plan.Adaptive, plan.Graph)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, ref := range decoded.Bindings() {
-			add(ref)
+			add(ref, "/adaptive/bindingsB64")
 		}
 	}
 	limit := 64
@@ -129,7 +136,7 @@ func networkSelectionReferences(plan configuration.NetworkPlan) ([]catalog.Profi
 		limit = 532
 	}
 	if len(refs) > limit {
-		return nil, configuration.ErrInvalid
+		return nil, nil, configuration.ErrInvalid
 	}
 	sort.Slice(refs, func(i, j int) bool {
 		if refs[i].SourceID == refs[j].SourceID {
@@ -137,7 +144,7 @@ func networkSelectionReferences(plan configuration.NetworkPlan) ([]catalog.Profi
 		}
 		return refs[i].SourceID < refs[j].SourceID
 	})
-	return refs, nil
+	return refs, paths, nil
 }
 
 func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.ConfigurationTarget, now time.Time) (*enrollment.PreparedConfiguration, error) {
@@ -199,7 +206,7 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 	}
 	// Duplicate graph aliases may address one immutable source profile. Sort
 	// and deduplicate before SQL selection to keep lock acquisition stable.
-	refs, e := networkSelectionReferences(plan)
+	refs, origins, e := networkProfileOrigins(plan, effective)
 	if e != nil {
 		return nil, e
 	}
@@ -308,7 +315,7 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 	return &enrollment.PreparedConfiguration{EngineConfig: compiled.EngineConfig, Activation: compiled.Activation,
 		MeasurementContext:   measurements,
 		RequiredCapabilities: required, AlgorithmRevision: algorithmRevision, DecisionProgram: decisionProgram, UntilMs: until, Source: approved.Source,
-		Fence: &networkFence{layers: approved.Fence, sources: selection, untilMs: until}}, nil
+		Fence: &networkFence{layers: approved.Fence, sources: selection, origins: origins, untilMs: until}}, nil
 }
 
 // The restricted option commits the device to both transports. Never trim an
@@ -343,6 +350,7 @@ func networkMode(mode string) bool {
 type networkFence struct {
 	layers  enrollment.ApprovalFence
 	sources *catalog.PreparedSelection
+	origins profileOrigins
 	untilMs int64
 }
 

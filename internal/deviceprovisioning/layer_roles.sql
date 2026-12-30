@@ -32,8 +32,8 @@ GRANT INSERT(actor,family,request_id,action,body_hash,protocol_version,target_ki
 REVOKE UPDATE,DELETE ON managed_configuration_operations FROM syn443_control_api;
 REVOKE ALL ON managed_configuration_operation_counters FROM syn443_control_api,syn443_identity_publisher;
 
-GRANT SELECT,INSERT,DELETE ON managed_configuration_profile_refs TO syn443_identity_publisher;
-GRANT UPDATE(indexed_profile_revision,profile_retry_after_ms) ON managed_configuration_heads TO syn443_identity_publisher;
+GRANT SELECT,INSERT,DELETE ON managed_configuration_profile_refs,managed_configuration_layer_profile_refs TO syn443_identity_publisher;
+GRANT UPDATE(indexed_profile_revision,indexed_layer_revision,profile_retry_after_ms) ON managed_configuration_heads TO syn443_identity_publisher;
 
 REVOKE ALL ON managed_diagnostic_windows FROM PUBLIC;
 GRANT SELECT,DELETE ON managed_diagnostic_windows TO syn443_control_api;

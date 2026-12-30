@@ -94,7 +94,8 @@ func conflictPublishedState(t *testing.T, device string) string {
 	if err := fixtureOwner.QueryRowContext(t.Context(), `SELECT encode(sha256(convert_to(jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(h) ORDER BY kind,id) FROM managed_configuration_layer_heads h),
  (SELECT jsonb_agg(to_jsonb(v) ORDER BY kind,id,revision) FROM managed_configuration_layer_versions v),
- (SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)) FROM catalog_published_references r)
+ (SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)) FROM catalog_published_references r),
+ (SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)) FROM managed_configuration_layer_profile_refs r)
  )::text,'UTF8')),'hex')`).Scan(&digest); err != nil || digest == "" {
 		t.Fatal("snapshot layer, approval version and source-reference effects", err)
 	}

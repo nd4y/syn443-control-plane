@@ -223,6 +223,8 @@ func (c *configurationWorkerConn) QueryContext(ctx context.Context, query string
 			return row(c.owner.role, c.owner.role, false, int64(0))
 		}
 		return row(c.owner.role, c.owner.role, false)
+	case strings.HasPrefix(query, "SELECT bool_and(") && strings.Contains(query, "managed_configuration_layer_profile_refs") && len(args) == 1:
+		return row(args[0].Value == true)
 	case strings.HasPrefix(query, "SELECT has_table_privilege(current_user,$1::text") && len(args) == 1:
 		table, _ := args[0].Value.(string)
 		switch table {

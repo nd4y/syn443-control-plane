@@ -158,6 +158,63 @@ func TestSQLPublishedReferencesSurviveProfileRenameAndReorder(t *testing.T) {
 	}
 }
 
+func sourcePreviewCheck(t *testing.T, n networkFixture, c *ConfigurationControl, hidden ...string) func(string, int64, int64, bool, ...string) {
+	t.Helper()
+	_, call := configurationHTTPCaller(t, n, c)
+	hidden = append(hidden, n.target.Device, "foreign-profile", "foreign-layer")
+	return func(stage string, published, layers int64, incomplete bool, profiles ...string) {
+		t.Helper()
+		raw := call("source.get", stage, map[string]string{"id": n.source.ID}, 200)
+		var detail catalog.SourceDetail
+		if err := json.Unmarshal(raw, &detail); err != nil {
+			t.Fatal("invalid source detail", err)
+		}
+		refs := detail.RouteDependencies
+		slices.Sort(profiles)
+		if refs.ProfileIDs == nil || refs.Incomplete != incomplete || refs.PublishedReferences != published || refs.LayerReferences != layers ||
+			!slices.Equal(refs.ProfileIDs, profiles) {
+			t.Fatal("unexpected dependency preview", stage, refs.PublishedReferences, refs.LayerReferences, refs.Incomplete)
+		}
+		for _, id := range hidden {
+			if bytes.Contains(raw, []byte(id)) {
+				t.Fatal("source preview exposed unrelated or recipient metadata", stage)
+			}
+		}
+	}
+}
+
+// Each of these fixtures expects every listed layer to own a leaf of every
+// listed profile. Check the stored identities as well as the public counts.
+func assertLayerProfileOrigins(t *testing.T, n networkFixture, layers []configuration.Layer, profiles ...string) {
+	t.Helper()
+	type origin struct {
+		source, profile, kind, id string
+		revision                  int64
+	}
+	want := make(map[origin]bool)
+	for _, layer := range layers {
+		for _, profile := range profiles {
+			want[origin{n.source.ID, profile, layer.Kind, layer.ID, layer.Revision}] = true
+		}
+	}
+	rows, err := fixtureOwner.Query(`SELECT source_id,profile_id,kind,id,revision
+		FROM managed_configuration_layer_profile_refs WHERE device=$1`, n.target.Device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row origin
+		if err := rows.Scan(&row.source, &row.profile, &row.kind, &row.id, &row.revision); err != nil || !want[row] {
+			t.Fatal("unexpected or repeated assigned layer origin", err)
+		}
+		delete(want, row)
+	}
+	if err := rows.Err(); err != nil || len(want) != 0 {
+		t.Fatal("missing assigned layer origins", len(want), err)
+	}
+}
+
 func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) {
 	ctx := context.Background()
 	n, c, p, publisher := layerPublisherFixture(t)
@@ -202,32 +259,14 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 		t.Fatal("missing graph layer")
 	}
 	setGraph()
+	const secondDevice = "synthetic-second-recipient"
+	const layer = "synthetic-private-layer"
+	assertPreview := sourcePreviewCheck(t, n, c, secondDevice, layer, p.Bundles[0].Layers[0].ID)
 	preview := prepareLayerPreview(t, n, c, p, publisher, "initial route preview")
+	assertPreview("unpublished-chain", 0, 0, false)
 	queueLayerPublish(t, n, c, preview, "initial route publish")
 	if err := publisher.RunOnce(ctx, n.f.now.Add(time.Second)); err != nil {
 		t.Fatal(err)
-	}
-	_, call := configurationHTTPCaller(t, n, c)
-	const secondDevice = "synthetic-second-recipient"
-	const layer = "synthetic-private-layer"
-	assertPreview := func(stage string, published, layers int64, incomplete bool, profiles ...string) {
-		t.Helper()
-		raw := call("source.get", stage, map[string]string{"id": n.source.ID}, 200)
-		var detail catalog.SourceDetail
-		if err := json.Unmarshal(raw, &detail); err != nil {
-			t.Fatal("invalid source detail", err)
-		}
-		refs := detail.RouteDependencies
-		slices.Sort(profiles)
-		if refs.Incomplete != incomplete || refs.PublishedReferences != published || refs.LayerReferences != layers ||
-			!slices.Equal(refs.ProfileIDs, profiles) {
-			t.Fatal("unexpected dependency preview", stage, refs.PublishedReferences, refs.LayerReferences, refs.Incomplete)
-		}
-		for _, hidden := range []string{n.target.Device, secondDevice, layer, "foreign-profile"} {
-			if bytes.Contains(raw, []byte(hidden)) {
-				t.Fatal("source preview exposed unrelated or recipient metadata", stage)
-			}
-		}
 	}
 	assertRefs := func(wantEntry, wantExit int) {
 		t.Helper()
@@ -238,7 +277,8 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 		}
 	}
 	assertRefs(1, 1)
-	assertPreview("published-chain", 2, 0, false, entry.ProfileID, n.ref.ProfileID)
+	assertLayerProfileOrigins(t, n, p.Bundles[0].Layers, entry.ProfileID, n.ref.ProfileID)
+	assertPreview("published-chain", 2, 2, false, entry.ProfileID, n.ref.ProfileID)
 
 	// One missing profile out of six is below the mass-removal threshold.
 	n.f.now = n.f.now.Add(2 * time.Second)
@@ -267,13 +307,15 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 	graph.Final = "exit"
 	setGraph()
 	preview = prepareLayerPreview(t, n, c, p, publisher, "replacement route preview")
+	assertPreview("unpublished-replacement", 2, 2, false, entry.ProfileID, n.ref.ProfileID)
 	queueLayerPublish(t, n, c, preview, "replacement route publish")
 	if err = publisher.RunOnce(ctx, n.f.now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	n.f.now = n.f.now.Add(2 * time.Second)
 	assertRefs(0, 1)
-	assertPreview("replacement-chain", 1, 0, false, n.ref.ProfileID)
+	assertLayerProfileOrigins(t, n, p.Bundles[0].Layers, n.ref.ProfileID)
+	assertPreview("replacement-chain", 1, 1, false, n.ref.ProfileID)
 	approved, err := n.api.ReviewSnapshot(ctx, n.actor, review, "approved-removal", n.f.now)
 	if err != nil || approved.State != "active" {
 		t.Fatal("old reference survived current route replacement", err)
@@ -283,22 +325,45 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 		t.Fatal("review did not promote the exact candidate", err)
 	}
 	assertRefs(0, 1)
-	assertPreview("retired-entry", 1, 0, false, n.ref.ProfileID)
+	assertPreview("retired-entry", 1, 1, false, n.ref.ProfileID)
 
-	// A second head references the same exit. Its unrelated source must not
-	// change the preview, and a layer can independently reference that exit.
+	// Copy the real template assignment to a second head. Its device revision
+	// is different, but the template revision and profile are shared.
 	seedConfigurationDevice(t, storedLayersFixture{n: n}, secondDevice, true)
 	if _, err := fixtureOwner.Exec(`WITH extra AS (
 		INSERT INTO managed_configuration_versions(device,revision,owner,jkt,grant_hash,actor,preview,body_hash,approved_at_ms,approval_receipt)
 		SELECT d.id,1,d.owner,d.jkt,v.grant_hash,v.actor,v.preview,v.body_hash,v.approved_at_ms,decode(repeat('00',29),'hex')
 		FROM managed_configuration_versions v JOIN identity_devices d ON d.id=$2 WHERE v.device=$1 AND v.revision=2
 		RETURNING device,revision,body_hash
-	) INSERT INTO managed_configuration_heads(device,revision,body_hash,indexed_profile_revision)
-	SELECT device,revision,body_hash,revision FROM extra`, n.target.Device, secondDevice); err != nil {
+	) INSERT INTO managed_configuration_heads(device,revision,body_hash,indexed_profile_revision,indexed_layer_revision)
+	SELECT device,revision,body_hash,revision,revision FROM extra`, n.target.Device, secondDevice); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixtureOwner.Exec(`INSERT INTO managed_configuration_profile_refs(device,source_id,profile_id)
 		VALUES($1,$2,$3),($1,'foreign-source','foreign-profile')`, secondDevice, n.source.ID, n.ref.ProfileID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtureOwner.Exec(`INSERT INTO managed_configuration_layer_profile_refs(device,source_id,profile_id,kind,id,revision)
+		SELECT $1,source_id,profile_id,kind,id,revision FROM managed_configuration_layer_profile_refs WHERE device=$2`,
+		secondDevice, n.target.Device); err != nil {
+		t.Fatal(err)
+	}
+	assertRefs(0, 2)
+	assertPreview("shared-template", 2, 1, false, n.ref.ProfileID)
+
+	// A recipient still using the older template revision contributes its
+	// own reference, even though its profile and template ID are unchanged.
+	if _, err := fixtureOwner.Exec(`UPDATE managed_configuration_layer_profile_refs SET revision=1
+		WHERE device=$1 AND kind='template' AND revision=2`, secondDevice); err != nil {
+		t.Fatal(err)
+	}
+	assertPreview("two-template-revisions", 2, 2, false, n.ref.ProfileID)
+
+	// A different origin for the same pair does count. An unrelated source
+	// does not, and the separate manual registry still contributes one link.
+	if _, err := fixtureOwner.Exec(`INSERT INTO managed_configuration_layer_profile_refs(device,source_id,profile_id,kind,id,revision)
+		VALUES($1,$2,$3,'device',$1,1),($1,'foreign-source','foreign-profile','template','foreign-layer',1)`,
+		secondDevice, n.source.ID, n.ref.ProfileID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_dependencies(owner,layer_id,layer_revision,source_id,profile_id)
@@ -306,15 +371,20 @@ func TestSQLPublishedReferencesProtectSourceUntilRouteReplacement(t *testing.T) 
 		t.Fatal(err)
 	}
 	assertRefs(0, 2)
-	assertPreview("shared-exit", 2, 1, false, n.ref.ProfileID)
+	assertPreview("shared-exit", 2, 4, false, n.ref.ProfileID)
 
-	// A legacy writer invalidates the second index. The first head is still
-	// known, so show the lower bound without counting stale rows or the marker.
-	if _, err := fixtureOwner.Exec(`UPDATE managed_configuration_heads SET indexed_profile_revision=0 WHERE device=$1`, secondDevice); err != nil {
+	// Either stale marker hides both origins on the second head. The first
+	// template and the manual link remain. Device counts have their own fence.
+	if _, err := fixtureOwner.Exec(`UPDATE managed_configuration_heads SET indexed_layer_revision=0 WHERE device=$1`, secondDevice); err != nil {
+		t.Fatal(err)
+	}
+	assertRefs(0, 2)
+	assertPreview("partial-layer-index", 2, 2, true, n.ref.ProfileID)
+	if _, err := fixtureOwner.Exec(`UPDATE managed_configuration_heads SET indexed_profile_revision=0,indexed_layer_revision=revision WHERE device=$1`, secondDevice); err != nil {
 		t.Fatal(err)
 	}
 	assertRefs(0, 1)
-	assertPreview("partial-index", 1, 1, true, n.ref.ProfileID)
+	assertPreview("partial-index", 1, 2, true, n.ref.ProfileID)
 }
 
 func TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal(t *testing.T) {
@@ -326,17 +396,42 @@ func TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal(t *testing.T) {
 				seedAdaptiveAvailability(t, &n)
 				configureAdaptiveNetworkFixture(t, &n, adaptiveAuthorityPlan(t, []configuration.ProfileReference{n.ref}))
 				p.Bundles[0].Layers = n.approved.Layers
+			} else {
+				// Both static aliases use the same pair. The template owns each
+				// sourceId and the device explicitly sets both profileId leaves.
+				profile, err := json.Marshal(n.ref.ProfileID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Bundles[0].Layers = append(p.Bundles[0].Layers, configuration.Layer{
+					Kind: "device", ID: n.target.Device, Revision: 1,
+					Changes: []configuration.Change{
+						{Path: "/graph/profiles/alias/profileId", Operation: "set", Value: profile},
+						{Path: "/graph/profiles/proxy/profileId", Operation: "set", Value: profile},
+					},
+				})
+			}
+			layers := p.Bundles[0].Layers
+			assertPreview := sourcePreviewCheck(t, n, c, layers[0].ID)
+			checkCurrent := func(stage string) {
+				t.Helper()
+				assertLayerProfileOrigins(t, n, layers, n.ref.ProfileID)
+				assertPreview(stage, 1, int64(len(layers)), false, n.ref.ProfileID)
 			}
 			preview := prepareLayerPreview(t, n, c, p, publisher, "historical preview")
 			queueLayerPublish(t, n, c, preview, "historical publication")
 			if err := publisher.RunOnce(ctx, n.f.now.Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
+			checkCurrent("original-origins")
 			var before, after string
 			readReceipt := func(dst *string) {
 				t.Helper()
-				if err := fixtureOwner.QueryRow(`SELECT concat_ws(':',v.revision,v.body_hash,v.approved_at_ms,p.expires_at_ms,d.refresh_after,d.jkt)
-					FROM managed_configuration_versions v JOIN managed_configuration_previews p ON p.id=v.preview JOIN identity_devices d ON d.id=v.device WHERE v.device=$1`, n.target.Device).Scan(dst); err != nil {
+				if err := fixtureOwner.QueryRow(`SELECT concat_ws(':',v.revision,v.body_hash,v.approved_at_ms,p.expires_at_ms,d.refresh_after,d.jkt,
+					(SELECT count(*) FROM managed_configuration_versions WHERE device=h.device))
+					FROM managed_configuration_heads h JOIN managed_configuration_versions v USING(device,revision,body_hash)
+					JOIN managed_configuration_previews p ON p.id=v.preview JOIN identity_devices d ON d.id=v.device
+					WHERE h.device=$1`, n.target.Device).Scan(dst); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -348,6 +443,8 @@ func TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal(t *testing.T) {
 			if err := fixtureSourceWorker.QueryRow(`SELECT EXISTS(SELECT FROM catalog_published_references WHERE source_id IS NULL)`).Scan(&unknown); err != nil || !unknown {
 				t.Fatal("missing legacy fence", err)
 			}
+			assertLayerProfileOrigins(t, n, nil)
+			assertPreview("missing-profile-index", 0, 0, true)
 			// An idle normal worker can recover a head after the preview and plan expired.
 			if err := publisher.RunOnce(ctx, n.f.now.Add(48*time.Hour)); err != nil {
 				t.Fatal(err)
@@ -360,6 +457,28 @@ func TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal(t *testing.T) {
 			readReceipt(&after)
 			if before != after {
 				t.Fatal("backfill changed an approval, device or clock")
+			}
+			checkCurrent("recovered-origins")
+
+			// A previously indexed deployment can have a complete profile index
+			// and a missing layer marker. Stale rows must neither leak into the
+			// view nor survive the worker's replacement of this head's origins.
+			if _, err := fixtureOwner.Exec(`UPDATE managed_configuration_heads SET indexed_layer_revision=0
+				WHERE device=$1 AND indexed_profile_revision=revision AND indexed_layer_revision=revision`, n.target.Device); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fixtureOwner.Exec(`INSERT INTO managed_configuration_layer_profile_refs(device,source_id,profile_id,kind,id,revision)
+				VALUES($1,$2,$3,'template','foreign-layer',1)`, n.target.Device, n.ref.SourceID, n.ref.ProfileID); err != nil {
+				t.Fatal(err)
+			}
+			assertPreview("missing-layer-index", 1, 0, true, n.ref.ProfileID)
+			if err := publisher.RunOnce(ctx, n.f.now.Add(48*time.Hour+time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			checkCurrent("recovered-layer-only")
+			readReceipt(&after)
+			if before != after {
+				t.Fatal("layer-only recovery changed the publication, approval, device or clock")
 			}
 		})
 	}
