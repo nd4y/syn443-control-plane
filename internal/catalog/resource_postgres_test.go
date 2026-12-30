@@ -172,6 +172,7 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	beforeStop := mustSourceImpact(t, api, admin, first.ID, now)
 	panel, impact, err := api.GetResource(ctx, admin, resource.ID, now)
 	if err != nil || impact.Sources != 2 {
 		t.Fatal("missing bound sources", err)
@@ -183,11 +184,15 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The source read grant is sufficient for the flag, even before resources.bind.
-	if current, err := api.sourceDetail(ctx, reader, first.ID, now); err != nil || !current.ResourceDisabled || current.State != "resource_disabled" || !current.Enabled {
+	if current, err := api.GetSourceDetail(ctx, reader, first.ID, now); err != nil || !current.ResourceDisabled || current.State != "resource_disabled" || !current.Enabled {
 		t.Fatal("stopped panel missing from bound source", err)
 	}
 	retire := first
 	retire.Enabled, retire.Revision = false, stored.Revision
+	reviewed := mustSourceImpact(t, api, admin, first.ID, now)
+	if _, err = api.PutReviewedSource(ctx, admin, retire, keep, beforeStop, "before-panel-stop", now); !errors.Is(err, ErrConflict) {
+		t.Fatal("retirement accepted a review from before the panel stopped", err)
+	}
 	writer := admin
 	writer.ID = "scoped-writer"
 	if _, err = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES
@@ -199,13 +204,23 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 			t.Fatal("retirement without both grants", err)
 		}
 	}
+	if _, err = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires)
+		VALUES($1,'sources.read','user',$2,$3)`, writer.ID, first.Owner, writer.SessionUntil); err != nil {
+		t.Fatal(err)
+	}
+	for _, partial := range []Actor{reader, writer} {
+		review := mustSourceImpact(t, api, partial, first.ID, now)
+		if _, err = api.PutReviewedSource(ctx, partial, retire, keep, review, "missing-reviewed-grant", now); !errors.Is(err, ErrDenied) {
+			t.Fatal("a review replaced the write or resource binding grant", err)
+		}
+	}
 	noMFA := admin
 	noMFA.MFAUntil = now.Unix()
 	remove := SecretPatch{Operation: "delete"}
-	if _, err = api.PutSource(ctx, noMFA, retire, remove, "remove-secret", now); !errors.Is(err, ErrReauthentication) {
+	if _, err = api.PutReviewedSource(ctx, noMFA, retire, remove, reviewed, "remove-secret", now); !errors.Is(err, ErrReauthentication) {
 		t.Fatal("retirement bypassed secret assurance", err)
 	}
-	if _, err = api.PutSource(ctx, admin, retire, remove, "remove-with-mfa", now); !errors.Is(err, ErrDenied) {
+	if _, err = api.PutReviewedSource(ctx, admin, retire, remove, reviewed, "remove-with-mfa", now); !errors.Is(err, ErrDenied) {
 		t.Fatal("retirement accepted a secret operation", err)
 	}
 	for key, mutate := range map[string]func(*Source){
@@ -222,25 +237,29 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 	} {
 		changed := retire
 		mutate(&changed)
-		if _, err = api.PutSource(ctx, admin, changed, keep, "stopped-"+key, now); !errors.Is(err, ErrDenied) {
+		var review string
+		if changed.ID == retire.ID && !changed.Enabled {
+			review = reviewed
+		}
+		if _, err = api.PutReviewedSource(ctx, admin, changed, keep, review, "stopped-"+key, now); !errors.Is(err, ErrDenied) {
 			t.Fatalf("stopped panel accepted %s: %v", key, err)
 		}
 	}
 	rebound := retire
 	rebound.ExternalUserID = second.ExternalUserID
-	if _, err = api.PutSource(ctx, admin, rebound, keep, "rebind", now); !errors.Is(err, ErrConflict) {
+	if _, err = api.PutReviewedSource(ctx, admin, rebound, keep, reviewed, "rebind", now); !errors.Is(err, ErrConflict) {
 		t.Fatal("retirement changed binding", err)
 	}
 
 	retire.NetworkModes = []string{"home_wifi", "wifi"}
 	retire.ValidUntil--
 	retire.MaxStaleSeconds--
-	disabled := mustSource(t, api, admin, retire, "retire", now)
+	disabled := mustRetireSource(t, api, admin, retire, reviewed, "retire", now)
 	if disabled.Enabled || disabled.State != "disabled" || disabled.Revision != stored.Revision+1 ||
 		disabled.ValidUntil != retire.ValidUntil || disabled.MaxStaleSeconds != retire.MaxStaleSeconds {
 		t.Fatal("retirement did not preserve the shorter limits")
 	}
-	if replay := mustSource(t, api, admin, retire, "retire", now); replay.Revision != disabled.Revision {
+	if replay := mustRetireSource(t, api, admin, retire, reviewed, "retire", now); replay.Revision != disabled.Revision {
 		t.Fatal("retirement replay advanced revision")
 	}
 	if _, err = api.PutSource(ctx, admin, retire, keep, "old-revision", now); !errors.Is(err, ErrConflict) {
@@ -254,7 +273,7 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 	if _, err = api.PutSource(ctx, admin, retire, keep, "resume", now); !errors.Is(err, ErrDenied) {
 		t.Fatal("retired source resumed on a stopped panel", err)
 	}
-	read, err := api.sourceDetail(ctx, reader, first.ID, now)
+	read, err := api.GetSourceDetail(ctx, reader, first.ID, now)
 	if err != nil || read.Enabled || read.State != "disabled" || !read.ResourceDisabled || read.Revision != disabled.Revision ||
 		read.Owner != first.Owner || read.ResourceID != resource.ID || read.ExternalUserID != first.ExternalUserID {
 		t.Fatal("retired source lost its binding", err)
@@ -267,11 +286,12 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 		t.Fatal("retirement changed another owner's source", err)
 	}
 	atExpiry := now.Add(time.Second)
-	if current, err := api.sourceDetail(ctx, admin, second.ID, atExpiry); err != nil || current.State != "expired" || !current.ResourceDisabled {
+	if current, err := api.GetSourceDetail(ctx, admin, second.ID, atExpiry); err != nil || current.State != "expired" || !current.ResourceDisabled {
 		t.Fatal("stopped panel hid the deadline", err)
 	}
 	second.Enabled, second.Revision = false, other.Revision
-	expired := mustSource(t, api, admin, second, "expire", atExpiry.Add(time.Second))
+	expiredImpact := mustSourceImpact(t, api, admin, second.ID, atExpiry)
+	expired := mustRetireSource(t, api, admin, second, expiredImpact, "expire", atExpiry.Add(time.Second))
 	if expired.Enabled || expired.State != "disabled" || expired.ValidUntil != second.ValidUntil || expired.Revision != other.Revision+1 {
 		t.Fatal("source could not retire after expiry without renewal")
 	}
@@ -287,7 +307,7 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 	if _, err = api.PutResource(ctx, admin, panel, keep, impact.Hash, "restart-panel", restart); err != nil {
 		t.Fatal("restart panel", err)
 	}
-	after, err := api.sourceDetail(ctx, reader, first.ID, restart)
+	after, err := api.GetSourceDetail(ctx, reader, first.ID, restart)
 	if err != nil || after.ResourceDisabled || after.Enabled || after.State != "disabled" || after.Revision != read.Revision {
 		t.Fatal("restarting the panel changed the retired source or left the flag stale", err)
 	}
@@ -296,6 +316,18 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 		if err != nil || !strings.Contains(string(body), `"resourceDisabled":`+strconv.FormatBool(detail.ResourceDisabled)) {
 			t.Fatal("source detail omitted the explicit panel flag", err)
 		}
+	}
+	// Exact receipt retries still require current resource binding authority.
+	if _, err = fixtureOwner.Exec(`DELETE FROM catalog_acl WHERE actor=$1`, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES
+		($1,'sources.read','user',$2,$3),($1,'sources.write','user',$2,$3)`, admin.ID, first.Owner, admin.SessionUntil); err != nil {
+		t.Fatal(err)
+	}
+	retire.Revision = stored.Revision
+	if _, err = api.PutReviewedSource(ctx, admin, retire, keep, reviewed, "retire", now); !errors.Is(err, ErrDenied) {
+		t.Fatal("lost resource grant still allowed the receipt", err)
 	}
 }
 

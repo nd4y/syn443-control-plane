@@ -109,10 +109,13 @@ type SourceDetail struct {
 }
 
 func (s *Store) GetSource(ctx context.Context, actor Actor, id string, now time.Time) (Source, error) {
-	detail, err := s.sourceDetail(ctx, actor, id, now)
+	detail, err := s.GetSourceDetail(ctx, actor, id, now)
 	return detail.Source, err
 }
-func (s *Store) sourceDetail(ctx context.Context, actor Actor, id string, now time.Time) (SourceDetail, error) {
+
+// GetSourceDetail returns the authorized, operator-bound retirement review
+// and its dependency summary from the same snapshot as the source status.
+func (s *Store) GetSourceDetail(ctx context.Context, actor Actor, id string, now time.Time) (SourceDetail, error) {
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return SourceDetail{}, ErrUnavailable
@@ -129,7 +132,7 @@ func (s *Store) sourceDetail(ctx context.Context, actor Actor, id string, now ti
 	if e != nil {
 		return SourceDetail{}, e
 	}
-	impact, e := sourceReferencePreview(ctx, tx, id)
+	impact, e := s.reviewedReferences(ctx, tx, actor, source, resourceDisabled)
 	if e != nil {
 		return SourceDetail{}, e
 	}
@@ -195,13 +198,23 @@ func sourceReadStatus(ctx context.Context, tx *sql.Tx, source Source, now time.T
 // PutSource uses expected revision, live authority and one immutable operation
 // identity. Neither an endpoint change nor a failed fetch extends an old lease.
 func (s *Store) PutSource(ctx context.Context, actor Actor, source Source, secret SecretPatch, request string, now time.Time) (Source, error) {
+	return s.PutReviewedSource(ctx, actor, source, secret, "", request, now)
+}
+
+// PutReviewedSource consumes the source.get review only for a transition
+// from enabled to disabled, even if the last read showed no dependencies.
+func (s *Store) PutReviewedSource(ctx context.Context, actor Actor, source Source, secret SecretPatch, impactHash, request string, now time.Time) (Source, error) {
+	if impactHash != "" && (!validImpactHash(impactHash) || source.Enabled || source.Revision == 0) {
+		return Source{}, ErrInvalid
+	}
 	if source.Validate(now) != nil || !identifier.MatchString(request) || source.State != "" || source.ActiveSnapshot != "" || source.CandidateSnapshot != "" || source.LastSync != 0 || source.NextSync != 0 || source.LastResourceRevision != 0 || source.AccessState != "" {
 		return Source{}, ErrInvalid
 	}
 	body, _ := json.Marshal(struct {
-		Source Source
-		Secret SecretPatch
-	}{source, secret})
+		Source     Source
+		Secret     SecretPatch
+		ImpactHash string `json:"ImpactHash,omitempty"`
+	}{source, secret, impactHash})
 	hash := s.hash(body)
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
@@ -213,6 +226,16 @@ func (s *Store) PutSource(ctx context.Context, actor Actor, source Source, secre
 	}
 	if source.Mode == "device" {
 		if e = authorize(ctx, tx, actor, "sources.receive", "device", source.FetchDeviceID, now.Unix(), false); e != nil {
+			return Source{}, e
+		}
+	}
+	if source.Mode == "resource" {
+		if e = authorize(ctx, tx, actor, "resources.bind", "resource", source.ResourceID, now.Unix(), false); e != nil {
+			return Source{}, e
+		}
+	}
+	if impactHash != "" {
+		if e = authorize(ctx, tx, actor, "sources.read", "user", source.Owner, now.Unix(), false); e != nil {
 			return Source{}, e
 		}
 	}
@@ -275,9 +298,6 @@ func (s *Store) PutSource(ctx context.Context, actor Actor, source Source, secre
 		}
 	}
 	if source.Mode == "resource" {
-		if e = authorize(ctx, tx, actor, "resources.bind", "resource", source.ResourceID, now.Unix(), false); e != nil {
-			return Source{}, e
-		}
 		var enabled bool
 		var kind string
 		if e = tx.QueryRowContext(ctx, `SELECT enabled,provider_type FROM catalog_resources WHERE id=$1 FOR SHARE`, source.ResourceID).Scan(&enabled, &kind); e != nil || kind != "panel.remnawave" {
@@ -311,6 +331,13 @@ func (s *Store) PutSource(ctx context.Context, actor Actor, source Source, secre
 		return Source{}, ErrInvalid
 	} else if _, e = ReadFetchCredential(nextSecret); e != nil {
 		return Source{}, e
+	}
+	if exists && old.Enabled && !source.Enabled {
+		if e = s.verifyRetirement(ctx, tx, actor, old, impactHash, now); e != nil {
+			return Source{}, e
+		}
+	} else if impactHash != "" {
+		return Source{}, ErrInvalid
 	}
 	source.Revision++
 	source.State = "pending"

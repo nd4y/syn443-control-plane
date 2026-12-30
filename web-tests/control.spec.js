@@ -1199,6 +1199,23 @@ test('source editor saves metadata without exposing prior secrets and tracks syn
  const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();expect(state.sources.find(s=>s.id===id).name).toBe('Provider subscription');expect(state.operations).toBe(2);expect(state.calls).not.toContain('configuration.publish');
  await page.locator('#load-sources').click();await page.locator('#sources li').filter({hasText:'Provider subscription'}).getByRole('button',{name:'Настроить источник'}).click();await expect(page.locator('#source-secret')).toHaveValue('');await expect(page.locator('#source-id')).toBeDisabled();
 });
+function sourceImpactHash(n){return Buffer.alloc(32,n).toString('base64url');}
+function expectRetirementPayload(payload,hash){
+ expect(Object.keys(payload).sort()).toEqual(['impactHash','secret','source']);
+ expect(payload.impactHash===hash).toBe(true);
+ expect(Object.hasOwn(payload.source,'impactHash')).toBe(false);
+ expect(Object.hasOwn(payload.secret,'impactHash')).toBe(false);
+ expect(payload.source.enabled).toBe(false);
+}
+async function expectPrivateImpact(page,...hashes){
+ const exposed=await page.evaluate(values=>{
+  const surfaces=[document.documentElement.outerHTML,JSON.stringify(localStorage),JSON.stringify(sessionStorage),
+   ...Array.from(document.querySelectorAll('input,textarea,select'),field=>field.value)];
+  return values.some(value=>surfaces.some(text=>text.includes(value)));
+ },hashes);
+ expect(exposed).toBe(false);
+}
+
 test('retiring a subscription clears abandoned secrets and sends only the removal',async({page,request})=>{
  await reset(request);await page.setViewportSize({width:390,height:820});await page.goto(origin+'/#sources-title');
  await expect(page.locator('#new-source')).toBeEnabled();await newSource(page);
@@ -1215,7 +1232,8 @@ test('retiring a subscription clears abandoned secrets and sends only the remova
  await page.locator('#source-retire-confirm').check();await expect(page.locator('#save-source')).toBeEnabled();
  const outgoing=page.waitForRequest(r=>r.url().endsWith('/control/action')&&r.method()==='POST'&&r.postDataJSON()?.action==='source.put');
  await page.locator('#save-source').click();
- const sent=(await outgoing).postDataJSON();expect(sent.payload.secret).toEqual({operation:'delete'});expect(sent.payload.source.enabled).toBe(false);
+ const sent=(await outgoing).postDataJSON();expect(sent.payload.secret).toEqual({operation:'delete'});
+ expectRetirementPayload(sent.payload,sourceImpactHash(0));
  await expect(page.locator('#source-version')).toContainText('Версия источника: 2 · Источник отключён');
  await expect(page.locator('#source-secret-operation')).toHaveValue('keep');await expect(input).toHaveValue('');
  expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
@@ -1227,7 +1245,7 @@ async function openRetirement(page,request,options={}){
   source:{id:'source-bound',owner:'synthetic-user',name:'Provider subscription',mode:'resource',format:'uri',
    enabled:true,state:'active',revision:7,resourceId:'panel-a',externalUserId:'42',networkModes:['wifi'],
    validUntil:Math.floor(Date.now()/60000)*60+3631,refreshSeconds:3600,maxStaleSeconds:86400},
-  impact:{profileIds:['profile-a','profile-b'],incomplete:false,publishedReferences:4,layerReferences:2},
+  impact:{profileIds:['profile-a','profile-b'],incomplete:false,publishedReferences:4,layerReferences:2,impactHash:sourceImpactHash(1)},
   reads:0,writes:[],...options
  };
  Object.assign(state.source,state.original);
@@ -1237,14 +1255,20 @@ async function openRetirement(page,request,options={}){
   if(body.action==='source.get'){
    state.reads++;
    if(state.beforeRead)await state.beforeRead();
+   if(state.expiredSession)return route.fulfill({status:401,json:{}});
+   if(state.readTimeout)return route.abort('timedout');
    if(state.reenabled&&!state.source.enabled)return route.fulfill({json:{...state.source,revision:9,enabled:true,state:'active',routeDependencies:state.impact}});
    if(state.readFailure)return route.fulfill({status:503,json:{}});
    return route.fulfill({json:{...state.source,resourceDisabled:state.stoppedProvider===true,routeDependencies:state.impact}});
   }
   if(body.action==='source.put'){
    state.writes.push(route.request().postData());
+   if(state.conflictOnce&&state.writes.length===1)return route.fulfill({status:409,json:{code:'catalog_revision_conflict'}});
    if(state.loseOnce&&state.writes.length===1)return route.fulfill({status:503,json:{}});
-   state.source={...body.payload.source,revision:8,state:'disabled'};
+   if(!state.dropReply||state.writes.length===1){
+    state.source={...body.payload.source,revision:body.payload.source.revision+1,state:body.payload.source.enabled?'active':'disabled'};
+    if(state.dropReply)return route.abort('failed');
+   }
    if(state.failAfterAck)state.readFailure=true;
    return route.fulfill({json:state.source});
   }
@@ -1286,11 +1310,11 @@ test('retirement rechecks published and layer counts and preserves the exact res
  await expect(summary).toContainText('Пары «устройство и профиль» - 5.');
  await expect(confirm).not.toBeChecked();await expect(save).toBeDisabled();
  await expect(page.locator('#source-name')).toHaveValue('Revised source');
- expect(state.writes).toEqual([]);
+ expect(state.writes.length).toBe(0);
  await confirm.check();state.impact.layerReferences++;await save.click();
  await expect(summary).toContainText('Учтённые ссылки в слоях - 3.');
  await expect(confirm).not.toBeChecked();await expect(save).toBeDisabled();
- expect(state.writes).toEqual([]);
+ expect(state.writes.length).toBe(0);
  const fits=await page.locator('#source-retire').evaluate(el=>[el,...el.querySelectorAll('button,label,p')].every(node=>{
   const {left,right}=node.getBoundingClientRect();
   return left>=-1&&right<=innerWidth+1&&node.scrollWidth<=node.clientWidth+1;
@@ -1302,11 +1326,12 @@ test('retirement rechecks published and layer counts and preserves the exact res
  await expect(page.locator('#source-retire')).toBeHidden();
  await expect(page.locator('#sync-source')).toBeDisabled();
  await expect(page.locator('#source-dependencies-summary')).toContainText('Учтённые ссылки в слоях - 3.');
- expect(state.reads).toBe(5);expect(state.writes).toHaveLength(1);
+ expect(state.reads).toBe(5);expect(state.writes.length).toBe(1);
  const {payload}=JSON.parse(state.writes[0]);
  const {state:previousState,...stored}=original;
  expect(previousState).toBe('active');
- expect(payload).toEqual({source:{...stored,name:'Revised source',enabled:false},secret:{operation:'keep'}});
+ expectRetirementPayload(payload,state.impact.impactHash);
+ expect(payload.source).toEqual({...stored,name:'Revised source',enabled:false});expect(payload.secret).toEqual({operation:'keep'});
 });
 
 test('retirement treats malformed and missing impact as unknown and labels incomplete coverage',async({page,request})=>{
@@ -1321,12 +1346,12 @@ test('retirement treats malformed and missing impact as unknown and labels incom
   {profileIds:[],incomplete:true,publishedReferences:1,layerReferences:0},
   {profileIds:['a','a'],incomplete:false,publishedReferences:2,layerReferences:0}
  ]){
-  state.impact=impact;
+  state.impact={...impact,impactHash:sourceImpactHash(1)};
   await reload.click();await expect(reload).toBeEnabled();
   await expect(summary).toContainText('Зависимости неизвестны');await expect(confirm).toBeDisabled();
   await expect(save).toBeDisabled();
  }
- state.impact={profileIds:['profile-a'],incomplete:true,publishedReferences:2,layerReferences:1};
+ state.impact={profileIds:['profile-a'],incomplete:true,publishedReferences:2,layerReferences:1,impactHash:sourceImpactHash(1)};
  await reload.click();
  await expect(summary).toContainText('не менее 2');await expect(summary).toContainText('Могут быть другие зависимости');
  await expect(summary).toContainText('Учтённые ссылки в слоях - не менее 1.');
@@ -1334,10 +1359,106 @@ test('retirement treats malformed and missing impact as unknown and labels incom
  await confirm.check();await expect(save).toBeEnabled();
  await enabled.check();await expect(page.locator('#source-retire')).toBeHidden();
  await enabled.uncheck();await expect(confirm).not.toBeChecked();await expect(save).toBeDisabled();
- state.impact={profileIds:['profile-a'],incomplete:false};
+ state.impact={profileIds:['profile-a'],incomplete:false,impactHash:sourceImpactHash(1)};
  await reload.click();await expect(confirm).toBeEnabled();
  await expect(summary).toContainText('Используемые профили - 1');
- await expect(summary).not.toContainText('Учтённые ссылки в слоях');expect(state.writes).toEqual([]);
+ await expect(summary).not.toContainText('Учтённые ссылки в слоях');expect(state.writes.length).toBe(0);
+});
+
+test('retirement without a canonical impact hash keeps dependency details and ordinary edits available',async({page,request})=>{
+ const {state,enabled,confirm,save,reload,summary}=await openRetirement(page,request);
+ const hash=state.impact.impactHash;
+ async function blocked(){
+  await expect(reload).toBeEnabled();
+  await expect(summary).toContainText('Сервер не подтвердил версию зависимостей');
+  await expect(summary).toContainText('Пары «устройство и профиль» - 4. Учтённые ссылки в слоях - 2.');
+  await expect(page.locator('#source-dependencies-profiles li')).toHaveText(['profile-a','profile-b']);
+  await expect(page.locator('#source-replace')).toBeVisible();
+  await expect(confirm).not.toBeChecked();await expect(confirm).toBeDisabled();await expect(save).toBeDisabled();
+  expect(state.writes.length).toBe(0);
+ }
+ // Losing the hash on the final read must also invalidate an existing confirmation.
+ await confirm.check();delete state.impact.impactHash;await save.click();await blocked();
+ // A 43-character base64url string can still have non-zero unused bits in its last digit.
+ for(const invalid of [null,[hash],'',hash.slice(1),hash+'=','+'+hash.slice(1),hash.slice(0,-1)+'B']){
+  state.impact.impactHash=invalid;await reload.click();await blocked();
+ }
+ await enabled.check();await expect(page.locator('#source-retire')).toBeHidden();
+ await page.locator('#source-name').fill('Edited without retirement');
+ await expect(save).toBeEnabled();await save.click();
+ await expect(page.locator('#status')).toContainText('Источник сохранён');
+ expect(state.writes.length).toBe(1);
+ const {payload}=JSON.parse(state.writes[0]);
+ expect(Object.keys(payload).sort()).toEqual(['secret','source']);
+ expect(Object.hasOwn(payload.source,'impactHash')).toBe(false);
+ expect(payload.source).toMatchObject({name:'Edited without retirement',enabled:true,revision:7});
+ expect(payload.secret).toEqual({operation:'keep'});
+});
+
+test('retirement requires fresh consent when only the impact hash changes',async({page,request})=>{
+ const first=sourceImpactHash(1),next=sourceImpactHash(255);
+ let logged=false;
+ page.on('console',message=>{if([first,next].some(hash=>message.text().includes(hash)))logged=true;});
+ const {state,enabled,confirm,save,summary}=await openRetirement(page,request);
+ await expectPrivateImpact(page,first);
+ const before=await summary.textContent();
+ await confirm.check();state.impact.impactHash=next;await save.click();
+ await expect(page.locator('#status')).toContainText('Зависимости изменились');
+ await expect(summary).toHaveText(before);
+ await expect(page.locator('#source-dependencies-profiles li')).toHaveText(['profile-a','profile-b']);
+ await expect(confirm).toBeEnabled();await expect(confirm).not.toBeChecked();await expect(save).toBeDisabled();
+ expect(state.reads).toBe(2);expect(state.writes.length).toBe(0);
+ await expectPrivateImpact(page,first,next);
+ await confirm.check();await save.click();
+ await expect(page.locator('#status')).toContainText('Источник отключён');
+ expect(state.reads).toBe(4);expect(state.writes.length).toBe(1);
+ expectRetirementPayload(JSON.parse(state.writes[0]).payload,next);
+ await expectPrivateImpact(page,first,next);
+ // The post-write read also contains a valid hash. Re-enabling must not echo it.
+ await enabled.check();await save.click();
+ await expect(page.locator('#status')).toContainText('Источник сохранён');
+ expect(state.reads).toBe(4);expect(state.writes.length).toBe(2);
+ const {payload}=JSON.parse(state.writes[1]);
+ expect(Object.keys(payload).sort()).toEqual(['secret','source']);
+ expect(Object.hasOwn(payload.source,'impactHash')).toBe(false);
+ expect(payload.source).toMatchObject({revision:8,enabled:true});
+ await expectPrivateImpact(page,first,next);expect(logged).toBe(false);
+});
+
+test('retirement conflict with zero dependencies requires a fresh read and a new confirmed request',async({page,request})=>{
+ const first=sourceImpactHash(2),next=sourceImpactHash(3);
+ const {state,confirm,save,reload,summary}=await openRetirement(page,request,{conflictOnce:true,
+  impact:{profileIds:[],incomplete:false,publishedReferences:0,layerReferences:0,impactHash:first}});
+ await expect(summary).toContainText('Используемые профили - 0');
+ await expect(summary).toContainText('Пары «устройство и профиль» - 0. Учтённые ссылки в слоях - 0.');
+ await page.locator('#source-name').fill('Pending edit');
+ await confirm.check();await save.click();
+ await expect(page.locator('#status')).toContainText('Источник или его зависимости изменились');
+ await expect(page.locator('#pending')).toBeHidden();
+ await expect(summary).toContainText('Зависимости неизвестны');
+ await expect(confirm).toBeDisabled();await expect(confirm).not.toBeChecked();await expect(save).toBeDisabled();
+ await expect(page.locator('#source-version')).toContainText('Версия источника: 7');
+ expect(state.reads).toBe(2);expect(state.writes.length).toBe(1);
+ const rejected=JSON.parse(state.writes[0]);
+ expectRetirementPayload(rejected.payload,first);
+ delete state.impact.impactHash;await reload.click();
+ await expect(summary).toContainText('Сервер не подтвердил версию зависимостей');
+ await expect(confirm).toBeDisabled();await expect(save).toBeDisabled();
+ expect(state.reads).toBe(3);expect(state.writes.length).toBe(1);
+ state.impact.impactHash=next;await reload.click();
+ await expect(summary).toContainText('Используемые профили - 0');
+ await expect(confirm).toBeEnabled();await expect(confirm).not.toBeChecked();await expect(save).toBeDisabled();
+ await expect(page.locator('#source-name')).toHaveValue('Pending edit');
+ expect(state.reads).toBe(4);expect(state.writes.length).toBe(1);
+ await confirm.check();await save.click();
+ await expect(page.locator('#status')).toContainText('Источник отключён');
+ await expect(page.locator('#source-version')).toContainText('Версия источника: 8');
+ expect(state.reads).toBe(6);expect(state.writes.length).toBe(2);
+ const accepted=JSON.parse(state.writes[1]);
+ expectRetirementPayload(accepted.payload,next);
+ expect(accepted.requestId).toBeTruthy();expect(accepted.requestId).not.toBe(rejected.requestId);
+ expect(accepted.payload.source).toEqual(rejected.payload.source);
+ expect(accepted.payload.source.name).toBe('Pending edit');
 });
 
 test('retirement invalidates a failed read and rejects changed identity or revision',async({page,request})=>{
@@ -1352,7 +1473,7 @@ test('retirement invalidates a failed read and rejects changed identity or revis
  state.source.revision++;await save.click();
  await expect(summary).toContainText('Зависимости неизвестны');await expect(confirm).toBeDisabled();
  await expect(page.locator('#source-version')).toContainText('Версия источника: 7');
- expect(state.writes).toEqual([]);
+ expect(state.writes.length).toBe(0);
 });
 
 test('leaving the sources workspace cancels an outstanding retirement review',async({page,request})=>{
@@ -1370,13 +1491,132 @@ test('leaving the sources workspace cancels an outstanding retirement review',as
  await page.evaluate(()=>{location.hash='#sources-title';});
  await expect(confirm).toBeEnabled();await expect(confirm).not.toBeChecked();
  await expect(save).toBeDisabled();await expect(page.locator('#pending')).toBeHidden();
- expect(state.writes).toEqual([]);
+ expect(state.writes.length).toBe(0);
+});
+
+test('retirement conflict with a new revision keeps edits locked until the source is reopened',async({page,request})=>{
+ const {state,confirm,save,reload}=await openRetirement(page,request,{conflictOnce:true});
+ const name=page.locator('#source-name'),item=page.locator('#sources li');
+ await name.fill('Unsubmitted name');await confirm.check();await save.click();
+ await expect(page.locator('#status')).toContainText('Источник или его зависимости изменились');
+ await expect(item).not.toContainText('Показать профили');
+ await expect(page.locator('#sync-source')).toBeDisabled();
+ const updated={...state.source,revision:8,name:'Updated elsewhere'};
+ state.source=updated;await reload.click();
+ await expect(page.locator('#status')).toContainText('нажмите «Настроить источник»');
+ await expect(name).toHaveValue('Unsubmitted name');await expect(name).toBeDisabled();
+ await expect(page.locator('#source-version')).toContainText('Версия источника: 7');
+ await expect(confirm).not.toBeChecked();await expect(confirm).toBeDisabled();
+ await expect(save).toBeDisabled();await expect(page.locator('#pending')).toBeHidden();
+ await expect(item).not.toContainText('Показать профили');
+ const reopen=item.getByRole('button',{name:'Настроить источник'});
+ state.source={...updated,revision:7,name:'Old response'};await reopen.click();
+ await expect(page.locator('#status')).toContainText('Не удалось получить актуальную версию источника');
+ await expect(name).toHaveValue('Unsubmitted name');await expect(save).toBeDisabled();
+ await expect(item).not.toContainText('Показать профили');
+ state.source=updated;await reopen.click();
+ await expect(name).toHaveValue('Updated elsewhere');await expect(name).toBeEnabled();
+ await expect(page.locator('#source-version')).toContainText('Версия источника: 8');
+ await expect(item).toContainText('Updated elsewhere');await expect(item).toContainText('v8');
+ await expect(item).toContainText('Показать профили');await expect(page.locator('#source-enabled')).toBeChecked();
+ await page.locator('#source-enabled').uncheck();
+ await expect(confirm).toBeEnabled();await expect(confirm).not.toBeChecked();await expect(save).toBeDisabled();
+ expect(state.reads).toBe(5);expect(state.writes.length).toBe(1);
+});
+
+async function lostRetirement(page,request,showProfiles=false){
+ const {state,confirm,save}=await openRetirement(page,request,{dropReply:true});
+ if(showProfiles){
+  await page.getByRole('button',{name:'Показать профили',exact:true}).click();
+  await expect(page.locator('#profiles')).toContainText('profile-a');
+ }
+ await confirm.check();await save.click();
+ await expect(page.locator('#pending')).toBeVisible();
+ expect(state.reads).toBe(2);expect(state.writes.length).toBe(1);
+ expectRetirementPayload(JSON.parse(state.writes[0]).payload,state.impact.impactHash);
+ return state;
+}
+
+test('discarding a lost retirement reply refreshes the source and removes obsolete actions',async({page,request})=>{
+ const state=await lostRetirement(page,request,true);
+ await page.locator('#discard-save').click();
+ await expect(page.locator('#status')).toContainText('Повтор отменён. Показано текущее состояние источника');
+ await expect(page.locator('#pending')).toBeHidden();
+ await expect(page.locator('#source-version')).toContainText('Версия источника: 8 · Источник отключён');
+ await expect(page.locator('#source-enabled')).not.toBeChecked();
+ await expect(page.locator('#source-retire')).toBeHidden();
+ await expect(page.locator('#sync-source')).toBeDisabled();await expect(page.locator('#source-history')).toBeEnabled();
+ await expect(page.locator('#source-details')).toBeHidden();await expect(page.locator('#profiles')).toBeEmpty();
+ const item=page.locator('#sources li');
+ await expect(item).toHaveCount(1);await expect(item).toContainText('Источник отключён · v8');
+ await expect(item).toContainText('Настроить источник');await expect(item).not.toContainText('Показать профили');
+ expect(state.reads).toBe(3);expect(state.writes.length).toBe(1);
+});
+
+test('failed retirement recovery removes the previous confirmation and stale controls',async({page,request})=>{
+ for(const failure of ['network','timeout','older','expired']){
+  const state=await lostRetirement(page,request);
+  if(failure==='network')state.readFailure=true;
+  if(failure==='timeout')state.readTimeout=true;
+  if(failure==='older')state.source.revision=6;
+  if(failure==='expired')state.expiredSession=true;
+  await page.locator('#discard-save').click();
+  if(failure==='expired'){
+   await expect(page.locator('#status')).toContainText('Сессия завершена');
+   await expect(page.locator('#workspace')).toBeHidden();await expect(page.locator('#sources')).toBeEmpty();
+  }else{
+   await expect(page.locator('#status')).toContainText('Не удалось проверить версию');
+   await expect(page.locator('#sources li')).toContainText('Настроить источник');
+   await expect(page.locator('#sources li')).not.toContainText('Показать профили');
+  }
+  await expect(page.locator('#pending')).toBeHidden();await expect(page.locator('#source-id')).toHaveValue('');
+  await expect(page.locator('#source-retire-confirm')).not.toBeChecked();
+  await expect(page.locator('#sync-source')).toBeDisabled();await expect(page.locator('#source-history')).toBeDisabled();
+  expect(state.reads).toBe(3);expect(state.writes.length).toBe(1);
+  await page.unroute('**/control/action');await page.goto('about:blank');
+ }
+});
+
+test('late retirement recovery cannot restore a previous owner or workspace',async({page,request})=>{
+ for(const change of ['workspace','owner']){
+  const state=await lostRetirement(page,request);
+  let arrive,release;
+  const started=new Promise(resolve=>{arrive=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  state.beforeRead=async()=>{arrive();await gate;};
+  try{
+   await page.locator('#discard-save').click();await started;
+   await expect(page.locator('#source-id')).toHaveValue('');
+   await expect(page.locator('#sources li')).not.toContainText('Показать профили');
+   if(change==='workspace'){
+    await page.evaluate(()=>{location.hash='#draft-title';});await expect(page.locator('#draft-title')).toBeVisible();
+    await page.evaluate(()=>{location.hash='#sources-title';});await expect(page.locator('#sources-title')).toBeVisible();
+   }else{
+    await page.locator('#owner').evaluate(field=>{
+     const initial=field.value;
+     for(const value of ['another-owner',initial]){field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));}
+    });
+   }
+  }finally{release();}
+  await expect(page.locator('#load-sources')).toBeEnabled();
+  await expect(page.locator('#source-version')).toHaveText('Источник не выбран');
+  await expect(page.locator('#source-id')).toHaveValue('');await expect(page.locator('#source-retire')).toBeHidden();
+  await expect(page.locator('#sync-source')).toBeDisabled();await expect(page.locator('#source-history')).toBeDisabled();
+  await expect(page.locator('#sources')).not.toContainText('Показать профили');
+  if(change==='owner')await expect(page.locator('#sources')).toBeEmpty();
+  expect(state.reads).toBe(3);expect(state.writes.length).toBe(1);
+  await page.unroute('**/control/action');await page.goto('about:blank');
+ }
 });
 
 test('retirement replays only the unacknowledged write and keeps follow-up reads separate',async({page,request})=>{
- const {state,confirm,save}=await openRetirement(page,request,{loseOnce:true,failAfterAck:true});
+ const {state,confirm,save}=await openRetirement(page,request,{dropReply:true,failAfterAck:true});
+ const reviewed=state.impact.impactHash;
  await confirm.check();await save.click();
  await expect(page.locator('#pending')).toBeVisible();
+ expect(state.reads).toBe(2);expect(state.writes.length).toBe(1);
+ expectRetirementPayload(JSON.parse(state.writes[0]).payload,reviewed);
+ await expectPrivateImpact(page,reviewed);
+ state.impact.impactHash=sourceImpactHash(4);
  await page.locator('#retry-save').click();
  await expect(page.locator('#status')).toContainText('Источник отключён. Не удалось обновить зависимости');
  await expect(page.locator('#pending')).toBeHidden();
@@ -1384,7 +1624,8 @@ test('retirement replays only the unacknowledged write and keeps follow-up reads
  await expect(page.locator('#source-version')).toContainText('Версия источника: 8');
  state.readFailure=false;await page.locator('#source-dependencies-refresh').click();
  await expect(page.locator('#source-dependencies-summary')).toContainText('Учтённые ссылки в слоях - 2.');
- expect(state.writes).toHaveLength(2);expect(state.writes[1]).toBe(state.writes[0]);
+ expect(state.writes.length).toBe(2);expect(state.writes[1]===state.writes[0]).toBe(true);
+ expectRetirementPayload(JSON.parse(state.writes[1]).payload,reviewed);
  expect(state.reads).toBe(4);
 });
 
@@ -1396,8 +1637,9 @@ test('retirement of a disabled provider retains the original name and blocks imp
  const before=state.source;
  await confirm.check();await save.click();
  await expect(page.locator('#status')).toContainText('Активные политики меняются отдельной публикацией');
- expect(state.writes).toHaveLength(1);
+ expect(state.writes.length).toBe(1);
  const {payload}=JSON.parse(state.writes[0]);
+ expectRetirementPayload(payload,state.impact.impactHash);
  expect(payload.source).toEqual({id:before.id,owner:before.owner,name,mode:'resource',enabled:false,revision:7,
   resourceId:'panel-a',externalUserId:'42',format:'uri',networkModes:['wifi'],validUntil:before.validUntil,
   refreshSeconds:3600,maxStaleSeconds:86400});
@@ -1415,7 +1657,7 @@ test('retirement of a disabled provider retains the original name and blocks imp
  await expect(page.locator('#source-enabled')).toBeEnabled();await expect(page.locator('#source-enabled')).not.toBeChecked();
  await expect(page.locator('#source-resource-disabled')).toBeHidden();
  await expect(page.locator('#sync-source')).toBeDisabled();
- expect(state.writes).toHaveLength(1);
+ expect(state.writes.length).toBe(1);
 });
 
 test('a replayed retirement receipt cannot present an older state as current',async({page,request})=>{
@@ -1427,7 +1669,8 @@ test('a replayed retirement receipt cannot present an older state as current',as
  await expect(page.locator('#source-version')).toHaveText('Источник не выбран');
  await expect(page.locator('#source-id')).toHaveValue('');
  await expect(page.locator('#pending')).toBeHidden();await expect(page.locator('#sync-source')).toBeDisabled();
- expect(state.writes).toHaveLength(2);expect(state.writes[0]).toBe(state.writes[1]);
+ expect(state.writes.length).toBe(2);expect(state.writes[0]===state.writes[1]).toBe(true);
+ expectRetirementPayload(JSON.parse(state.writes[0]).payload,state.impact.impactHash);
 });
 
 test('an expired or disabled manual source never starts an import',async({page,request})=>{
@@ -1438,7 +1681,8 @@ test('an expired or disabled manual source never starts an import',async({page,r
  await confirm.check();await save.click();
  await expect(page.locator('#status')).toContainText('Активные политики меняются отдельной публикацией');
  await expect(page.locator('#source-import-file')).toBeDisabled();await expect(page.locator('#source-import')).toBeDisabled();
- expect(state.writes).toHaveLength(1);
+ expect(state.writes.length).toBe(1);
+ expectRetirementPayload(JSON.parse(state.writes[0]).payload,state.impact.impactHash);
 });
 
 test('device subscription saves an immutable Wi-Fi binding without retaining the credential',async({page,request})=>{

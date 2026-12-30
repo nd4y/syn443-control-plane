@@ -191,4 +191,13 @@ DO $$BEGIN
    EXECUTE 'CREATE VIEW catalog_assigned_layer_references AS SELECT NULL::text AS source_id,NULL::text AS profile_id WHERE EXISTS (SELECT 1 FROM managed_configuration_heads)';
   END IF;
  END IF;
+ -- Catalog-only installations have no managed recipients. During a staged
+ -- upgrade, an older nonempty publisher must not look like the empty set.
+ IF to_regclass('public.catalog_source_membership') IS NULL THEN
+  IF to_regclass('public.managed_configuration_heads') IS NULL THEN
+   EXECUTE 'CREATE VIEW catalog_source_membership AS SELECT NULL::text AS source_id,NULL::bytea AS membership WHERE false';
+  ELSE
+   EXECUTE 'CREATE VIEW catalog_source_membership AS SELECT NULL::text AS source_id,NULL::bytea AS membership WHERE EXISTS (SELECT 1 FROM managed_configuration_heads)';
+  END IF;
+ END IF;
 END$$;

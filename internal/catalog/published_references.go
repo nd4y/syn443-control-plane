@@ -2,7 +2,11 @@ package catalog
 
 import (
 	"context"
+	"crypto/hmac"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/subscriptions"
 )
@@ -40,6 +44,7 @@ func publishedReferences(ctx context.Context, tx *sql.Tx, source string) (map[st
 // names, unrelated sources, or mutable configuration bodies. Incomplete
 // indicates that one or both counts can be lower bounds.
 type SourceReferencePreview struct {
+	ImpactHash          string   `json:"impactHash,omitempty"`
 	ProfileIDs          []string `json:"profileIds"`
 	Incomplete          bool     `json:"incomplete"`
 	PublishedReferences int64    `json:"publishedReferences"`
@@ -86,4 +91,81 @@ func sourceReferencePreview(ctx context.Context, tx *sql.Tx, source string) (Sou
 		return SourceReferencePreview{}, ErrUnavailable
 	}
 	return result, nil
+}
+
+// SourceMembershipLock identifies one composition shared by the publisher
+// and its recovery path. It grants no catalog or configuration read access.
+const SourceMembershipLock = "source-membership/v1/"
+
+func validImpactHash(value string) bool {
+	if len(value) != 43 {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	return err == nil && len(raw) == 32
+}
+
+// The reader uses one repeatable snapshot. The writer takes the source,
+// resource and membership locks before reading the same projection again.
+func (s *Store) reviewedReferences(ctx context.Context, tx *sql.Tx, actor Actor, source Source, disabled bool) (SourceReferencePreview, error) {
+	preview, err := sourceReferencePreview(ctx, tx, source.ID)
+	if err != nil {
+		return SourceReferencePreview{}, err
+	}
+	var pending bool
+	var managed, legacy []byte
+	err = tx.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT FROM catalog_source_membership WHERE source_id IS NULL),
+		(SELECT membership FROM catalog_source_membership WHERE source_id=$1),
+		(SELECT sha256(string_agg(entry,''::bytea ORDER BY entry)) FROM (
+			SELECT sha256(convert_to(jsonb_build_array(owner,layer_id,layer_revision,profile_id)::text,'UTF8')) AS entry
+			FROM catalog_dependencies WHERE source_id=$1
+		) old_refs)`, source.ID).Scan(&pending, &managed, &legacy)
+	if err != nil {
+		return SourceReferencePreview{}, ErrUnavailable
+	}
+	if pending {
+		preview.Incomplete = true
+		return preview, nil
+	}
+	// The catalog API only receives the combined digest of managed recipients.
+	// Bind the public review to the operator, state, source and exact set.
+	body, err := json.Marshal(struct {
+		Actor, Source, State string
+		Revision             int64
+		ResourceDisabled     bool
+		Preview              SourceReferencePreview
+		Managed, Legacy      []byte
+	}{actor.ID, source.ID, source.State, source.Revision, disabled, preview, managed, legacy})
+	if err != nil {
+		return SourceReferencePreview{}, ErrUnavailable
+	}
+	preview.ImpactHash = s.hash([]byte("source-retirement/v1\x00"), body)
+	return preview, nil
+}
+
+func (s *Store) verifyRetirement(ctx context.Context, tx *sql.Tx, actor Actor, old Source, expected string, now time.Time) error {
+	if expected == "" {
+		return ErrConflict
+	}
+	// The current source was read FOR UPDATE. New legacy rows need a key
+	// share through their foreign key. Protect the existing rows as well.
+	if _, err := tx.ExecContext(ctx, `SELECT profile_id FROM catalog_dependencies WHERE source_id=$1 FOR SHARE`, old.ID); err != nil {
+		return ErrUnavailable
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, SourceMembershipLock+old.ID); err != nil {
+		return ErrUnavailable
+	}
+	current, disabled, err := sourceReadStatus(ctx, tx, old, now, true)
+	if err != nil {
+		return err
+	}
+	impact, err := s.reviewedReferences(ctx, tx, actor, current, disabled)
+	if err != nil {
+		return err
+	}
+	if !hmac.Equal([]byte(impact.ImpactHash), []byte(expected)) {
+		return ErrConflict
+	}
+	return nil
 }

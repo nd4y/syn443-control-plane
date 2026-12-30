@@ -271,6 +271,20 @@ CREATE OR REPLACE VIEW catalog_assigned_layer_references AS
  UNION ALL SELECT NULL::text,NULL::text WHERE EXISTS(
   SELECT 1 FROM managed_configuration_heads WHERE indexed_profile_revision<>revision OR indexed_layer_revision<>revision
  );
+-- Identity and origin changes can leave every count unchanged. Expose one
+-- aggregate per source, never a recipient, layer name or per-device token.
+-- Fixed-size entries and a binary ordering keep the result unambiguous.
+CREATE OR REPLACE VIEW catalog_source_membership AS
+ SELECT source_id,sha256(string_agg(entry,''::bytea ORDER BY entry)) AS membership
+ FROM (
+  SELECT r.source_id,sha256(convert_to(jsonb_build_array(
+   r.source_id,r.profile_id,r.device,h.revision,l.kind,l.id,l.revision)::text,'UTF8')) AS entry
+  FROM managed_configuration_profile_refs r JOIN managed_configuration_heads h USING(device)
+  LEFT JOIN managed_configuration_layer_profile_refs l
+   ON (l.device,l.source_id,l.profile_id)=(r.device,r.source_id,r.profile_id)
+   AND h.indexed_layer_revision=h.revision
+  WHERE h.indexed_profile_revision=h.revision
+ ) memberships GROUP BY source_id;
 -- Administrative requests only. These rows authorize neither capture nor upload.
 CREATE TABLE IF NOT EXISTS managed_diagnostic_windows(
  id text PRIMARY KEY, device text NOT NULL REFERENCES identity_devices(id) ON DELETE CASCADE,

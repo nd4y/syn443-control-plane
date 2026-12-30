@@ -458,6 +458,7 @@ func TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource(t *testing.T) {
 		t.Fatal("source preview metadata")
 	}
 	refs := detail.RouteDependencies
+	fullImpact := checkedSourceImpact(t, refs)
 	if refs.PublishedReferences != 0 || refs.LayerReferences != 5001 || !bytes.Contains(data, []byte(`"publishedReferences":0`)) {
 		t.Fatal("source preview counts")
 	}
@@ -474,15 +475,145 @@ func TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource(t *testing.T) {
 	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_dependencies VALUES($1,'route-extra',1,$2,'profile-5001')`, source.Owner, source.ID); err != nil {
 		t.Fatal(err)
 	}
-	if overflow := f.call(t, "source.get", map[string]string{"id": source.ID}, 503); bytes.Contains(overflow, []byte("profile-")) {
+	if overflow := f.call(t, "source.get", map[string]string{"id": source.ID}, 503); bytes.Contains(overflow, []byte("profile-")) ||
+		bytes.Contains(overflow, []byte("impactHash")) {
 		t.Fatal("oversized preview returned a partial list")
 	}
 	if _, err := fixtureOwner.Exec(`DELETE FROM catalog_dependencies WHERE source_id=$1`, source.ID); err != nil {
 		t.Fatal(err)
 	}
 	empty := f.call(t, "source.get", map[string]string{"id": source.ID}, 200)
-	if !bytes.Contains(empty, []byte(`"profileIds":[]`)) || !bytes.Contains(empty, []byte(`"layerReferences":0`)) ||
+	var cleared SourceDetail
+	if json.Unmarshal(empty, &cleared) != nil || checkedSourceImpact(t, cleared.RouteDependencies) == fullImpact ||
+		!bytes.Contains(empty, []byte(`"profileIds":[]`)) || !bytes.Contains(empty, []byte(`"layerReferences":0`)) ||
 		!bytes.Contains(empty, []byte(`"publishedReferences":0`)) {
 		t.Fatal("retired layers did not clear the source preview")
+	}
+}
+
+func TestSQLSourceRetirementChecksLayerChangesAndReplaysReceipt(t *testing.T) {
+	f := adminHTTPFixture(t)
+	source := mustSource(t, f.API.Store, f.Actor, sourceExample(f.Now), "create", f.Now)
+	queue := func(data string) Job {
+		t.Helper()
+		wire := f.call(t, "source.import", map[string]any{"id": source.ID, "revision": source.Revision, "data": []byte(data)}, 200)
+		var job Job
+		if err := json.Unmarshal(wire, &job); err != nil || job.ID == "" || job.Phase != "queued" {
+			t.Fatal("queued source import", err)
+		}
+		return job
+	}
+	first := queue("http://working.example.invalid:443#Working")
+	worker := Worker{Store: f.Worker, Clock: f.API.Clock}
+	if job, err := worker.ProcessOne(t.Context()); err != nil || job.ID != first.ID || job.Phase != "succeeded" {
+		t.Fatal("working source import", err)
+	}
+	snapshot := map[string]string{"id": source.ID, "snapshot": ""}
+	plan := f.call(t, "source.snapshot", snapshot, 200)
+	var active SnapshotView
+	if err := json.Unmarshal(plan, &active); err != nil || active.Snapshot.ID == "" || len(active.Profiles) != 1 {
+		t.Fatal("active route profile", err)
+	}
+	profile := active.Profiles[0].ID
+	pending := queue("http://next.example.invalid:443#Next")
+	history := map[string]string{"sourceId": source.ID, "after": ""}
+	jobs := f.call(t, "job.list", history, 200)
+	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_dependencies(owner,layer_id,layer_revision,source_id,profile_id)
+		VALUES('recipient-a','private-layer-a',1,$1,$2)`, source.ID, profile); err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		t.Helper()
+		data := f.call(t, "source.get", map[string]string{"id": source.ID}, 200)
+		var detail SourceDetail
+		if err := json.Unmarshal(data, &detail); err != nil || !detail.Enabled || detail.Revision != source.Revision ||
+			detail.State != "active" || detail.ActiveSnapshot != active.Snapshot.ID || detail.CandidateSnapshot != active.Snapshot.ID {
+			t.Fatal("review changed the active source", err)
+		}
+		refs := detail.RouteDependencies
+		if refs.Incomplete || refs.PublishedReferences != 0 || refs.LayerReferences != 1 ||
+			len(refs.ProfileIDs) != 1 || refs.ProfileIDs[0] != profile ||
+			bytes.Contains(data, []byte("recipient-")) || bytes.Contains(data, []byte("private-layer-")) {
+			t.Fatal("review changed visible dependencies or exposed an assignment")
+		}
+		return checkedSourceImpact(t, refs)
+	}
+	retire := sourceDraft(source)
+	retire.Enabled = false
+	keep := SecretPatch{Operation: "keep"}
+	f.call(t, "source.put", map[string]any{"source": retire, "secret": keep}, 409)
+	for _, malformed := range []any{nil, "", 1} {
+		f.call(t, "source.put", map[string]any{"source": retire, "secret": keep, "impactHash": malformed}, 400)
+	}
+	const request = "reviewed-source-retirement"
+	// Each delivery uses a fresh proof with the same operation identity.
+	put := func(impact string, status int) []byte {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{"source": retire, "secret": keep, "impactHash": impact})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(Action{Version: 1, Action: "source.put", RequestID: request, Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		f.API.ServeHTTP(w, f.request(wire, f.proof(t, wire)))
+		if w.Code != status || bytes.Contains(w.Body.Bytes(), []byte("impactHash")) {
+			t.Fatalf("source retirement response status %d, expected %d without review metadata", w.Code, status)
+		}
+		return w.Body.Bytes()
+	}
+	initial := read()
+	put(initial+"=", 400)
+	if read() != initial {
+		t.Fatal("an unchanged dependency review was not stable")
+	}
+	impact := initial
+	for _, update := range []string{
+		`UPDATE catalog_dependencies SET owner='recipient-b' WHERE source_id=$1`,
+		`UPDATE catalog_dependencies SET layer_id='private-layer-b' WHERE source_id=$1`,
+		`UPDATE catalog_dependencies SET layer_revision=layer_revision+1 WHERE source_id=$1`,
+	} {
+		if _, err := fixtureOwner.Exec(update, source.ID); err != nil {
+			t.Fatal(err)
+		}
+		put(impact, 409)
+		next := read()
+		if next == impact || !bytes.Equal(plan, f.call(t, "source.snapshot", snapshot, 200)) ||
+			!bytes.Equal(jobs, f.call(t, "job.list", history, 200)) {
+			t.Fatal("stale review did not protect the working plan and jobs")
+		}
+		impact = next
+	}
+
+	receipt := put(impact, 200)
+	var disabled Source
+	if err := json.Unmarshal(receipt, &disabled); err != nil || disabled.Enabled || disabled.State != "disabled" ||
+		disabled.Revision != source.Revision+1 || disabled.ActiveSnapshot != active.Snapshot.ID {
+		t.Fatal("reviewed retirement lost the active plan", err)
+	}
+	if !bytes.Equal(receipt, put(impact, 200)) || !bytes.Equal(plan, f.call(t, "source.snapshot", snapshot, 200)) {
+		t.Fatal("lost response did not preserve the retirement receipt and working snapshot")
+	}
+	put(initial, 409)
+	var operations, audits int
+	if err := fixtureOwner.QueryRow(`SELECT
+		(SELECT count(*) FROM catalog_operations WHERE actor=$1 AND request_id=$2 AND action='source.put'),
+		(SELECT count(*) FROM catalog_audit WHERE actor=$1 AND request_id=$2 AND action='source.put')`,
+		f.Actor.ID, request).Scan(&operations, &audits); err != nil || operations != 1 || audits != 1 {
+		t.Fatal("retirement duplicated its receipt or audit", err)
+	}
+	var stopped JobView
+	if err := json.Unmarshal(f.call(t, "job.get", map[string]string{"id": pending.ID}, 200), &stopped); err != nil ||
+		stopped.Job.ID != pending.ID || stopped.Job.Phase != "cancelled" || stopped.Job.Reason != "source_changed" {
+		t.Fatal("approved retirement left an import pending", err)
+	}
+	for _, only := range []string{"sources.write", "sources.read"} {
+		if _, err := fixtureOwner.Exec(`UPDATE catalog_acl SET action=$1,target_kind='user',target_id=$2 WHERE actor=$3`,
+			only, source.Owner, f.Actor.ID); err != nil {
+			t.Fatal(err)
+		}
+		put(impact, 403)
 	}
 }

@@ -445,18 +445,23 @@ func (a *API) dispatch(ctx context.Context, actor Actor, action Action, now time
 			return nil, ErrInvalid
 		}
 		if action.Action == "source.get" {
-			return a.Store.sourceDetail(ctx, actor, r.ID, now)
+			return a.Store.GetSourceDetail(ctx, actor, r.ID, now)
 		}
 		return a.Store.GetShares(ctx, actor, r.ID, now)
 	case "source.put":
 		var r struct {
-			Source Source      `json:"source"`
-			Secret SecretPatch `json:"secret"`
+			Source     Source          `json:"source"`
+			Secret     SecretPatch     `json:"secret"`
+			ImpactHash json.RawMessage `json:"impactHash,omitempty"`
 		}
 		if decode(&r) != nil {
 			return nil, ErrInvalid
 		}
-		source, err := a.Store.PutSource(ctx, actor, r.Source, r.Secret, action.RequestID, now)
+		var impactHash string
+		if len(r.ImpactHash) > 0 && (json.Unmarshal(r.ImpactHash, &impactHash) != nil || !validImpactHash(impactHash)) {
+			return nil, ErrInvalid
+		}
+		source, err := a.Store.PutReviewedSource(ctx, actor, r.Source, r.Secret, impactHash, action.RequestID, now)
 		if err != nil {
 			return nil, err
 		}

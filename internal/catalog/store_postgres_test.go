@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,8 +110,7 @@ func databaseFixtureWithKey(t *testing.T) (*Store, *Store, Actor, time.Time, []b
 	}
 	return api, worker, actor, now, key
 }
-func mustSource(t *testing.T, s *Store, a Actor, source Source, request string, now time.Time) Source {
-	t.Helper()
+func sourceDraft(source Source) Source {
 	source.State = ""
 	source.ActiveSnapshot = ""
 	source.CandidateSnapshot = ""
@@ -118,12 +118,44 @@ func mustSource(t *testing.T, s *Store, a Actor, source Source, request string, 
 	source.NextSync = 0
 	source.LastResourceRevision = 0
 	source.AccessState = ""
-	v, e := s.PutSource(context.Background(), a, source, SecretPatch{Operation: "keep"}, request, now)
+	return source
+}
+func mustSource(t *testing.T, s *Store, a Actor, source Source, request string, now time.Time) Source {
+	t.Helper()
+	v, e := s.PutSource(context.Background(), a, sourceDraft(source), SecretPatch{Operation: "keep"}, request, now)
 	if e != nil {
 		t.Fatal(e)
 	}
 	return v
 }
+
+func checkedSourceImpact(t *testing.T, refs SourceReferencePreview) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(refs.ImpactHash)
+	if err != nil || len(raw) != 32 || base64.RawURLEncoding.EncodeToString(raw) != refs.ImpactHash {
+		t.Fatal("source review must be canonical unpadded base64url for 32 bytes")
+	}
+	return refs.ImpactHash
+}
+
+func mustSourceImpact(t *testing.T, s *Store, actor Actor, id string, now time.Time) string {
+	t.Helper()
+	detail, err := s.GetSourceDetail(t.Context(), actor, id, now)
+	if err != nil || detail.ID != id {
+		t.Fatal("source review unavailable", err)
+	}
+	return checkedSourceImpact(t, detail.RouteDependencies)
+}
+
+func mustRetireSource(t *testing.T, s *Store, actor Actor, source Source, impact, request string, now time.Time) Source {
+	t.Helper()
+	v, err := s.PutReviewedSource(t.Context(), actor, sourceDraft(source), SecretPatch{Operation: "keep"}, impact, request, now)
+	if err != nil || v.Enabled || v.State != "disabled" || v.Revision != source.Revision+1 {
+		t.Fatal("reviewed source retirement", err)
+	}
+	return v
+}
+
 func manualWork(t *testing.T, api, worker *Store, actor Actor, source Source, request, raw string, now time.Time) (Job, []subscriptions.Profile) {
 	t.Helper()
 	ctx := context.Background()
@@ -512,6 +544,96 @@ func TestSQLQueueReplayRechecksReadGrantAndRejectsConflict(t *testing.T) {
 		t.Fatal("replay duplicated job or audit", err)
 	}
 }
+func TestSQLSourceRetirementRequiresCurrentAuthorizedImpact(t *testing.T) {
+	api, _, actor, now := databaseFixture(t)
+	ctx := t.Context()
+	keep := SecretPatch{Operation: "keep"}
+	form := sourceExample(now)
+	form.ValidUntil = now.Add(time.Minute).Unix()
+	created := mustSource(t, api, actor, form, "create", now)
+	detail, err := api.GetSourceDetail(ctx, actor, form.ID, now)
+	if err != nil || detail.Revision != created.Revision || !detail.Enabled || detail.RouteDependencies.Incomplete ||
+		len(detail.RouteDependencies.ProfileIDs) != 0 || detail.RouteDependencies.LayerReferences != 0 || detail.RouteDependencies.PublishedReferences != 0 {
+		t.Fatal("empty source dependency review", err)
+	}
+	impact := checkedSourceImpact(t, detail.RouteDependencies)
+	other := form
+	other.ID, other.Enabled = "other-manual", false
+	if _, err = api.PutReviewedSource(ctx, actor, other, keep, impact, "unexpected-create", now); !errors.Is(err, ErrInvalid) {
+		t.Fatal("review accepted on creation", err)
+	}
+	other.Enabled = true
+	mustSource(t, api, actor, other, "create-other", now)
+	form.Revision = created.Revision
+	if _, err = api.PutReviewedSource(ctx, actor, form, keep, impact, "unexpected-edit", now); !errors.Is(err, ErrInvalid) {
+		t.Fatal("review accepted on ordinary enabled edit", err)
+	}
+
+	retire := form
+	retire.Enabled = false
+	if _, err = api.PutSource(ctx, actor, retire, keep, "no-review", now); !errors.Is(err, ErrConflict) {
+		t.Fatal("empty dependency set bypassed review", err)
+	}
+	for i, malformed := range []string{impact + "=", impact + "\n", impact[:42], strings.Repeat("A", 42) + "B"} {
+		if _, err = api.PutReviewedSource(ctx, actor, retire, keep, malformed, fmt.Sprintf("bad-review-%d", i), now); !errors.Is(err, ErrInvalid) {
+			t.Fatal("accepted malformed or noncanonical review", i, err)
+		}
+	}
+	foreign := mustSourceImpact(t, api, actor, other.ID, now)
+	if _, err = api.PutReviewedSource(ctx, actor, retire, keep, foreign, "foreign-source", now); !errors.Is(err, ErrConflict) {
+		t.Fatal("source review was transferable between empty sources", err)
+	}
+
+	colleague := actor
+	colleague.ID = "other-reviewer"
+	if _, err = fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES
+		($1,'sources.read','user',$2,$3),($1,'sources.write','user',$2,$3)`, colleague.ID, form.Owner, actor.SessionUntil); err != nil {
+		t.Fatal(err)
+	}
+	own := mustSourceImpact(t, api, colleague, form.ID, now)
+	if _, err = api.PutReviewedSource(ctx, colleague, retire, keep, impact, "foreign-actor", now); !errors.Is(err, ErrConflict) {
+		t.Fatal("another operator reused the review", err)
+	}
+	if _, err = fixtureOwner.Exec(`DELETE FROM catalog_acl WHERE actor=$1 AND action='sources.read'`, colleague.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = api.GetSourceDetail(ctx, colleague, form.ID, now); !errors.Is(err, ErrDenied) {
+		t.Fatal("write permission granted review access", err)
+	}
+	if _, err = api.PutReviewedSource(ctx, colleague, retire, keep, own, "revoked-read", now); !errors.Is(err, ErrDenied) {
+		t.Fatal("lost read grant survived review", err)
+	}
+
+	form.Name = "Edited before expiry"
+	updated := mustSource(t, api, actor, form, "edit", now)
+	retire = sourceDraft(updated)
+	retire.Enabled = false
+	if _, err = api.PutReviewedSource(ctx, actor, retire, keep, impact, "old-revision-review", now); !errors.Is(err, ErrConflict) {
+		t.Fatal("old review accepted on the new source revision", err)
+	}
+	impact = mustSourceImpact(t, api, actor, form.ID, now)
+	// No source revision, layer or profile changed while its lease elapsed.
+	at := time.Unix(form.ValidUntil, 0)
+	expired, err := api.GetSourceDetail(ctx, actor, form.ID, at)
+	if err != nil || expired.State != "expired" || expired.Revision != updated.Revision || !expired.Enabled {
+		t.Fatal("retirement attempts changed the source", err)
+	}
+	if _, err = api.PutReviewedSource(ctx, actor, retire, keep, impact, "old-status", at); !errors.Is(err, ErrConflict) {
+		t.Fatal("status change did not invalidate the review", err)
+	}
+	review := checkedSourceImpact(t, expired.RouteDependencies)
+	disabled := mustRetireSource(t, api, actor, retire, review, "reviewed", at)
+	retire.Revision = disabled.Revision
+	if _, err = api.PutReviewedSource(ctx, actor, retire, keep, review, "unexpected-disabled-edit", at); !errors.Is(err, ErrInvalid) {
+		t.Fatal("review accepted on already disabled source", err)
+	}
+	retire.Name = "Edited while disabled"
+	if got, err := api.PutSource(ctx, actor, retire, keep, "disabled-edit", at); err != nil || got.Enabled ||
+		got.Name != retire.Name || got.Revision != disabled.Revision+1 {
+		t.Fatal("ordinary disabled edit required a review", err)
+	}
+}
+
 func TestSQLWithdrawFetchCredentialWithoutRenewingSource(t *testing.T) {
 	for _, mode := range []string{"server", "device"} {
 		t.Run(mode, func(t *testing.T) {
@@ -550,17 +672,18 @@ func TestSQLWithdrawFetchCredentialWithoutRenewingSource(t *testing.T) {
 
 			at := now.Add(time.Second)
 			form.Enabled = false
+			impact := mustSourceImpact(t, api, actor, form.ID, at)
 			withoutMFA := actor
 			withoutMFA.MFAUntil = at.Unix()
-			if _, err = api.PutSource(ctx, withoutMFA, form, remove, "denied", at); !errors.Is(err, ErrReauthentication) {
+			if _, err = api.PutReviewedSource(ctx, withoutMFA, form, remove, impact, "denied", at); !errors.Is(err, ErrReauthentication) {
 				t.Fatal("withdrawal did not require current MFA")
 			}
-			disabled, err := api.PutSource(ctx, actor, form, remove, "withdraw", at)
+			disabled, err := api.PutReviewedSource(ctx, actor, form, remove, impact, "withdraw", at)
 			if err != nil || disabled.Enabled || disabled.State != "disabled" || disabled.ValidUntil != form.ValidUntil ||
 				disabled.Revision != created.Revision+1 {
 				t.Fatal("withdrawal changed lease or failed", err)
 			}
-			retry, err := api.PutSource(ctx, actor, form, remove, "withdraw", at)
+			retry, err := api.PutReviewedSource(ctx, actor, form, remove, impact, "withdraw", at)
 			if err != nil || retry.Revision != disabled.Revision {
 				t.Fatal("withdrawal replay changed revision", err)
 			}

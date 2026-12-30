@@ -101,6 +101,7 @@ func TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations(t *testing.T) {
 		INSERT INTO identity_devices(id,owner,jkt,active,approved,request_body,receipt)
 		VALUES('fixture-device','fixture-owner','fixture-key',false,false,'old-request','old-receipt');
 		INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES('fixture-actor','control.open','control','panel',1);
+		DROP VIEW catalog_source_membership;
 		DROP VIEW catalog_assigned_layer_references;
 		DROP TABLE managed_configuration_layer_profile_refs;
 		ALTER TABLE managed_configuration_heads DROP COLUMN indexed_layer_revision;
@@ -175,6 +176,16 @@ func TestControlPlaneUpgradeRollsBackLateDDLAndKeepsRevocations(t *testing.T) {
 	}
 	execute("DROP TABLE catalog_assigned_layer_references")
 	check(false)
+	// A conflicting aggregate must not leave the API a new catalog grant.
+	execute("CREATE TABLE catalog_source_membership(source_id text,membership bytea)")
+	if err := upgrade(); !errors.As(err, &pgErr) || pgErr.Code != "42809" {
+		t.Fatalf("expected membership view replacement failure, got %v", err)
+	}
+	if err := db.QueryRow(`SELECT has_table_privilege('syn443_control_api','public.catalog_source_membership','SELECT')`).Scan(&leaked); err != nil || leaked {
+		t.Fatal("rolled-back membership view grant", leaked, err)
+	}
+	execute("DROP TABLE catalog_source_membership")
+	check(false)
 	for i := 0; i < 2; i++ {
 		if err := upgrade(); err != nil {
 			t.Fatal(err)
@@ -217,12 +228,26 @@ func checkLayerReferenceUpgrade(t *testing.T, db *sql.DB, indexed bool) {
 		t.Fatalf("indexed=%v projection=%v published=%v layers=%v: %v", indexed, projection, published, layers, err)
 	}
 
+	var aggregated bool
+	if err := db.QueryRow(`SELECT
+		(SELECT array_agg(attname::text ORDER BY attnum)=ARRAY['source_id','membership']
+		 FROM pg_attribute WHERE attrelid='public.catalog_source_membership'::regclass
+		 AND attnum>0 AND NOT attisdropped)
+		AND (SELECT count(*)=1 AND count(*) FILTER (WHERE source_id='fixture-source' AND octet_length(membership)=32)=1
+		 FROM catalog_source_membership)`).Scan(&aggregated); err != nil || !aggregated {
+		t.Fatal("retained assignment has no aggregate", err)
+	}
+
 	// The disposable owner has implicit privileges. Check effective service
 	// grants explicitly, including access granted to individual columns.
 	for _, role := range []string{"syn443_control_api", "syn443_identity_api", "syn443_identity_publisher", "syn443_source_worker", "syn443_overlay_worker"} {
 		var view, raw, stamp bool
 		err := db.QueryRow(`SELECT
 			has_table_privilege($1::name,v,'SELECT')=$2 AND has_any_column_privilege($1::name,v,'SELECT')=$2
+			 AND has_table_privilege($1::name,'public.catalog_source_membership','SELECT')=$2
+			 AND has_any_column_privilege($1::name,'public.catalog_source_membership','SELECT')=$2
+			 AND NOT has_table_privilege($1::name,'public.catalog_source_membership','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+			 AND NOT has_any_column_privilege($1::name,'public.catalog_source_membership','INSERT,UPDATE,REFERENCES')
 			 AND NOT has_table_privilege($1::name,v,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
 			 AND NOT has_any_column_privilege($1::name,v,'INSERT,UPDATE,REFERENCES'),
 			has_table_privilege($1::name,r,'SELECT')=$3 AND has_table_privilege($1::name,r,'INSERT')=$3
