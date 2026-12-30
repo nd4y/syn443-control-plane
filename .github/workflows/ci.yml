@@ -335,6 +335,12 @@ jobs:
                   and .Test == $case[1]) | .Action] == ["run","pass"])
           ' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/source-worker" and .Test == "TestAddressCacheOwnerFileAndTLS" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          for scenario in TestSourceEventListenerRequiresPrivateConfigAndLoopback TestSourceEventListenerRejectsUnsignedRequestOverTrustedTLS; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/source-worker" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
+          for scenario in TestSourceWebhookConfigBoundsAndClosedShape TestSourceWebhookAcceptsExactBytesAndTimeBounds TestSourceWebhookRejectsInvalidTransportAndSignature TestSourceWebhookRejectsInvalidSignedEvents TestSourceWebhookSubmitOutcomes; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/resources" and .Test == "TestRegistryAndNamespaces/mixed_contracts_one_active_panel" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestVersionedDeviceProviderExplicitHTMLResponse" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           for scenario in TestServerFetchKeepsItsIdentityAcrossRedirects TestServerFetchRejectsHardwareHeadersBeforeNetwork TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody TestFetchRetainsOnlyConfirmedExpiryOnRejectedBody/{empty,whitespace,no-content,html-type,html-body,duplicate,malformed,no-expiry,unauthorized,interrupted,interrupted-html}; do
@@ -1251,6 +1257,9 @@ jobs:
           set -euo pipefail
           GOFLAGS=-json bash tools/test_catalog.sh | tee adaptive-catalog-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestSQLCandidateReviewIsExplicitAndCannotBreakReferences/unreadable-receipt" and .Action != "output") | .Action] == ["run","pass"]' adaptive-catalog-postgres-tests.jsonl
+          for scenario in TestSQLSourceWebhook TestSQLSourceWebhook/queuedFetchAndReplay TestSQLSourceWebhook/currentSourceOnly TestSQLSourceWebhook/catalogClockAndInterval TestSQLSourceWebhook/clockRowExpiry TestSQLSourceWebhook/tiedJobCreationTimes TestSQLSourceWebhook/concurrentProducers; do
+            jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' adaptive-catalog-postgres-tests.jsonl
+          done
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestSQLSameExternalIDKeepsResourceBindingsCredentialsAndStateSeparate" and .Action != "output") | .Action] == ["run","pass"]' adaptive-catalog-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/catalog" and .Test == "TestSQLSourceProfileReferencesSurviveResourceSwitchWithSameExternalID" and .Action != "output") | .Action] == ["run","pass"]' adaptive-catalog-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestAdvisoryResetRequiresOnlineExactAuthorityAndSpendsNonceOnce" and .Action != "output") | .Action] == ["run","pass"]' adaptive-catalog-postgres-tests.jsonl
