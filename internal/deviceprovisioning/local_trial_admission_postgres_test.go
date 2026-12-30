@@ -69,6 +69,19 @@ func newTrialAdmissionOnNetwork(t *testing.T, n networkFixture, started time.Tim
 		prepareBaseline(n)
 	}
 	preview := prepareLayerPreview(t, n, c, p, publisher, "synthetic real trial preview")
+	f := newTrialDeviceSession(t, n, c, publisher, started)
+	// Keep one advancing fixture clock across preview production and consumption.
+	// Resetting it after setup could put the exact signed IssuedAt in the future.
+	if _, err := configuration.VerifyPreview(t.Context(), preview.Ticket, f.configRoots, c.Origin, n.actor.ID, f.now()); err != nil {
+		t.Fatal("exact first preview at advancing fixture clock", err)
+	}
+	f.request = localtrial.AdmissionRequest{SchemaVersion: 1, TrialID: identity.Hash([]byte("synthetic trial admission")), PreviewID: preview.PreviewID, PreviewHash: identity.Hash([]byte(preview.Ticket)), WitnessID: identity.Hash([]byte("not issued yet"))}
+	f.acknowledgeTrialBaseline(t, f.device.Roots)
+	return f
+}
+
+func newTrialDeviceSession(t *testing.T, n networkFixture, c *ConfigurationControl, publisher *ConfigurationPublisher, started time.Time) *trialAdmissionFixture {
+	t.Helper()
 	for _, definition := range LocalTrialAdmissionOwnerDefinitions() {
 		if _, err := fixtureOwner.Exec(definition); err != nil {
 			t.Fatal("explicit trial admission install", err)
@@ -94,18 +107,18 @@ func newTrialAdmissionOnNetwork(t *testing.T, n networkFixture, started time.Tim
 	f.configRoots = publisher.Roots
 	f.head.Store(7)
 	f.device.Clock = f.now
-	// Keep one advancing fixture clock across preview production and consumption.
-	// Resetting it after setup could put the exact signed IssuedAt in the future.
-	if _, err := configuration.VerifyPreview(t.Context(), preview.Ticket, f.configRoots, c.Origin, n.actor.ID, f.now()); err != nil {
-		t.Fatal("exact first preview at advancing fixture clock", err)
-	}
-	f.request = localtrial.AdmissionRequest{SchemaVersion: 1, TrialID: identity.Hash([]byte("synthetic trial admission")), PreviewID: preview.PreviewID, PreviewHash: identity.Hash([]byte(preview.Ticket)), WitnessID: identity.Hash([]byte("not issued yet"))}
+	return f
+}
+
+func (f *trialAdmissionFixture) acknowledgeTrialBaseline(t *testing.T, roots map[string]*ecdsa.PublicKey) {
+	t.Helper()
+	n, c := f.n, f.control
 	reply := f.deviceCall(t, http.MethodGet, "/v1/device/policy", nil, n.f.phone, true)
 	if reply.Code != http.StatusOK {
 		t.Fatal("actual signed baseline", reply.Code)
 	}
 	var verifyErr error
-	f.baseline, verifyErr = policy.VerifyBound(reply.Body.String(), f.device.Roots, n.target.Device, n.target.Thumbprint, f.now())
+	f.baseline, verifyErr = policy.VerifyBound(reply.Body.String(), roots, n.target.Device, n.target.Thumbprint, f.now())
 	if verifyErr != nil || f.baseline.SchemaVersion != 2 {
 		t.Fatal("actual v2 baseline required", verifyErr)
 	}
@@ -115,7 +128,7 @@ func newTrialAdmissionOnNetwork(t *testing.T, n networkFixture, started time.Tim
 		t.Fatal("actual acknowledgement", got.Code)
 	}
 	var err error
-	c.LocalTrialAdmission, err = NewLocalTrialAdmissionControl(t.Context(), c.Store.DB, f.epoch, publisher.Roots)
+	c.LocalTrialAdmission, err = NewLocalTrialAdmissionControl(t.Context(), c.Store.DB, f.epoch, f.configRoots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +138,6 @@ func newTrialAdmissionOnNetwork(t *testing.T, n networkFixture, started time.Tim
 	}
 	f.api.Clock = f.now
 	f.api.Configurations = c.ControlAction
-	return f
 }
 func (f *trialAdmissionFixture) now() time.Time {
 	return f.n.f.now.Add(time.Since(f.started)).Add(time.Duration(f.offset.Load()))
