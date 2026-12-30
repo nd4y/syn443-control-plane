@@ -4,6 +4,7 @@ package deviceprovisioning
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"encoding/base64"
 	"encoding/json"
@@ -192,6 +193,15 @@ func trialJourneyPreview(t *testing.T, f *trialAdmissionFixture, p LayerProposal
 }
 
 func TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery(t *testing.T) {
+	runConfirmedTrialJourney(t, false)
+}
+
+func TestLocalTrialJourneyWithCommittedAdmissionRouter(t *testing.T) {
+	runConfirmedTrialJourney(t, true)
+}
+
+func runConfirmedTrialJourney(t *testing.T, routed bool) {
+	t.Helper()
 	// Use a normal publication and a single advancing clock from the start.
 	started := time.Now()
 	grant := newFixture(t)
@@ -264,7 +274,24 @@ func TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery(t *testing
 	x.signer.key.D.SetInt64(0)
 	c.issuer, _ = x.issuer(t, control.Verifier)
 	c.issue(t)
-	if err := f.device.InstallLocalTrialDelivery(t.Context(), c.reader(t)); err != nil {
+	reader := c.reader(t)
+	var source enrollment.LocalTrialDeliverySource = reader
+	opened := 0
+	if routed {
+		enableTrialReady(t, control)
+		router, bindErr := NewLocalTrialRouter(control, func(ctx context.Context, id string) (*LocalTrialDelivery, error) {
+			if ctx.Err() != nil || id != x.id {
+				return nil, enrollment.ErrDenied
+			}
+			opened++
+			return reader, nil
+		})
+		if bindErr != nil {
+			t.Fatal("bind issued admission route", bindErr)
+		}
+		source = router
+	}
+	if err := f.device.InstallLocalTrialDelivery(t.Context(), source); err != nil {
 		t.Fatal("install the reader on this fixture only")
 	}
 	audit := trialReviewAudit(t)
@@ -372,4 +399,7 @@ func TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery(t *testing
 	}
 	f.counts(t, 1, 1, 2)
 	c.checkReviewUnchanged(t, audit)
+	if routed && opened != 2 {
+		t.Fatal("review and delivery did not independently resolve their admission", opened)
+	}
 }
