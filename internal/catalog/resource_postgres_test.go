@@ -265,12 +265,13 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 	if _, err = api.PutSource(ctx, admin, retire, keep, "old-revision", now); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale retirement did not conflict", err)
 	}
-	retire.Revision = disabled.Revision
-	if _, err = api.PutSource(ctx, admin, retire, keep, "repeat-edit", now); !errors.Is(err, ErrDenied) {
+	laterEdit := retire
+	laterEdit.Revision = disabled.Revision
+	if _, err = api.PutSource(ctx, admin, laterEdit, keep, "repeat-edit", now); !errors.Is(err, ErrDenied) {
 		t.Fatal("stopped panel allowed editing a retired source", err)
 	}
-	retire.Enabled = true
-	if _, err = api.PutSource(ctx, admin, retire, keep, "resume", now); !errors.Is(err, ErrDenied) {
+	laterEdit.Enabled = true
+	if _, err = api.PutSource(ctx, admin, laterEdit, keep, "resume", now); !errors.Is(err, ErrDenied) {
 		t.Fatal("retired source resumed on a stopped panel", err)
 	}
 	read, err := api.GetSourceDetail(ctx, reader, first.ID, now)
@@ -317,6 +318,10 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 			t.Fatal("source detail omitted the explicit panel flag", err)
 		}
 	}
+	// Keep the successful request unchanged across the later edits and restart.
+	if replay := mustRetireSource(t, api, admin, retire, reviewed, "retire", restart); replay.Revision != disabled.Revision {
+		t.Fatal("retirement receipt lost across panel restart")
+	}
 	// Exact receipt retries still require current resource binding authority.
 	if _, err = fixtureOwner.Exec(`DELETE FROM catalog_acl WHERE actor=$1`, admin.ID); err != nil {
 		t.Fatal(err)
@@ -325,8 +330,7 @@ func TestSQLResourceBindingBelongsToItsSourceOwner(t *testing.T) {
 		($1,'sources.read','user',$2,$3),($1,'sources.write','user',$2,$3)`, admin.ID, first.Owner, admin.SessionUntil); err != nil {
 		t.Fatal(err)
 	}
-	retire.Revision = stored.Revision
-	if _, err = api.PutReviewedSource(ctx, admin, retire, keep, reviewed, "retire", now); !errors.Is(err, ErrDenied) {
+	if _, err = api.PutReviewedSource(ctx, admin, retire, keep, reviewed, "retire", restart); !errors.Is(err, ErrDenied) {
 		t.Fatal("lost resource grant still allowed the receipt", err)
 	}
 }
