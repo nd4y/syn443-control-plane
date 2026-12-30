@@ -306,7 +306,11 @@ func TestConfigurationWorkerPostgresOriginalReceiptsRequireLiveSourceACLAndMFA(t
 				changed.Enabled = false
 				changed.State, changed.AccessState, changed.ActiveSnapshot, changed.CandidateSnapshot = "", "", "", ""
 				changed.LastSync, changed.NextSync, changed.LastResourceRevision = 0, 0, 0
-				if _, e := f.n.api.PutSource(context.Background(), f.n.actor, changed, catalog.SecretPatch{Operation: "keep"}, "disable-source-after-original-receipt", f.current()); e != nil {
+				review, err := f.n.api.GetSourceDetail(context.Background(), f.n.actor, changed.ID, f.current())
+				if err != nil || review.RouteDependencies.ImpactHash == "" {
+					t.Fatal("source review before retirement", err)
+				}
+				if _, e := f.n.api.PutReviewedSource(context.Background(), f.n.actor, changed, catalog.SecretPatch{Operation: "keep"}, review.RouteDependencies.ImpactHash, "disable-source-after-original-receipt", f.current()); e != nil {
 					t.Fatal("normal source API did not revoke the queued dependency", e)
 				}
 			}

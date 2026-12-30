@@ -1586,6 +1586,12 @@
                   },
                   "secret": {
                     "$ref": "#/components/schemas/SecretPatch"
+                  },
+                  "impactHash": {
+                    "description": "Use routeDependencies.impactHash from source.get exactly when disabling an enabled source. A changed review requires new confirmation.",
+                    "type": "string",
+                    "maxLength": 43,
+                    "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
                   }
                 },
                 "required": [

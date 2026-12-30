@@ -561,10 +561,28 @@ Clear **Включён**, review **Отключение источника**, se
 The console warns about incomplete history and allows an explicit decision.
 If dependencies are unknown, refresh them first. Before the initial write,
 the console reads the binding, revision and dependency summary again.
-A change cancels that submission. The API checks the source revision during
-the write. The dependency preview is a separate read and can change concurrently.
+A change cancels that submission. When a new device takes over the same
+profile, the counters can stay the same. The API checks the recipients
+and contributing layer revisions again inside the write transaction.
 
-Disabling requires `sources.write` for the owner. Device fetch also requires
+For an enabled source, copy `routeDependencies.impactHash` from `source.get`
+to `payload.impactHash` in the disabling `source.put`. Include it even when
+both counts are zero. Omit the field for creation, reactivation and ordinary
+edits. The review belongs to one operator and source revision. It covers the
+source status, provider availability, completeness and exact indexed set.
+It exposes no recipient identity. If the server cannot provide a review,
+the console still shows the information it has and blocks confirmation.
+
+An HTTP 409 requires a new read and decision. If the reply was lost, repeat
+the original request ID and payload with a new proof. A successful replay
+returns the existing receipt after checking current rights. It does not
+disable the source a second time. Before committing, the server checks the
+locked grants, session, relevant MFA and review or receipt deadlines again.
+A request that crosses a deadline while waiting for concurrent work cannot
+leave a source change, receipt or successful audit entry behind.
+
+Disabling requires `sources.read` and `sources.write` for the owner.
+Device fetch also requires
 `sources.receive` on the bound device. Removing a stored fetch credential
 requires fresh MFA. Existing sources can be stopped after expiry without
 renewal. A stopped Remnawave panel still requires `resources.bind` and allows

@@ -483,3 +483,114 @@ func TestSQLRecoversLegacyConfigurationReferencesWithoutRenewal(t *testing.T) {
 		})
 	}
 }
+
+// The counter display deduplicates shared templates. A reassignment to a
+// different recipient can keep the exact same profile, counts and template.
+func TestSQLRetirementRechecksRecipientsAfterConcurrentReassignment(t *testing.T) {
+	n, c, plan, publisher := layerPublisherFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	review := func(want int64) string {
+		t.Helper()
+		value, err := n.api.GetSourceDetail(ctx, n.actor, n.source.ID, n.f.now)
+		refs := value.RouteDependencies
+		if err != nil || !value.Enabled || value.Revision != n.source.Revision || refs.Incomplete ||
+			refs.PublishedReferences != want || refs.LayerReferences != want || int64(len(refs.ProfileIDs)) != want ||
+			want == 1 && refs.ProfileIDs[0] != n.ref.ProfileID || refs.ImpactHash == "" {
+			t.Fatal("unexpected retirement preview", err)
+		}
+		return refs.ImpactHash
+	}
+	form := n.source
+	form.Enabled = false
+	form.State, form.AccessState, form.ActiveSnapshot, form.CandidateSnapshot = "", "", "", ""
+	form.LastSync, form.NextSync, form.LastResourceRevision = 0, 0, 0
+	retire := func(impact, request string) error {
+		_, err := n.api.PutReviewedSource(ctx, n.actor, form, catalog.SecretPatch{Operation: "keep"}, impact, request, n.f.now)
+		return err
+	}
+	empty := review(0)
+	preview := prepareLayerPreview(t, n, c, plan, publisher, "retirement preview")
+	queueLayerPublish(t, n, c, preview, "retirement publication")
+	if err := publisher.RunOnce(ctx, n.f.now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := retire(empty, "before-assignment"); !errors.Is(err, catalog.ErrConflict) {
+		t.Fatal("a new route bypassed review", err)
+	}
+	const next = "recipient-after-reassignment"
+	seedConfigurationDevice(t, storedLayersFixture{n: n}, next, true)
+	if _, err := fixtureOwner.Exec(`WITH extra AS (
+		INSERT INTO managed_configuration_versions(device,revision,owner,jkt,grant_hash,actor,preview,body_hash,approved_at_ms,approval_receipt)
+		SELECT d.id,1,d.owner,d.jkt,v.grant_hash,v.actor,v.preview,v.body_hash,v.approved_at_ms,decode(repeat('00',29),'hex')
+		FROM managed_configuration_versions v JOIN identity_devices d ON d.id=$2 WHERE v.device=$1 AND v.revision=1
+		RETURNING device,revision,body_hash
+	) INSERT INTO managed_configuration_heads(device,revision,body_hash,indexed_profile_revision,indexed_layer_revision)
+	SELECT device,revision,body_hash,revision,revision FROM extra`, n.target.Device, next); err != nil {
+		t.Fatal(err)
+	}
+	first := review(1)
+	tx, err := fixtureSigner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT device FROM managed_configuration_heads WHERE device IN ($1,$2) ORDER BY device FOR UPDATE`, n.target.Device, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceProfileReferences(ctx, tx, n.target.Device, 1, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The old source stays fenced even when a plan removes its last reference.
+	var free bool
+	if err := fixtureOwner.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, catalog.SourceMembershipLock+n.source.ID).Scan(&free); err != nil || free {
+		t.Fatal("removal released source fence", err)
+	}
+	ref := catalog.ProfileReference{SourceID: n.source.ID, ProfileID: n.ref.ProfileID}
+	layer := plan.Bundles[0].Layers[0]
+	rows := []layerProfileReference{{ProfileReference: ref, Origin: configuration.Origin{Kind: layer.Kind, LayerID: layer.ID, Revision: layer.Revision}}}
+	if err := replaceProfileReferences(ctx, tx, next, 1, []catalog.ProfileReference{ref}, rows); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- retire(first, "old-recipient") }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case err := <-result:
+			t.Fatal("retirement did not wait for the pending publisher", err)
+		default:
+		}
+		var blocked bool
+		if err := fixtureOwner.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+			WHERE usename='syn443_control_api' AND wait_event_type='Lock' AND query LIKE 'SELECT pg_advisory_xact_lock(%')`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no pending retirement lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, catalog.ErrConflict) {
+		t.Fatal("retirement accepted a different recipient", err)
+	}
+	second := review(1)
+	if first == second {
+		t.Fatal("composition lost recipient identity")
+	}
+	if _, err := fixtureOwner.Exec(`UPDATE managed_configuration_layer_profile_refs SET revision=revision+1 WHERE device=$1`, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := retire(second, "prior-layer"); !errors.Is(err, catalog.ErrConflict) {
+		t.Fatal("retirement accepted a different origin revision", err)
+	}
+	if err := retire(review(1), "new-recipient"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -11,7 +11,7 @@ let authenticated=false,busy=false,pending=null,revision=0,opened=null,next='',l
 let sessionEpoch=0;
 let pendingKind='draft',sourceRevision=0,sourceIdentity=null,sourceJob='',sourceHistoryNext='';
 let reviewEpoch=0,reviewAvailable=false,sourceReview=null,reviewChanges=[],reviewOffset=0;
-let sourceSnapshotEpoch=0,sourceDetailLoading=false;
+let sourceSnapshotEpoch=0,sourceReadEpoch=0,sourceDetailLoading=false;
 let layerInventory=null,layerRevision=0,layerOpened=null,layerSaved=null,layerJob=null,layerPreview=null,layerReviewTimer=null;
 let layerPublishedEditor=null;
 let pendingPublication=null,groupPublication=null,rolloutRead=null;
@@ -1030,6 +1030,9 @@ function controls(){
  $('source-withdraw-hint').hidden=!withdrawFetch;
  if(withdrawFetch&&$('source-enabled').checked)$('save-source').disabled=true;
  $('source-resource-disabled').hidden=!sourceIdentity?.resourceDisabled;
+ if(sourceIdentity?.minimumRevision){
+  for(const id of [...sourceFields,'save-source','source-history','source-shares-load','inspect-provider'])$(id).disabled=true;
+ }
  if(sourceIdentity?.resourceDisabled){
   for(const id of sourceFields)if(id!=='source-enabled'||!sourceIdentity.enabled)$(id).disabled=true;
   if(!retiringSource())$('save-source').disabled=true;
@@ -1568,7 +1571,7 @@ function updateProviderControls(){
   const state=enabled?'будет разрешена':'будет остановлена';
   $('provider-impact-text').textContent=`Синхронизация ${state}. Связанные источники: ${providerEdit.impact.sources}.`;
  }
- const blocked=!visible||busy||!!pending;
+ const blocked=!visible||busy||!!pending||!!sourceIdentity?.minimumRevision;
  for(const field of ['provider-edit-name','provider-edit-enabled','provider-impact-confirm'])$(field).disabled=blocked;
  $('provider-edit-save').disabled=blocked||!name||new TextEncoder().encode(name).length>256||
   (toggled?!$('provider-impact-confirm').checked:name===providerEdit.resource.name);
@@ -4053,11 +4056,12 @@ async function sources(more=false){
  for(const source of page.sources)$('sources').append(sourceListItem(owner,source));
  status(page.sources.length?'Источники загружены.':'Источников для этого пользователя нет.');
 }
-function sourceListItem(owner,source){
+function sourceListItem(owner,source,unverified=false){
   const kind=sourceProviderLabels[sourceProviderTypes[source.mode]];
   const li=document.createElement('li');
   li.dataset.sourceId=source.id;
-  li.textContent=`${source.name} (${source.id}) · ${kind} · ${sourceStateLabel(source.state)} · v${source.revision}`;
+  const state=unverified?'Нужна повторная проверка':`${sourceStateLabel(source.state)} · v${source.revision}`;
+  li.textContent=`${source.name} (${source.id}) · ${kind} · ${state}`;
   const button=actionButton();button.textContent='Показать профили';button.onclick=()=>work(async()=>{
    if(!li.isConnected||source.enabled===false||listedOwner!==owner||owner!==$('owner').value.trim())return;
    clearSourceSnapshot();const selection=sourceSnapshotEpoch;
@@ -4068,26 +4072,32 @@ function sourceListItem(owner,source){
    revealSource($('profiles').childElementCount?'profiles':'source-details-title');
   });const edit=actionButton();edit.textContent='Настроить источник';edit.onclick=()=>work(async()=>{
     if(!li.isConnected||listedOwner!==owner||owner!==$('owner').value.trim())return;
-    const selection=sourceSnapshotEpoch;
+    const selection=sourceSnapshotEpoch,current=sourceReadVisit(owner);
     sourceDetailLoading=true;controls();
     try{
      const details=await action('source.get',{id:source.id});
      if(!li.isConnected||!authenticated||selection!==sourceSnapshotEpoch||owner!==$('owner').value.trim())return;
-     showSource(details,source);status('Параметры загружены. Прежний секрет не возвращается.');
+     if(unverified&&!current())return;
+     if(unverified&&(!Number.isSafeInteger(details?.revision)||details.revision<source.minimumRevision)){
+      status('Не удалось получить актуальную версию источника. Повторите проверку.','warning');return;
+     }
+     showSource(details,source);
+     if(unverified)replaceListedSource(details);
+     status('Параметры загружены. Прежний секрет не возвращается.');
      revealSource('source-editor-title');
     }finally{sourceDetailLoading=false;}
   });
   li.append(document.createElement('br'));
-  if(source.enabled!==false)li.append(button);
+  if(!unverified&&source.enabled!==false)li.append(button);
   li.append(edit);
   return li;
 }
-function replaceListedSource(source,forget=false){
+function replaceListedSource(source,forget=false,unverified=false){
  if(!listedOwner||listedOwner!==source.owner||listedOwner!==$('owner').value.trim())return;
  for(const item of Array.from($('sources').children)){
   if(item.dataset.sourceId!==source.id)continue;
   if(forget)item.remove();
-  else item.replaceWith(sourceListItem(listedOwner,source));
+  else item.replaceWith(sourceListItem(listedOwner,source,unverified));
  }
 }
 function revealSource(id){
@@ -4125,8 +4135,11 @@ async function retry(){
    status('Версии подписки или её зависимости изменились. Сравните версии заново.','danger');return;
   }
   if(pendingKind==='source'&&error.message==='conflict'){
-   pending=null;showSourceDependencies(null,true);
-   status('Источник изменился. Откройте актуальную версию и проверьте настройки заново.','danger');return;
+   const retirement=Object.hasOwn(JSON.parse(pending).payload,'impactHash');
+   pending=null;
+   if(retirement)invalidateSourceState();else showSourceDependencies(null,true);
+   status(retirement?'Источник или его зависимости изменились. Обновите сведения и подтвердите отключение заново.':
+    'Источник изменился. Откройте актуальную версию и проверьте настройки заново.','danger');return;
   }
   if(pendingKind==='resource'&&error.message==='conflict'){
    pending=null;clearProviderEditor();$('provider-details').replaceChildren();
@@ -4163,7 +4176,12 @@ async function retry(){
   pending=null;
   if(stopped){
    // A read failure after an acknowledged write must not offer to send it again.
-   try{await refreshSourceDependencies();}
+   try{
+    if(!await refreshSourceDependencies(true)){
+     if(sourceIdentity?.id===wanted.id&&sourceRevision===result.revision)invalidateSourceState();
+     return;
+    }
+   }
    catch(error){
     if(['login','denied','reauth','stale_session'].includes(error.message))throw error;
     if(error.message==='conflict'){
@@ -4211,6 +4229,15 @@ function sourceDependencySummary(value){
  }
  return result;
 }
+// Only disabling a source requires a canonical 32-byte impact hash. Keep the
+// opaque value out of the displayed summary and the profile replacement flow.
+function retirementImpact(value){
+ const dependencies=sourceDependencySummary(value);
+ if(!dependencies)return null;
+ const hash=value.impactHash;
+ const impactHash=typeof hash==='string'&&/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(hash)?hash:null;
+ return {dependencies,impactHash};
+}
 let sourceImpactPreview=null,sourceRetirement=null;
 function impactCounts(value){
  if(!value||value.publishedReferences===undefined)return '';
@@ -4222,7 +4249,7 @@ function providerStopped(source){
  return source?.mode==='resource'&&(source.resourceDisabled===true||source.state==='resource_disabled');
 }
 function canRefreshSource(){
- return sourceIdentity?.enabled===true&&!sourceIdentity.resourceDisabled&&
+ return sourceIdentity?.enabled===true&&!sourceIdentity.minimumRevision&&!sourceIdentity.resourceDisabled&&
   Number.isSafeInteger(sourceIdentity.validUntil)&&sourceIdentity.validUntil>Math.floor(Date.now()/1000);
 }
 function retiringSource(){
@@ -4239,19 +4266,20 @@ function retirementOwnerMatches(){
 function currentRetirement(review){
  return !!review&&sourceRetirement===review&&authenticated&&!reauthenticationNeeded&&!document.hidden&&
   sessionEpoch===review.session&&sourceIdentity===review.owner&&sourceRevision===review.revision&&
-  sourceImpactPreview===review.dependencies&&retirementOwnerMatches()&&$('owner').value.trim()===review.listedOwner&&
+  sourceImpactPreview===review.impact&&!!review.impact?.impactHash&&retirementOwnerMatches()&&$('owner').value.trim()===review.listedOwner&&
   location.hash==='#sources-title'&&retiringSource()&&$('source-retire-confirm').checked;
 }
 function retirementControls(){
  const box=$('source-retire'),check=$('source-retire-confirm'),notice=$('source-retire-summary');
- const visible=retiringSource(),value=sourceImpactPreview;
+ const visible=retiringSource(),value=sourceImpactPreview?.dependencies;
  box.hidden=!visible;
  if(!currentRetirement(sourceRetirement))resetRetirement();
- check.disabled=!visible||!value||!retirementOwnerMatches()||busy||!authenticated||reauthenticationNeeded||!!pending||document.hidden;
+ check.disabled=!visible||!sourceImpactPreview?.impactHash||!retirementOwnerMatches()||busy||!authenticated||reauthenticationNeeded||!!pending||document.hidden;
  if(!visible){notice.textContent='';return;}
  const lines=!retirementOwnerMatches()?['Изменился владелец списка. Снова откройте нужный источник.']:
    value?['Используемые профили - '+value.profileIds.length+'.',impactCounts(value),
    value.incomplete?'Проверка части устройств ещё не завершена. Могут быть другие зависимости.':'',
+   sourceImpactPreview.impactHash?'':'Сервер не подтвердил версию зависимостей. Обновите сведения перед отключением.',
    'Выдача новых настроек из этого источника прекратится. Действующие настройки на устройствах не изменятся сразу.']:
    ['Зависимости неизвестны. Обновите их перед отключением.'];
  const text=lines.filter(Boolean).join(' ');
@@ -4259,8 +4287,7 @@ function retirementControls(){
  $('source-retire-reload').disabled=!retirementOwnerMatches()||busy||!authenticated||reauthenticationNeeded||!!pending;
  if(!currentRetirement(sourceRetirement))$('save-source').disabled=true;
 }
-async function confirmRetirement(){
- const review=sourceRetirement;
+async function confirmRetirement(review){
  if(!currentRetirement(review))throw Error('invalid');
  let latest;
  try{latest=await action('source.get',{id:review.owner.id});}
@@ -4271,15 +4298,15 @@ async function confirmRetirement(){
  if(!currentRetirement(review))return false;
  const matches=validSourceBinding(latest)&&sameSourceBinding(latest,review.owner)&&latest.enabled===true&&
   latest.revision===review.revision;
- const dependencies=matches?sourceDependencySummary(latest.routeDependencies):null;
+ const dependencies=matches?latest.routeDependencies:null;
  if(matches&&(review.owner.state!==latest.state||review.owner.resourceDisabled!==providerStopped(latest))){
   updateSourceReviewAccess(latest);
   showSourceDependencies(dependencies,true);
   status('Состояние источника изменилось. Проверьте текущее состояние и подтвердите отключение заново.','warning');
   return false;
  }
- if(!matches||!equal(review.dependencies,dependencies)){
-  showSourceDependencies(dependencies,true);
+ if(!matches||!equal(review.impact,retirementImpact(dependencies))){
+  if(matches)showSourceDependencies(dependencies,true);else invalidateSourceState(latest);
   status(matches?'Зависимости изменились. Проверьте обновлённый список и подтвердите отключение заново.':
    'Источник изменился. Откройте настройки заново. Отключение не отправлено.','danger');
   return false;
@@ -4480,8 +4507,8 @@ function showSourceDependencies(value,selected){
  const box=$('source-dependencies'),summary=$('source-dependencies-summary'),list=$('source-dependencies-profiles');
  sourceDependencyProfiles=[];list.replaceChildren();list.hidden=true;box.hidden=!selected;summary.textContent='';
  $('source-dependencies-more').hidden=true;
- value=selected?sourceDependencySummary(value):null;
- sourceImpactPreview=value;
+ sourceImpactPreview=selected?retirementImpact(value):null;
+ value=sourceImpactPreview?.dependencies??null;
  resetRetirement();
  resetSourceReplacement(value);
  if(!selected)return;
@@ -4494,16 +4521,73 @@ function showSourceDependencies(value,selected){
   value.incomplete?'':'В опубликованных маршрутах профили этого источника не используются.';
  summary.textContent=[detail,impactCounts(value),value.incomplete?'Часть конфигураций ещё проверяется. Список зависимостей может измениться.':''].filter(Boolean).join(' ');
 }
-async function refreshSourceDependencies(){
+// A failed retirement may already have changed the provider-facing state.
+// Keep the edit available for comparison, but do not offer the old snapshot.
+function invalidateSourceState(observed){
+ const selected=sourceIdentity;
+ if(!selected)return;
+ // A later read must not revive the revision we already saw superseded.
+ const bound=validSourceBinding(observed)&&sameSourceBinding(observed,selected);
+ selected.minimumRevision=Math.max(selected.minimumRevision||sourceRevision,
+  bound&&Number.isSafeInteger(observed.revision)?observed.revision:0);
+ clearSourceSnapshot();showSourceDependencies(null,true);
+ resetSourceReview(false);clearSourceHistory();clearSourceShares();
+ sourceJob='';$('job-status').replaceChildren();
+ $('source-version').textContent='Версия источника: '+sourceRevision+' · Требуется повторная проверка';
+ replaceListedSource(selected,false,true);
+}
+function sourceReadVisit(owner){
+ const session=sessionEpoch,visit=sourceReadEpoch,selected=sourceIdentity,revision=sourceRevision,listed=$('owner').value.trim();
+ return ()=>authenticated&&!reauthenticationNeeded&&sessionEpoch===session&&visit===sourceReadEpoch&&
+  !document.hidden&&location.hash==='#sources-title'&&selected===sourceIdentity&&sourceRevision===revision&&
+  (!listed||listed===owner)&&$('owner').value.trim()===listed;
+}
+async function discardRetirement(expected){
+ const here=sourceReadVisit(expected.owner);
+ if(!sourceIdentity||!sameSourceBinding(sourceIdentity,expected)||sourceRevision!==expected.revision||!here()){
+  status('Вернитесь к источнику и проверьте владельца перед отменой повтора.','warning');return;
+ }
+ pending=null;
+ invalidateSourceState();clearSource();
+ const current=sourceReadVisit(expected.owner);
+ try{
+  const latest=await action('source.get',{id:expected.id});
+  if(!current())return;
+  if(!Number.isSafeInteger(latest?.revision)||latest.revision<expected.revision||
+     (latest.revision===expected.revision&&latest.enabled!==true))throw Error('invalid');
+  showSource(latest,expected);
+  replaceListedSource(latest);
+  status('Повтор отменён. Показано текущее состояние источника.');
+ }catch(error){
+  if(['login','denied','reauth','stale_session'].includes(error.message))throw error;
+  if(current())status('Повтор отменён. Не удалось проверить версию. Откройте настройки источника заново.','warning');
+ }
+}
+async function refreshSourceDependencies(afterWrite=false){
  const owner=sourceIdentity,revision=sourceRevision;
- if(!owner||!authenticated)return;
+ if(!owner||!authenticated)return false;
+ const current=sourceReadVisit(owner.owner);
  showSourceDependencies(null,true);
- const source=await action('source.get',{id:owner.id});
- if(!authenticated||sourceIdentity!==owner||sourceRevision!==revision)return;
- if(!validSourceBinding(source)||!sameSourceBinding(source,owner)||source.revision!==revision||source.enabled!==owner.enabled)throw Error('conflict');
+ let source;
+ try{
+  if(!current())return false;
+  source=await action('source.get',{id:owner.id});
+  if(!current())return false;
+  if(!validSourceBinding(source)||!sameSourceBinding(source,owner)||source.revision!==revision||
+     owner.minimumRevision>revision||source.enabled!==owner.enabled)throw Error('conflict');
+ }catch(error){
+  if(['login','denied','reauth','stale_session'].includes(error.message))throw error;
+  if(!current())return false;
+  if(afterWrite||error.message!=='conflict')throw error;
+  invalidateSourceState(source);
+  status('Версия источника изменилась. Проверьте свои правки и нажмите «Настроить источник» в списке, чтобы открыть новую версию.','warning');
+  return false;
+ }
+ if(owner.minimumRevision){delete owner.minimumRevision;resetSourceReview(hasReviewCandidate(source));}
  updateSourceReviewAccess(source);
  replaceListedSource(source);
  showSourceDependencies(source.routeDependencies,true);
+ return true;
 }
 function clearSource(){showSourceDependencies(null,false);resetSourceReview(false);sourceRevision=0;sourceIdentity=null;sourceJob='';clearSourceHistory();clearSourceShares();for(const id of ['source-id','source-owner','source-name','source-device','source-resource','source-external','source-until','source-secret','source-import-file'])$(id).value='';$('source-mode').value='server';$('source-format').value='uri';$('source-refresh').value='3600';$('source-stale').value='86400';$('source-enabled').checked=true;$('source-secret-operation').value='keep';for(const option of $('source-modes').options)option.selected=option.value==='wifi';$('source-version').textContent='Источник не выбран';$('job-status').replaceChildren();}
 function localDate(seconds){const d=new Date(seconds*1000);if(!Number.isFinite(d.getTime()))throw Error('invalid');return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
@@ -4773,7 +4857,7 @@ function sourceStateLabel(state){
  return Object.hasOwn(labels,state)?labels[state]:'Состояние неизвестно';
 }
 async function saveSource(){
- if(pending)throw Error('invalid');const mode=$('source-mode').value,id=$('source-id').value.trim(),owner=$('source-owner').value.trim();
+ if(pending||sourceIdentity?.minimumRevision)throw Error('invalid');const mode=$('source-mode').value,id=$('source-id').value.trim(),owner=$('source-owner').value.trim();
  if(sourceIdentity&&(id!==sourceIdentity.id||owner!==sourceIdentity.owner||mode!==sourceIdentity.mode))throw Error('invalid');
  const source={id,owner,name:$('source-name').value.trim(),mode,format:$('source-format').value,resourceId:mode==='resource'?$('source-resource').value.trim():'',externalUserId:mode==='resource'?$('source-external').value.trim():'',enabled:$('source-enabled').checked,revision:sourceRevision,validUntil:Math.floor(new Date($('source-until').value).getTime()/1000),refreshSeconds:Number($('source-refresh').value),maxStaleSeconds:Number($('source-stale').value),networkModes:[...$('source-modes').selectedOptions].map(o=>o.value)};
  if(sourceIdentity&&$('source-name').value===sourceIdentity.name)source.name=sourceIdentity.name;
@@ -4800,10 +4884,12 @@ async function saveSource(){
    return;
   }
  }
- if(retiringSource()&&!await confirmRetirement())return;
+ const disable=retiringSource(),review=sourceRetirement;
+ if(disable&&(!await confirmRetirement(review)||!currentRetirement(review)))return;
+ const impact=disable?',"impactHash":'+JSON.stringify(review.impact.impactHash):'';
  let secret=JSON.stringify({operation});
  if(operation==='replace'){try{JSON.parse($('source-secret').value);}catch{throw Error('invalid');}secret='{"operation":"replace","value":'+$('source-secret').value+'}';}
- pendingKind='source';pending=JSON.stringify({version:1,action:'source.put',requestId:crypto.randomUUID()}).slice(0,-1)+',"payload":{"source":'+JSON.stringify(source)+',"secret":'+secret+'}}';await retry();
+ pendingKind='source';pending=JSON.stringify({version:1,action:'source.put',requestId:crypto.randomUUID()}).slice(0,-1)+',"payload":{"source":'+JSON.stringify(source)+',"secret":'+secret+impact+'}}';await retry();
 }
 $('login').onclick=()=>work(async()=>{const device=linkedDevice();const result=await request('/login',device?{device}:{});const target=new URL(result.url);if(target.protocol!=='https:'&&!(location.hostname==='127.0.0.1'&&target.protocol==='http:'&&target.hostname==='127.0.0.1'))throw Error('invalid');location.assign(target.href);});
 $('logout').onclick=()=>work(async()=>{clearUserLookup(true);clearDeviceRevocation();try{await request('/logout',{});}finally{authenticated=false;erase();if(linkedDevice())history.replaceState(null,'','/#inventory-title');}status('Вы вышли. Локальная копия черновика очищена.');});
@@ -5240,7 +5326,16 @@ $('route-check-add').onclick=()=>{
   group.required=required;group.checks.push(check);applyRouteChecks(current);$('route-check-target').value='';$('route-check-ip').value='';$('route-check-digest').value='';
  });
 };
-$('discard-save').onclick=()=>work(async()=>{const kind=pendingKind,expected=kind==='source'?JSON.parse(pending).payload.source:sourceIdentity;pending=null;if(kind==='resource')await inspectProvider();else if(kind.startsWith('layer-')){layerPreview=null;layerJob=null;await loadLayerDraft();}else if(kind==='draft')await openDraft();else if(expected)showSource(await action('source.get',{id:expected.id}),expected);});
+$('discard-save').onclick=()=>work(async()=>{
+ const kind=pendingKind,payload=kind==='source'?JSON.parse(pending).payload:null;
+ if(payload&&Object.hasOwn(payload,'impactHash'))return discardRetirement(payload.source);
+ const expected=payload?payload.source:sourceIdentity;
+ pending=null;
+ if(kind==='resource')await inspectProvider();
+ else if(kind.startsWith('layer-')){layerPreview=null;layerJob=null;await loadLayerDraft();}
+ else if(kind==='draft')await openDraft();
+ else if(expected)showSource(await action('source.get',{id:expected.id}),expected);
+});
 function dismissSourceReplacement(){
  clearSourceReplacement();
  sourceReplacementControls();
@@ -5262,6 +5357,7 @@ $('source-secret-operation').onchange=()=>{
  controls();
 };
 function invalidateRetirement(){
+ sourceReadEpoch++;
  resetRetirement();
  retirementControls();
 }
@@ -5271,8 +5367,8 @@ for(const id of ['owner',...sourceFields]){
 for(const name of ['pagehide','hashchange','syn443-console-session-ended'])window.addEventListener(name,invalidateRetirement);
 document.addEventListener('visibilitychange',invalidateRetirement);
 $('source-retire-confirm').onchange=()=>{
- sourceRetirement=$('source-retire-confirm').checked&&sourceImpactPreview&&retiringSource()?
-  {owner:sourceIdentity,revision:sourceRevision,session:sessionEpoch,listedOwner:$('owner').value.trim(),dependencies:sourceImpactPreview}:null;
+ sourceRetirement=$('source-retire-confirm').checked&&sourceImpactPreview?.impactHash&&retiringSource()?
+  {owner:sourceIdentity,revision:sourceRevision,session:sessionEpoch,listedOwner:$('owner').value.trim(),impact:sourceImpactPreview}:null;
  controls();
 };
 $('source-retire-reload').onclick=()=>work(refreshSourceDependencies);

@@ -308,6 +308,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		value, e = a.Configurations(ctx, token, r.Header.Get("DPoP"), raw, configurationNow)
 	} else {
+		if action.Action == "source.put" {
+			// Store.Now persists whole seconds. Preserve the subsecond and the
+			// elapsed time spent reading and verifying this request.
+			if wall.Unix() == now.Unix() {
+				now = wall
+			}
+			now = now.Add(time.Since(wallStarted))
+		}
 		value, e = a.dispatch(ctx, actor, action, now)
 	}
 	if e != nil {
@@ -445,18 +453,23 @@ func (a *API) dispatch(ctx context.Context, actor Actor, action Action, now time
 			return nil, ErrInvalid
 		}
 		if action.Action == "source.get" {
-			return a.Store.sourceDetail(ctx, actor, r.ID, now)
+			return a.Store.GetSourceDetail(ctx, actor, r.ID, now)
 		}
 		return a.Store.GetShares(ctx, actor, r.ID, now)
 	case "source.put":
 		var r struct {
-			Source Source      `json:"source"`
-			Secret SecretPatch `json:"secret"`
+			Source     Source          `json:"source"`
+			Secret     SecretPatch     `json:"secret"`
+			ImpactHash json.RawMessage `json:"impactHash,omitempty"`
 		}
 		if decode(&r) != nil {
 			return nil, ErrInvalid
 		}
-		source, err := a.Store.PutSource(ctx, actor, r.Source, r.Secret, action.RequestID, now)
+		var impactHash string
+		if len(r.ImpactHash) > 0 && (json.Unmarshal(r.ImpactHash, &impactHash) != nil || !validImpactHash(impactHash)) {
+			return nil, ErrInvalid
+		}
+		source, err := a.Store.PutReviewedSource(ctx, actor, r.Source, r.Secret, impactHash, action.RequestID, now)
 		if err != nil {
 			return nil, err
 		}

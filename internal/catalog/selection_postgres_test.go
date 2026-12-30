@@ -242,7 +242,8 @@ func TestSQLSourceSelectionRejectsChangesBetweenCompileAndFinalCommit(t *testing
 				mustSource(t, api, actor, source, "change-selection-metadata", now)
 			case "disabled":
 				source.Enabled = false
-				mustSource(t, api, actor, source, "disable-selection-source", now)
+				impact := mustSourceImpact(t, api, actor, source.ID, now)
+				mustRetireSource(t, api, actor, source, impact, "disable-selection-source", now)
 			case "revoked", "quota":
 				access := "revoked"
 				if change == "quota" {

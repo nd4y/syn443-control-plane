@@ -19,6 +19,22 @@ func replaceProfileReferences(ctx context.Context, tx *sql.Tx, device string, re
 	if len(origins) < len(refs) || len(refs) == 0 && len(origins) > 0 {
 		return enrollment.ErrDenied
 	}
+	// Publication and legacy recovery replace one committed projection. Hold
+	// shared locks for both sides, including the last removal. A retirement
+	// checks the same source exclusively under its catalog row lock.
+	ids := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		ids = append(ids, ref.SourceID)
+	}
+	names, err := json.Marshal(ids)
+	if err != nil {
+		return enrollment.ErrDenied
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($3 || source_id,0))
+		FROM (SELECT source_id FROM managed_configuration_profile_refs WHERE device=$1
+			UNION SELECT jsonb_array_elements_text($2::jsonb)) affected ORDER BY source_id`, device, string(names), catalog.SourceMembershipLock); err != nil {
+		return enrollment.ErrUnavailable
+	}
 	// The parent delete also removes this device's previous layer origins.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM managed_configuration_profile_refs WHERE device=$1`, device); err != nil {
 		return enrollment.ErrUnavailable
