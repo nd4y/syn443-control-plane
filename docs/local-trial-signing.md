@@ -310,6 +310,34 @@ is shorter. Each listener accepts up to four concurrent calls. A lost
 reply requires a new authenticated device request. No public endpoint,
 service identity or deployment setting is enabled by this library.
 
+## Per-admission preparation
+
+Configure each owner with the authenticated verifier, the independent
+epoch head, the signed clock policy, the pinned Enrollment baseline
+client and the installation's public roots. Pass an unbound scope. The
+restricted publisher's identity store and catalog must use the same
+database pool. Control, Enrollment and the database owner cannot open
+these ports using their own roles.
+
+CONFIG receives its private key through its own constructor. It can
+only open the projected signer. POLICY receives a distinct private key
+and checks CONFIG's retained first approval through its authenticated
+reader and SQL custody. Both constructors copy their verification keys.
+The admission authority cannot use either signing key as a management
+root. No private key travels in the preparation job or delivery response.
+
+Each call opens a separate authority bound to the committed admission
+and current epoch. The owner checks that epoch again inside the SQL
+fence. Replacing the store, catalog pool, baseline client or verifier
+entry invalidates the opening. A new opening still needs the original
+proof and an active grant. A retry can only recover the first retained
+result within its original deadline.
+
+The integration fixture runs both preparation listeners and the reader
+over mutually authenticated TLS. Production installation remains an
+explicit follow-up. Neither constructor creates a listener, changes a
+database role or starts a service.
+
 ## One device through both reads
 
 The PostgreSQL journey installs a synthetic signed descriptor before the

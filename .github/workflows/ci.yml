@@ -703,6 +703,10 @@ jobs:
             TestLocalTrialDeliveryTransportRechecksReaderClockAndErasesCandidate \
             TestLocalTrialDeliveryTransportForbidsRedirectsAndReplay \
             TestLocalTrialDeliveryTransportRevokesAfterBodyClose \
+            TestLocalTrialOwnerFactoriesRejectIncompleteOrReboundInstallation \
+            TestLocalTrialOwnerFactoriesRefuseCrossRoleKeysBeforeStorage \
+            TestLocalTrialOwnerFactoryPinsAdaptersAndRejectsLateSubstitution \
+            TestLocalTrialOwnerFactoryRejectsUnboundRequestAndRedactsInputs \
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","run"],["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","pass"]]' exit-country-core-tests.jsonl
           done
@@ -1632,6 +1636,10 @@ jobs:
             TestLocalTrialJourneyWithMutuallyAuthenticatedOwners \
             TestLocalTrialJourneyWithMutuallyAuthenticatedDelivery \
             TestLocalTrialDeliveryTransportRequiresFreshProofAfterLostResponse \
+            TestLocalTrialJourneyWithOwnerFactories \
+            TestLocalTrialOwnerFactoriesOwnKeysRootsAndAdmissionScopes \
+            TestLocalTrialOwnerFactoriesRequirePublisherRoleAndLiveInstallation \
+            TestLocalTrialOwnerFactoriesRecheckRevocationAndEpoch \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \

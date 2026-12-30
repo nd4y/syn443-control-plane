@@ -194,31 +194,38 @@ func trialJourneyPreview(t *testing.T, f *trialAdmissionFixture, p LayerProposal
 }
 
 func TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery(t *testing.T) {
-	runConfirmedTrialJourney(t, false, false, false, false, false)
+	runConfirmedTrialJourney(t, false, false, nil, false, false)
 }
 
 func TestLocalTrialJourneyWithCommittedAdmissionRouter(t *testing.T) {
-	runConfirmedTrialJourney(t, true, false, false, false, false)
+	runConfirmedTrialJourney(t, true, false, nil, false, false)
 }
 
 func TestLocalTrialJourneyWithIndependentReaders(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true, false, false, false)
+	runConfirmedTrialJourney(t, true, true, nil, false, false)
 }
 
 func TestLocalTrialJourneyWithPreparedOwners(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true, true, false, false)
+	runConfirmedTrialJourney(t, true, true, trialPreparationOwners, false, false)
 }
 
 func TestLocalTrialJourneyWithMutuallyAuthenticatedOwners(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true, true, true, false)
+	runConfirmedTrialJourney(t, true, true, trialPreparationOwners, true, false)
 }
 
 func TestLocalTrialJourneyWithMutuallyAuthenticatedDelivery(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true, true, true, true)
+	runConfirmedTrialJourney(t, true, true, trialPreparationOwners, true, true)
 }
 
-func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic, transport, deliveryTransport bool) {
+func TestLocalTrialJourneyWithOwnerFactories(t *testing.T) {
+	runConfirmedTrialJourney(t, true, true, trialOwnerFactoryStages, true, true)
+}
+
+func runConfirmedTrialJourney(t *testing.T, routed, independent bool,
+	owners func(*testing.T, *authenticatedTrialPolicyFixture) (LocalTrialPreparationStage, LocalTrialPreparationStage),
+	transport, deliveryTransport bool) {
 	t.Helper()
+	automatic := owners != nil
 	// Use a normal publication and a single advancing clock from the start.
 	started := time.Now()
 	grant := newFixture(t)
@@ -267,7 +274,7 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic, tran
 	if automatic {
 		x.bindTrialPolicyOwners(t, trialClockPolicyForTest(1, 30_000, 60_000), authority, nil)
 		enableTrialReady(t, control)
-		config, policy := trialPreparationOwners(t, x)
+		config, policy := owners(t, x)
 		if transport {
 			config, policy, peers = startTrialPreparationPeers(t, f.now, config, policy, false)
 		}
