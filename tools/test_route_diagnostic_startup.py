@@ -63,7 +63,7 @@ class RouteDiagnosticStartupEvidenceTest(unittest.TestCase):
                         verify_source(target)
                 (target / source).write_text(raw, encoding='utf-8')
             caller = (root / CALLER).read_text(encoding='utf-8')
-            for name in ('loadEnrollmentRouteDiagnostic', 'installEnrollmentRouteDiagnostic'):
+            for name in ('loadEnrollmentRouteDiagnostic', 'newEnrollmentAPIWithLocalTrial', 'installEnrollmentRouteDiagnostic'):
                 (target / CALLER).write_text(caller.replace(name, 'removedStartupCall'), encoding='utf-8')
                 with self.assertRaises(AssertionError):
                     verify_source(target)

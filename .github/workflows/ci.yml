@@ -462,6 +462,16 @@ jobs:
           ' exit-country-core-tests.jsonl
           python3 tools/check_support_archive_enrollment_startup.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_route_diagnostic_startup.py exit-country-core-tests.jsonl --stage ordinary
+          for outcome in \
+            TestEnrollmentLocalTrialStartupDisabledWithoutExplicitFile \
+            TestEnrollmentLocalTrialStartupKeepsLiveEpochAndClearsKey \
+            TestEnrollmentLocalTrialStartupRequiresExactConfigAndOrigins \
+            TestEnrollmentLocalTrialStartupBoundsPrivateFilesAndPaths \
+            TestEnrollmentLocalTrialStartupRejectsInvalidPinsAndCredentials \
+            TestEnrollmentLocalTrialStartupRejectsUnavailableOrCancelledAuthority \
+          ; do
+            jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/cmd/enrollment-api","run"],["github.com/nd4y/syn443-control-plane/cmd/enrollment-api","pass"]]' exit-country-core-tests.jsonl
+          done
           python3 tools/check_route_result_bff.py exit-country-core-tests.jsonl
           python3 tools/check_support_archive_download.py exit-country-core-tests.jsonl --stage ordinary
           for scenario in TestConsoleArchiveDownloadRequiresFreshMFAAndExactScopedProof TestConsoleArchiveDownloadRejectsMalformedBinaryAndClosedSession TestHTTPSChatCookiesStaySecureWithFixtureIssuer TestChatSessionExpiresBeforeRelayOrRelease TestChatLogoutCancelsInFlightRelay TestChatRelayCancellationPreservesLiveSession TestChatAccessLifetimeUsesEarlierSignedOrReportedExpiry TestChatAccessRejectsMissingExpiryAndExpiryDuringVerification TestChatAccessExpiryBlocksBufferedDownload; do
@@ -1593,6 +1603,14 @@ jobs:
           done
           python3 tools/check_support_archive_enrollment_startup.py exit-country-postgres-tests.jsonl --stage postgres
           python3 tools/check_route_diagnostic_startup.py exit-country-postgres-tests.jsonl --stage postgres
+          for outcome in \
+            TestEnrollmentLocalTrialStartupRequiresExplicitUpgradePostgres \
+            TestEnrollmentLocalTrialStartupExposesOnlyAuthenticatedRoutesPostgres \
+            TestEnrollmentLocalTrialStartupDiscardsPartialInstallationPostgres \
+            TestEnrollmentLocalTrialStartupRejectsPrivilegeDriftPostgres \
+          ; do
+            jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/cmd/enrollment-api","run"],["github.com/nd4y/syn443-control-plane/cmd/enrollment-api","pass"]]' exit-country-postgres-tests.jsonl
+          done
           python3 tools/check_local_trial_config.py exit-country-postgres-tests.jsonl --stage postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and (.Test // "" | startswith("TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline")) and .Action == "pass") | .Test] == ["TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline/exact","TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline/registry-replaced-after-capture","TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline/signed-first-retry-and-registry-withdrawal","TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline/independent-policy-and-support-bounds","TestLocalTrialConfigJoinsAdmittedV2WitnessAndSignedEnrollmentBaseline"]' exit-country-postgres-tests.jsonl
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and (.Test // "" | startswith("TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor")) and .Action == "pass") | .Test] == ["TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor/natural-floor-mismatch","TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor/fixture-aligned-then-floor-advanced","TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor/fixture-aligned-then-epoch-advanced","TestLocalTrialOrdinaryPublisherBaselineEligibilityUsesLiveEpochAndFloor"]' exit-country-postgres-tests.jsonl

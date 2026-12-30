@@ -338,6 +338,44 @@ over mutually authenticated TLS. Production installation remains an
 explicit follow-up. Neither constructor creates a listener, changes a
 database role or starts a service.
 
+## Trial reader startup
+
+Enrollment keeps its existing API when SYN443_LOCAL_TRIAL_READER_CONFIG
+is unset or empty. Setting it opts in to both the v2 witness and the
+private reader. An incomplete configuration stops startup before the API
+is exposed. This option creates no schema, grants, device assignments,
+public gateway rules or trial approvals.
+
+The value is an absolute path to a private JSON file of at most 16384
+bytes. Use exactly the following members.
+
+| Member | Required value |
+| --- | --- |
+| schemaVersion | Integer 1 |
+| apiOrigin, issuer | Exact HTTPS installation values from Enrollment |
+| readerOrigin | A different HTTPS origin without a path or query |
+| serverPin | Unpadded base64url SHA-256 digest of the reader leaf SPKI |
+| epochFile | Path to the existing independently maintained epoch head |
+| caFile | One PEM CA certificate for the reader, at most 16384 bytes |
+| certificateFile | One PEM client leaf for digital signatures and client authentication only, at most 32768 bytes |
+| keyFile | Matching PKCS#8 private key in PEM, at most 8192 bytes |
+
+Use distinct, normalized absolute paths to owner-only files. The
+Enrollment client and reader have separate leaf keys. The reader CA
+need not be the issuer of the client certificate. No system root,
+redirect, public origin or device credential serves as a fallback.
+
+Before enabling, complete the admission registry upgrade through its
+existing owner command and bind the intended installation. The startup
+check verifies the restricted API role, live epoch, bootstrap functions,
+public roots and both handlers on a new API instance. Failure discards
+that instance. Loading the configuration cannot prove reader availability.
+The reader still has to authenticate a real enrolled request before the
+end-to-end path is accepted.
+
+To disable this client, remove only its opt-in setting and restart
+Enrollment. Retain the admission history, epoch and original assignments.
+
 ## One device through both reads
 
 The PostgreSQL journey installs a synthetic signed descriptor before the
