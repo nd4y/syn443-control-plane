@@ -1006,10 +1006,10 @@ function controls(){
  const decisionBlocked=reviewBlocked||!sourceReview||!$('source-review-confirm').checked;
  $('source-review-approve').disabled=decisionBlocked||sourceReview.blocked;
  $('source-review-reject').disabled=decisionBlocked;
- $('sync-source').disabled=busy||!authenticated||!!pending||!sourceIdentity;$('source-job').disabled=busy||!authenticated||!!pending||!sourceJob;
+ $('sync-source').disabled=busy||!authenticated||!!pending||!canRefreshSource();$('source-job').disabled=busy||!authenticated||!!pending||!sourceJob;
  $('source-history').disabled=busy||!authenticated||!!pending||!sourceIdentity;
  $('source-history-more').disabled=$('source-history').disabled||!sourceHistoryNext;
- $('source-import-file').disabled=busy||!authenticated||!!pending||sourceIdentity?.mode!=='manual';
+ $('source-import-file').disabled=busy||!authenticated||!!pending||!canRefreshSource()||sourceIdentity.mode!=='manual';
  $('source-import').disabled=$('source-import-file').disabled||!$('source-import-file').files.length;
  $('source-shares-load').disabled=$('source-history').disabled;
  const sharesBlocked=$('source-shares-load').disabled||!sourceShares;
@@ -1028,6 +1028,12 @@ function controls(){
  const withdrawFetch=['server','device'].includes($('source-mode').value)&&$('source-secret-operation').value==='delete';
  $('source-withdraw-hint').hidden=!withdrawFetch;
  if(withdrawFetch&&$('source-enabled').checked)$('save-source').disabled=true;
+ $('source-resource-disabled').hidden=!sourceIdentity?.resourceDisabled;
+ if(sourceIdentity?.resourceDisabled){
+  for(const id of sourceFields)if(id!=='source-enabled'||!sourceIdentity.enabled)$(id).disabled=true;
+  if(!retiringSource())$('save-source').disabled=true;
+ }
+ retirementControls();
  if(!['server','resource','device'].includes($('source-mode').value)||deviceSource&&!sourceIdentity?.fetchDeviceId)$('sync-source').disabled=true;
  layerControls();
  rolloutReadControls();
@@ -1038,6 +1044,7 @@ function controls(){
  assignedRouteControls();
  drawRouteChecks();
  routeConditionsPreviewControls();
+ sourceReplacementControls();
 }
 function clearInventory(){
  clearDeviceRevocation();
@@ -1335,6 +1342,7 @@ async function work(fn){if(busy)return;busy=true;controls();try{await fn();}catc
 
 function sessionCapabilities(value){
  clearDeviceRevocation();
+ clearSourceReplacement();
  if(!value||value.authenticated!==true)throw Error('invalid');
  const available=value.reauthenticationAvailable===true;
  if(available&&(typeof value.reauthenticationFresh!=='boolean'||typeof value.reauthenticationIssuer!=='string'))throw Error('invalid');
@@ -1859,6 +1867,7 @@ function clearUserLookup(close=false){
 }
 function setDeviceOwner(owner){
  if(owner!==''&&!ownerId(owner))throw Error('invalid');
+ if(owner!==deviceOwner)clearSourceReplacement();
  deviceOwner=owner;
  $('invite-owner').dataset.selectedOwner=owner;
  $('device-owner-scope').hidden=!owner;
@@ -3972,6 +3981,7 @@ function openLinkedDevice(){
 }
 function showDraft(draft){
  if(!Number.isSafeInteger(draft.revision)||draft.revision<1)throw Error('invalid');
+ clearSourceReplacement();
  const text=JSON.stringify(draft.plan,null,2);
  // Reopening the same version must drop edits not applied to the JSON.
  networkDocument=undefined;
@@ -4095,6 +4105,10 @@ async function retry(){
    pending=null;resetSourceReview(reviewAvailable);
    status('Версии подписки или её зависимости изменились. Сравните версии заново.','danger');return;
   }
+  if(pendingKind==='source'&&error.message==='conflict'){
+   pending=null;showSourceDependencies(null,true);
+   status('Источник изменился. Откройте актуальную версию и проверьте настройки заново.','danger');return;
+  }
   if(pendingKind==='resource'&&error.message==='conflict'){
    pending=null;clearProviderEditor();$('provider-details').replaceChildren();
    status('Ресурс или его источники изменились. Нажмите «Посмотреть ресурс» и проверьте актуальные настройки.','danger');return;
@@ -4120,8 +4134,29 @@ async function retry(){
   status('Настройки ресурса сохранены.');return;
  }else if(pendingKind==='source'){
   const wanted=JSON.parse(pending).payload.source;
-  if(result?.revision!==wanted.revision+1)throw Error('invalid');
-  showSource(result,wanted);status('Источник сохранён. Активные политики меняются отдельной публикацией.');
+  if(result?.revision!==wanted.revision+1||result.enabled!==wanted.enabled)throw Error('invalid');
+  const stopped=sourceIdentity?.enabled===true&&wanted.enabled===false;
+  // A replayed receipt proves a write, not the current snapshot of the list.
+  const stoppedProvider=sourceIdentity?.resourceDisabled;
+  showSource(result,wanted);
+  clearSourceSnapshot();$('sources').replaceChildren();next='';listedOwner='';
+  if(stoppedProvider)sourceIdentity.resourceDisabled=true;
+  pending=null;
+  if(stopped){
+   // A read failure after an acknowledged write must not offer to send it again.
+   try{await refreshSourceDependencies();}
+   catch(error){
+    if(['login','denied','reauth','stale_session'].includes(error.message))throw error;
+    if(error.message==='conflict'){
+     clearSource();
+     status('После отключения источник изменился. Откройте настройки заново, чтобы увидеть текущее состояние.','warning');
+     return;
+    }
+    status('Источник отключён. Не удалось обновить зависимости. Перечитайте их перед дальнейшими изменениями.','warning');
+    return;
+   }
+   status('Источник отключён. Активные политики меняются отдельной публикацией.');
+  }else status('Источник сохранён. Активные политики меняются отдельной публикацией.');
  }else if(pendingKind==='shares'){
   const attempted=JSON.parse(pending).payload;
   const view=validateShares(result);
@@ -4139,6 +4174,264 @@ async function retry(){
  }
  pending=null;
 }
+function sourceDependencySummary(value){
+ if(!value||!Array.isArray(value.profileIds)||value.profileIds.length>5000||
+    typeof value.incomplete!=='boolean'||new Set(value.profileIds).size!==value.profileIds.length||
+    value.profileIds.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(id)))return null;
+ const result={profileIds:value.profileIds,incomplete:value.incomplete};
+ // Older servers omit both counters. One missing or impossible value is not a zero.
+ if(Object.hasOwn(value,'publishedReferences')||Object.hasOwn(value,'layerReferences')){
+  for(const key of ['publishedReferences','layerReferences']){
+   const count=value[key];
+   if(!Number.isSafeInteger(count)||count<0)return null;
+   result[key]=count;
+  }
+  if(result.publishedReferences+result.layerReferences<result.profileIds.length||
+     !result.profileIds.length&&(result.publishedReferences!==0||result.layerReferences!==0))return null;
+ }
+ return result;
+}
+let sourceImpactPreview=null,sourceRetirement=null;
+function impactCounts(value){
+ if(!value||value.publishedReferences===undefined)return '';
+ const counts=new Intl.NumberFormat('ru');
+ return 'Пары «устройство и профиль» - '+(value.incomplete?'не менее ':'')+counts.format(value.publishedReferences)+
+  '. Ссылки в слоях - '+counts.format(value.layerReferences)+'.';
+}
+function providerStopped(source){
+ return source?.mode==='resource'&&(source.resourceDisabled===true||source.state==='resource_disabled');
+}
+function canRefreshSource(){
+ return sourceIdentity?.enabled===true&&!sourceIdentity.resourceDisabled&&
+  Number.isSafeInteger(sourceIdentity.validUntil)&&sourceIdentity.validUntil>Math.floor(Date.now()/1000);
+}
+function retiringSource(){
+ return !!sourceIdentity&&sourceIdentity.enabled!==false&&!$('source-enabled').checked;
+}
+function resetRetirement(){
+ sourceRetirement=null;
+ $('source-retire-confirm').checked=false;
+}
+function retirementOwnerMatches(){
+ const listed=$('owner').value.trim();
+ return !!sourceIdentity&&(!listed||listed===sourceIdentity.owner);
+}
+function currentRetirement(review){
+ return !!review&&sourceRetirement===review&&authenticated&&!reauthenticationNeeded&&!document.hidden&&
+  sessionEpoch===review.session&&sourceIdentity===review.owner&&sourceRevision===review.revision&&
+  sourceImpactPreview===review.dependencies&&retirementOwnerMatches()&&$('owner').value.trim()===review.listedOwner&&
+  location.hash==='#sources-title'&&retiringSource()&&$('source-retire-confirm').checked;
+}
+function retirementControls(){
+ const box=$('source-retire'),check=$('source-retire-confirm'),notice=$('source-retire-summary');
+ const visible=retiringSource(),value=sourceImpactPreview;
+ box.hidden=!visible;
+ if(!currentRetirement(sourceRetirement))resetRetirement();
+ check.disabled=!visible||!value||!retirementOwnerMatches()||busy||!authenticated||reauthenticationNeeded||!!pending||document.hidden;
+ if(!visible){notice.textContent='';return;}
+ const lines=!retirementOwnerMatches()?['Изменился владелец списка. Снова откройте нужный источник.']:
+   value?['Используемые профили - '+value.profileIds.length+'.',impactCounts(value),
+   value.incomplete?'Проверка части устройств ещё не завершена. Могут быть другие зависимости.':'',
+   'Выдача новых настроек из этого источника прекратится. Действующие настройки на устройствах не изменятся сразу.']:
+   ['Зависимости неизвестны. Обновите их перед отключением.'];
+ const text=lines.filter(Boolean).join(' ');
+ if(notice.textContent!==text)notice.textContent=text;
+ $('source-retire-reload').disabled=!retirementOwnerMatches()||busy||!authenticated||reauthenticationNeeded||!!pending;
+ if(!currentRetirement(sourceRetirement))$('save-source').disabled=true;
+}
+async function confirmRetirement(){
+ const review=sourceRetirement;
+ if(!currentRetirement(review))throw Error('invalid');
+ let latest;
+ try{latest=await action('source.get',{id:review.owner.id});}
+ catch(error){
+  if(currentRetirement(review))showSourceDependencies(null,true);
+  throw error;
+ }
+ if(!currentRetirement(review))return false;
+ const matches=validSourceBinding(latest)&&sameSourceBinding(latest,review.owner)&&latest.enabled===true&&
+  latest.revision===review.revision;
+ const dependencies=matches?sourceDependencySummary(latest.routeDependencies):null;
+ if(matches&&(review.owner.state!==latest.state||review.owner.resourceDisabled!==providerStopped(latest))){
+  updateSourceReviewAccess(latest);
+  showSourceDependencies(dependencies,true);
+  status('Состояние источника изменилось. Проверьте текущее состояние и подтвердите отключение заново.','warning');
+  return false;
+ }
+ if(!matches||!equal(review.dependencies,dependencies)){
+  showSourceDependencies(dependencies,true);
+  status(matches?'Зависимости изменились. Проверьте обновлённый список и подтвердите отключение заново.':
+   'Источник изменился. Откройте настройки заново. Отключение не отправлено.','danger');
+  return false;
+ }
+ return true;
+}
+let replacementDependencies=null,replacementReview=null,replacementNotice='';
+const replacementFields=['source-replace-profile','source-replace-source','source-replace-target'];
+function bindSourceReplacement(review){
+ // A click belongs to the exact preview the operator saw, including after a later selection.
+ $('source-replace-apply').onclick=()=>{
+  if(!busy&&replacementCurrent(review))void work(()=>applySourceReplacement(review));
+ };
+}
+function clearSourceReplacement(){
+ replacementReview?.request?.abort();
+ replacementReview=null;replacementNotice='';
+ $('source-replace-review').hidden=true;
+ $('source-replace-summary').textContent='';
+ $('source-replace-tags').replaceChildren();
+ $('source-replace-apply').disabled=true;
+ bindSourceReplacement(null);
+}
+function resetSourceReplacement(dependencies){
+ clearSourceReplacement();
+ replacementDependencies=dependencies&&!dependencies.incomplete&&dependencies.profileIds.length?dependencies:null;
+ $('source-replace').hidden=!replacementDependencies;
+ $('source-replace-profile').replaceChildren();
+ $('source-replace-status').textContent='';
+ for(const id of replacementFields)$(id).value='';
+}
+// An assignment, a list of recipients or a layer is not a personal draft.
+// Work only on the exact selected target and a fully understood static table.
+function replacementDraft(){
+ if(!replacementDependencies||!authenticated||!sourceIdentity||$('owner').value.trim()!==sourceIdentity.owner||
+    !opened||referenceRecipient||revision<1||revision===Number.MAX_SAFE_INTEGER||$('plan').readOnly||
+    !busy&&($('plan').disabled||$('save-draft').disabled)||$('draft-id').value!==opened.id||
+    $('target-kind').value!==opened.kind||$('target-id').value!==opened.target||
+    $('base-revision').value!==String(opened.baseRevision)||$('base-hash').value!==opened.baseHash)return null;
+ const text=$('plan').value;
+ if(text!==opened.text)return null;
+ let plan;
+ try{plan=routeDraft().value;}catch{return null;}
+ const record=v=>v&&typeof v==='object'&&!Array.isArray(v);
+ const graph=plan.graph;
+ if(plan.schemaVersion!==1||Object.keys(plan).sort().join(',')!=='activation,graph,network,schemaVersion'||
+    !record(plan.activation)||plan.network.schemaVersion!==1||
+    Object.keys(graph).some(key=>!['profiles','chains','balancers','final','netbird'].includes(key))||
+    !record(graph.profiles)||Object.keys(graph.profiles).length>32||
+    (graph.chains!=null&&!record(graph.chains))||(graph.balancers!=null&&!record(graph.balancers))||
+    typeof graph.final!=='string'||!deviceID.test(graph.final))return null;
+ const matches=new Map();
+ for(const [tag,ref] of Object.entries(graph.profiles)){
+  if(!deviceID.test(tag)||tag==='direct'||tag.startsWith('syn443_')||!record(ref)||
+     Object.keys(ref).length!==2||typeof ref.sourceId!=='string'||!/^[A-Za-z0-9_-]{1,48}$/.test(ref.sourceId)||
+     typeof ref.profileId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(ref.profileId))return null;
+  if(ref.sourceId!==sourceIdentity.id||!replacementDependencies.profileIds.includes(ref.profileId))continue;
+  if(!matches.has(ref.profileId))matches.set(ref.profileId,[]);
+  matches.get(ref.profileId).push(tag);
+ }
+ return {plan,matches};
+}
+function replacementCurrent(review){
+ return !!review&&replacementReview===review&&authenticated&&!reauthenticationNeeded&&!pending&&!document.hidden&&
+  location.hash==='#sources-title'&&sessionEpoch===review.session&&sourceIdentity===review.source&&
+  sourceRevision===review.sourceRevision&&replacementDependencies===review.dependencies&&
+  opened===review.draft&&revision===review.revision&&$('plan').value===review.text&&
+  $('source-replace-profile').value===review.oldProfile&&$('source-replace-source').value===review.newSource&&
+  $('source-replace-target').value===review.newProfile&&!!replacementDraft();
+}
+function sourceReplacementControls(){
+ if(replacementReview&&!replacementCurrent(replacementReview))clearSourceReplacement();
+ if(!replacementDependencies)return;
+ const draft=replacementDraft(),select=$('source-replace-profile');
+ const ids=draft?[...draft.matches.keys()]:[];
+ if(!equal(ids,Array.from(select.options,o=>o.value))){
+  const previous=select.value;
+  select.replaceChildren(...ids.map(id=>new Option(id,id)));
+  if(ids.includes(previous))select.value=previous;
+ }
+ const message=$('source-replace-status');
+ $('source-replace-fields').hidden=!ids.length;
+ const hint=!draft?'Откройте сохранённый личный черновик со статическими маршрутами. Если есть правки, сначала сохраните их.':
+  !ids.length?'В открытом черновике нет этих профилей источника.':
+  'Выберите профиль и укажите замену. Совпадающие ID других источников сохранятся.';
+ const notice=replacementNotice||hint;
+ if(message.textContent!==notice)message.textContent=notice;
+ const blocked=!ids.length||busy||!!pending||!authenticated||reauthenticationNeeded||document.hidden;
+ for(const id of replacementFields)$(id).disabled=blocked;
+ const next=$('source-replace-source').value,target=$('source-replace-target').value;
+ $('source-replace-preview').disabled=blocked||!ids.includes(select.value)||!/^[A-Za-z0-9_-]{1,48}$/.test(next)||
+  next===sourceIdentity?.id||!/^[A-Za-z0-9_-]{1,128}$/.test(target);
+ $('source-replace-apply').disabled=blocked||!replacementReview;
+}
+function previewSourceReplacement(){
+ sourceReplacementControls();
+ if(!replacementDependencies||$('source-replace-preview').disabled||location.hash!=='#sources-title')return;
+ clearSourceReplacement();
+ const {plan,matches}=replacementDraft();
+ const oldProfile=$('source-replace-profile').value,newSource=$('source-replace-source').value,newProfile=$('source-replace-target').value;
+ const tags=matches.get(oldProfile);
+ for(const tag of tags)plan.graph.profiles[tag]={sourceId:newSource,profileId:newProfile};
+ const updated=JSON.stringify(plan,null,2);
+ if(new TextEncoder().encode(updated).length>layerDraftBytes){
+  $('source-replace-status').textContent='После замены черновик превысит допустимый размер.';
+  return;
+ }
+ const review=replacementReview={session:sessionEpoch,source:sourceIdentity,sourceRevision,dependencies:replacementDependencies,
+  draft:opened,revision,text:$('plan').value,oldProfile,newSource,newProfile,updated};
+ const summary=$('source-replace-summary');
+ summary.textContent='Черновик '+opened.id+' (версия '+revision+'). Заменить '+sourceIdentity.id+'/'+oldProfile+
+  ' на '+newSource+'/'+newProfile+'. Изменяемые теги выходов - '+tags.length+'.';
+ for(const tag of tags)textItem($('source-replace-tags'),tag);
+ $('source-replace-review').hidden=false;
+ bindSourceReplacement(review);
+ sourceReplacementControls();
+ summary.focus();
+}
+function activeReplacement(source,id){
+ return validSourceBinding(source)&&source.id===id&&source.enabled===true&&!providerStopped(source)&&source.state==='active'&&
+  Number.isSafeInteger(source.revision)&&source.revision>0&&Number.isSafeInteger(source.validUntil)&&
+  source.validUntil>Math.floor(Date.now()/1000)&&typeof source.activeSnapshot==='string'&&
+  /^[A-Za-z0-9_-]{1,128}$/.test(source.activeSnapshot);
+}
+async function applySourceReplacement(review){
+ if(!replacementCurrent(review)||review.request)return;
+ review.request=new AbortController();
+ replacementNotice='Проверяем зависимости, версию черновика и доступ к новому профилю…';
+ sourceReplacementControls();
+ const read=async(name,payload)=>{
+  if(!replacementCurrent(review))throw Error('conflict');
+  const value=await action(name,payload,review.request.signal);
+  if(!replacementCurrent(review))throw Error('conflict');
+  return value;
+ };
+ try{
+  const owner=review.source,draft=review.draft;
+  const previous=await read('source.get',{id:owner.id});
+  if(!validSourceBinding(previous)||!sameSourceBinding(previous,owner)||previous.revision!==review.sourceRevision||
+     !equal(sourceDependencySummary(previous.routeDependencies),review.dependencies))throw Error('conflict');
+  const saved=await read('configuration.draft.get',{id:draft.id});
+  if(saved?.id!==draft.id||saved.revision!==review.revision||saved.targetKind!==draft.kind||saved.targetId!==draft.target||
+     saved.baseRevision!==draft.baseRevision||saved.baseHash!==draft.baseHash||!equal(saved.plan,JSON.parse(draft.text)))throw Error('conflict');
+  const id=review.newSource,source=await read('source.get',{id});
+  if(!activeReplacement(source,id))throw Error('unavailable');
+  const view=await read('source.snapshot',{id,snapshot:source.activeSnapshot});
+  // A snapshot read also accepts historical IDs. Confirm the active head
+  // again after checking the exact ID, count and uniqueness of every row.
+  if(!reviewProfiles(view,id,source.activeSnapshot).has(review.newProfile)||
+     view.snapshot.sourceRevision!==source.revision||view.snapshot.state!=='active')throw Error('unavailable');
+  const head=await read('source.get',{id}),now=Math.floor(Date.now()/1000);
+  const until=view.snapshot.validUntil,expiry=view.snapshot.quota?.expiresAt??0;
+  if(!activeReplacement(head,id)||!sameSourceBinding(head,source)||head.revision!==source.revision||
+     head.activeSnapshot!==source.activeSnapshot||!Number.isSafeInteger(until)||until<=now||
+     !Number.isSafeInteger(expiry)||expiry!==0&&expiry<=now)throw Error('unavailable');
+  if(!replacementCurrent(review))return;
+  clearSourceReplacement();
+  $('plan').value=review.updated;
+  $('plan').dispatchEvent(new Event('input',{bubbles:true}));
+  replacementNotice='Профиль заменён в личном черновике. Проверьте и сохраните изменения. Настройки устройств не изменились.';
+ }catch(error){
+  if(['login','denied','reauth','stale_session'].includes(error.message))throw error;
+  if(replacementReview!==review)return;
+  clearSourceReplacement();
+  replacementNotice=error.message==='conflict'?'Черновик или зависимости изменились. Обновите сведения и проверьте замену ещё раз.':
+   'Не удалось подтвердить замену. Проверьте доступность нового источника и ID профиля. Черновик не изменён.';
+ }finally{
+  if(replacementReview===review)clearSourceReplacement();
+ }
+ sourceReplacementControls();
+ $('source-replace-status').focus();
+}
 let sourceDependencyProfiles=[];
 function appendSourceDependencies(){
  const list=$('source-dependencies-profiles'),start=list.childElementCount;
@@ -4149,17 +4442,19 @@ function showSourceDependencies(value,selected){
  const box=$('source-dependencies'),summary=$('source-dependencies-summary'),list=$('source-dependencies-profiles');
  sourceDependencyProfiles=[];list.replaceChildren();list.hidden=true;box.hidden=!selected;summary.textContent='';
  $('source-dependencies-more').hidden=true;
+ value=selected?sourceDependencySummary(value):null;
+ sourceImpactPreview=value;
+ resetRetirement();
+ resetSourceReplacement(value);
  if(!selected)return;
- if(!value||!Array.isArray(value.profileIds)||value.profileIds.length>5000||
-    typeof value.incomplete!=='boolean'||new Set(value.profileIds).size!==value.profileIds.length||
-    value.profileIds.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(id))){
+ if(!value){
   summary.textContent='Зависимости пока неизвестны. Обновите сведения перед отключением источника.';return;
  }
  sourceDependencyProfiles=value.profileIds;appendSourceDependencies();
  list.hidden=!value.profileIds.length;
  const detail=value.profileIds.length?('Используемых профилей: '+value.profileIds.length+'. Перед отключением замените эти профили в маршрутах или отключите соответствующие маршруты.'):
   value.incomplete?'':'В опубликованных маршрутах профили этого источника не используются.';
- summary.textContent=[detail,value.incomplete?'Часть конфигураций ещё проверяется. Список зависимостей может измениться.':''].filter(Boolean).join(' ');
+ summary.textContent=[detail,impactCounts(value),value.incomplete?'Часть конфигураций ещё проверяется. Список зависимостей может измениться.':''].filter(Boolean).join(' ');
 }
 async function refreshSourceDependencies(){
  const owner=sourceIdentity,revision=sourceRevision;
@@ -4167,7 +4462,7 @@ async function refreshSourceDependencies(){
  showSourceDependencies(null,true);
  const source=await action('source.get',{id:owner.id});
  if(!authenticated||sourceIdentity!==owner||sourceRevision!==revision)return;
- if(!validSourceBinding(source)||!sameSourceBinding(source,owner)||source.revision!==revision)throw Error('conflict');
+ if(!validSourceBinding(source)||!sameSourceBinding(source,owner)||source.revision!==revision||source.enabled!==owner.enabled)throw Error('conflict');
  updateSourceReviewAccess(source);
  showSourceDependencies(source.routeDependencies,true);
 }
@@ -4197,6 +4492,9 @@ function reviewProfiles(view,sourceId,id){
  return profiles;
 }
 function updateSourceReviewAccess(source){
+ if(sourceIdentity&&sameSourceBinding(source,sourceIdentity)&&sourceRevision===source.revision){
+  sourceIdentity.state=source.state;sourceIdentity.resourceDisabled=providerStopped(source);
+ }
  $('source-version').textContent='Версия источника: '+source.revision+' · '+sourceStateDetail(source);
  if(!['revoked','expired','quota_exhausted','disabled','resource_disabled'].includes(source.state))return true;
  const reason=sourceStateLabel(source.state)+'. Принять версию нельзя.';
@@ -4265,6 +4563,7 @@ function validSourceBinding(s){
  // Older servers omit this read-only field. A supplied type must match the immutable mode.
  if(typeof s.mode!=='string'||!Object.hasOwn(sourceProviderTypes,s.mode)||
     Object.hasOwn(s,'providerType')&&s.providerType!==sourceProviderTypes[s.mode])return false;
+ if(Object.hasOwn(s,'resourceDisabled')&&(typeof s.resourceDisabled!=='boolean'||s.resourceDisabled&&s.mode!=='resource'))return false;
  if(s.mode==='resource')return typeof s.resourceId==='string'&&/^[A-Za-z0-9_-]{1,48}$/.test(s.resourceId)&&
     typeof s.externalUserId==='string'&&/^[1-9][0-9]{0,14}$/.test(s.externalUserId);
  return (s.resourceId??'')===''&&(s.externalUserId??'')==='';
@@ -4275,18 +4574,20 @@ function sameSourceBinding(source,expected){
     (!expected.fetchDeviceId||expected.fetchDeviceId===source.fetchDeviceId);
 }
 function showSource(s,expected){
- if(!validSourceBinding(s)||!sameSourceBinding(s,expected)||!Number.isSafeInteger(s.revision)||s.revision<1||!Array.isArray(s.networkModes))throw Error('invalid');
+ if(!validSourceBinding(s)||!sameSourceBinding(s,expected)||typeof s.enabled!=='boolean'||!Number.isSafeInteger(s.revision)||s.revision<1||!Array.isArray(s.networkModes))throw Error('invalid');
  resetSourceReview(hasReviewCandidate(s));
- sourceIdentity={id:s.id,owner:s.owner,mode:s.mode,providerType:s.providerType,resourceId:s.resourceId||'',externalUserId:s.externalUserId||'',fetchDeviceId:s.fetchDeviceId||''};
+ sourceIdentity={id:s.id,owner:s.owner,name:s.name,mode:s.mode,enabled:s.enabled,state:s.state,validUntil:s.validUntil,
+  resourceDisabled:providerStopped(s),format:s.format,refreshSeconds:s.refreshSeconds,maxStaleSeconds:s.maxStaleSeconds,networkModes:s.networkModes,providerType:s.providerType,resourceId:s.resourceId||'',externalUserId:s.externalUserId||'',fetchDeviceId:s.fetchDeviceId||''};
  sourceRevision=s.revision;showSourceDependencies(s.routeDependencies,true);sourceJob='';clearSourceHistory();clearSourceShares();$('source-import-file').value='';$('source-id').value=s.id;$('source-owner').value=s.owner;$('source-name').value=s.name;$('source-mode').value=s.mode;$('source-device').value=sourceIdentity.fetchDeviceId;$('source-format').value=s.format;$('source-resource').value=s.resourceId||'';$('source-external').value=s.externalUserId||'';$('source-until').value=localDate(s.validUntil);$('source-refresh').value=String(s.refreshSeconds);$('source-stale').value=String(s.maxStaleSeconds);$('source-enabled').checked=s.enabled;for(const option of $('source-modes').options)option.selected=s.networkModes.includes(option.value);$('source-secret-operation').value='keep';$('source-secret').value='';$('source-version').textContent=`Версия источника: ${s.revision} · ${sourceStateDetail(s)}`;$('job-status').replaceChildren();
 }
 async function importSource(){
  const field=$('source-import-file'),file=field.files[0];
- if(pending||sourceIdentity?.mode!=='manual'||!file||file.size<1)throw Error('invalid');
+ const target=sourceIdentity;
+ if(pending||!canRefreshSource()||target.mode!=='manual'||!file||file.size<1)throw Error('invalid');
  if(file.size>sourceImportBytes)throw Error('importSize');
  const bytes=new Uint8Array(await file.arrayBuffer());
  try{
-  if(bytes.length!==file.size||bytes.length>sourceImportBytes)throw Error('invalid');
+  if(bytes.length!==file.size||bytes.length>sourceImportBytes||target!==sourceIdentity||!canRefreshSource())throw Error('invalid');
   const chunks=[],chunkSize=3*8192;
   for(let offset=0;offset<bytes.length;offset+=chunkSize)chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset,offset+chunkSize))));
   pendingKind='import';
@@ -4436,6 +4737,11 @@ async function saveSource(){
  if(pending)throw Error('invalid');const mode=$('source-mode').value,id=$('source-id').value.trim(),owner=$('source-owner').value.trim();
  if(sourceIdentity&&(id!==sourceIdentity.id||owner!==sourceIdentity.owner||mode!==sourceIdentity.mode))throw Error('invalid');
  const source={id,owner,name:$('source-name').value.trim(),mode,format:$('source-format').value,resourceId:mode==='resource'?$('source-resource').value.trim():'',externalUserId:mode==='resource'?$('source-external').value.trim():'',enabled:$('source-enabled').checked,revision:sourceRevision,validUntil:Math.floor(new Date($('source-until').value).getTime()/1000),refreshSeconds:Number($('source-refresh').value),maxStaleSeconds:Number($('source-stale').value),networkModes:[...$('source-modes').selectedOptions].map(o=>o.value)};
+ if(sourceIdentity&&$('source-name').value===sourceIdentity.name)source.name=sourceIdentity.name;
+ // Preserve the exact server expiry when the minute-precision field is untouched.
+ if(Number.isSafeInteger(sourceIdentity?.validUntil)&&$('source-until').value===localDate(sourceIdentity.validUntil)){
+  source.validUntil=sourceIdentity.validUntil;
+ }
  if(!id||!owner||!source.name||!['server','device','manual','resource'].includes(mode)||!Number.isSafeInteger(source.validUntil)||!source.networkModes.length)throw Error('invalid');
  if(mode==='device'){
   const bound=$('source-device').value.trim();
@@ -4445,6 +4751,17 @@ async function saveSource(){
  if(!validSourceBinding(source)||sourceIdentity&&!sameSourceBinding(source,sourceIdentity))throw Error('invalid');
  const operation=$('source-secret-operation').value;
  if(operation==='delete'&&source.enabled&&['server','device'].includes(mode))throw Error('invalid');
+ if(sourceIdentity?.resourceDisabled){
+  if(!sourceIdentity.enabled||source.enabled||operation!=='keep')throw Error('invalid');
+  // Do not turn unsaved form edits into a different operation on a stopped provider.
+  if(source.name!==sourceIdentity.name||source.format!==sourceIdentity.format||
+     source.refreshSeconds!==sourceIdentity.refreshSeconds||source.maxStaleSeconds>sourceIdentity.maxStaleSeconds||
+     source.validUntil>sourceIdentity.validUntil||!equal([...source.networkModes].sort(),[...sourceIdentity.networkModes].sort())){
+   status('Ресурс отключён. Откройте настройки заново и отключите источник без изменения его параметров.','warning');
+   return;
+  }
+ }
+ if(retiringSource()&&!await confirmRetirement())return;
  let secret=JSON.stringify({operation});
  if(operation==='replace'){try{JSON.parse($('source-secret').value);}catch{throw Error('invalid');}secret='{"operation":"replace","value":'+$('source-secret').value+'}';}
  pendingKind='source';pending=JSON.stringify({version:1,action:'source.put',requestId:crypto.randomUUID()}).slice(0,-1)+',"payload":{"source":'+JSON.stringify(source)+',"secret":'+secret+'}}';await retry();
@@ -4885,6 +5202,18 @@ $('route-check-add').onclick=()=>{
  });
 };
 $('discard-save').onclick=()=>work(async()=>{const kind=pendingKind,expected=kind==='source'?JSON.parse(pending).payload.source:sourceIdentity;pending=null;if(kind==='resource')await inspectProvider();else if(kind.startsWith('layer-')){layerPreview=null;layerJob=null;await loadLayerDraft();}else if(kind==='draft')await openDraft();else if(expected)showSource(await action('source.get',{id:expected.id}),expected);});
+function dismissSourceReplacement(){
+ clearSourceReplacement();
+ sourceReplacementControls();
+}
+for(const id of ['owner',...formFields,...sourceFields,...replacementFields]){
+ for(const name of ['input','change'])$(id).addEventListener(name,dismissSourceReplacement);
+}
+for(const name of ['pagehide','hashchange','syn443-console-session-ended'])window.addEventListener(name,dismissSourceReplacement);
+document.addEventListener('visibilitychange',dismissSourceReplacement);
+$('new-draft').addEventListener('click',clearSourceReplacement);
+bindSourceReplacement(null);
+$('source-replace-preview').onclick=previewSourceReplacement;
 $('source-dependencies-more').onclick=appendSourceDependencies;
 $('source-dependencies-refresh').onclick=()=>work(refreshSourceDependencies);
 $('new-source').onclick=()=>work(async()=>{const owner=$('owner').value.trim();clearSource();$('source-id').value=crypto.randomUUID();$('source-owner').value=owner;$('source-until').value=localDate(Math.floor(Date.now()/1000)+30*86400);$('source-version').textContent='Новый источник';status('Заполните параметры. Для нового HTTPS источника укажите новые учётные данные.');});
@@ -4893,7 +5222,26 @@ $('source-secret-operation').onchange=()=>{
  if($('source-secret-operation').value!=='replace')$('source-secret').value='';
  controls();
 };
-$('source-enabled').onchange=controls;$('source-mode').onchange=controls;
+function invalidateRetirement(){
+ resetRetirement();
+ retirementControls();
+}
+for(const id of ['owner',...sourceFields]){
+ for(const name of ['input','change'])$(id).addEventListener(name,invalidateRetirement);
+}
+for(const name of ['pagehide','hashchange','syn443-console-session-ended'])window.addEventListener(name,invalidateRetirement);
+document.addEventListener('visibilitychange',invalidateRetirement);
+$('source-retire-confirm').onchange=()=>{
+ sourceRetirement=$('source-retire-confirm').checked&&sourceImpactPreview&&retiringSource()?
+  {owner:sourceIdentity,revision:sourceRevision,session:sessionEpoch,listedOwner:$('owner').value.trim(),dependencies:sourceImpactPreview}:null;
+ controls();
+};
+$('source-retire-reload').onclick=()=>work(refreshSourceDependencies);
+$('source-enabled').onchange=()=>{
+ controls();
+ if(retiringSource()&&!sourceImpactPreview&&!pending&&!busy&&authenticated)void work(refreshSourceDependencies);
+};
+$('source-mode').onchange=controls;
 $('inspect-provider').onclick=()=>work(inspectProvider);
 $('provider-edit-name').oninput=updateProviderControls;
 $('provider-edit-name').onkeydown=event=>{
@@ -4903,7 +5251,7 @@ $('provider-edit-enabled').onchange=()=>{$('provider-impact-confirm').checked=fa
 $('provider-impact-confirm').onchange=updateProviderControls;
 $('provider-edit-save').onclick=()=>work(saveProvider);
 for(const id of ['source-id','source-owner','source-resource'])$(id).addEventListener('input',updateProviderControls);
-$('sync-source').onclick=()=>work(async()=>{if(pending||!sourceIdentity)throw Error('invalid');pendingKind='sync';pending=envelope('source.sync',{id:sourceIdentity.id,revision:sourceRevision});await retry();});
+$('sync-source').onclick=()=>work(async()=>{if(pending||!canRefreshSource()||sourceIdentity.mode==='manual')throw Error('invalid');pendingKind='sync';pending=envelope('source.sync',{id:sourceIdentity.id,revision:sourceRevision});await retry();});
 $('source-job').onclick=()=>work(refreshSourceJob);
 $('source-history').onclick=()=>work(()=>sourceHistory());
 $('source-history-more').onclick=()=>work(()=>sourceHistory(true));

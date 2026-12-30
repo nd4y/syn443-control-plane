@@ -655,12 +655,38 @@ function Sources() {
         Новый источник
       </Button>
       <p id="source-version">Источник не выбран</p>
+      <p id="source-resource-disabled" role="status" hidden>
+        Ресурс отключён. Можно отключить связанный источник. Чтобы снова изменить или включить его,
+        включите ресурс и обновите зависимости.
+      </p>
       <section id="source-dependencies" hidden aria-labelledby="source-dependencies-title">
         <h3 id="source-dependencies-title">Профили в маршрутах</h3>
         <p id="source-dependencies-summary" role="status"></p>
         <ul id="source-dependencies-profiles" hidden></ul>
         <Button id="source-dependencies-more" variant="link" hidden>Показать ещё профили</Button>
         <Button id="source-dependencies-refresh" variant="link" isDisabled>Обновить зависимости</Button>
+        <section id="source-replace" hidden aria-labelledby="source-replace-title">
+          <h4 id="source-replace-title">Замена в открытом черновике</h4>
+          <p id="source-replace-status" role="status" tabIndex={-1}></p>
+          <div id="source-replace-fields" hidden>
+            <label htmlFor="source-replace-profile">Используемый профиль</label>
+            <Select id="source-replace-profile" disabled />
+            <label htmlFor="source-replace-source">ID нового источника</label>
+            <TextInput id="source-replace-source" maxLength={48} autoComplete="off" spellCheck={false} isDisabled />
+            <label htmlFor="source-replace-target">ID нового профиля</label>
+            <TextInput id="source-replace-target" maxLength={128} autoComplete="off" spellCheck={false} isDisabled />
+            <Button id="source-replace-preview" type="button" variant="secondary" isDisabled
+              aria-controls="source-replace-review">Показать замену</Button>
+            <div id="source-replace-review" hidden>
+              <p id="source-replace-summary" tabIndex={-1}></p>
+              <ul id="source-replace-tags" aria-label="Изменяемые теги выходов"></ul>
+              <p>Проверим доступ к новому профилю и изменим только текст черновика.
+                Сохранение и публикация выполняются отдельно.</p>
+              <Button id="source-replace-apply" type="button" variant="primary" isDisabled>Заменить в открытом черновике</Button>
+            </div>
+          </div>
+          <a href="#draft-title">К личному черновику</a>
+        </section>
       </section>
       <section id="source-review" hidden aria-labelledby="source-review-title">
         <h3 id="source-review-title">Обновление в карантине</h3>
@@ -776,6 +802,17 @@ function Sources() {
         <label>
           <input id="source-enabled" type="checkbox" defaultChecked /> Включён
         </label>
+        <section id="source-retire" hidden aria-labelledby="source-retire-title">
+          <h4 id="source-retire-title">Отключение источника</h4>
+          <p id="source-retire-summary" role="status"></p>
+          <Button id="source-retire-reload" variant="link" type="button" isDisabled>
+            Обновить сведения перед отключением
+          </Button>
+          <label>
+            <input id="source-retire-confirm" type="checkbox" disabled aria-describedby="source-retire-summary" />
+            Подтверждаю отключение источника
+          </label>
+        </section>
         <label htmlFor="source-secret-operation">Учётные данные</label>
         <Select id="source-secret-operation">
           <option value="keep">{'Сохранить прежние'}</option>

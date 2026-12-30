@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -100,9 +101,10 @@ func (s *Store) readSourceRecord(ctx context.Context, tx *sql.Tx, id string, loc
 	return source, nil
 }
 
-// SourceDetail adds read-only dependency metadata to an ordinary source read.
+// SourceDetail adds read-only metadata without changing the stored source.
 type SourceDetail struct {
 	sourceRecord
+	ResourceDisabled  bool                   `json:"resourceDisabled"`
 	RouteDependencies SourceReferencePreview `json:"routeDependencies"`
 }
 
@@ -123,7 +125,7 @@ func (s *Store) sourceDetail(ctx context.Context, actor Actor, id string, now ti
 	if e = authorize(ctx, tx, actor, "sources.read", "user", source.Owner, now.Unix(), false); e != nil {
 		return SourceDetail{}, e
 	}
-	source, e = sourceStatus(ctx, tx, source, now)
+	source, resourceDisabled, e := sourceReadStatus(ctx, tx, source, now, true)
 	if e != nil {
 		return SourceDetail{}, e
 	}
@@ -131,9 +133,16 @@ func (s *Store) sourceDetail(ctx context.Context, actor Actor, id string, now ti
 	if e != nil {
 		return SourceDetail{}, e
 	}
-	return SourceDetail{sourceRecord: sourceWithProvider(source), RouteDependencies: impact}, tx.Commit()
+	return SourceDetail{sourceRecord: sourceWithProvider(source), ResourceDisabled: resourceDisabled, RouteDependencies: impact}, tx.Commit()
 }
 func sourceStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time) (Source, error) {
+	source, _, err := sourceReadStatus(ctx, tx, source, now, false)
+	return source, err
+}
+
+// Only source.get needs the panel flag when the source itself is disabled.
+// A higher-priority source state must not hide a stopped panel from the editor.
+func sourceReadStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time, detail bool) (Source, bool, error) {
 	var e error
 	if !source.Enabled {
 		source.State = "disabled"
@@ -153,13 +162,13 @@ func sourceStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time)
 		var until int64
 		var quotaRaw []byte
 		if e = tx.QueryRowContext(ctx, `SELECT valid_until,quota FROM catalog_snapshots WHERE source_id=$1 AND id=$2`, source.ID, snapshot).Scan(&until, &quotaRaw); e != nil {
-			return Source{}, ErrUnavailable
+			return Source{}, false, ErrUnavailable
 		}
 		var quota struct {
 			ExpiresAt int64 `json:"expiresAt"`
 		}
 		if json.Unmarshal(quotaRaw, &quota) != nil {
-			return Source{}, ErrUnavailable
+			return Source{}, false, ErrUnavailable
 		}
 		if quota.ExpiresAt > 0 && quota.ExpiresAt <= now.Unix() {
 			source.State = "expired"
@@ -167,19 +176,20 @@ func sourceStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time)
 			source.State = "stale"
 		}
 	}
-	if source.Mode == "resource" && source.Enabled {
+	if source.Mode == "resource" && (source.Enabled || detail) {
 		var enabled bool
 		var revision int64
 		if e = tx.QueryRowContext(ctx, `SELECT enabled,revision FROM catalog_resources WHERE id=$1`, source.ResourceID).Scan(&enabled, &revision); e != nil {
-			return Source{}, ErrUnavailable
+			return Source{}, false, ErrUnavailable
 		}
-		if !enabled && source.State != "revoked" && source.State != "expired" && source.State != "quota_exhausted" {
+		if source.Enabled && !enabled && source.State != "revoked" && source.State != "expired" && source.State != "quota_exhausted" {
 			source.State = "resource_disabled"
 		} else if revision != source.LastResourceRevision && source.State == "active" {
 			source.State = "refresh_pending"
 		}
+		return source, !enabled, nil
 	}
-	return source, nil
+	return source, false, nil
 }
 
 // PutSource uses expected revision, live authority and one immutable operation
@@ -230,11 +240,12 @@ func (s *Store) PutSource(ctx context.Context, actor Actor, source Source, secre
 		return Source{}, e
 	}
 	var previousSecret, sourceSalt []byte
+	extendsLease := exists && (source.ValidUntil > old.ValidUntil || source.MaxStaleSeconds > old.MaxStaleSeconds)
 	if exists {
 		if old.Owner != source.Owner || old.Mode != source.Mode || old.ResourceID != source.ResourceID || old.ExternalUserID != source.ExternalUserID || old.Revision != source.Revision || old.FetchDeviceID != "" && old.FetchDeviceID != source.FetchDeviceID {
 			return Source{}, ErrConflict
 		}
-		if (source.ValidUntil > old.ValidUntil || source.MaxStaleSeconds > old.MaxStaleSeconds) && actor.MFAUntil <= now.Unix() {
+		if extendsLease && actor.MFAUntil <= now.Unix() {
 			return Source{}, ErrDenied
 		}
 		var protected []byte
@@ -269,8 +280,22 @@ func (s *Store) PutSource(ctx context.Context, actor Actor, source Source, secre
 		}
 		var enabled bool
 		var kind string
-		if e = tx.QueryRowContext(ctx, `SELECT enabled,provider_type FROM catalog_resources WHERE id=$1 FOR SHARE`, source.ResourceID).Scan(&enabled, &kind); e != nil || !enabled || kind != "panel.remnawave" {
+		if e = tx.QueryRowContext(ctx, `SELECT enabled,provider_type FROM catalog_resources WHERE id=$1 FOR SHARE`, source.ResourceID).Scan(&enabled, &kind); e != nil || kind != "panel.remnawave" {
 			return Source{}, ErrDenied
+		}
+		if !enabled {
+			// A stopped panel permits only retirement of the locked binding.
+			// The form may shorten the lease and reorder its unique network modes.
+			if !exists || !old.Enabled || source.Enabled || extendsLease || secret.Operation != "keep" ||
+				source.Name != old.Name || source.Format != old.Format || source.RefreshSeconds != old.RefreshSeconds ||
+				len(source.NetworkModes) != len(old.NetworkModes) {
+				return Source{}, ErrDenied
+			}
+			for _, mode := range source.NetworkModes {
+				if !slices.Contains(old.NetworkModes, mode) {
+					return Source{}, ErrDenied
+				}
+			}
 		}
 	}
 	nextSecret, e := secret.Apply(previousSecret)

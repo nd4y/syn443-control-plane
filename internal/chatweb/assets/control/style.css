@@ -245,7 +245,11 @@ input[type=checkbox] { accent-color: var(--action); margin-inline-end: 0.375rem;
   overflow-wrap: anywhere;
 }
 .workspace-page .pf-v6-c-form-control { min-inline-size: 0; max-inline-size: 100%; }
-#route-profile-apply { margin-inline-end: 0; }
+#source-replace, #source-retire { overflow-wrap: anywhere; min-inline-size: 0; }
+#route-profile-apply, #source-replace-apply, #source-retire-reload, #source-replace-preview {
+  margin-inline-end: 0;
+  max-inline-size: 100%;
+}
 input[readonly] { color: var(--muted); }
 fieldset { min-inline-size: 0; }
 pre, dd, li, p { overflow-wrap: anywhere; }

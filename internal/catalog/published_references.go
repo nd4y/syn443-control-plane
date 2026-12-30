@@ -37,32 +37,46 @@ func publishedReferences(ctx context.Context, tx *sql.Tx, source string) (map[st
 }
 
 // A source administrator may see its profile identifiers but no recipient
-// names, unrelated sources, or mutable configuration bodies.
+// names, unrelated sources, or mutable configuration bodies. When Incomplete,
+// PublishedReferences counts only device/profile pairs from indexed revisions.
 type SourceReferencePreview struct {
-	ProfileIDs []string `json:"profileIds"`
-	Incomplete bool     `json:"incomplete"`
+	ProfileIDs          []string `json:"profileIds"`
+	Incomplete          bool     `json:"incomplete"`
+	PublishedReferences int64    `json:"publishedReferences"`
+	LayerReferences     int64    `json:"layerReferences"`
 }
 
 func sourceReferencePreview(ctx context.Context, tx *sql.Tx, source string) (SourceReferencePreview, error) {
 	result := SourceReferencePreview{ProfileIDs: []string{}}
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM catalog_published_references WHERE source_id IS NULL)`).Scan(&result.Incomplete); err != nil {
-		return result, ErrUnavailable
+		return SourceReferencePreview{}, ErrUnavailable
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT profile_id FROM catalog_dependencies WHERE source_id=$1
-		UNION SELECT profile_id FROM catalog_published_references WHERE source_id=$1 ORDER BY profile_id LIMIT $2`, source, subscriptions.MaxProfiles+1)
+	// The view keeps one row per device/profile pair and exposes only the two
+	// identifiers even on older schemas. Group after UNION ALL to retain counts.
+	rows, err := tx.QueryContext(ctx, `SELECT profile_id COLLATE "C",
+		count(*) FILTER (WHERE published), count(*) FILTER (WHERE NOT published)
+		FROM (
+			SELECT profile_id, false AS published FROM catalog_dependencies WHERE source_id=$1
+			UNION ALL
+			SELECT profile_id, true FROM catalog_published_references WHERE source_id=$1
+		) AS refs GROUP BY 1 ORDER BY 1 LIMIT $2`, source, subscriptions.MaxProfiles+1)
 	if err != nil {
-		return result, ErrUnavailable
+		return SourceReferencePreview{}, ErrUnavailable
 	}
 	defer rows.Close()
+	const maxExactCount int64 = 1<<53 - 1
 	for rows.Next() {
 		var id string
-		if rows.Scan(&id) != nil || !identifier.MatchString(id) {
-			return SourceReferencePreview{}, ErrUnavailable
-		}
-		if len(result.ProfileIDs) == subscriptions.MaxProfiles {
+		var published, layers int64
+		if rows.Scan(&id, &published, &layers) != nil || !identifier.MatchString(id) ||
+			len(result.ProfileIDs) >= subscriptions.MaxProfiles ||
+			published < 0 || published > maxExactCount-result.PublishedReferences ||
+			layers < 0 || layers > maxExactCount-result.LayerReferences {
 			return SourceReferencePreview{}, ErrUnavailable
 		}
 		result.ProfileIDs = append(result.ProfileIDs, id)
+		result.PublishedReferences += published
+		result.LayerReferences += layers
 	}
 	if rows.Err() != nil {
 		return SourceReferencePreview{}, ErrUnavailable

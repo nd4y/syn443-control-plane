@@ -448,13 +448,41 @@ func TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource(t *testing.T) {
 	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_acl(actor,action,target_kind,target_id,expires) VALUES($1,'sources.read','user',$2,$3)`, f.Actor.ID, source.Owner, f.Now.Unix()+300); err != nil {
 		t.Fatal(err)
 	}
+	// Reusing one profile across layers adds a link, not a new profile.
+	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_dependencies VALUES($1,'route-repeat',1,$2,'profile-0001')`, source.Owner, source.ID); err != nil {
+		t.Fatal(err)
+	}
 	data := f.call(t, "source.get", map[string]string{"id": source.ID}, 200)
 	var detail SourceDetail
 	if json.Unmarshal(data, &detail) != nil || detail.ID != source.ID || detail.RouteDependencies.Incomplete || len(detail.RouteDependencies.ProfileIDs) != 5000 {
 		t.Fatal("source preview metadata")
 	}
-	if detail.RouteDependencies.ProfileIDs[0] != "profile-0001" || detail.RouteDependencies.ProfileIDs[4999] != "profile-5000" || bytes.Contains(data, []byte("foreign-profile")) || bytes.Contains(data, []byte("route-")) {
+	refs := detail.RouteDependencies
+	if refs.PublishedReferences != 0 || refs.LayerReferences != 5001 || !bytes.Contains(data, []byte(`"publishedReferences":0`)) {
+		t.Fatal("source preview counts")
+	}
+	for i, id := range refs.ProfileIDs {
+		if id != fmt.Sprintf("profile-%04d", i+1) {
+			t.Fatal("missing, duplicate or out-of-order profile", i)
+		}
+	}
+	if bytes.Contains(data, []byte("foreign-profile")) || bytes.Contains(data, []byte("route-")) {
 		t.Fatal("out-of-scope reference metadata")
 	}
 	f.call(t, "source.get", map[string]string{"id": other.ID}, 403)
+
+	if _, err := fixtureOwner.Exec(`INSERT INTO catalog_dependencies VALUES($1,'route-extra',1,$2,'profile-5001')`, source.Owner, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	if overflow := f.call(t, "source.get", map[string]string{"id": source.ID}, 503); bytes.Contains(overflow, []byte("profile-")) {
+		t.Fatal("oversized preview returned a partial list")
+	}
+	if _, err := fixtureOwner.Exec(`DELETE FROM catalog_dependencies WHERE source_id=$1`, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	empty := f.call(t, "source.get", map[string]string{"id": source.ID}, 200)
+	if !bytes.Contains(empty, []byte(`"profileIds":[]`)) || !bytes.Contains(empty, []byte(`"layerReferences":0`)) ||
+		!bytes.Contains(empty, []byte(`"publishedReferences":0`)) {
+		t.Fatal("retired layers did not clear the source preview")
+	}
 }
