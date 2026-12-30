@@ -88,13 +88,13 @@ func (s *Store) captureLocalTrialDeviceWitness(ctx context.Context,
 func (s *Store) captureLocalTrialDeviceWitnessRecorded(ctx context.Context,
 	origin, token, compact string, raw []byte, roots map[string]*ecdsa.PublicKey, now time.Time, runtime *localTrialWitnessRuntime,
 ) (localTrialDeviceWitness, error) {
-	return s.captureTrialDeviceEvidence(ctx, origin, token, compact, raw, roots, now, runtime, false)
+	return s.captureTrialDeviceEvidence(ctx, origin, token, compact, raw, roots, now, runtime, localTrialDeviceWitnessPath)
 }
 
-// Both paths validate the installed service, active assignment and requesting
-// key under the same device locks. Delivery must address an existing v2 record.
+// All paths validate the same service, assignment and key under the device
+// locks. The two read operations can only address an existing v2 record.
 func (s *Store) captureTrialDeviceEvidence(ctx context.Context,
-	origin, token, compact string, raw []byte, roots map[string]*ecdsa.PublicKey, now time.Time, runtime *localTrialWitnessRuntime, delivery bool,
+	origin, token, compact string, raw []byte, roots map[string]*ecdsa.PublicKey, now time.Time, runtime *localTrialWitnessRuntime, path string,
 ) (localTrialDeviceWitness, error) {
 	var zero localTrialDeviceWitness
 	if s == nil || s.DB == nil || s.telemetryOnly || ctx == nil || ctx.Err() != nil ||
@@ -116,7 +116,11 @@ func (s *Store) captureTrialDeviceEvidence(ctx context.Context,
 	if err != nil {
 		return zero, err
 	}
-	if (delivery && input.SchemaVersion != 2) || input.SchemaVersion == 2 && (runtime == nil || !runtime.bootstrap) {
+	readOnly := path == localTrialDeviceDeliveryPath || path == localTrialDeviceReviewPath
+	if !readOnly && path != localTrialDeviceWitnessPath {
+		return zero, ErrDenied
+	}
+	if (readOnly && input.SchemaVersion != 2) || input.SchemaVersion == 2 && (runtime == nil || !runtime.bootstrap) {
 		return zero, ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -130,10 +134,6 @@ func (s *Store) captureTrialDeviceEvidence(ctx context.Context,
 		if err != nil {
 			return zero, ErrDenied
 		}
-	}
-	path := localTrialDeviceWitnessPath
-	if delivery {
-		path = localTrialDeviceDeliveryPath
 	}
 	bodyHash := identity.Hash(body)
 	proof, err := identity.RequestProof(compact, identity.ProofContext{
@@ -181,7 +181,7 @@ func (s *Store) captureTrialDeviceEvidence(ctx context.Context,
 					result.untilMs = min(result.untilMs, ref.untilMs)
 				}
 				var view localTrialWitnessView
-				if delivery {
+				if readOnly {
 					view, err = deliveryWitness(ctx, tx, result, auth.transactionAnchor)
 				} else {
 					view, err = runtime.record(ctx, tx, auth, result, proof, epoch, current())

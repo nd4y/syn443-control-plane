@@ -131,6 +131,11 @@ func (d *LocalTrialDelivery) DeliverLocalTrial(ctx context.Context, req enrollme
 		return zero, enrollment.ErrDenied
 	}
 	return enrollment.LocalTrialDeliveryResult{
+		Review: enrollment.LocalTrialDeliveryReview{
+			AdmissionID: first.Admission.ID, AdminIntentHash: req.AdminIntentHash, PreviewHash: first.Admission.PreviewHash,
+			TrialAuthorityUntilMs:    first.Admission.Binding.TrialAuthorityUntilMs,
+			BaselineAuthorityUntilMs: first.Admission.Binding.BaselineAuthorityUntilMs,
+		},
 		Candidate: candidate, Permit: first.Permit.Compact, Trial: first.Trial, UntilMs: until,
 	}, nil
 }

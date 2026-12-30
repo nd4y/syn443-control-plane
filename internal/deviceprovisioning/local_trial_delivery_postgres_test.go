@@ -22,7 +22,11 @@ type trialDeliveryCase struct {
 
 func newTrialDeliveryCase(t *testing.T) *trialDeliveryCase {
 	t.Helper()
-	x := newAuthenticatedTrialPolicyFixture(t)
+	return trialDeliveryFromPolicy(t, newAuthenticatedTrialPolicyFixture(t))
+}
+
+func trialDeliveryFromPolicy(t *testing.T, x *authenticatedTrialPolicyFixture) *trialDeliveryCase {
+	t.Helper()
 	f := x.f
 	approval := x.approve(t)
 	x.signer.key.D.SetInt64(0)

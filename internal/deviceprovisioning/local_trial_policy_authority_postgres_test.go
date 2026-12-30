@@ -34,11 +34,17 @@ type authenticatedTrialPolicyFixture struct {
 // fixture authority is used to capture or lock either side of the approval.
 func newAuthenticatedTrialPolicyFixture(t *testing.T) *authenticatedTrialPolicyFixture {
 	t.Helper()
-	f := newTrialAdmissionFixtureWithBaseline(t, func(n networkFixture) { seedJoinedTrialBaseline(t, n) })
-	return authenticatedTrialPolicyFromAdmission(t, f, nil)
+	return newAuthenticatedTrialPolicyFixtureWithClock(t, trialClockPolicyForTest(1, 30000, 10000))
 }
 
-func authenticatedTrialPolicyFromAdmission(t *testing.T, f *trialAdmissionFixture, observed *atomic.Pointer[enrollment.LocalTrialBaselineEvidence]) *authenticatedTrialPolicyFixture {
+func newAuthenticatedTrialPolicyFixtureWithClock(t *testing.T, clock localTrialClockPolicy) *authenticatedTrialPolicyFixture {
+	t.Helper()
+	f := newTrialAdmissionFixtureWithBaseline(t, func(n networkFixture) { seedJoinedTrialBaseline(t, n) })
+	return authenticatedTrialPolicyFromAdmission(t, f, clock, nil)
+}
+
+func authenticatedTrialPolicyFromAdmission(t *testing.T, f *trialAdmissionFixture, clock localTrialClockPolicy,
+	observed *atomic.Pointer[enrollment.LocalTrialBaselineEvidence]) *authenticatedTrialPolicyFixture {
 	t.Helper()
 	ctx := t.Context()
 	ddl := append(LocalTrialConfigBootstrapFenceOwnerDefinitions(), enrollment.RouteDiagnosticActivationReadSchema)
@@ -76,7 +82,6 @@ func authenticatedTrialPolicyFromAdmission(t *testing.T, f *trialAdmissionFixtur
 	if err != nil {
 		t.Fatal("pin Enrollment verifier", err)
 	}
-	clock := trialClockPolicyForTest(1, 30000, 10000)
 	scope := LocalTrialConfigScope{AdmissionID: id, ServiceAuthority: profile["serviceAuthority"].(string),
 		ClockPolicyHash: clock.hash, ClockVersion: clock.version, TrialMs: clock.trialMs, ReserveMs: clock.reserveMs}
 	store, err := enrollment.NewStore(fixtureSigner, bytes.Repeat([]byte{91}, 32))
@@ -197,7 +202,7 @@ func TestLocalTrialPolicyAuthorityOrdinaryPublisherReplaysUntilHolderFloorAdvanc
 	// Observe the decoded mTLS request at the Enrollment boundary. Every
 	// request still runs the actual restricted verifier and its SQL fences.
 	var observed atomic.Pointer[enrollment.LocalTrialBaselineEvidence]
-	x := authenticatedTrialPolicyFromAdmission(t, f, &observed)
+	x := authenticatedTrialPolicyFromAdmission(t, f, trialClockPolicyForTest(1, 30000, 10000), &observed)
 	if x.ordinary != ordinary {
 		t.Fatal("v2 bootstrap or admission changed the acknowledged ordinary policy")
 	}

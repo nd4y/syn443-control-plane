@@ -31,10 +31,11 @@ func (LocalTrialDeliveryRequest) String() string     { return "LocalTrialDeliver
 func (v LocalTrialDeliveryRequest) GoString() string { return v.String() }
 
 type LocalTrialDeliveryResult struct {
-	Candidate []byte           `json:"-"`
-	Permit    string           `json:"-"`
-	Trial     localtrial.Trial `json:"-"`
-	UntilMs   int64            `json:"-"`
+	Review    LocalTrialDeliveryReview `json:"-"`
+	Candidate []byte                   `json:"-"`
+	Permit    string                   `json:"-"`
+	Trial     localtrial.Trial         `json:"-"`
+	UntilMs   int64                    `json:"-"`
 }
 
 func (LocalTrialDeliveryResult) String() string     { return "LocalTrialDeliveryResult([redacted])" }
@@ -79,7 +80,7 @@ func (a *API) InstallLocalTrialDelivery(ctx context.Context, source LocalTrialDe
 }
 
 // The signed body is the original canonical v2 assertion. The new DPoP
-// covers the delivery URI and the original bytes. Only this session can
+// binds the exact review or delivery URI and original bytes. Only this session can
 // address its own retained witness. No record is created on a miss.
 func deliveryWitness(ctx context.Context, tx *sql.Tx, v localTrialDeviceWitness, anchor time.Time) (localTrialWitnessView, error) {
 	if v.input.SchemaVersion != 2 || v.input.InstalledBootstrap == nil {
@@ -130,11 +131,31 @@ func (d *localTrialDeliveryRuntime) verify(v localTrialDeviceWitness, got LocalT
 	return err == nil
 }
 
+func localTrialDeviceResponse(path string, v localTrialDeviceWitness, got LocalTrialDeliveryResult) ([]byte, error) {
+	switch path {
+	case localTrialDeviceReviewPath:
+		return localTrialReviewBody(v, got)
+	case localTrialDeviceDeliveryPath:
+		// Encode into a single bounded, erasable buffer. Do not retain a base64
+		// string of the configuration or serialize the internal envelope.
+		body := make([]byte, 0, 96+len(got.Permit)+base64.RawURLEncoding.EncodedLen(len(got.Candidate)))
+		body = append(body, `{"schemaVersion":1,"permit":`...)
+		body = strconv.AppendQuote(body, got.Permit)
+		body = append(body, `,"candidate":"`...)
+		body = base64.RawURLEncoding.AppendEncode(body, got.Candidate)
+		body = append(body, '"', '}')
+		return body, nil
+	default:
+		return nil, ErrUnavailable
+	}
+}
+
 func (a *API) serveLocalTrialDelivery(ctx context.Context, w http.ResponseWriter, r *http.Request, token string, raw []byte, now time.Time) {
+	path := r.URL.Path
 	started := time.Now()
 	current := func() time.Time { return now.Add(time.Since(started)) }
 	d, original := a.localTrialDelivery, a.localTrialWitness
-	v, err := a.Store.captureTrialDeviceEvidence(ctx, a.Origin, token, r.Header.Get("DPoP"), raw, original.roots, current(), original, true)
+	v, err := a.Store.captureTrialDeviceEvidence(ctx, a.Origin, token, r.Header.Get("DPoP"), raw, original.roots, current(), original, path)
 	if err != nil {
 		failure(w, err)
 		return
@@ -148,14 +169,11 @@ func (a *API) serveLocalTrialDelivery(ctx context.Context, w http.ResponseWriter
 		failure(w, ErrUnavailable)
 		return
 	}
-	// Encode into a single bounded, erasable buffer. Do not retain a base64
-	// string of the configuration or serialize the internal envelope.
-	body := make([]byte, 0, 96+len(got.Permit)+base64.RawURLEncoding.EncodedLen(len(got.Candidate)))
-	body = append(body, `{"schemaVersion":1,"permit":`...)
-	body = strconv.AppendQuote(body, got.Permit)
-	body = append(body, `,"candidate":"`...)
-	body = base64.RawURLEncoding.AppendEncode(body, got.Candidate)
-	body = append(body, '"', '}')
+	body, err := localTrialDeviceResponse(path, v, got)
+	if err != nil {
+		failure(w, ErrUnavailable)
+		return
+	}
 	defer clear(body)
 
 	tx, err := a.Store.DB.BeginTx(ctx, nil)
