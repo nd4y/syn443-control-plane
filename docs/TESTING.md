@@ -520,10 +520,15 @@ PostgreSQL `TestChatAdminAuthorityCannotCrossIssuersWithTheSameSubject` case.
 They retain single-issuer discovery, separate client/audience, DPoP and live SQL
 authority. Exact-head Actions and live pilot integration remain required.
 
-User discovery requires six PostgreSQL outcomes for the two grants, inactive
-or invalid accounts, literal prefixes and pagination, device filtering, audit
-failures and expiry during a lock wait. A seventh checks draft ordering across
-clients. The user and device queries each have a separate 80% statement
+User discovery requires seven PostgreSQL outcomes for the two grants,
+inactive or invalid accounts, literal prefixes and pagination, device
+filtering, audit failures and expiry before or after selection. An eighth
+checks draft ordering across clients. If an ACL expires before selection,
+the authorized page has no rows. To test later expiry, both restricted
+connections first select one row. The test waits for both database backends
+to be blocked on the audit table by its own transaction before advancing
+the test clock to the exact grant, account or session cutoff. Both reads
+must fail with zero responses and leave no successful audit entry. The user and device queries each have a separate 80% statement
 coverage gate. Catalog and console tests check exact action names and
 canonical owner IDs. Three browser scenarios cover explicit user search on
 narrow screens, rejection of malformed pages, cancellation and logout.

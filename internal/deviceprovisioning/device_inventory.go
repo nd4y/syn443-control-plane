@@ -43,8 +43,15 @@ func (c *ConfigurationControl) deviceInventory(ctx context.Context, actor, after
 
 // Filtering by account additionally requires the user's own read scope on every page.
 func (c *ConfigurationControl) deviceInventoryForOwner(ctx context.Context, actor, after, prefix, owner, request string, includeExpiry bool, until int64, now time.Time) (DeviceInventory, error) {
+	started := time.Now()
+	return c.deviceInventoryForOwnerAt(ctx, actor, after, prefix, owner, request, includeExpiry, until, now, func() time.Time {
+		return now.Add(time.Since(started))
+	})
+}
+
+func (c *ConfigurationControl) deviceInventoryForOwnerAt(ctx context.Context, actor, after, prefix, owner, request string, includeExpiry bool, until int64, now time.Time, current func() time.Time) (DeviceInventory, error) {
 	result := DeviceInventory{Devices: []DeviceSummary{}, ObservedAtMs: now.UnixMilli(), ReportExpiry: includeExpiry}
-	if ctx == nil || c == nil || c.Store == nil || c.Store.DB == nil {
+	if ctx == nil || c == nil || c.Store == nil || c.Store.DB == nil || current == nil {
 		return DeviceInventory{}, enrollment.ErrUnavailable
 	}
 	if !configurationObjectID.MatchString(actor) || after != "" && !configurationObjectID.MatchString(after) ||
@@ -54,8 +61,6 @@ func (c *ConfigurationControl) deviceInventoryForOwner(ctx context.Context, acto
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	started := time.Now()
-	current := func() time.Time { return now.Add(time.Since(started)) }
 	tx, e := c.Store.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return DeviceInventory{}, enrollment.ErrUnavailable

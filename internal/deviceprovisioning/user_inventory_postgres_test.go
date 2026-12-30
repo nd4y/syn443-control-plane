@@ -4,14 +4,19 @@ package deviceprovisioning
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
@@ -332,22 +337,120 @@ func TestUserInventoryRejectsMalformedRequestsAndUnauditedReads(t *testing.T) {
 	}
 }
 
-func TestUserInventoryRechecksAuthorityAndBothGrantsAfterLockWait(t *testing.T) {
+func (f userInventoryProbe) expiryBoundary(t *testing.T, boundary string) int64 {
+	t.Helper()
+	lifetime := func(field string) int64 {
+		if boundary == field {
+			return 1
+		}
+		return 300
+	}
+	// Expire exactly one independent source of authority during both reads.
+	f.grant(t, "user", "*", lifetime("user"))
+	f.grant(t, "device", "*", lifetime("device"))
+	f.exec(t, `UPDATE identity_accounts SET valid_until=$1 WHERE owner=$2`, f.n.f.now.Unix()+lifetime("account"), f.n.target.Owner)
+	return f.n.f.now.Unix() + lifetime("session")
+}
+
+func TestUserInventoryPastGrantBeforeSelectionReturnsNoRows(t *testing.T) {
 	f := newUserInventoryProbe(t)
 	n := f.n
 	f.exec(t, `DELETE FROM catalog_acl WHERE actor=$1`, n.actor.ID)
-	for _, boundary := range []string{"user", "device", "account", "session"} {
-		lifetime := func(field string) int64 {
-			if boundary == field {
-				return 1
+	for _, boundary := range []string{"user", "device"} {
+		until := f.expiryBoundary(t, boundary)
+		for _, elapsed := range []time.Duration{0, time.Second} {
+			// Keep the initial request timestamp. Only the time of selection
+			// advances, as when waiting for a connection before the SELECT.
+			current := func() time.Time { return n.f.now.Add(elapsed) }
+			userID := identity.Hash([]byte("users/" + boundary + elapsed.String()))
+			deviceID := identity.Hash([]byte("devices/" + boundary + elapsed.String()))
+			users, userErr := f.c.userInventoryAt(t.Context(), n.actor.ID, "", "", userID, until, n.f.now, current)
+			devices, deviceErr := f.c.deviceInventoryForOwnerAt(t.Context(), n.actor.ID, "", "", n.target.Owner, deviceID, true, until, n.f.now, current)
+			if userErr != nil || deviceErr != nil || users.Users == nil || devices.Devices == nil || users.Next != "" || devices.Next != "" ||
+				users.ObservedAtMs != n.f.now.UnixMilli() || devices.ObservedAtMs != n.f.now.UnixMilli() || !devices.ReportExpiry {
+				t.Fatal("expected complete authorized inventory envelopes", boundary, elapsed, userErr, deviceErr)
 			}
-			return 300
+			if elapsed == 0 {
+				if len(users.Users) != 1 || users.Users[0].Owner != n.target.Owner || len(devices.Devices) != 1 || devices.Devices[0].Device != n.target.Device {
+					t.Fatal("missing authorized inventory rows before grant expiry", boundary)
+				}
+			} else if len(users.Users) != 0 || len(devices.Devices) != 0 {
+				t.Fatal("selection included an already expired grant", boundary)
+			}
+			var userAudits, deviceAudits int
+			err := fixtureOwner.QueryRowContext(t.Context(), `SELECT
+ count(*) FILTER (WHERE action='configuration.users.list' AND request_id=$2),
+ count(*) FILTER (WHERE action='configuration.devices.list' AND request_id=$3)
+ FROM catalog_audit WHERE actor=$1 AND outcome='read' AND observed_at=$4`, n.actor.ID, userID, deviceID, current().Unix()).
+				Scan(&userAudits, &deviceAudits)
+			if err != nil || userAudits != 1 || deviceAudits != 1 {
+				t.Fatal("expected one audit for each successful read", boundary, elapsed, err)
+			}
 		}
-		// Expire exactly one independent source of authority during both reads.
-		f.grant(t, "user", "*", lifetime("user"))
-		f.grant(t, "device", "*", lifetime("device"))
-		f.exec(t, `UPDATE identity_accounts SET valid_until=$1 WHERE owner=$2`, n.f.now.Unix()+lifetime("account"), n.target.Owner)
-		f.waitForExpiry(t, n.f.now.Unix()+lifetime("session"), boundary)
+	}
+}
+
+// The tracer belongs only to the fixture's restricted Control pool. Record the
+// actual backend of each worker only after it has selected one authorized row.
+type inventorySelectionTrace struct{}
+
+func (inventorySelectionTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (inventorySelectionTrace) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryEndData) {
+	pid, _ := ctx.Value(inventorySelectionTrace{}).(*atomic.Uint32)
+	if pid != nil && data.Err == nil && data.CommandTag.Select() && data.CommandTag.RowsAffected() == 1 {
+		pid.Store(conn.PgConn().PID())
+	}
+}
+
+func TestUserInventoryRechecksAuthorityAndBothGrantsAfterLockWait(t *testing.T) {
+	f := newUserInventoryProbe(t)
+	if fixtureControlDSN == "" {
+		t.Fatal("missing restricted inventory fixture")
+	}
+	config, err := pgx.ParseConfig(fixtureControlDSN)
+	if err != nil {
+		t.Fatal("invalid restricted inventory fixture")
+	}
+	config.Tracer = inventorySelectionTrace{}
+	store := *f.c.Store
+	store.DB = stdlib.OpenDB(*config)
+	defer store.DB.Close()
+	f.c.Store = &store
+	f.exec(t, `DELETE FROM catalog_acl WHERE actor=$1`, f.n.actor.ID)
+	for _, boundary := range []string{"user", "device", "account", "session"} {
+		f.waitForExpiry(t, f.expiryBoundary(t, boundary), boundary)
+	}
+}
+
+func waitForInventoryAuditLocks(ctx context.Context, tx *sql.Tx, userPID, devicePID *atomic.Uint32) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+		user, device := userPID.Load(), devicePID.Load()
+		if user == 0 || device == 0 || user == device {
+			continue
+		}
+		var waiting int
+		err := tx.QueryRowContext(ctx, `SELECT count(DISTINCT pid) FROM pg_locks
+ WHERE relation='public.catalog_audit'::regclass AND pid IN ($1,$2)
+ AND mode='RowExclusiveLock' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`,
+			int64(user), int64(device)).Scan(&waiting)
+		if err != nil {
+			return err
+		}
+		if waiting == 2 {
+			return nil
+		}
 	}
 }
 
@@ -364,52 +467,44 @@ func (f userInventoryProbe) waitForExpiry(t *testing.T, until int64, boundary st
 		t.Fatal("inventory audit barrier unavailable", err)
 	}
 	n := f.n
-	done := make(chan error, 2)
-	go func() {
-		page, err := f.c.userInventory(ctx, n.actor.ID, "", "", identity.Hash([]byte("user wait "+boundary)), until, n.f.now)
-		if page.Users != nil || page.Next != "" || page.ObservedAtMs != 0 {
-			err = errors.New("expired user response escaped")
+	var expired atomic.Bool
+	current := func() time.Time {
+		if expired.Load() {
+			return n.f.now.Add(time.Second)
 		}
-		done <- err
-	}()
-	go func() {
-		page, err := f.c.deviceInventoryForOwner(ctx, n.actor.ID, "", "", n.target.Owner, identity.Hash([]byte("device wait "+boundary)), true, until, n.f.now)
-		if page.Devices != nil || page.Next != "" || page.ObservedAtMs != 0 || page.ReportExpiry {
-			err = errors.New("expired device response escaped")
-		}
-		done <- err
-	}()
-	// Start the expiry wait only once both reads have reached their INSERT.
-	// This tests the final recheck independently of query scheduling latency.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		var count int
-		err = fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks WHERE relation='public.catalog_audit'::regclass
-			AND mode='RowExclusiveLock' AND NOT granted`).Scan(&count)
-		if err != nil {
-			t.Fatal("could not observe both blocked inventory reads", err)
-		}
-		if count == 2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("both reads did not reach inventory audit barrier", boundary)
-		}
-		time.Sleep(5 * time.Millisecond)
+		return n.f.now
 	}
-	time.Sleep(1100 * time.Millisecond)
-	if err = tx.Commit(); err != nil {
-		t.Fatal("inventory barrier release failed", err)
+	var userPID, devicePID atomic.Uint32
+	var users UserInventory
+	var devices DeviceInventory
+	var userErr, deviceErr error
+	var workers sync.WaitGroup
+	workers.Go(func() {
+		read := context.WithValue(ctx, inventorySelectionTrace{}, &userPID)
+		users, userErr = f.c.userInventoryAt(read, n.actor.ID, "", "", identity.Hash([]byte("user wait "+boundary)), until, n.f.now, current)
+	})
+	workers.Go(func() {
+		read := context.WithValue(ctx, inventorySelectionTrace{}, &devicePID)
+		devices, deviceErr = f.c.deviceInventoryForOwnerAt(read, n.actor.ID, "", "", n.target.Owner, identity.Hash([]byte("device wait "+boundary)), true, until, n.f.now, current)
+	})
+	if err = waitForInventoryAuditLocks(ctx, tx, &userPID, &devicePID); err == nil {
+		// Move to the exact exclusive cutoff while both INSERTs are blocked.
+		expired.Store(true)
+		err = tx.Commit()
 	}
-	for range 2 {
-		select {
-		case err = <-done:
-			if !errors.Is(err, enrollment.ErrDenied) {
-				t.Fatal("expired authority returned an inventory result", boundary, err)
-			}
-		case <-ctx.Done():
-			t.Fatal("inventory query exceeded its deadline", boundary)
-		}
+	if err != nil {
+		cancel()
+		tx.Rollback()
+	}
+	workers.Wait()
+	if err != nil {
+		t.Fatal("both authorized reads must reach the owned inventory audit barrier", boundary, err)
+	}
+	if !errors.Is(userErr, enrollment.ErrDenied) || users.Users != nil || users.Next != "" || users.ObservedAtMs != 0 {
+		t.Error("expired user read did not return a denied, zero response", boundary, userErr)
+	}
+	if !errors.Is(deviceErr, enrollment.ErrDenied) || devices.Devices != nil || devices.Next != "" || devices.ObservedAtMs != 0 || devices.ReportExpiry {
+		t.Error("expired device read did not return a denied, zero response", boundary, deviceErr)
 	}
 	var audits int
 	if err = fixtureOwner.QueryRowContext(ctx, `SELECT count(*) FROM catalog_audit WHERE action IN ('configuration.users.list','configuration.devices.list')`).Scan(&audits); err != nil || audits != 0 {

@@ -1532,6 +1532,7 @@ jobs:
                 "TestUserInventoryPaginatesDistinctLiteralPrefixesBeforeTheLimit",
                 "TestUserInventoryScopesDeviceSearchAndContinuationToExactOwner",
                 "TestUserInventoryRejectsMalformedRequestsAndUnauditedReads",
+                "TestUserInventoryPastGrantBeforeSelectionReturnsNoRows",
                 "TestUserInventoryRechecksAuthorityAndBothGrantsAfterLockWait",
                 "TestPrivateDraftInventoryIsActorTargetBoundedOrderedAndContainsNoBody"
               ][];
