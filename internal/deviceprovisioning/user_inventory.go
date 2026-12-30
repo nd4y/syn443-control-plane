@@ -37,7 +37,12 @@ const inventoryUserGrant = `JOIN LATERAL (SELECT expires FROM catalog_acl WHERE 
 // A user is visible only while both the user grant and at least one device
 // card grant are live. The device query repeats both checks on each page.
 func (c *ConfigurationControl) userInventory(ctx context.Context, actor, after, prefix, request string, until int64, now time.Time) (UserInventory, error) {
-	if ctx == nil || c == nil || c.Store == nil || c.Store.DB == nil {
+	started := time.Now()
+	return c.userInventoryAt(ctx, actor, after, prefix, request, until, now, func() time.Time { return now.Add(time.Since(started)) })
+}
+
+func (c *ConfigurationControl) userInventoryAt(ctx context.Context, actor, after, prefix, request string, until int64, now time.Time, current func() time.Time) (UserInventory, error) {
+	if ctx == nil || c == nil || c.Store == nil || c.Store.DB == nil || current == nil {
 		return UserInventory{}, enrollment.ErrUnavailable
 	}
 	if !configurationObjectID.MatchString(actor) || after != "" && !inventoryOwnerID.MatchString(after) ||
@@ -47,8 +52,6 @@ func (c *ConfigurationControl) userInventory(ctx context.Context, actor, after, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	started := time.Now()
-	current := func() time.Time { return now.Add(time.Since(started)) }
 	tx, err := c.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return UserInventory{}, enrollment.ErrUnavailable
