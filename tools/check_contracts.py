@@ -1,6 +1,7 @@
 from pathlib import Path
 import base64,hashlib,json,re
 root=Path(__file__).resolve().parent.parent
+from check_local_trial_signing import verify_read_wiring
 from check_local_trial_contract import load as load_trial_contract, verify_contract, verify_source
 verify_contract(root)
 verify_source(root)
@@ -459,16 +460,9 @@ for path, operation, limit, result in [
     expected = {"application/json": {"schema": result}}
     assert json.dumps(content, sort_keys=True) == json.dumps(expected, sort_keys=True), path
 
-# Approval, delivery and runtime installation are independent changes. Only
-# the declarations may exist outside tests, including in their owning files.
+# Opening an independent reader cannot install the HTTP runtime.
 for folder in ("internal", "cmd"):
     for file in (root / folder).rglob("*.go"):
-        if file.name.endswith("_test.go"):
-            continue
-        passage = file.read_text(encoding="utf-8")
-        if file == root / "internal/enrollment/local_trial_delivery.go":
-            passage = passage.replace("func (a *API) InstallLocalTrialDelivery(", "", 1)
-        if file == root / "internal/deviceprovisioning/local_trial_delivery.go":
-            passage = passage.replace("func NewLocalTrialDelivery(", "", 1)
-        assert not re.search(r"\b(?:Install|New)LocalTrial(?:Delivery|Review)\s*\(", passage), "Unexpected trial read wiring"
+        if not file.name.endswith("_test.go"):
+            verify_read_wiring(file.relative_to(root).as_posix(), file.read_text(encoding="utf-8"))
 print("Local trial review and delivery keep the exact witness, device proof and closed response fields")

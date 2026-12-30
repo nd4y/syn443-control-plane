@@ -193,14 +193,18 @@ func trialJourneyPreview(t *testing.T, f *trialAdmissionFixture, p LayerProposal
 }
 
 func TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery(t *testing.T) {
-	runConfirmedTrialJourney(t, false)
+	runConfirmedTrialJourney(t, false, false)
 }
 
 func TestLocalTrialJourneyWithCommittedAdmissionRouter(t *testing.T) {
-	runConfirmedTrialJourney(t, true)
+	runConfirmedTrialJourney(t, true, false)
 }
 
-func runConfirmedTrialJourney(t *testing.T, routed bool) {
+func TestLocalTrialJourneyWithIndependentReaders(t *testing.T) {
+	runConfirmedTrialJourney(t, true, true)
+}
+
+func runConfirmedTrialJourney(t *testing.T, routed, independent bool) {
 	t.Helper()
 	// Use a normal publication and a single advancing clock from the start.
 	started := time.Now()
@@ -279,11 +283,28 @@ func runConfirmedTrialJourney(t *testing.T, routed bool) {
 	opened := 0
 	if routed {
 		enableTrialReady(t, control)
+		var fresh LocalTrialReaderFactory
+		if independent {
+			fresh = trialReaderInputsFor(x).factory(t)
+			if x.signer.key.D.Sign() != 0 || c.issuer.key.D.Sign() != 0 {
+				t.Fatal("signing owners still active")
+			}
+			x.policyKey.D.SetInt64(0)
+		}
+		var firstOpened *LocalTrialDelivery
 		router, bindErr := NewLocalTrialRouter(control, func(ctx context.Context, id string) (*LocalTrialDelivery, error) {
 			if ctx.Err() != nil || id != x.id {
 				return nil, enrollment.ErrDenied
 			}
 			opened++
+			if fresh != nil {
+				current, err := fresh(ctx, id)
+				if err != nil || current == nil || current == reader || current == firstOpened {
+					return nil, enrollment.ErrDenied
+				}
+				firstOpened = current
+				return current, nil
+			}
 			return reader, nil
 		})
 		if bindErr != nil {

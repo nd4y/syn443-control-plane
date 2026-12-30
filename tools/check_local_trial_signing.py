@@ -14,6 +14,16 @@ OWNER_DDL = (
     '\t\treturn upgradeControlPlaneDefinitions(ctx, store.DB, definitions)\n'
     '\t}\n'
 )
+READER_ENTRY = 'internal/deviceprovisioning/local_trial_reader.go'
+READER_BINDINGS = (
+    '\tretained, err := NewSQLLocalTrialPolicyStore(start, publisher.DB)\n',
+    '\t\tauth, err := NewAuthenticatedLocalTrialConfigAuthority(step, &publisher, verifier, head, owner.origin, owner.acr,\n\t\t\towner.roots, &client, bound)\n',
+    '\t\tcompiler, err := NewLocalTrialConfigApprover(step, &publisher, &catalogReader, owner.origin, owner.roots, auth, localTrialReadOnlyRetention{})\n',
+    '\t\tauthority, err := NewAuthenticatedLocalTrialPolicyAuthority(auth, &catalogReader)\n',
+    '\t\treader, err := NewLocalTrialPolicyReader(id, authority, retained, config)\n',
+    '\t\tcustody, err := NewLocalTrialPolicyCustody(reader, policy)\n',
+    '\t\tdelivery, err := NewLocalTrialDelivery(compiler, custody)\n',
+)
 REQUIRED = {
     'ordinary': {
         'cmd/enrollment-admin/local_trial_policy_owner_install_test.go': frozenset((
@@ -126,6 +136,21 @@ def pairs(items):
     return out
 
 
+def verify_read_wiring(relative, source):
+    """No production installation. Only the exact compiler-to-reader edge is linked."""
+    if relative == 'internal/enrollment/local_trial_delivery.go':
+        source = source.replace('func (a *API) InstallLocalTrialDelivery(', '', 1)
+    if relative == 'internal/deviceprovisioning/local_trial_delivery.go':
+        source = source.replace('func NewLocalTrialDelivery(', '', 1)
+    if relative == READER_ENTRY:
+        binding = '\t\tdelivery, err := NewLocalTrialDelivery(compiler, custody)\n'
+        assert binding in READER_BINDINGS and source.splitlines(keepends=True).count(binding) == 1, 'Unexpected trial reader edge'
+        source = source.replace(binding, '', 1)
+    # Standalone Go line comments document the factory and declarations.
+    source = re.sub(r'(?m)^[ \t]*//[^\n]*', '', source)
+    assert not re.search(r'\b(?:Install|New)LocalTrial(?:Delivery|Review)\b', source), 'Unexpected trial read wiring'
+
+
 def verify_source(root):
     for group in REQUIRED.values():
         for path, expected in group.items():
@@ -134,6 +159,7 @@ def verify_source(root):
     assert (root / OWNER_ENTRY).read_text(encoding='utf-8').count(OWNER_DDL) == 1, 'Expected one explicit POLICY owner upgrade'
     assert (root / 'tools/test_invitations.sh').read_text(encoding='utf-8').count(
         'LocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1, 'Missing POLICY owner upgrade test'
+    assert (root / READER_ENTRY).is_file(), 'Missing independent trial reader'
     allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
     for path in root.rglob('*.go'):
         if path.name.endswith('_test.go'):
@@ -144,6 +170,20 @@ def verify_source(root):
         # All other references in the same file remain subject to every check.
         if relative == OWNER_ENTRY:
             source = source.replace(OWNER_DDL, '', 1)
+        if relative == READER_ENTRY:
+            # Remove only the reviewed calls. No writer, owner DDL or second
+            # constructor may be introduced in this file or other packages.
+            for binding in READER_BINDINGS:
+                assert source.count('\n' + binding) == 1 and source.count(binding) == 1, 'Expected one exact reader binding'
+                source = source.replace(binding, '', 1)
+            assert not re.search(r'\b(?:NewAuthenticatedLocalTrialConfigAuthority|NewLocalTrialConfigApprover|NewLocalTrialDelivery)\b',
+                                 source), 'Extra trial reader binding'
+            assert not re.search(r'\b(?:init|Sign|SignCompact|Issue|Approve|Publish|Seal|ExecContext)\s*\(',
+                                 source), 'A trial reader cannot invoke a writer'
+            assert source.count('NewLocalTrialReaderFactory') == 2, 'Unexpected trial reader reference'
+            assert 'func NewLocalTrialReaderFactory(' in source, 'Missing reader constructor'
+        else:
+            assert not re.search(r'\bNewLocalTrialReaderFactory\b', source), 'Trial reader factory unexpectedly installed'
         # The signer and reader exemptions below do not authorize custody wiring.
         clock = 'internal/deviceprovisioning/local_trial_policy_clock.go'
         authority = 'internal/deviceprovisioning/local_trial_policy_authority.go'

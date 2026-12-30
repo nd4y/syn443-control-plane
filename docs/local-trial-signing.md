@@ -213,6 +213,25 @@ retains its own final session, signature and bootstrap checks.
 Both the fixed reader and the router run in isolated HTTP journeys.
 No production command installs the router or starts a signing worker.
 
+## Opening the first records without a signer
+
+NewLocalTrialReaderFactory accepts a fixed service, clock policy and two
+disjoint sets of public keys. Only the admission router chooses the ID.
+The factory checks the original Control installation and the separate
+publisher pool and pins the security epoch for each open. The storage and
+catalog readers must be initialized for the same publisher pool.
+
+The reader rechecks the original administrative proof, recompiles the
+candidate and verifies the retained records. Its CONFIG retention port
+always denies writes. No signing key enters the factory. A missing record,
+wrong storage key, changed owner or late response cannot trigger issuance.
+This is a constrained code path using the existing publisher role. It
+does not create a new database role.
+
+The source gate permits the reviewed bindings exactly once inside this
+factory. It rejects a second constructor, a signer or automatic startup.
+No command enables the factory. The HTTP tests run in isolation.
+
 ## One device through both reads
 
 The PostgreSQL journey installs a synthetic signed descriptor before the
