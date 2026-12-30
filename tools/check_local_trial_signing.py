@@ -1,9 +1,10 @@
-"""Exact hosted trial signing and owner outcomes, without runtime activation."""
+"""Exact trial signing and owner outcomes with an isolated Enrollment reader."""
 import argparse
 import json
 from pathlib import Path
 import re
 
+from check_local_trial_admission import DELIVERY_CLIENT_DECLARATION, STARTUP_BINDINGS, STARTUP_BLOCKS, STARTUP_ENTRY, verify_startup_wiring
 from check_local_trial_retention import FACTORY_ENTRY, FACTORY_RETENTION, verify_retention_wiring
 
 PREFIX = 'github.com/nd4y/syn443-control-plane/'
@@ -156,24 +157,21 @@ def pairs(items):
 
 
 def verify_read_wiring(relative, source):
-    """No production installation. Only the exact compiler-to-reader edge is linked."""
-    if relative == 'internal/enrollment/local_trial_delivery.go':
-        source = source.replace('func (a *API) InstallLocalTrialDelivery(', '', 1)
+    """Only Enrollment may install the reader alongside the v2 witness."""
+    source = verify_startup_wiring(relative, source)
     if relative == 'internal/deviceprovisioning/local_trial_delivery.go':
         source = source.replace('func NewLocalTrialDelivery(', '', 1)
     if relative == READER_ENTRY:
         binding = '\t\tdelivery, err := NewLocalTrialDelivery(compiler, custody)\n'
-        assert binding in READER_BINDINGS and source.splitlines(keepends=True).count(binding) == 1, 'Unexpected trial reader edge'
+        assert binding in READER_BINDINGS and source.splitlines(keepends=True).count(binding) == 1, 'Expected one exact reader binding'
         source = source.replace(binding, '', 1)
-    # Standalone Go line comments document the factory and declarations.
-    source = re.sub(r'(?m)^[ \t]*//[^\n]*', '', source)
     assert not re.search(r'\b(?:Install|New)LocalTrial(?:Delivery|Review)\b', source), 'Unexpected trial read wiring'
 
 
 PREPARATION = {
     'internal/deviceprovisioning/local_trial_delivery_transport.go': (
         'func NewLocalTrialDeliveryServer(router *LocalTrialRouter, clock func(context.Context) (time.Time, error), clientRoots *x509.CertPool, certificate tls.Certificate, clientPins ...[sha256.Size]byte) (*http.Server, error) {',
-        'func NewLocalTrialDeliveryClient(origin string, serverRoots *x509.CertPool, certificate tls.Certificate, serverPin [sha256.Size]byte) (enrollment.LocalTrialDeliverySource, error) {',
+        DELIVERY_CLIENT_DECLARATION,
     ),
     'internal/deviceprovisioning/local_trial_prepare_transport.go': (
         'func NewLocalTrialPreparationServer(stage LocalTrialPreparationStage, clock func(context.Context) (time.Time, error), clientRoots *x509.CertPool, certificate tls.Certificate, clientPins ...[sha256.Size]byte) (*http.Server, error) {',
@@ -199,6 +197,7 @@ def verify_source(root):
         'LocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1, 'Missing POLICY owner upgrade test'
     assert (root / READER_ENTRY).is_file(), 'Missing independent trial reader'
     assert (root / FACTORY_ENTRY).is_file(), 'Missing trial owner factories'
+    assert all((root / p).is_file() for p in STARTUP_BLOCKS), 'Missing trial Enrollment startup'
     assert all((root / p).is_file() for p in PREPARATION), 'Missing preparation stage'
     allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
     for path in root.rglob('*.go'):
@@ -206,8 +205,9 @@ def verify_source(root):
             continue
         relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding='utf-8')
-        # The declarations allow isolated owners to be wired in tests only.
-        preparation = source
+        # Only the explicit Enrollment startup may construct a delivery client.
+        # verify_read_wiring checks its exact count, location and companion calls.
+        preparation = source.replace(STARTUP_BINDINGS[0], '', 1) if relative == STARTUP_ENTRY else source
         for binding in PREPARATION.get(relative, ()):
             assert source.splitlines().count(binding) == 1, 'Expected one exact preparation declaration'
             preparation = preparation.replace(binding, '', 1)
@@ -216,6 +216,7 @@ def verify_source(root):
                                  preparation, count=1, flags=re.M)
         assert not re.search(r'\b(?:InstallLocalTrialPreparation|NewLocalTrial(?:Config|Policy)Preparation|NewLocalTrialPreparation(?:Server|Clients)|NewLocalTrialDelivery(?:Server|Client))\b',
                              preparation), 'Trial preparation unexpectedly installed'
+        verify_read_wiring(relative, source)
         # Only the reviewed, explicit owner command can install both definitions.
         # All other references in the same file remain subject to every check.
         if relative == OWNER_ENTRY:
@@ -247,7 +248,6 @@ def verify_source(root):
             assert not re.search(r'\b(?:init|Sign|SignCompact|Issue|Approve|Publish|Seal|ExecContext)\s*\(',
                                  source), 'A trial owner factory cannot invoke a writer'
             assert not re.search(r'\bNewSQLLocalTrialConfigRetention\b', source), 'Extra trial retention binding'
-            verify_read_wiring(relative, source)
         else:
             verify_retention_wiring(relative, source)
         assert not re.search(r'\bNewLocalTrial(?:ConfigSigner|PolicyIssuer)Factory\b',

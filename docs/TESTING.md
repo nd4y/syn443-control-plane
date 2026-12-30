@@ -393,6 +393,22 @@ outcomes are required in addition to the pre-bound tests.
 - `TestLocalTrialOwnerFactoriesRequirePublisherRoleAndLiveInstallation`
 - `TestLocalTrialOwnerFactoriesRecheckRevocationAndEpoch`
 
+Enrollment runs six startup tests for the optional reader and four more
+under the restricted PostgreSQL role. The default and partial
+installations must not expose any new route. A complete installation
+must reject anonymous requests without writing to the registry.
+
+- `TestEnrollmentLocalTrialStartupDisabledWithoutExplicitFile`
+- `TestEnrollmentLocalTrialStartupKeepsLiveEpochAndClearsKey`
+- `TestEnrollmentLocalTrialStartupRequiresExactConfigAndOrigins`
+- `TestEnrollmentLocalTrialStartupBoundsPrivateFilesAndPaths`
+- `TestEnrollmentLocalTrialStartupRejectsInvalidPinsAndCredentials`
+- `TestEnrollmentLocalTrialStartupRejectsUnavailableOrCancelledAuthority`
+- `TestEnrollmentLocalTrialStartupRequiresExplicitUpgradePostgres`
+- `TestEnrollmentLocalTrialStartupExposesOnlyAuthenticatedRoutesPostgres`
+- `TestEnrollmentLocalTrialStartupDiscardsPartialInstallationPostgres`
+- `TestEnrollmentLocalTrialStartupRejectsPrivilegeDriftPostgres`
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the

@@ -48,6 +48,10 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	trial, e := loadEnrollmentTrial(ctx, os.Getenv(enrollmentTrialEnvironment), c, enrollment.PrivateFile, time.Now())
+	if e != nil {
+		return e
+	}
 	routeDiagnostic, e := loadEnrollmentRouteDiagnostic(ctx, routeConfigPath, routeEpochPath, c, enrollment.PrivateFile)
 	if e != nil {
 		return e
@@ -119,7 +123,7 @@ func runEnrollmentAPI(discovery *bootstrap.ServiceDiscovery) error {
 	if e != nil {
 		return e
 	}
-	api, e := enrollment.NewAPI(store, deviceVerifier, c.Origin, roots, c.FixtureHTTP)
+	api, e := newEnrollmentAPIWithLocalTrial(ctx, store, deviceVerifier, c, roots, trial)
 	if e != nil {
 		return e
 	}

@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from check_local_trial_admission import ENROLLMENT_MAIN, STARTUP_BINDINGS, STARTUP_ENTRY
 from check_local_trial_signing import COVERAGE, FACTORY_BINDINGS, FACTORY_ENTRY, OWNER_DDL, OWNER_ENTRY, PREFIX, PREPARATION, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_read_wiring, verify_source
 
 
@@ -69,7 +70,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
 
     def copy_sources(self, target):
         root = Path(__file__).resolve().parent.parent
-        paths = list(PREPARATION) + [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, READER_ENTRY, FACTORY_ENTRY, 'tools/test_invitations.sh']
+        paths = list(PREPARATION) + [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, READER_ENTRY, FACTORY_ENTRY, STARTUP_ENTRY, ENROLLMENT_MAIN, 'tools/test_invitations.sh']
         for name in paths:
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -130,6 +131,59 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                 verify_read_wiring(READER_ENTRY, change)
         with self.assertRaises(AssertionError):
             verify_read_wiring('cmd/other/local_trial_reader.go', content)
+
+    def test_contract_reader_accepts_only_the_atomic_enrollment_startup(self):
+        source = (Path(__file__).resolve().parent.parent / STARTUP_ENTRY).read_text(encoding='utf-8')
+        verify_read_wiring(STARTUP_ENTRY, source)
+        main = (Path(__file__).resolve().parent.parent / ENROLLMENT_MAIN).read_text(encoding='utf-8')
+        verify_read_wiring(ENROLLMENT_MAIN, main)
+        for changed in (main.replace('enrollment.PrivateFile, time.Now())', 'read, time.Now())'),
+                        main.replace('os.Getenv(enrollmentTrialEnvironment)', '"always"'),
+                        main + '\nvar extra = loadEnrollmentTrial\n', main + '\nvar extra = newEnrollmentAPIWithLocalTrial\n'):
+            with self.assertRaises(AssertionError):
+                verify_read_wiring(ENROLLMENT_MAIN, changed)
+        for name in ('cmd/other/local_trial_startup.go', 'cmd/enrollment-api/main.go', READER_ENTRY, FACTORY_ENTRY):
+            with self.subTest(name=name), self.assertRaises(AssertionError):
+                verify_read_wiring(name, source)
+        for binding in STARTUP_BINDINGS:
+            for changed in (source.replace(binding, ''), source + binding, source.replace(binding, '//' + binding)):
+                with self.subTest(binding=binding), self.assertRaises(AssertionError):
+                    verify_read_wiring(STARTUP_ENTRY, changed)
+        first = STARTUP_BINDINGS[0]
+        with self.assertRaisesRegex(AssertionError, 'Trial startup order changed'):
+            verify_read_wiring(STARTUP_ENTRY, source.replace(first, '') + first)
+        for ref in ('api.InstallLocalTrialBootstrapWitness', 'api.InstallLocalTrialDelivery',
+                    'owner.NewLocalTrialDeliveryClient', 'owner.NewLocalTrialDelivery', 'api.InstallLocalTrialReview'):
+            with self.subTest(ref=ref), self.assertRaises(AssertionError):
+                verify_read_wiring(STARTUP_ENTRY, source + f'\nvar extra = {ref}\n')
+
+    def test_enrollment_startup_cannot_enable_additional_trial_owners(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            verify_source(target)
+            path = target / STARTUP_ENTRY
+            source = path.read_text(encoding='utf-8')
+            path.unlink()
+            with self.assertRaisesRegex(AssertionError, 'Missing trial Enrollment startup'):
+                verify_source(target)
+            for binding in STARTUP_BINDINGS:
+                for changed in (source.replace(binding, ''), source + binding):
+                    path.write_text(changed, encoding='utf-8')
+                    with self.subTest(binding=binding), self.assertRaises(AssertionError):
+                        verify_source(target)
+            for name in ('NewLocalTrialConfigSignerFactory', 'NewLocalTrialPolicyIssuerFactory',
+                         'NewLocalTrialReaderFactory', 'NewLocalTrialPreparationClients',
+                         'NewLocalTrialDeliveryServer', 'NewLocalTrialDeliveryClient', 'InstallLocalTrialDelivery',
+                         'InstallLocalTrialBootstrapWitness', 'InstallLocalTrialPreparation', 'NewLocalTrialDelivery'):
+                path.write_text(source + f'\nvar extra = owner.{name}\n', encoding='utf-8')
+                with self.subTest(name=name), self.assertRaises(AssertionError):
+                    verify_source(target)
+            path.write_text(source, encoding='utf-8')
+            other = path.with_name('other.go')
+            other.write_text(source, encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                verify_source(target)
 
     def test_explicit_trial_reader_bindings_do_not_authorize_an_installation(self):
         with tempfile.TemporaryDirectory() as temp:
