@@ -674,6 +674,9 @@ jobs:
           for outcome in \
             TestLocalTrialProtocolClosedOptIn \
             TestLocalTrialProtocolRequiresExplicitOwner \
+            TestLocalTrialRouterRejectsInvalidInputsBeforeLookup \
+            TestLocalTrialRouterWaitsOnlyForTheOriginalCommittedStages \
+            TestLocalTrialRouterDropsPartialResponsesWithoutRetry \
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","run"],["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","pass"]]' exit-country-core-tests.jsonl
           done
@@ -1581,6 +1584,13 @@ jobs:
             TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery \
             TestLocalTrialProtocolAuthenticatedReadHasNoEffects \
             TestLocalTrialProtocolBindsExactInstallation \
+            TestLocalTrialReadyTracksCommittedStagesWithoutEffects \
+            TestLocalTrialReadyRejectsAmbiguousOrForeignAudit \
+            TestLocalTrialReadyRechecksOwnerEpochAndDeadline \
+            TestLocalTrialRouterDeliversExactFirstApprovalWithoutEffects \
+            TestLocalTrialRouterRechecksHiddenBindingsAndRejectsForeignReader \
+            TestLocalTrialRouterDropsCandidateOnLateAuthorityChange \
+            TestLocalTrialJourneyWithCommittedAdmissionRouter \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \

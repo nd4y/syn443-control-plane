@@ -188,6 +188,31 @@ device, and separate CONFIG and POLICY decisions.
 Only isolated tests enable the descriptor in this revision. Existing
 production commands and gateways keep it disabled.
 
+## Finding a committed admission
+
+Enrollment passes its authenticated witness to the installed router.
+The Control reader uses the existing audit and admission fence to find
+exactly one matching admission. It checks the device, administrator,
+database owner, grant, security epoch and expiry. Duplicates, partial
+CONFIG writes and an orphaned POLICY entry abort the lookup. The server
+never accepts an admission locator supplied by a device.
+
+A committed admission may precede the CONFIG transaction or POLICY
+issuance. The router can wait for either owner for at most two seconds
+with at most five further lookups. Each wait releases database locks.
+A changed admission, changed cutoff, missing grant or failed read stops
+the request. Opening the publisher and reading the candidate each happen
+at most once within the original request budget.
+
+The audit indicates readiness only. A matching reader still validates
+the private proof, every device binding, independent signatures, the
+first permit and the recompiled bytes. The router repeats the admission
+check after the read and clears the original candidate on error. Enrollment
+retains its own final session, signature and bootstrap checks.
+
+Both the fixed reader and the router run in isolated HTTP journeys.
+No production command installs the router or starts a signing worker.
+
 ## One device through both reads
 
 The PostgreSQL journey installs a synthetic signed descriptor before the

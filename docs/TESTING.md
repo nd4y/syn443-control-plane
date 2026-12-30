@@ -296,6 +296,22 @@ descriptor. Each must run and pass exactly once in device provisioning.
   check the authenticated response, rejection of foreign proofs and unchanged
   business records. Changing any installed dependency hides the descriptor.
 
+The admission router has three ordinary and seven PostgreSQL requirements.
+A controlled monotonic clock covers the complete waiting schedule. The SQL
+fixtures independently revoke access after a successful read, require the
+original candidate buffer to be cleared, and route both device HTTP reads.
+
+- `TestLocalTrialRouterRejectsInvalidInputsBeforeLookup`
+- `TestLocalTrialRouterWaitsOnlyForTheOriginalCommittedStages`
+- `TestLocalTrialRouterDropsPartialResponsesWithoutRetry`
+- `TestLocalTrialReadyTracksCommittedStagesWithoutEffects`
+- `TestLocalTrialReadyRejectsAmbiguousOrForeignAudit`
+- `TestLocalTrialReadyRechecksOwnerEpochAndDeadline`
+- `TestLocalTrialRouterDeliversExactFirstApprovalWithoutEffects`
+- `TestLocalTrialRouterRechecksHiddenBindingsAndRejectsForeignReader`
+- `TestLocalTrialRouterDropsCandidateOnLateAuthorityChange`
+- `TestLocalTrialJourneyWithCommittedAdmissionRouter`
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the
