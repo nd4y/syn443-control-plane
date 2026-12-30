@@ -308,6 +308,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		value, e = a.Configurations(ctx, token, r.Header.Get("DPoP"), raw, configurationNow)
 	} else {
+		if action.Action == "source.put" {
+			// Store.Now persists whole seconds. Preserve the subsecond and the
+			// elapsed time spent reading and verifying this request.
+			if wall.Unix() == now.Unix() {
+				now = wall
+			}
+			now = now.Add(time.Since(wallStarted))
+		}
 		value, e = a.dispatch(ctx, actor, action, now)
 	}
 	if e != nil {

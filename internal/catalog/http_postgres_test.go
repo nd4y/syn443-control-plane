@@ -491,6 +491,20 @@ func TestSQLSourceReadBoundsDependencyPreviewToAuthorizedSource(t *testing.T) {
 	}
 }
 
+func TestSQLSourceWriteRetainsSubsecondRequestTime(t *testing.T) {
+	f := adminHTTPFixture(t)
+	f.API.Clock = func() time.Time { return f.Now.Add(time.Second - time.Nanosecond) }
+	f.Verifier.Principal.Expires = f.Now.Unix() + 1
+	// Proof verification and parsing cross the deadline even on a fast runner.
+	// Using the whole-second clock alone would grant almost one extra second.
+	source := sourceExample(f.Now)
+	f.call(t, "source.put", map[string]any{"source": source, "secret": SecretPatch{Operation: "keep"}}, 403)
+	var count int
+	if err := fixtureOwner.QueryRow(`SELECT count(*) FROM catalog_sources WHERE id=$1`, source.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatal("late source write survived authentication", err)
+	}
+}
+
 func TestSQLSourceRetirementChecksLayerChangesAndReplaysReceipt(t *testing.T) {
 	f := adminHTTPFixture(t)
 	source := mustSource(t, f.API.Store, f.Actor, sourceExample(f.Now), "create", f.Now)

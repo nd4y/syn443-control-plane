@@ -144,28 +144,28 @@ func (s *Store) reviewedReferences(ctx context.Context, tx *sql.Tx, actor Actor,
 	return preview, nil
 }
 
-func (s *Store) verifyRetirement(ctx context.Context, tx *sql.Tx, actor Actor, old Source, expected string, now time.Time) error {
+func (s *Store) verifyRetirement(ctx context.Context, tx *sql.Tx, actor Actor, old Source, expected string, now time.Time) (int64, error) {
 	if expected == "" {
-		return ErrConflict
+		return 0, ErrConflict
 	}
 	// The current source was read FOR UPDATE. New legacy rows need a key
 	// share through their foreign key. Protect the existing rows as well.
 	if _, err := tx.ExecContext(ctx, `SELECT profile_id FROM catalog_dependencies WHERE source_id=$1 FOR SHARE`, old.ID); err != nil {
-		return ErrUnavailable
+		return 0, ErrUnavailable
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, SourceMembershipLock+old.ID); err != nil {
-		return ErrUnavailable
+		return 0, ErrUnavailable
 	}
-	current, disabled, err := sourceReadStatus(ctx, tx, old, now, true)
+	current, disabled, changesAt, err := sourceReadStatus(ctx, tx, old, now, true)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	impact, err := s.reviewedReferences(ctx, tx, actor, current, disabled)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !hmac.Equal([]byte(impact.ImpactHash), []byte(expected)) {
-		return ErrConflict
+		return 0, ErrConflict
 	}
-	return nil
+	return changesAt, nil
 }

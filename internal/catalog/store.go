@@ -103,41 +103,52 @@ type Actor struct {
 }
 
 func authorize(ctx context.Context, tx *sql.Tx, actor Actor, action, kind, id string, now int64, sensitive bool) error {
+	_, err := lockedGrantUntil(ctx, tx, actor, action, kind, id, now, sensitive)
+	return err
+}
+
+// The row lock prevents deletion, but a grant can still expire during a wait.
+func lockedGrantUntil(ctx context.Context, tx *sql.Tx, actor Actor, action, kind, id string, now int64, sensitive bool) (int64, error) {
 	if !identifier.MatchString(actor.ID) || actor.SessionUntil <= now {
-		return ErrDenied
+		return 0, ErrDenied
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT target_id FROM catalog_acl WHERE actor=$1 AND (action=$2 OR action='*') AND (target_kind=$3 OR target_kind='*') AND (target_id=$4 OR target_id='*') AND expires>$5 ORDER BY target_id LIMIT 1 FOR SHARE`, actor.ID, action, kind, id, now)
+	var until int64
+	e := tx.QueryRowContext(ctx, `SELECT expires FROM catalog_acl WHERE actor=$1 AND (action=$2 OR action='*') AND (target_kind=$3 OR target_kind='*') AND (target_id=$4 OR target_id='*') AND expires>$5 ORDER BY expires DESC, target_id LIMIT 1 FOR SHARE`, actor.ID, action, kind, id, now).Scan(&until)
+	if e == sql.ErrNoRows {
+		return 0, ErrDenied
+	}
 	if e != nil {
-		return ErrUnavailable
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		return ErrDenied
+		return 0, ErrUnavailable
 	}
 	if sensitive && actor.MFAUntil <= now {
-		return ErrReauthentication
+		return 0, ErrReauthentication
 	}
-	return nil
+	return min(until, actor.SessionUntil), nil
 }
 func audit(ctx context.Context, tx *sql.Tx, actor, action, target, request, before, after, outcome string, now int64) error {
 	_, e := tx.ExecContext(ctx, `INSERT INTO catalog_audit(actor,action,target,request_id,observed_at,before_hash,after_hash,outcome) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, actor, action, target, request, now, before, after, outcome)
 	return e
 }
 func (s *Store) priorOperation(ctx context.Context, tx *sql.Tx, actor, request, action, target, hash string, now int64) ([]byte, error) {
+	value, _, err := s.priorOperationUntil(ctx, tx, actor, request, action, target, hash, now)
+	return value, err
+}
+func (s *Store) priorOperationUntil(ctx context.Context, tx *sql.Tx, actor, request, action, target, hash string, now int64) ([]byte, int64, error) {
 	var oldAction, oldTarget, oldHash string
 	var raw []byte
 	var expires int64
 	e := tx.QueryRowContext(ctx, `SELECT action,target,body_hash,response,expires FROM catalog_operations WHERE actor=$1 AND request_id=$2`, actor, request).Scan(&oldAction, &oldTarget, &oldHash, &raw, &expires)
 	if e == sql.ErrNoRows {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if e != nil {
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	if oldAction != action || oldTarget != target || oldHash != hash || expires <= now {
-		return nil, ErrConflict
+		return nil, 0, ErrConflict
 	}
-	return s.open(raw, "catalog-operation/v1/"+actor+"/"+request)
+	body, err := s.open(raw, "catalog-operation/v1/"+actor+"/"+request)
+	return body, expires, err
 }
 func (s *Store) recordOperation(ctx context.Context, tx *sql.Tx, actor, request, action, target, hash string, value any, now int64) error {
 	raw, e := json.Marshal(value)

@@ -128,7 +128,7 @@ func (s *Store) GetSourceDetail(ctx context.Context, actor Actor, id string, now
 	if e = authorize(ctx, tx, actor, "sources.read", "user", source.Owner, now.Unix(), false); e != nil {
 		return SourceDetail{}, e
 	}
-	source, resourceDisabled, e := sourceReadStatus(ctx, tx, source, now, true)
+	source, resourceDisabled, _, e := sourceReadStatus(ctx, tx, source, now, true)
 	if e != nil {
 		return SourceDetail{}, e
 	}
@@ -139,21 +139,26 @@ func (s *Store) GetSourceDetail(ctx context.Context, actor Actor, id string, now
 	return SourceDetail{sourceRecord: sourceWithProvider(source), ResourceDisabled: resourceDisabled, RouteDependencies: impact}, tx.Commit()
 }
 func sourceStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time) (Source, error) {
-	source, _, err := sourceReadStatus(ctx, tx, source, now, false)
+	source, _, _, err := sourceReadStatus(ctx, tx, source, now, false)
 	return source, err
 }
 
 // Only source.get needs the panel flag when the source itself is disabled.
 // A higher-priority source state must not hide a stopped panel from the editor.
-func sourceReadStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time, detail bool) (Source, bool, error) {
+func sourceReadStatus(ctx context.Context, tx *sql.Tx, source Source, now time.Time, detail bool) (Source, bool, int64, error) {
 	var e error
+	// Zero means the displayed state has no future time boundary.
+	var changesAt int64
 	if !source.Enabled {
 		source.State = "disabled"
 	} else if source.AccessState == "revoked" || source.AccessState == "expired" || source.AccessState == "quota_exhausted" {
 		source.State = source.AccessState
 	} else if source.ValidUntil <= now.Unix() {
 		source.State = "expired"
-	} else if source.ActiveSnapshot != "" {
+	} else {
+		changesAt = source.ValidUntil
+	}
+	if changesAt > 0 && source.ActiveSnapshot != "" {
 		snapshot := source.ActiveSnapshot
 		if (source.AccessState == "allowed" || source.AccessState == "unknown") && source.State == "quarantined" &&
 			source.CandidateSnapshot != "" && source.CandidateSnapshot != source.ActiveSnapshot {
@@ -165,34 +170,42 @@ func sourceReadStatus(ctx context.Context, tx *sql.Tx, source Source, now time.T
 		var until int64
 		var quotaRaw []byte
 		if e = tx.QueryRowContext(ctx, `SELECT valid_until,quota FROM catalog_snapshots WHERE source_id=$1 AND id=$2`, source.ID, snapshot).Scan(&until, &quotaRaw); e != nil {
-			return Source{}, false, ErrUnavailable
+			return Source{}, false, 0, ErrUnavailable
 		}
 		var quota struct {
 			ExpiresAt int64 `json:"expiresAt"`
 		}
 		if json.Unmarshal(quotaRaw, &quota) != nil {
-			return Source{}, false, ErrUnavailable
+			return Source{}, false, 0, ErrUnavailable
 		}
 		if quota.ExpiresAt > 0 && quota.ExpiresAt <= now.Unix() {
 			source.State = "expired"
-		} else if until <= now.Unix() {
-			source.State = "stale"
+			changesAt = 0
+		} else {
+			if quota.ExpiresAt > 0 {
+				changesAt = min(changesAt, quota.ExpiresAt)
+			}
+			if until <= now.Unix() {
+				source.State = "stale"
+			} else {
+				changesAt = min(changesAt, until)
+			}
 		}
 	}
 	if source.Mode == "resource" && (source.Enabled || detail) {
 		var enabled bool
 		var revision int64
 		if e = tx.QueryRowContext(ctx, `SELECT enabled,revision FROM catalog_resources WHERE id=$1`, source.ResourceID).Scan(&enabled, &revision); e != nil {
-			return Source{}, false, ErrUnavailable
+			return Source{}, false, 0, ErrUnavailable
 		}
 		if source.Enabled && !enabled && source.State != "revoked" && source.State != "expired" && source.State != "quota_exhausted" {
 			source.State = "resource_disabled"
 		} else if revision != source.LastResourceRevision && source.State == "active" {
 			source.State = "refresh_pending"
 		}
-		return source, !enabled, nil
+		return source, !enabled, changesAt, nil
 	}
-	return source, false, nil
+	return source, false, changesAt, nil
 }
 
 // PutSource uses expected revision, live authority and one immutable operation
@@ -204,6 +217,7 @@ func (s *Store) PutSource(ctx context.Context, actor Actor, source Source, secre
 // PutReviewedSource consumes the source.get review only for a transition
 // from enabled to disabled, even if the last read showed no dependencies.
 func (s *Store) PutReviewedSource(ctx context.Context, actor Actor, source Source, secret SecretPatch, impactHash, request string, now time.Time) (Source, error) {
+	started := time.Now()
 	if impactHash != "" && (!validImpactHash(impactHash) || source.Enabled || source.Revision == 0) {
 		return Source{}, ErrInvalid
 	}
@@ -221,23 +235,52 @@ func (s *Store) PutReviewedSource(ctx context.Context, actor Actor, source Sourc
 		return Source{}, ErrUnavailable
 	}
 	defer tx.Rollback()
-	if e = authorize(ctx, tx, actor, "sources.write", "user", source.Owner, now.Unix(), secret.Operation != "keep"); e != nil {
+	grantUntil := actor.SessionUntil
+	requireGrant := func(action, kind, id string, sensitive bool) error {
+		until, err := lockedGrantUntil(ctx, tx, actor, action, kind, id, now.Unix(), sensitive)
+		grantUntil = min(grantUntil, until)
+		return err
+	}
+	if e = requireGrant("sources.write", "user", source.Owner, secret.Operation != "keep"); e != nil {
 		return Source{}, e
 	}
 	if source.Mode == "device" {
-		if e = authorize(ctx, tx, actor, "sources.receive", "device", source.FetchDeviceID, now.Unix(), false); e != nil {
+		if e = requireGrant("sources.receive", "device", source.FetchDeviceID, false); e != nil {
 			return Source{}, e
 		}
 	}
 	if source.Mode == "resource" {
-		if e = authorize(ctx, tx, actor, "resources.bind", "resource", source.ResourceID, now.Unix(), false); e != nil {
+		if e = requireGrant("resources.bind", "resource", source.ResourceID, false); e != nil {
 			return Source{}, e
 		}
 	}
 	if impactHash != "" {
-		if e = authorize(ctx, tx, actor, "sources.read", "user", source.Owner, now.Unix(), false); e != nil {
+		if e = requireGrant("sources.read", "user", source.Owner, false); e != nil {
 			return Source{}, e
 		}
+	}
+	// Keep the expiry of every locked row. The durable clock may move on
+	// another connection while this transaction waits for the source, its
+	// current assignments, a job or an earlier request with the same ID.
+	finish := func(stateUntil int64, extension bool) error {
+		var floor int64
+		if err := tx.QueryRowContext(ctx, `SELECT second FROM catalog_clock WHERE id=true`).Scan(&floor); err != nil {
+			return ErrUnavailable
+		}
+		at := max(floor, now.Add(time.Since(started)).Unix())
+		switch {
+		case at >= grantUntil:
+			return ErrDenied
+		case secret.Operation != "keep" && at >= actor.MFAUntil:
+			return ErrReauthentication
+		case extension && at >= actor.MFAUntil:
+			return ErrDenied
+		case stateUntil > 0 && at >= stateUntil:
+			return ErrConflict
+		case source.Enabled && source.ValidUntil <= at:
+			return ErrConflict
+		}
+		return tx.Commit()
 	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "catalog-owner/"+source.Owner); e != nil {
 		return Source{}, ErrUnavailable
@@ -246,7 +289,7 @@ func (s *Store) PutReviewedSource(ctx context.Context, actor Actor, source Sourc
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, actor.ID+"/"+request); e != nil {
 		return Source{}, ErrUnavailable
 	}
-	prior, e := s.priorOperation(ctx, tx, actor.ID, request, "source.put", source.ID, hash, now.Unix())
+	prior, receiptUntil, e := s.priorOperationUntil(ctx, tx, actor.ID, request, "source.put", source.ID, hash, now.Unix())
 	if e != nil {
 		return Source{}, e
 	}
@@ -255,7 +298,10 @@ func (s *Store) PutReviewedSource(ctx context.Context, actor Actor, source Sourc
 		if json.Unmarshal(prior, &value) != nil {
 			return Source{}, ErrUnavailable
 		}
-		return value, tx.Commit()
+		if e = finish(receiptUntil, false); e != nil {
+			return Source{}, e
+		}
+		return value, nil
 	}
 	old, e := s.readSource(ctx, tx, source.ID, true)
 	exists := e == nil
@@ -332,8 +378,9 @@ func (s *Store) PutReviewedSource(ctx context.Context, actor Actor, source Sourc
 	} else if _, e = ReadFetchCredential(nextSecret); e != nil {
 		return Source{}, e
 	}
+	var reviewUntil int64
 	if exists && old.Enabled && !source.Enabled {
-		if e = s.verifyRetirement(ctx, tx, actor, old, impactHash, now); e != nil {
+		if reviewUntil, e = s.verifyRetirement(ctx, tx, actor, old, impactHash, now); e != nil {
 			return Source{}, e
 		}
 	} else if impactHash != "" {
@@ -385,5 +432,8 @@ func (s *Store) PutReviewedSource(ctx context.Context, actor Actor, source Sourc
 	if e = audit(ctx, tx, actor.ID, "source.put", source.ID, request, "", s.hash(protected), "saved", now.Unix()); e != nil {
 		return Source{}, ErrUnavailable
 	}
-	return source, tx.Commit()
+	if e = finish(reviewUntil, extendsLease); e != nil {
+		return Source{}, e
+	}
+	return source, nil
 }

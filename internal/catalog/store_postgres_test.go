@@ -544,6 +544,114 @@ func TestSQLQueueReplayRechecksReadGrantAndRejectsConflict(t *testing.T) {
 		t.Fatal("replay duplicated job or audit", err)
 	}
 }
+// A locked ACL row is not a permanent grant. Advance only the durable clock
+// once PostgreSQL has observed the real waiter, without sleeping to a deadline.
+func TestSQLRetirementRechecksTimeAfterLocks(t *testing.T) {
+	for _, boundary := range []string{"acl", "session", "extension", "source", "receipt", "replay-acl", "unchanged"} {
+		t.Run(boundary, func(t *testing.T) {
+			api, _, actor, now := databaseFixture(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			future := now.Add(2 * time.Minute)
+			draft := sourceExample(now)
+			if boundary == "source" {
+				draft.ValidUntil = future.Unix()
+			}
+			current := mustSource(t, api, actor, draft, "create", now)
+			draft.Revision, draft.Enabled = current.Revision, false
+			impact := mustSourceImpact(t, api, actor, draft.ID, now)
+			replay := boundary == "receipt" || boundary == "replay-acl"
+			if replay {
+				mustRetireSource(t, api, actor, draft, impact, "retire", now)
+			}
+			want := ErrDenied
+			switch boundary {
+			case "acl", "replay-acl":
+				if _, err := fixtureOwner.ExecContext(ctx, `UPDATE catalog_acl SET expires=$2 WHERE actor=$1`, actor.ID, future.Unix()); err != nil {
+					t.Fatal(err)
+				}
+			case "session":
+				actor.SessionUntil = future.Unix()
+			case "extension":
+				draft.ValidUntil++
+				actor.MFAUntil = future.Unix()
+			case "source":
+				want = ErrConflict
+			case "receipt":
+				if _, err := fixtureOwner.ExecContext(ctx, `UPDATE catalog_operations SET expires=$2 WHERE actor=$1 AND request_id='retire'`, actor.ID, future.Unix()); err != nil {
+					t.Fatal(err)
+				}
+				want = ErrConflict
+			case "unchanged":
+				want = nil
+			}
+
+			block, err := fixtureOwner.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer block.Rollback()
+			gate := SourceMembershipLock + draft.ID
+			if replay {
+				gate = actor.ID + "/retire"
+			}
+			if _, err = block.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, gate); err != nil {
+				t.Fatal(err)
+			}
+			var blocker int
+			if err = block.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&blocker); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := api.PutReviewedSource(ctx, actor, draft, SecretPatch{Operation: "keep"}, impact, "retire", now)
+				done <- err
+			}()
+			for {
+				var waiting bool
+				err = fixtureOwner.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename='syn443_control_api'
+					AND datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))`, blocker).Scan(&waiting)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if waiting {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatal("did not wait on the expected transaction", err)
+				case <-ctx.Done():
+					t.Fatal("timed out waiting for the writer")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if _, err = api.Now(ctx, future); err != nil {
+				t.Fatal(err)
+			}
+			if err = block.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err = <-done; !errors.Is(err, want) {
+				t.Fatal("wrong outcome after grant or review boundary", err)
+			}
+			var revision int64
+			var enabled bool
+			var receipts, audits int
+			err = fixtureOwner.QueryRowContext(ctx, `SELECT revision,enabled,
+				(SELECT count(*) FROM catalog_operations WHERE actor=$2 AND request_id='retire'),
+				(SELECT count(*) FROM catalog_audit WHERE actor=$2 AND request_id='retire')
+				FROM catalog_sources WHERE id=$1`, draft.ID, actor.ID).Scan(&revision, &enabled, &receipts, &audits)
+			expected := 0
+			if replay || want == nil {
+				expected = 1
+			}
+			if err != nil || revision != draft.Revision+int64(expected) || enabled != (expected == 0) || receipts != expected || audits != expected {
+				t.Fatal("incorrect source, receipt or audit after a lock wait", err)
+			}
+		})
+	}
+}
+
 func TestSQLSourceRetirementRequiresCurrentAuthorizedImpact(t *testing.T) {
 	api, _, actor, now := databaseFixture(t)
 	ctx := t.Context()

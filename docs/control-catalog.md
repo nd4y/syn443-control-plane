@@ -576,7 +576,10 @@ the console still shows the information it has and blocks confirmation.
 An HTTP 409 requires a new read and decision. If the reply was lost, repeat
 the original request ID and payload with a new proof. A successful replay
 returns the existing receipt after checking current rights. It does not
-disable the source a second time.
+disable the source a second time. Before committing, the server checks the
+locked grants, session, relevant MFA and review or receipt deadlines again.
+A request that crosses a deadline while waiting for concurrent work cannot
+leave a source change, receipt or successful audit entry behind.
 
 Disabling requires `sources.read` and `sources.write` for the owner.
 Device fetch also requires
