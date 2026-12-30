@@ -67,7 +67,7 @@ func TestLocalTrialDeliveryProjectionIsNeverSerialized(t *testing.T) {
 func TestLocalTrialDeliveryChecksClosedV2RequestAndPurpose(t *testing.T) {
 	digest := identity.Hash([]byte("sample"))
 	// The delivery endpoint has no independent locator or candidate field.
-	input := localTrialDeviceWitnessInput{SchemaVersion: 2, TrialID: digest, TargetDevice: "only-test-device", AdminIntentHash: digest,
+	input := localTrialDeviceWitnessInput{SchemaVersion: 2, TrialID: digest, TargetDevice: identity.Hash([]byte("only-test-device")), AdminIntentHash: digest,
 		BaselinePolicyRevision: 1, BaselineEnvelopeHash: digest, BaselineActivationGeneration: 4,
 		InstalledBootstrap: &localTrialInstalledBootstrap{ServiceID: "sample", DescriptorRevision: 1, DescriptorHash: digest, AnchorHash: digest, ServiceAuthority: digest}}
 	m := map[string]any{}
@@ -83,6 +83,17 @@ func TestLocalTrialDeliveryChecksClosedV2RequestAndPurpose(t *testing.T) {
 	if err != nil || v.SchemaVersion != 2 || v.InstalledBootstrap == nil {
 		t.Fatal("canonical v2 witness rejected")
 	}
+	for _, size := range []int{23, 24, 64, 65} {
+		m["targetDevice"] = strings.Repeat("x", size)
+		changed, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal("fixture")
+		}
+		if _, err := decodeLocalTrialDeviceWitness(changed); (err == nil) != (size >= 24 && size <= 64) {
+			t.Fatal("wrong v2 device length check", size)
+		}
+	}
+	m["targetDevice"] = input.TargetDevice
 	for _, extra := range []string{"admissionId", "witnessId", "owner", "candidate", "permit", "trialUntilMs", "session", "trialID"} {
 		m[extra] = digest
 		changed, _ := json.Marshal(m)
