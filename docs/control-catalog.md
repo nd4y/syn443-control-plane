@@ -627,6 +627,72 @@ history or open the source again. If the reply was lost, **Повторить о
 sends the same request ID and payload. Discarding that retry leaves any accepted
 server job running. Check the history before starting another download.
 
+### Signed refresh events
+
+Run the regular `source-worker` for scheduled downloads and queue processing.
+A source can use a 3600 second refresh period. Scheduling adds a stable
+per-source offset of up to a tenth of the period and honors the source deadline.
+An administrator can still request a manual refresh from the panel.
+
+Providers that support signed events can request an earlier refresh. The
+optional receiver is a separate `source-worker receive-source-events` process.
+Keep the regular worker running. The receiver only queues an existing server
+source. It accepts no address, user credentials, profile, or policy. It never
+publishes a configuration. The normal worker and review process handle each job.
+
+Configure the worker role with `SYN443_SOURCE_CONFIG`. The receiver also needs
+these four variables. It opens no listener unless explicitly started.
+
+| Variable | Value |
+| --- | --- |
+| `SYN443_SOURCE_EVENTS_LISTEN` | Numeric loopback address and port |
+| `SYN443_SOURCE_EVENTS_CERT` | TLS certificate chain in PEM format |
+| `SYN443_SOURCE_EVENTS_TLS_KEY` | Matching private PEM key file with owner-only access |
+| `SYN443_SOURCE_EVENTS_FILE` | Owner-only JSON file of up to 65536 bytes |
+
+Set `version` to 1, `audience` to an identifier unique to this receiver
+(16-64 ASCII letters, digits, underscores or hyphens) and `sources` to an
+array of 1-128 bindings. Each source ID can occur once. Every binding has
+five fields.
+
+| Field | Required value |
+| --- | --- |
+| `sourceId`, `owner`, `revision` | Current catalog source ID, owner ID and positive revision |
+| `publicKey` | Provider's 32-byte Ed25519 verification key, unpadded base64url |
+| `minIntervalSeconds` | At least 60 seconds and at most the source's refresh period, up to 86400 seconds |
+
+Reload by restarting the receiver after a binding or key change. A new
+source revision needs an updated binding. Only active server-mode sources
+with unknown or allowed provider access can queue work.
+
+Deliver an HTTPS `POST /v1/source-events` to the loopback listener. A trusted
+local ingress must preserve the exact body bytes, require TLS, bound traffic
+and avoid recording bodies or signatures. This feature adds no public route.
+Use `Content-Type: application/json` and one `X-SYN443-Signature` header
+containing the 64-byte Ed25519 signature of the exact request body, encoded
+as unpadded base64url. Omit query parameters, authorization, cookies, content
+encoding and trailers.
+
+The JSON body has exactly six fields and at most 1024 bytes. Use
+`type` = `syn443.source.refresh.v1`, the configured `audience`, `sourceId`
+and `revision`, a random 16-byte `nonce` as unpadded base64url and an
+integer `issuedAt` in UTC Unix seconds. A delivery must be 0-90 seconds old
+at verification and after waiting for the database locks. The issue time
+must respect the interval since the last sync or job activity.
+
+| HTTP status | Sender action |
+| --- | --- |
+| 202 | The job was accepted or the same signed event already has a receipt. Check job history for the download result. |
+| 404 | Check transport, signature, freshness, current binding and access. |
+| 409 | Check for another active job or a nonce reused for different content. |
+| 429 | Wait for the minimum interval before creating a new event. |
+| 503 | The receiver is busy or unavailable. Retry the identical signed bytes only while fresh. |
+
+Responses have empty bodies and disable caching. The receipt, audit event
+and next scheduled refresh commit together. The catalog retains only keyed
+digests of event content and nonce with the job. A lost response can be
+retried while the event and source are still valid.
+
 ## Device subscription retry history
 
 Open the subscription source and select its job history. A device job reports

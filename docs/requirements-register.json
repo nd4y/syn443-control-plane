@@ -456,7 +456,14 @@
         "internal/catalog/review_postgres_test.go",
         "internal/chatweb/assets/control/app.js",
         "web-tests/control.spec.js",
-        "tools/check_web_evidence.py"
+        "tools/check_web_evidence.py",
+        "cmd/source-worker/main.go",
+        "cmd/source-worker/events.go",
+        "cmd/source-worker/events_test.go",
+        "internal/catalog/source_webhook.go",
+        "internal/catalog/source_webhook_postgres_test.go",
+        "internal/catalog/source_webhook_queue.go",
+        "internal/catalog/source_webhook_test.go"
       ]
     },
     {

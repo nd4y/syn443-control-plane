@@ -30,29 +30,44 @@ func startFeeds(ctx context.Context, key string, stop context.CancelFunc) (func(
 	if err != nil {
 		return nil, feedcache.ErrInvalid
 	}
-	cert, keyFile := os.Getenv("SYN443_LOCAL_FEEDS_CERT"), os.Getenv("SYN443_LOCAL_FEEDS_TLS_KEY")
+	server, socket, err := sourceTLSListener(ctx, service, "SYN443_LOCAL_FEEDS")
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		if err := server.ServeTLS(socket, "", ""); err != nil && err != http.ErrServerClosed {
+			stop()
+		}
+	}()
+	return func() { _ = server.Close() }, nil
+}
+
+// Use different process settings and loopback sockets for the two handlers.
+// Neither listener installs paths on a shared mux.
+func sourceTLSListener(ctx context.Context, service http.Handler, prefix string) (*http.Server, net.Listener, error) {
+	cert, keyFile := os.Getenv(prefix+"_CERT"), os.Getenv(prefix+"_TLS_KEY")
 	keyData, err := enrollment.PrivateFile(keyFile, 8192)
 	if err != nil {
-		return nil, feedcache.ErrInvalid
+		return nil, nil, feedcache.ErrInvalid
 	}
 	pem, err := os.ReadFile(cert)
 	if err != nil || len(pem) > 64<<10 {
 		clear(keyData)
-		return nil, feedcache.ErrInvalid
+		return nil, nil, feedcache.ErrInvalid
 	}
 	pair, err := tls.X509KeyPair(pem, keyData)
 	clear(keyData)
 	if err != nil {
-		return nil, feedcache.ErrInvalid
+		return nil, nil, feedcache.ErrInvalid
 	}
-	address := os.Getenv("SYN443_LOCAL_FEEDS_LISTEN")
+	address := os.Getenv(prefix + "_LISTEN")
 	host, _, err := net.SplitHostPort(address)
 	if err != nil || !net.ParseIP(host).IsLoopback() {
-		return nil, feedcache.ErrInvalid
+		return nil, nil, feedcache.ErrInvalid
 	}
 	socket, err := net.Listen("tcp", address)
 	if err != nil {
-		return nil, feedcache.ErrInvalid
+		return nil, nil, feedcache.ErrInvalid
 	}
 	server := &http.Server{
 		Handler: service, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
@@ -61,12 +76,7 @@ func startFeeds(ctx context.Context, key string, stop context.CancelFunc) (func(
 		ErrorLog:    log.New(io.Discard, "", 0),
 		TLSConfig:   &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}},
 	}
-	go func() {
-		if err := server.ServeTLS(socket, "", ""); err != nil && err != http.ErrServerClosed {
-			stop()
-		}
-	}()
-	return func() { _ = server.Close() }, nil
+	return server, socket, nil
 }
 
 // The private document arrives over stdin. The command never writes its

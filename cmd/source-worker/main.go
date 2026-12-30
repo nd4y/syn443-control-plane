@@ -25,7 +25,8 @@ func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "seal-local-feeds" {
 		return sealFeeds(c.EncryptionKey, os.Stdin, os.Stdout)
 	}
-	if len(os.Args) != 1 {
+	events := len(os.Args) == 2 && os.Args[1] == "receive-source-events"
+	if len(os.Args) != 1 && !events {
 		return catalog.ErrInvalid
 	}
 	store, e := catalog.OpenStore(c)
@@ -40,6 +41,9 @@ func run() error {
 	cancel()
 	if e != nil {
 		return e
+	}
+	if events {
+		return receiveSourceEvents(ctx, store)
 	}
 	closeFeeds, e := startFeeds(ctx, c.EncryptionKey, stop)
 	if e != nil {
