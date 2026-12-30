@@ -660,6 +660,13 @@ jobs:
           python3 tools/check_local_trial_contract.py exit-country-core-tests.jsonl --coverage coverage.out
           python3 tools/check_local_trial_config.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_local_trial_signing.py exit-country-core-tests.jsonl --stage ordinary --coverage coverage.out
+          for outcome in \
+            TestLocalTrialDeliveryRequiresInstalledV2AndExplicitSource \
+            TestLocalTrialDeliveryProjectionIsNeverSerialized \
+            TestLocalTrialDeliveryChecksClosedV2RequestAndPurpose \
+          ; do
+            jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/enrollment","run"],["github.com/nd4y/syn443-control-plane/internal/enrollment","pass"]]' exit-country-core-tests.jsonl
+          done
           python3 tools/check_local_trial_retention.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_local_trial_admission.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_local_trial_compaction.py exit-country-core-tests.jsonl --stage ordinary
@@ -1548,6 +1555,34 @@ jobs:
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
           python3 tools/check_local_trial_signing.py exit-country-postgres-tests.jsonl --stage postgres
+          for outcome in \
+            TestLocalTrialDeliveryReplaysFirstPermitWithIndependentCandidate \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence \
+            TestLocalTrialDeliveryRechecksAuthorityAndSource \
+            TestLocalTrialDeliveryHTTPRequiresFreshDeviceProofAndReplaysFirst \
+            TestLocalTrialDeliveryHTTPRejectsChangedResultAndLostAuthority \
+            TestLocalTrialDeliveryHTTPFencesSessionAfterSource \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/device \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/owner \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/key \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/grant \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/authority \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/epoch \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/session \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/revision \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/activation \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/envelope \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/content \
+            TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/expired \
+            TestLocalTrialDeliveryRechecksAuthorityAndSource/grant \
+            TestLocalTrialDeliveryRechecksAuthorityAndSource/source \
+            TestLocalTrialDeliveryRechecksAuthorityAndSource/revision \
+          ; do
+            jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","run"],["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","pass"]]' exit-country-postgres-tests.jsonl
+          done
           python3 tools/check_trust_boundaries.py postgres exit-country-postgres-tests.jsonl
           python3 tools/check_local_trial_retention.py exit-country-postgres-tests.jsonl --stage postgres
           jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == "TestLocalTrialConfigBootstrapFenceOwnerUpgradeIsExplicitAndNarrow" and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl

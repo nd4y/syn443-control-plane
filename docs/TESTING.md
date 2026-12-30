@@ -761,3 +761,14 @@ reason is displayed. Readers without the original grant, legacy requests,
 replays, reconciliation and rows created before the migration keep
 `configuration_denied`. The database stores a boolean with the rejected
 request and keeps the result empty.
+
+## Reading a retained local trial
+
+Three ordinary Go tests cover the disabled endpoint, logging boundary and
+closed witness shape. The PostgreSQL job must also report six delivery tests
+and 18 named subtests. They use the actual signed baseline, preview, CONFIG
+and POLICY owners. A response lost after successful delivery can be fetched
+again using fresh proof. Replaying a proof, substituting a candidate, changing
+the signature, withdrawing a grant, updating a source or rotating the session
+after the source read must fail. The fixture checks the first permit and audit
+counts and observes that no ordinary policy was published.
