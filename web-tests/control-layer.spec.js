@@ -739,7 +739,7 @@ test('phone stages one exact profile replacement across both device tags without
 });
 
 test('phone blocks profile transfer before reads for a mismatched layer or dirty editor',async({page,request})=>{
- const {bridge,editor,reload,refused,onlyPersonalSave}=await startProfileBridge(page,request);
+ const {bridge,editor,reads,reload,refused,onlyPersonalSave}=await startProfileBridge(page,request);
  const obsolete=await bridge.evaluateHandle(button=>button.onclick);
  // Alter the two copies together to isolate changes outside the one allowed pair.
  const bothGraphs=edit=>(view,layer)=>{
