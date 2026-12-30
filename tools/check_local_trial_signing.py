@@ -174,7 +174,7 @@ def verify_source(root):
             # Remove only the reviewed calls. No writer, owner DDL or second
             # constructor may be introduced in this file or other packages.
             for binding in READER_BINDINGS:
-                assert source.splitlines(keepends=True).count(binding) == 1, 'Expected one exact reader binding'
+                assert source.count('\n' + binding) == 1 and source.count(binding) == 1, 'Expected one exact reader binding'
                 source = source.replace(binding, '', 1)
             assert not re.search(r'\b(?:NewAuthenticatedLocalTrialConfigAuthority|NewLocalTrialConfigApprover|NewLocalTrialDelivery)\b',
                                  source), 'Extra trial reader binding'

@@ -12,7 +12,7 @@ import (
 )
 
 // The CONFIG constructor requires a retention port even when its only
-// consumer is NewLocalTrialDelivery. Never install a writer on this path.
+// consumer is the trial delivery reader. Never install a writer on this path.
 type localTrialReadOnlyRetention struct{}
 
 func (localTrialReadOnlyRetention) RetainFirst(context.Context, *sql.Tx, LocalTrialConfigAdmission, []byte, time.Time) ([]byte, error) {
