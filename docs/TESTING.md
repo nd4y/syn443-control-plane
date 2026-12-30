@@ -356,6 +356,27 @@ uses the retained approval and contacts only POLICY. The required tests are
 - `TestLocalTrialPreparationTransportRecoversCommittedProjection`
 - `TestLocalTrialJourneyWithMutuallyAuthenticatedOwners`
 
+A separate Enrollment reader uses its own private CA and pinned key. The
+database journey runs all three channels and interrupts delivery after
+verification. Reusing the consumed device proof must fail. A fresh proof
+can recover the same retained permit. A later epoch change suppresses
+the response. The required checks are
+
+- `TestLocalTrialDeliveryQueryRequiresExactWitnessProjection`
+- `TestLocalTrialDeliveryHeaderBindsQueryAndTrial`
+- `TestLocalTrialDeliveryReplyTransfersOnlyVerifiedCandidateBytes`
+- `TestLocalTrialDeliveryReplyRejectsMalformedFramesAndClearsBuffers`
+- `TestLocalTrialDeliveryReplyRejectsUnexpectedHTTPMetadata`
+- `TestLocalTrialDeliveryReplyStopsOnCancellationAndExpiry`
+- `TestLocalTrialDeliveryTransportRequiresDistinctPinnedPeers`
+- `TestLocalTrialDeliveryTransportChecksEachCredentialAndRole`
+- `TestLocalTrialDeliveryTransportRejectsForwardedRequests`
+- `TestLocalTrialDeliveryTransportRechecksReaderClockAndErasesCandidate`
+- `TestLocalTrialDeliveryTransportForbidsRedirectsAndReplay`
+- `TestLocalTrialDeliveryTransportRevokesAfterBodyClose`
+- `TestLocalTrialJourneyWithMutuallyAuthenticatedDelivery`
+- `TestLocalTrialDeliveryTransportRequiresFreshProofAfterLostResponse`
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the

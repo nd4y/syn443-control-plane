@@ -174,7 +174,8 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                             verify_source(target)
                     source.write_text(body, encoding="utf-8")
             for name in ('InstallLocalTrialPreparation', 'NewLocalTrialConfigPreparation', 'NewLocalTrialPolicyPreparation',
-                         'NewLocalTrialPreparationClients', 'NewLocalTrialPreparationServer'):
+                         'NewLocalTrialPreparationClients', 'NewLocalTrialPreparationServer',
+                         'NewLocalTrialDeliveryServer', 'NewLocalTrialDeliveryClient'):
                 (target / 'cmd/unreviewed.go').write_text('var start = owner.' + name + '\n', encoding='utf-8')
                 with self.assertRaisesRegex(AssertionError, 'Trial preparation unexpectedly installed'):
                     verify_source(target)

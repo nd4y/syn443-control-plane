@@ -691,6 +691,18 @@ jobs:
             TestLocalTrialPreparationTransportChecksEachCredentialAndRole \
             TestLocalTrialPreparationTransportRevokesLateOrCancelledReplies \
             TestLocalTrialPreparationTransportRequiresOneEmptyNoStoreResponse \
+            TestLocalTrialDeliveryQueryRequiresExactWitnessProjection \
+            TestLocalTrialDeliveryHeaderBindsQueryAndTrial \
+            TestLocalTrialDeliveryReplyTransfersOnlyVerifiedCandidateBytes \
+            TestLocalTrialDeliveryReplyRejectsMalformedFramesAndClearsBuffers \
+            TestLocalTrialDeliveryReplyRejectsUnexpectedHTTPMetadata \
+            TestLocalTrialDeliveryReplyStopsOnCancellationAndExpiry \
+            TestLocalTrialDeliveryTransportRequiresDistinctPinnedPeers \
+            TestLocalTrialDeliveryTransportChecksEachCredentialAndRole \
+            TestLocalTrialDeliveryTransportRejectsForwardedRequests \
+            TestLocalTrialDeliveryTransportRechecksReaderClockAndErasesCandidate \
+            TestLocalTrialDeliveryTransportForbidsRedirectsAndReplay \
+            TestLocalTrialDeliveryTransportRevokesAfterBodyClose \
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","run"],["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","pass"]]' exit-country-core-tests.jsonl
           done
@@ -1618,6 +1630,8 @@ jobs:
             TestLocalTrialJourneyWithPreparedOwners \
             TestLocalTrialPreparationTransportRecoversCommittedProjection \
             TestLocalTrialJourneyWithMutuallyAuthenticatedOwners \
+            TestLocalTrialJourneyWithMutuallyAuthenticatedDelivery \
+            TestLocalTrialDeliveryTransportRequiresFreshProofAfterLostResponse \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -193,26 +194,30 @@ func trialJourneyPreview(t *testing.T, f *trialAdmissionFixture, p LayerProposal
 }
 
 func TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery(t *testing.T) {
-	runConfirmedTrialJourney(t, false, false, false, false)
+	runConfirmedTrialJourney(t, false, false, false, false, false)
 }
 
 func TestLocalTrialJourneyWithCommittedAdmissionRouter(t *testing.T) {
-	runConfirmedTrialJourney(t, true, false, false, false)
+	runConfirmedTrialJourney(t, true, false, false, false, false)
 }
 
 func TestLocalTrialJourneyWithIndependentReaders(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true, false, false)
+	runConfirmedTrialJourney(t, true, true, false, false, false)
 }
 
 func TestLocalTrialJourneyWithPreparedOwners(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true, true, false)
+	runConfirmedTrialJourney(t, true, true, true, false, false)
 }
 
 func TestLocalTrialJourneyWithMutuallyAuthenticatedOwners(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true, true, true)
+	runConfirmedTrialJourney(t, true, true, true, true, false)
 }
 
-func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic, transport bool) {
+func TestLocalTrialJourneyWithMutuallyAuthenticatedDelivery(t *testing.T) {
+	runConfirmedTrialJourney(t, true, true, true, true, true)
+}
+
+func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic, transport, deliveryTransport bool) {
 	t.Helper()
 	// Use a normal publication and a single advancing clock from the start.
 	started := time.Now()
@@ -321,7 +326,8 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic, tran
 	}
 	reader := c.reader(t)
 	var source enrollment.LocalTrialDeliverySource = reader
-	opened := 0
+	var opened atomic.Int32
+	var deliveryPeer *trialDeliveryTransportPeer
 	if routed {
 		if !automatic {
 			enableTrialReady(t, control)
@@ -334,18 +340,17 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic, tran
 			}
 			x.policyKey.D.SetInt64(0)
 		}
-		var firstOpened *LocalTrialDelivery
+		var firstOpened atomic.Pointer[LocalTrialDelivery]
 		router, bindErr := NewLocalTrialRouter(control, func(ctx context.Context, id string) (*LocalTrialDelivery, error) {
 			if ctx.Err() != nil || id != x.id {
 				return nil, enrollment.ErrDenied
 			}
-			opened++
+			opened.Add(1)
 			if fresh != nil {
 				current, err := fresh(ctx, id)
-				if err != nil || current == nil || current == reader || current == firstOpened {
+				if err != nil || current == nil || current == reader || firstOpened.Swap(current) == current {
 					return nil, enrollment.ErrDenied
 				}
-				firstOpened = current
 				return current, nil
 			}
 			return reader, nil
@@ -354,12 +359,21 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic, tran
 			t.Fatal("bind issued admission route", bindErr)
 		}
 		source = router
+		if deliveryTransport {
+			source, deliveryPeer = startTrialDeliveryTransportPeer(t, f.now, router, false)
+		}
 	}
 	if err := f.device.InstallLocalTrialDelivery(t.Context(), source); err != nil {
 		t.Fatal("install the reader on this fixture only")
 	}
 	audit := trialReviewAudit(t)
 	review := post(trialReviewPath)
+	if deliveryTransport {
+		deliveryPeer.check(t, 1, false)
+		if opened.Load() != 1 {
+			t.Fatal("review must open its own authenticated reader")
+		}
+	}
 	var r struct {
 		SchemaVersion            int    `json:"schemaVersion"`
 		AdmissionID              string `json:"admissionId"`
@@ -466,7 +480,10 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic, tran
 	if transport {
 		peers.check(t, 1, 2, false)
 	}
-	if routed && opened != 2 {
-		t.Fatal("review and delivery did not independently resolve their admission", opened)
+	if deliveryTransport {
+		deliveryPeer.check(t, 2, false)
+	}
+	if routed && opened.Load() != 2 {
+		t.Fatal("review and delivery did not independently resolve their admission", opened.Load())
 	}
 }
