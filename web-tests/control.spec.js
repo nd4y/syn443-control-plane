@@ -1192,6 +1192,90 @@ test('phone stays dark and desktop light within the viewport; expiry clears both
 });
 
 async function newSource(page){await page.locator('#owner').fill('synthetic-user');await page.locator('#new-source').click();await page.locator('#source-name').fill('Provider subscription');await page.locator('#source-secret-operation').selectOption('replace');await page.locator('#source-secret').fill(JSON.stringify({url:'https://provider.example.invalid/subscription'}));}
+async function openManualRefresh(page,request,width,options){
+ await reset(request,{refreshScenario:true,...options});
+ await page.setViewportSize({width,height:852});await page.goto(origin+'/#sources-title');
+ await expect(page.locator('#load-sources')).toBeEnabled();await page.locator('#owner').fill('synthetic-user');
+ await page.locator('#load-sources').click();
+ const select=async id=>{
+  await page.locator('#sources li[data-source-id="'+id+'"]').getByRole('button',{name:'Настроить источник'}).click();
+  await expect(page.locator('#source-id')).toHaveValue(id);
+ };
+ await select('source-a');
+ return {select,run:page.locator('#sync-source'),inspect:page.locator('#source-job'),history:page.locator('#source-history'),
+  panel:page.locator('#job-status'),pending:page.locator('#pending')};
+}
+test('desktop manual source refresh follows the current job and recovers from conflicts',async({page,request})=>{
+ const {select,run,inspect,history,panel,pending}=await openManualRefresh(page,request,1366,{syncConflictOnce:true,syncRunningOnce:true});
+ const syncCalls=async()=>(await(await request.post(origin+'/fixture/state',{data:{}})).json()).calls.filter(call=>call==='source.sync');
+ await run.click();await expect(panel).toContainText('Задание уже есть');await expect(panel).toContainText('Загрузить историю');
+ await expect(pending).toBeHidden();await expect(history).toBeEnabled();await expect(page.locator('#load-sources')).toBeEnabled();
+ await history.click();await expect(panel).toContainText('scheduled-job');await expect(panel).toContainText('Выполняется');
+ await expect(run).toBeDisabled();await expect(inspect).toBeEnabled();await run.dispatchEvent('click');
+ await inspect.click();await expect(panel).toContainText('Завершено');await expect(run).toBeEnabled();
+ expect(await syncCalls()).toHaveLength(1);
+ await run.click();await expect(panel).toContainText('В очереди');await expect(panel).toContainText('refresh-2');
+ await expect(panel).toContainText('Проверить задание');await expect(run).toBeDisabled();
+ await inspect.click();await expect(panel).toContainText('Выполняется');await expect(run).toBeDisabled();
+ // Only a different completed job is visible on this page.
+ await page.route('**/control/action',async route=>{
+  expect(route.request().postDataJSON().action).toBe('job.list');
+  const job={id:'scheduled-job',sourceId:'source-a',sourceRevision:1,kind:'fetch',phase:'succeeded',attempts:1,reason:''};
+  await route.fulfill({json:{sourceId:job.sourceId,jobs:[{job,updatedAt:1800000020,nextAttemptAt:0}],next:'',observedAt:1800000020}});
+ },{times:1});
+ await history.click();await expect(page.locator('#source-history-list')).toContainText('Завершено');
+ await expect(panel).toContainText('refresh-2');await expect(run).toBeDisabled();
+ await select('source-b');await expect(panel).toBeEmpty();await expect(inspect).toBeDisabled();await expect(run).toBeEnabled();
+ await select('source-a');await history.click();await expect(panel).toContainText('refresh-2');await expect(run).toBeDisabled();
+ await page.locator('#source-name').fill('Updated provider');await page.locator('#save-source').click();
+ await expect(page.locator('#source-version')).toContainText('Версия источника: 2');
+ await history.click();await expect(page.locator('#source-history-list')).toContainText('Отменено');
+ await expect(panel).toBeEmpty();await expect(inspect).toBeDisabled();await expect(run).toBeEnabled();
+ expect(await syncCalls()).toHaveLength(2);
+});
+test('mobile manual source refresh retries uncertain requests without duplicating jobs',async({page,request})=>{
+ const {run,inspect,history,panel,pending}=await openManualRefresh(page,request,393,{syncFailOnce:true,syncWrongReceiptOnce:true});
+ const sent=[];
+ await page.route('**/control/action',async route=>{
+  const req=route.request(),op=req.postDataJSON();
+  if(op.action==='source.sync'){
+   sent.push(req.postData());
+   if(sent.length===3)return route.abort('failed');
+   if(sent.length===4)return route.fulfill({status:409,json:{}});
+  }
+  return route.fallback();
+ });
+ const retry=page.locator('#retry-save');
+ await run.click();await expect(panel).toContainText('Не удалось подтвердить запуск');await expect(panel).toContainText('Повторить операцию');
+ await expect(pending).toBeVisible();await expect(retry).toBeEnabled();await expect(run).toBeDisabled();await expect(inspect).toBeDisabled();
+ expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ expect(sent).toHaveLength(1);await retry.click();await expect(panel).toContainText('В очереди');
+ await expect(panel).toContainText('refresh-1');await expect(run).toBeDisabled();await expect(pending).toBeHidden();
+ expect(sent).toEqual([sent[0],sent[0]]);
+ const state=await(await request.post(origin+'/fixture/state',{data:{}})).json();expect(state.operations).toBe(1);
+ await page.route('**/control/action',async route=>{
+  expect(route.request().postDataJSON().action).toBe('job.get');
+  return route.fulfill({status:503,json:{}});
+ },{times:1});
+ await inspect.click();await expect(page.locator('#status')).toContainText('Состояние задания не подтверждено');
+ await expect(inspect).toBeEnabled();await expect(run).toBeDisabled();
+ await inspect.click();await expect(panel).toContainText('Завершено');await expect(run).toBeEnabled();
+ // The next request never reached the queue. An explicit replay now gets a conflict.
+ await run.click();await expect(panel).toContainText('Не удалось подтвердить запуск');await expect(retry).toBeEnabled();
+ expect(sent).toHaveLength(3);await retry.click();await expect(panel).toContainText('Задание уже есть');
+ await expect(pending).toBeHidden();await expect(history).toBeEnabled();await expect(inspect).toBeDisabled();
+ expect(sent[2]).not.toBe(sent[0]);expect(sent[3]).toBe(sent[2]);
+ // A mismatched receipt is inconclusive, even after HTTP 200. Discarding the
+ // replay must leave the accepted job discoverable without another write.
+ await run.click();await expect(panel).toContainText('Не удалось подтвердить запуск');await expect(retry).toBeVisible();
+ await page.locator('#discard-save').click();await expect(pending).toBeHidden();await expect(panel).toContainText('Повтор отменён');
+ await expect(panel).not.toContainText('Повторить операцию');await history.click();
+ await expect(panel).toContainText('refresh-2');await expect(run).toBeDisabled();await expect(inspect).toBeEnabled();
+ await request.post(origin+'/fixture/revoke',{data:{}});await history.click();
+ await expect(page.locator('#status')).toContainText('Доступ отозван');await expect(panel).toBeEmpty();
+ await expect(page.locator('#source-id')).toHaveValue('');await expect(run).toBeDisabled();await expect(history).toBeDisabled();
+ expect(sent).toHaveLength(5);
+});
 test('source editor saves metadata without exposing prior secrets and tracks sync job',async({page,request})=>{
  await reset(request);await page.goto(origin+'/#sources-title');await expect(page.locator('#new-source')).toBeEnabled();await newSource(page);const id=await page.locator('#source-id').inputValue();
  await page.locator('#save-source').click();await expect(page.locator('#source-version')).toContainText('Версия источника: 1');await expect(page.locator('#source-secret')).toHaveValue('');await expect(page.locator('#source-secret-operation')).toHaveValue('keep');

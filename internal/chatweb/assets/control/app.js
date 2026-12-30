@@ -1007,7 +1007,7 @@ function controls(){
  const decisionBlocked=reviewBlocked||!sourceReview||!$('source-review-confirm').checked;
  $('source-review-approve').disabled=decisionBlocked||sourceReview.blocked;
  $('source-review-reject').disabled=decisionBlocked;
- $('sync-source').disabled=busy||!authenticated||!!pending||!canRefreshSource();$('source-job').disabled=busy||!authenticated||!!pending||!sourceJob;
+ $('sync-source').disabled=busy||!authenticated||!!pending||!canStartSourceSync();$('source-job').disabled=busy||!authenticated||!!pending||!sourceJob;
  $('source-history').disabled=busy||!authenticated||!!pending||!sourceIdentity;
  $('source-history-more').disabled=$('source-history').disabled||!sourceHistoryNext;
  $('source-import-file').disabled=busy||!authenticated||!!pending||!canRefreshSource()||sourceIdentity.mode!=='manual';
@@ -1038,7 +1038,6 @@ function controls(){
   if(!retiringSource())$('save-source').disabled=true;
  }
  retirementControls();
- if(!['server','resource','device'].includes($('source-mode').value)||deviceSource&&!sourceIdentity?.fetchDeviceId)$('sync-source').disabled=true;
  layerControls();
  rolloutReadControls();
  diagnosticWindowControls();
@@ -4126,6 +4125,17 @@ async function retry(){
   result=await request(pendingKind==='import'?sourceImportPath:'/control/action',pending);
  }
  catch(error){
+  if(pendingKind==='sync'&&pending&&error.message==='conflict'){
+   // A rejected request has no job receipt. Replaying it once an unrelated
+   // job finishes could enqueue a new download instead of observing that job.
+   pending=null;
+   const message='Новое обновление не запущено. Задание уже есть или версия источника изменилась. Нажмите «Загрузить историю» или откройте «Настроить источник» заново.';
+   $('job-status').textContent=message;
+   status(message,'warning');return;
+  }
+  if(pendingKind==='sync'&&pending&&!['login','denied','reauth','stale_session','invalid','size'].includes(error.message)){
+   return unconfirmedSourceSync();
+  }
   if(pendingKind==='layer-copy'&&error.message==='conflict'){
    pending=null;resetPromotionReview('Черновик, слой или состав получателей изменились. Откройте актуальную версию и повторите проверку.');
    status('Перенос отклонён. Проверьте исходный черновик и получателей заново.','danger');return;
@@ -4145,7 +4155,11 @@ async function retry(){
    pending=null;clearProviderEditor();$('provider-details').replaceChildren();
    status('Ресурс или его источники изменились. Нажмите «Посмотреть ресурс» и проверьте актуальные настройки.','danger');return;
   }
-  if(['invalid','size','importSize'].includes(error.message))pending=null;throw error;
+  if(['invalid','size','importSize'].includes(error.message)){
+   if(pendingKind==='sync')$('job-status').textContent='Запрос на обновление отклонён. Проверьте параметры источника.';
+   pending=null;
+  }
+  throw error;
  }
  if(pendingKind==='review'){
   const sent=JSON.parse(pending).payload;
@@ -4202,9 +4216,12 @@ async function retry(){
      ||view.revision!==attempted.shares.revision+1||recipientKey(view.recipients)!==recipientKey(attempted.shares.recipients))throw Error('invalid');
   showSourceShares(view);status('Получатели источника сохранены.');
  }else if(['sync','import'].includes(pendingKind)){
-  showSourceJob(result);
-  sourceJob=result.id;
-  status(['queued','running'].includes(result.phase)?'Задание принято. Проверьте результат в истории источника.':'Получен результат задания.');
+  try{showSourceJob(result);}
+  catch(error){
+   if(pendingKind==='sync')return unconfirmedSourceSync();
+   throw error;
+  }
+  status(sourceJobWaiting(result)?'Задание принято. Нажмите «Проверить задание», чтобы узнать результат.':'Получен результат задания.');
  }else if(pendingKind.startsWith('layer-')){
   acceptLayerMutation(pendingKind,result);
  }else{
@@ -4251,6 +4268,15 @@ function providerStopped(source){
 function canRefreshSource(){
  return sourceIdentity?.enabled===true&&!sourceIdentity.minimumRevision&&!sourceIdentity.resourceDisabled&&
   Number.isSafeInteger(sourceIdentity.validUntil)&&sourceIdentity.validUntil>Math.floor(Date.now()/1000);
+}
+function canStartSourceSync(){
+ return canRefreshSource()&&!sourceIdentity.waitingJob&&$('source-mode').value===sourceIdentity.mode&&['server','resource','device'].includes(sourceIdentity.mode)&&
+  (sourceIdentity.mode!=='device'||!!sourceIdentity.fetchDeviceId);
+}
+function unconfirmedSourceSync(){
+ const message='Не удалось подтвердить запуск. Задание могло попасть в очередь. Нажмите «Повторить операцию» для проверки того же запроса или отмените повтор и проверьте историю.';
+ $('job-status').textContent=message;
+ status(message,'warning');
 }
 function retiringSource(){
  return !!sourceIdentity&&sourceIdentity.enabled!==false&&!$('source-enabled').checked;
@@ -4532,7 +4558,7 @@ function invalidateSourceState(observed){
   bound&&Number.isSafeInteger(observed.revision)?observed.revision:0);
  clearSourceSnapshot();showSourceDependencies(null,true);
  resetSourceReview(false);clearSourceHistory();clearSourceShares();
- sourceJob='';$('job-status').replaceChildren();
+ delete selected.waitingJob;sourceJob='';$('job-status').replaceChildren();
  $('source-version').textContent='Версия источника: '+sourceRevision+' · Требуется повторная проверка';
  replaceListedSource(selected,false,true);
 }
@@ -4782,24 +4808,37 @@ const unreadableReasons={
  subscription_ambiguous:'В подписке есть одинаковые профили или противоречивые параметры подключения',
  subscription_size_limit:'Ответ превысил допустимый размер'
 };
+function sourceJobWaiting(job){return job.phase==='queued'||job.phase==='running';}
+function sourceJobKind(source){return source.mode==='server'?'fetch':source.mode;}
 function showSourceJob(job,expected){
  if(!sourceIdentity||!job||job.sourceId!==sourceIdentity.id||job.sourceRevision!==sourceRevision
+     ||job.kind!==sourceJobKind(sourceIdentity)
      ||typeof job.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(job.id)||expected!==undefined&&job.id!==expected
      ||typeof job.phase!=='string'||!Object.hasOwn(jobStates,job.phase)
      ||!Number.isInteger(job.attempts)||job.attempts<0||job.attempts>8
      ||typeof job.reason!=='string'||!/^[a-z_]{0,64}$/.test(job.reason))throw Error('invalid');
  const rejected=job.phase==='failed'&&Object.hasOwn(unreadableReasons,job.reason);
  const summary=rejected?'Карантин · '+unreadableReasons[job.reason]+'. Утвердить этот ответ нельзя.':jobStates[job.phase];
- $('job-status').textContent=summary+' · Задание '+job.id+' · Версия '+job.sourceRevision+' · Попыток '+job.attempts;
+ sourceJob=job.id;
+ sourceIdentity.waitingJob=sourceJobWaiting(job)?job.id:'';
+ const hint=sourceIdentity.waitingJob?' · Нажмите «Проверить задание».'+(sourceIdentity.mode==='manual'?'':' Следующее обновление доступно после завершения этого задания.'):'';
+ $('job-status').textContent=summary+' · Задание '+job.id+' · Версия '+job.sourceRevision+' · Попыток '+job.attempts+hint;
 }
 async function refreshSourceJob(){
  const id=sourceJob,selected=sourceIdentity,revision=sourceRevision;
  if(!id||!selected)throw Error('invalid');
  $('job-status').replaceChildren();
- const view=await action('job.get',{id});
- if(sourceJob!==id||sourceIdentity!==selected||sourceRevision!==revision)return;
- showSourceJob(view?.job,id);
- status('Состояние задания обновлено.');
+ try{
+  const view=await action('job.get',{id});
+  if(sourceJob!==id||sourceIdentity!==selected||sourceRevision!==revision)return;
+  showSourceJob(view?.job,id);
+  status('Состояние задания обновлено.');
+ }catch(error){
+  if(['login','denied','reauth','stale_session'].includes(error.message))throw error;
+  if(sourceJob===id&&sourceIdentity===selected&&sourceRevision===revision){
+   status('Состояние задания не подтверждено. Нажмите «Проверить задание» ещё раз или загрузите историю.','warning');
+  }
+ }
 }
 async function sourceHistory(more=false){
  const selected=sourceIdentity,sourceId=selected?.id,revision=sourceRevision;
@@ -4833,6 +4872,16 @@ async function sourceHistory(more=false){
   const reason=job.reason? ` · ${job.reason}`:'';
   return `${jobStates[job.phase]} · ${progress} · ${inventoryDate(updatedAt*1000)}${retry}${reason}`;
  });
+ // Only a matching receipt can complete a watched job. Older pages and
+ // unrelated terminal rows cannot re-enable a second manual download.
+ if(!more&&selected.mode!=='manual'){
+  const jobs=page.jobs.map(item=>item.job).filter(job=>job.sourceRevision===revision&&job.kind===sourceJobKind(selected));
+  const active=jobs.filter(sourceJobWaiting);
+  if(active.length>1||new Set(jobs.map(job=>job.id)).size!==jobs.length)throw Error('invalid');
+  const watched=jobs.find(job=>job.id===sourceJob);
+  if(active.length&&(!selected.waitingJob||watched))showSourceJob(active[0]);
+  else if(watched)showSourceJob(watched,sourceJob);
+ }
  sourceHistoryNext=page.next;
  for(const summary of summaries)textItem($('source-history-list'),summary);
  $('source-history-status').textContent=summaries.length?'История обновлена.':'Других заданий нет.';
@@ -5334,7 +5383,14 @@ $('discard-save').onclick=()=>work(async()=>{
  if(kind==='resource')await inspectProvider();
  else if(kind.startsWith('layer-')){layerPreview=null;layerJob=null;await loadLayerDraft();}
  else if(kind==='draft')await openDraft();
- else if(expected)showSource(await action('source.get',{id:expected.id}),expected);
+ else if(expected){
+  if(kind==='sync')$('job-status').textContent='Повтор отменён. Проверьте историю перед новым запуском.';
+  showSource(await action('source.get',{id:expected.id}),expected);
+  if(kind==='sync'){
+   const message='Повтор отменён. Исходный запрос мог выполниться. Перед новым запуском нажмите «Загрузить историю».';
+   $('job-status').textContent=message;status(message,'warning');
+  }
+ }
 });
 function dismissSourceReplacement(){
  clearSourceReplacement();
@@ -5386,7 +5442,11 @@ $('provider-edit-enabled').onchange=()=>{$('provider-impact-confirm').checked=fa
 $('provider-impact-confirm').onchange=updateProviderControls;
 $('provider-edit-save').onclick=()=>work(saveProvider);
 for(const id of ['source-id','source-owner','source-resource'])$(id).addEventListener('input',updateProviderControls);
-$('sync-source').onclick=()=>work(async()=>{if(pending||!canRefreshSource()||sourceIdentity.mode==='manual')throw Error('invalid');pendingKind='sync';pending=envelope('source.sync',{id:sourceIdentity.id,revision:sourceRevision});await retry();});
+$('sync-source').onclick=()=>work(async()=>{
+ if(pending||!authenticated||!canStartSourceSync())throw Error('invalid');
+ sourceJob='';$('job-status').replaceChildren();
+ pendingKind='sync';pending=envelope('source.sync',{id:sourceIdentity.id,revision:sourceRevision});await retry();
+});
 $('source-job').onclick=()=>work(refreshSourceJob);
 $('source-history').onclick=()=>work(()=>sourceHistory());
 $('source-history-more').onclick=()=>work(()=>sourceHistory(true));

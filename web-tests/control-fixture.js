@@ -30,7 +30,12 @@ const server=http.createServer(async(req,res)=>{
  let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>limit){send(413,{});return;}}
  let body;try{body=JSON.parse(raw||'{}');}catch{send(400,{});return;}
  if(req.url==='/fixture/rotate-chat-context'){chatContext=crypto.randomBytes(32).toString('base64url');send(200,{});return;}
- if(req.url==='/fixture/reset'){chatContext=crypto.randomBytes(32).toString('base64url');auth=true;denied=false;failSave=!!body.failSave;drafts=new Map();operations=new Map();calls=[];chatCalls=[];freshAssurance=false;assuranceRequests=[];authenticationStarts=0;runtimeSamples=new Map();runtimeClockOffset=0;const source=originalSource();if(body.manualSource)source.mode='manual';sources=new Map([['source-a',source]]);jobs=new Map();shares=new Map();resourceEdits.clear();layerDrafts=new Map();discardedDrafts=new Set();configurationJobs=new Map();options={...body};send(200,{});return;}
+ if(req.url==='/fixture/reset'){chatContext=crypto.randomBytes(32).toString('base64url');auth=true;denied=false;failSave=!!body.failSave;drafts=new Map();operations=new Map();calls=[];chatCalls=[];freshAssurance=false;assuranceRequests=[];authenticationStarts=0;runtimeSamples=new Map();runtimeClockOffset=0;const source=originalSource();if(body.manualSource)source.mode='manual';sources=new Map([['source-a',source]]);
+  if(body.refreshScenario){
+   source.validUntil=Math.floor(Date.now()/1000)+86400;
+   sources.set('source-b',{...source,id:'source-b',name:'Second provider',activeSnapshot:'snapshot-b'});
+  }
+  jobs=new Map();shares=new Map();resourceEdits.clear();layerDrafts=new Map();discardedDrafts=new Set();configurationJobs=new Map();options={...body};send(200,{});return;}
  if(req.url==='/fixture/runtime-clock'){
   if(!Number.isSafeInteger(body.advanceMs)||body.advanceMs<0||body.advanceMs>3600000){send(400,{});return;}
   runtimeClockOffset+=body.advanceMs;send(200,{});return;
@@ -272,9 +277,27 @@ const server=http.createServer(async(req,res)=>{
   if((current?.revision||0)!==source.revision){send(409,{});break;}
   if(!source.name||!source.owner||!source.networkModes.length||!['keep','replace','delete'].includes(p.secret.operation)||p.secret.operation==='replace'&&!p.secret.value?.url){send(400,{});break;}
   const value={...source,revision:source.revision+1,state:source.enabled?'pending':'disabled'};sources.set(value.id,value);operations.set(body.requestId,{raw,value});
+  for(const job of jobs.values())if(job.sourceId===value.id&&['queued','running'].includes(job.phase))job.phase='cancelled';
   if(failSave){failSave=false;send(503,{});}else send(200,value);break;
  }
- case 'source.sync':{const old=operations.get(body.requestId);if(old){send(old.raw===raw?200:409,old.value);break;}const source=sources.get(p.id);if(!source||source.revision!==p.revision){send(409,{});break;}const value={id:'job-a',phase:'queued',sourceId:p.id,sourceRevision:p.revision,kind:'fetch',attempts:0,reason:''};jobs.set(value.id,value);operations.set(body.requestId,{raw,value});send(200,value);break;}
+ case 'source.sync':{
+  const old=operations.get(body.requestId);
+  if(old){send(old.raw===raw?200:409,old.value);break;}
+  const source=sources.get(p.id);
+  if(!source||source.revision!==p.revision){send(409,{});break;}
+  const value={id:'refresh-'+(jobs.size+1),phase:'queued',sourceId:p.id,sourceRevision:p.revision,
+   kind:source.mode==='server'?'fetch':source.mode,attempts:0,reason:''};
+  if(options.syncConflictOnce){
+   options.syncConflictOnce=false;
+   jobs.set('scheduled-job',{...value,id:'scheduled-job',phase:'running',attempts:1});
+  }
+  if([...jobs.values()].some(job=>job.sourceId===p.id&&['queued','running'].includes(job.phase))){send(409,{});break;}
+  jobs.set(value.id,value);operations.set(body.requestId,{raw,value});
+  if(options.syncFailOnce){options.syncFailOnce=false;send(503,{});}
+  else if(options.syncWrongReceiptOnce){options.syncWrongReceiptOnce=false;send(200,{...value,sourceId:'source-b'});}
+  else send(200,value);
+  break;
+ }
  case 'source.import':{
   const old=operations.get(body.requestId);if(old){send(old.raw===raw?200:409,old.value);break;}
   const source=sources.get(p.id);
@@ -284,9 +307,21 @@ const server=http.createServer(async(req,res)=>{
   if(options.importFailOnce){options.importFailOnce=false;send(503,{});}else send(200,value);
   break;
  }
- case 'job.get':{const job=jobs.get(p.id);send(job?200:403,job?{job:{...job,phase:'succeeded',attempts:1},leaseExpiresAt:0,observedAt:1800000020}:{});break;}
+ case 'job.get':{
+  const job=jobs.get(p.id);
+  if(!job){send(403,{});break;}
+  if(job.phase==='queued'&&options.syncRunningOnce){
+   options.syncRunningOnce=false;Object.assign(job,{phase:'running',attempts:1});
+  }else if(['queued','running'].includes(job.phase))Object.assign(job,{phase:'succeeded',attempts:1});
+  send(200,{job,leaseExpiresAt:job.phase==='running'?1800000060:0,observedAt:1800000020});break;
+ }
  case 'job.list':{
   if(!sources.has(p.sourceId)||!['','job-19'].includes(p.after)){send(403,{});break;}
+  if(options.refreshScenario){
+   const rows=[...jobs.values()].filter(job=>job.sourceId===p.sourceId).reverse()
+    .map(job=>({job,createdAt:1800000000,updatedAt:1800000020,nextAttemptAt:0}));
+   send(200,{sourceId:p.sourceId,jobs:rows,next:'',observedAt:1800000020});break;
+  }
   const rows=Array.from({length:p.after?1:20},(_,i)=>({job:{
    id:p.after?'job-20':`job-${i}`,sourceId:p.sourceId,sourceRevision:1,kind:'fetch',phase:p.after?'dead_letter':i===0?'queued':'succeeded',
    attempts:1,reason:p.after?'deadline_or_retry_limit':i===0?'subscription_fetch_unavailable':'',

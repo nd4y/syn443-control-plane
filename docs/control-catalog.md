@@ -615,6 +615,18 @@ it leaves the existing indexes in place and delays that configuration's next
 attempt for 15 minutes. Reindexing preserves the device key,
 configuration revision, approval time and offline lease.
 
+## Refresh an existing subscription
+
+Choose **Обновить профили** once. While the job is queued or running, use
+**Проверить задание** to read its progress. The console enables a new
+refresh after the selected job finishes. An unrelated history entry or an
+older page cannot complete the operation.
+
+If the source changed or another download was already pending, load the job
+history or open the source again. If the reply was lost, **Повторить операцию**
+sends the same request ID and payload. Discarding that retry leaves any accepted
+server job running. Check the history before starting another download.
+
 ## Device subscription retry history
 
 Open the subscription source and select its job history. A device job reports
