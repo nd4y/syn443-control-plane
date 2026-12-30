@@ -199,7 +199,8 @@ jobs:
                 "TestExportServiceBindsExpectedRootServiceAndFloor",
                 "TestExportServiceRequiresLiveDualProofAfterReading",
                 "TestExportServiceRejectsMalformedRequestsAndIncompleteIO",
-                "TestExportServiceRequiresAndroidCompatibleEndpoints"
+                "TestExportServiceRequiresAndroidCompatibleEndpoints",
+                "TestLocalTrialPolicyOwnerCLIRequiresExactExplicitCommand"
               ][];
               . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
           ' exit-country-core-tests.jsonl
@@ -1518,7 +1519,8 @@ jobs:
           jq -es '
             [.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Action != "output")] as $events
             | all([
-                "TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess"
+                "TestDiagnosticOwnerUpgradeKeepsOrdinaryRoleAccess",
+                "TestLocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow"
               ][];
               . as $case | [$events[] | select(.Test == $case) | .Action] == ["run","pass"])
           ' exit-country-postgres-tests.jsonl

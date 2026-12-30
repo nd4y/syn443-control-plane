@@ -157,6 +157,12 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 		defer cancel()
 		return upgradeControlPlaneDefinitions(ctx, store.DB, deviceprovisioning.LocalTrialConfigBootstrapFenceOwnerDefinitions())
 	}
+	if command == "upgrade-local-trial-policy" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		definitions := append(deviceprovisioning.LocalTrialPolicyStoreOwnerDefinitions(), deviceprovisioning.LocalTrialPolicyClockOwnerDefinitions()...)
+		return upgradeControlPlaneDefinitions(ctx, store.DB, definitions)
+	}
 	if command == "upgrade-support-route-diagnostic" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
