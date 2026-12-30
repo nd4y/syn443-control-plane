@@ -168,7 +168,7 @@ func trialPreparationListener(config *tls.Config, path string, stage LocalTrialP
 			}
 			// The server charges time spent reading its own clock against the job.
 			// A network deadline may shorten the job but can never renew an admission.
-			end := start.Add(time.Duration(job.UntilMs-now.UnixMilli()) * time.Millisecond)
+			end := start.Add(time.UnixMilli(job.UntilMs).Sub(now))
 			step, stop := context.WithDeadline(ctx, end)
 			defer stop()
 			if runLocalTrialStage(step, stage, job, now) != nil || step.Err() != nil {
@@ -235,7 +235,9 @@ func (c *trialPreparationClient) PrepareLocalTrial(ctx context.Context, p LocalT
 	if !ok {
 		return enrollment.ErrUnavailable
 	}
-	until := min(p.UntilMs, at.UnixMilli()+deadline.Sub(attempt.started).Milliseconds())
+	// Project before truncating. A cutoff in integral milliseconds must not
+	// lose a second fraction when the trusted observation is between ticks.
+	until := min(p.UntilMs, at.Add(deadline.Sub(attempt.started)).UnixMilli())
 	wire := trialPreparationWire{1, p.AdmissionID, p.Epoch, until, p.ApprovalHash, p.PermitHash}
 	if _, ok := wire.job(c.path, at); !ok {
 		return enrollment.ErrUnavailable

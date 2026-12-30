@@ -292,13 +292,17 @@ func (f preparationReplyFunc) RoundTrip(r *http.Request) (*http.Response, error)
 
 func TestLocalTrialPreparationTransportRequiresOneEmptyNoStoreResponse(t *testing.T) {
 	pki, other := newRouteActivationPKI(t), newRouteActivationPKI(t)
-	at := time.Now()
+	at := time.UnixMilli(1800000000000).Add(987654 * time.Nanosecond)
 	w := prepareWireExample(at)
 	job, _ := w.job(trialPrepareCONFIG, at)
-	for _, mode := range []string{"redirect", "content", "missing", "duplicate", "encoding", "location", "extra", "body", "ok"} {
+	for _, mode := range []string{"redirect", "content", "missing", "duplicate", "encoding", "location", "extra", "body", "ok", "bounded"} {
 		a, _, err := NewLocalTrialPreparationClients("https://config.example.invalid", "https://policy.example.invalid", pki.roots, pki.client, pki.serverPin, other.serverPin)
 		if err != nil {
 			t.Fatal(err)
+		}
+		requestJob := job
+		if mode == "bounded" {
+			requestJob.UntilMs += 30_000
 		}
 		var requests atomic.Int32
 		a.(*trialPreparationClient).client.Transport = preparationReplyFunc(func(r *http.Request) (*http.Response, error) {
@@ -333,7 +337,7 @@ func TestLocalTrialPreparationTransportRequiresOneEmptyNoStoreResponse(t *testin
 			}
 			return resp, nil
 		})
-		if success := a.PrepareLocalTrial(t.Context(), job, at) == nil; success != (mode == "ok") || requests.Load() != 1 {
+		if success := a.PrepareLocalTrial(t.Context(), requestJob, at) == nil; success != (mode == "ok" || mode == "bounded") || requests.Load() != 1 {
 			t.Fatal("unexpected receipt", mode)
 		}
 	}
