@@ -75,8 +75,8 @@ The signing gate checks 55 exact top-level Go tests in two stages.
 
 | Stage | Required tests | Total |
 | --- | --- | ---: |
-| Ordinary | 4 approval model, 5 crypto, 5 POLICY issuer, 3 [POLICY reader](local-trial-policy-reader.md), 3 [POLICY custody](local-trial-policy-custody.md), 1 clock plan, 2 authority, 1 Android interop specimen, 2 source checks | 26 |
-| PostgreSQL | 4 CONFIG signer, 3 POLICY reader, 5 POLICY custody, 4 restricted store, 4 clock verification, 5 authority, 4 source checks | 29 |
+| Ordinary | 4 approval model, 5 crypto, 5 POLICY issuer, 3 [POLICY reader](local-trial-policy-reader.md), 3 [POLICY custody](local-trial-policy-custody.md), 1 clock plan, 2 authority, 1 Android interop specimen, 2 source checks, 1 explicit owner command | 27 |
+| PostgreSQL | 4 CONFIG signer, 3 POLICY reader, 5 POLICY custody, 4 restricted store, 4 clock verification, 5 authority, 4 source checks, 1 atomic owner upgrade | 30 |
 
 The deviceprovisioning package includes six ordinary test files and seven
 PostgreSQL test files. The checker requires a single package pass plus one
@@ -84,13 +84,17 @@ run and pass for every required test in the relevant stage. Both pure crypto fil
 coverage thresholds. Contract and CONFIG gates, race runs, role assertions
 and privacy checks remain mandatory.
 
-Ten Python checker tests cover missing, duplicate, foreign, skipped, failed,
+Eleven Python checker tests cover missing, duplicate, foreign, skipped, failed,
 reordered and unbound outcomes, missing coverage, weakened workflow invocations
 and unexpected installation. The checker rejects references to
 `NewLocalTrialPolicyCustody` in any non-test Go file outside
 `internal/deviceprovisioning/local_trial_policy_custody.go`, including the
-signer and reader implementations. It also confines the optional SQL store
-constructor and owner definitions to the store itself and test code.
+signer and reader implementations. The optional SQL store constructor
+remains confined to its implementation and tests. The only other calls
+to the store and clock definitions belong to the exact
+[owner upgrade](local-trial-policy-custody.md#explicit-database-owner-upgrade).
+The checker rejects missing, duplicated, moved or partial command bodies
+and any additional installation reference.
 
 The CONFIG PostgreSQL tests use the existing preview, compiler, restricted
 publisher and disposable transaction tables. They pass the actual approval to

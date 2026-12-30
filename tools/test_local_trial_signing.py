@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_local_trial_signing import COVERAGE, PREFIX, REQUIRED, verify, verify_coverage, verify_source
+from check_local_trial_signing import COVERAGE, OWNER_DDL, OWNER_ENTRY, PREFIX, REQUIRED, verify, verify_coverage, verify_source
 
 
 def rows(stage):
@@ -69,7 +69,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
 
     def copy_sources(self, target):
         root = Path(__file__).resolve().parent.parent
-        paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml']
+        paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, 'tools/test_invitations.sh']
         for name in paths:
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -115,6 +115,42 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, 'Trial policy custody unexpectedly installed'):
                         verify_source(target)
                     path.unlink()
+
+    def test_owner_upgrade_is_required_scoped_atomic_and_never_installs_runtime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            path = target / OWNER_ENTRY
+            source = path.read_text(encoding='utf-8')
+            verify_source(target)
+            for changed in (
+                source.replace(OWNER_DDL, ''),
+                source + OWNER_DDL,
+                source.replace('if command == "upgrade-local-trial-policy" {', 'if true {'),
+                source.replace('LocalTrialPolicyClockOwnerDefinitions()...', 'nil...'),
+                source.replace('LocalTrialPolicyStoreOwnerDefinitions()', 'nil'),
+                source + '\nvar extra = LocalTrialPolicyClockOwnerDefinitions\n',
+                source + '\nvar extra = LocalTrialPolicyStoreOwnerDefinitions\n',
+                source + '\nvar extra = NewSQLLocalTrialPolicyStore\n',
+                source + '\nvar extra = NewLocalTrialPolicyCustody\n',
+                source + '\nvar extra = NewLocalTrialPolicyIssuer\n',
+            ):
+                path.write_text(changed, encoding='utf-8')
+                with self.assertRaises(AssertionError):
+                    verify_source(target)
+            path.write_text(source, encoding='utf-8')
+            other = path.with_name('other.go')
+            other.write_text(OWNER_DDL, encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                verify_source(target)
+            other.unlink()
+            script = target / 'tools/test_invitations.sh'
+            contents = script.read_text(encoding='utf-8')
+            key = 'LocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow'
+            for altered in (contents.replace(key, ''), contents + key):
+                script.write_text(altered, encoding='utf-8')
+                with self.assertRaises(AssertionError):
+                    verify_source(target)
 
     def test_policy_store_installation_and_construction_stay_isolated(self):
         with tempfile.TemporaryDirectory() as temp:

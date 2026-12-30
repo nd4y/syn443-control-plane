@@ -303,8 +303,8 @@ ordinary acknowledgement, proposal preview, witness, admission, independent
 review and byte-exact delivery. The temporary PostgreSQL database and all
 signing keys belong to that test. See the [checks at each step](local-trial-signing.md#one-device-through-both-reads).
 
-The [local-trial signing owners](local-trial-signing.md) require 26 ordinary
-tests and 29 PostgreSQL tests, including [first POLICY permit and issue
+The [local-trial signing owners](local-trial-signing.md) require 27 ordinary
+tests and 30 PostgreSQL tests, including [first POLICY permit and issue
 audit](local-trial-policy-custody.md) and four restricted store cases.
 Five further cases cover the original clock plan, missing or replaced clocks,
 deadline expiry while waiting for a lock and database permissions.
@@ -312,7 +312,12 @@ Six authority cases cover fresh capture and cold replay. One cross-client
 fixture exercises real issuance with ephemeral keys in the ordinary Go suite.
 Two ordinary cases check the source owner and its restricted dependency
 snapshot. Four PostgreSQL cases cover withdrawal after approval, loss before
-commit, changed dependencies and stale replay. Ten checker tests protect the evidence. Both pure cryptography files require at least 90 percent statement
+commit, changed dependencies and stale replay. Eleven checker tests protect the evidence.
+The owner command refuses extra arguments. A separate disposable database
+exercises missing prerequisites, a late failure after the first part of the
+upgrade, serialization, repeat installation, existing data and scoped roles.
+Require both `TestLocalTrialPolicyOwnerCLIRequiresExactExplicitCommand` and
+`TestLocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow`. Both pure cryptography files require at least 90 percent statement
 coverage. The production authority and runtime installer remain separate.
 
 The archive POLICY clock regression adds

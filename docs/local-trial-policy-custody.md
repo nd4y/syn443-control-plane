@@ -108,7 +108,20 @@ the original audited projection. Withdrawal or a changed share revision
 invalidates the request even when the rendered engine bytes would match.
 This check does not renew a grant, create a clock or publish a new policy.
 
-The application does not install this schema or connect a worker to it.
-AC31 still requires production authority, installation, delivery, candidate
-path verification and a device that restores its previous authorized
-configuration after losing panel access.
+## Explicit database owner upgrade
+
+On an existing control plane the database owner can run
+`enrollment-admin upgrade-local-trial-policy` with the owner configuration.
+The regular upgrade leaves this optional schema alone. Install the admission,
+CONFIG and CONFIG projection prerequisites first. Keep the bootstrap fence
+in the separately verified deployment sequence.
+
+The command installs the permit store and clock verifier under the same
+transaction and advisory lock. If the clock dependency is missing, the
+store changes roll back too. Repeating the command preserves earlier
+projections, clocks, permits, their audit history and the role boundaries.
+It creates no permit for an existing approval.
+
+Installing these definitions does not start a signer or publish a policy.
+AC31 still needs deployment, delivery and a device that restores its
+previous authorized configuration after losing panel access.

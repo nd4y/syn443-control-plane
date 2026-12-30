@@ -1,12 +1,24 @@
-"""Exact hosted trial signing/owner outcomes; no installation or trial claim."""
+"""Exact hosted trial signing and owner outcomes, without runtime activation."""
 import argparse
 import json
 from pathlib import Path
 import re
 
 PREFIX = 'github.com/nd4y/syn443-control-plane/'
+OWNER_ENTRY = 'cmd/enrollment-admin/main.go'
+OWNER_DDL = (
+    '\tif command == "upgrade-local-trial-policy" {\n'
+    '\t\tctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)\n'
+    '\t\tdefer cancel()\n'
+    '\t\tdefinitions := append(deviceprovisioning.LocalTrialPolicyStoreOwnerDefinitions(), deviceprovisioning.LocalTrialPolicyClockOwnerDefinitions()...)\n'
+    '\t\treturn upgradeControlPlaneDefinitions(ctx, store.DB, definitions)\n'
+    '\t}\n'
+)
 REQUIRED = {
     'ordinary': {
+        'cmd/enrollment-admin/local_trial_policy_owner_install_test.go': frozenset((
+            'TestLocalTrialPolicyOwnerCLIRequiresExactExplicitCommand',
+        )),
         'internal/catalog/local_trial_policy_sources_test.go': frozenset((
             'TestLocalTrialSelectionFenceDropsProfilesAndPreservesDependencies',
         )),
@@ -55,6 +67,9 @@ REQUIRED = {
         )),
     },
     'postgres': {
+        'cmd/enrollment-admin/local_trial_policy_owner_install_postgres_test.go': frozenset((
+            'TestLocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow',
+        )),
         'internal/deviceprovisioning/local_trial_policy_sources_postgres_test.go': frozenset((
             'TestLocalTrialPolicySourcesRejectWithdrawalAfterApproval',
             'TestLocalTrialPolicySourcesRejectWithdrawalBeforeCommitFirst',
@@ -116,12 +131,19 @@ def verify_source(root):
         for path, expected in group.items():
             names = re.findall(r'^func (Test\w+)\(t \*testing\.T\)', (root / path).read_text(encoding='utf-8'), re.M)
             assert len(names) == len(set(names)) == len(expected) and set(names) == expected, 'Trial signing source roots changed'
+    assert (root / OWNER_ENTRY).read_text(encoding='utf-8').count(OWNER_DDL) == 1, 'Expected one explicit POLICY owner upgrade'
+    assert (root / 'tools/test_invitations.sh').read_text(encoding='utf-8').count(
+        'LocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1, 'Missing POLICY owner upgrade test'
     allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
     for path in root.rglob('*.go'):
         if path.name.endswith('_test.go'):
             continue
         relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding='utf-8')
+        # Only the reviewed, explicit owner command can install both definitions.
+        # All other references in the same file remain subject to every check.
+        if relative == OWNER_ENTRY:
+            source = source.replace(OWNER_DDL, '', 1)
         # The signer and reader exemptions below do not authorize custody wiring.
         clock = 'internal/deviceprovisioning/local_trial_policy_clock.go'
         authority = 'internal/deviceprovisioning/local_trial_policy_authority.go'
