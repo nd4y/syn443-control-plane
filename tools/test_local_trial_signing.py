@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_local_trial_signing import COVERAGE, OWNER_DDL, OWNER_ENTRY, PREFIX, PREPARATION, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_read_wiring, verify_source
+from check_local_trial_signing import COVERAGE, FACTORY_BINDINGS, FACTORY_ENTRY, OWNER_DDL, OWNER_ENTRY, PREFIX, PREPARATION, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_read_wiring, verify_source
 
 
 def rows(stage):
@@ -69,7 +69,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
 
     def copy_sources(self, target):
         root = Path(__file__).resolve().parent.parent
-        paths = list(PREPARATION) + [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, READER_ENTRY, 'tools/test_invitations.sh']
+        paths = list(PREPARATION) + [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, READER_ENTRY, FACTORY_ENTRY, 'tools/test_invitations.sh']
         for name in paths:
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,6 +159,56 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                                                encoding='utf-8')
             with self.assertRaisesRegex(AssertionError, 'Trial reader factory unexpectedly installed'):
                 verify_source(target)
+
+    def test_owner_factories_require_each_exact_ordered_binding_once(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            verify_source(target)
+            path = target / FACTORY_ENTRY
+            source = path.read_text(encoding='utf-8')
+            path.unlink()
+            with self.assertRaisesRegex(AssertionError, 'Missing trial owner factories'):
+                verify_source(target)
+            for binding in FACTORY_BINDINGS:
+                for changed in (source.replace(binding, ''), source + binding,
+                                source.replace(binding, '//' + binding)):
+                    path.write_text(changed, encoding='utf-8')
+                    with self.subTest(binding=binding), self.assertRaisesRegex(
+                            AssertionError, 'Expected one exact owner binding'):
+                        verify_source(target)
+            first = FACTORY_BINDINGS[0]
+            path.write_text(source.replace(first, '') + first, encoding='utf-8')
+            with self.assertRaisesRegex(AssertionError, 'Trial owner binding order changed'):
+                verify_source(target)
+            for extra in ('writer.Sign()', 'writer.Approve()', 'writer.Issue()', 'func init() {}',
+                          'api.InstallLocalTrialDelivery', 'NewLocalTrialDelivery'):
+                path.write_text(source + '\n' + extra + '\n', encoding='utf-8')
+                with self.subTest(extra=extra), self.assertRaises(AssertionError):
+                    verify_source(target)
+
+    def test_owner_calls_and_references_cannot_be_reused_or_installed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            owner = target / FACTORY_ENTRY
+            source = owner.read_text(encoding='utf-8')
+            for symbol in ('NewLocalTrialConfigSignerFactory', 'NewLocalTrialPolicyIssuerFactory',
+                           'NewAuthenticatedLocalTrialConfigAuthority', 'NewSQLLocalTrialConfigRetention',
+                           'NewLocalTrialConfigApprover', 'NewProjectedLocalTrialConfigSigner',
+                           'NewAuthenticatedLocalTrialPolicyAuthority', 'NewSQLLocalTrialPolicyStore',
+                           'NewLocalTrialPolicyReader', 'NewLocalTrialPolicyCustody', 'NewLocalTrialPolicyIssuer'):
+                for path in (owner, owner.with_name('other.go'), target / 'cmd' / owner.name):
+                    original = source if path == owner else 'package other\n'
+                    prefix = 'deviceprovisioning.' if path.parent.name == 'cmd' else ''
+                    for suffix in ('', '()'):
+                        path.write_text(original + f'\nvar install = {prefix}{symbol}{suffix}\n', encoding='utf-8')
+                        with self.subTest(path=path, symbol=symbol, suffix=suffix), self.assertRaises(AssertionError):
+                            verify_source(target)
+                    if path == owner:
+                        path.write_text(source, encoding='utf-8')
+                    else:
+                        path.unlink()
 
     def test_preparation_does_not_enable_signing_or_register_itself(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -48,6 +48,24 @@ MARKERS = (
 )
 
 
+FACTORY_ENTRY = 'internal/deviceprovisioning/local_trial_owner_factories.go'
+FACTORY_RETENTION = '\tretained, err := NewSQLLocalTrialConfigRetention(start, o.Store.DB)\n'
+RETENTION_BINDINGS = {
+    'internal/deviceprovisioning/local_trial_config_retention.go': (
+        'func NewSQLLocalTrialConfigRetention(ctx context.Context, db *sql.DB) (*SQLLocalTrialConfigRetention, error) {\n',
+        '\tif _, err := NewSQLLocalTrialConfigRetention(ctx, db); err != nil || !localTrialProjectionAvailable(ctx, db) {\n',
+    ),
+    FACTORY_ENTRY: (FACTORY_RETENTION,),
+}
+
+
+def verify_retention_wiring(relative, source):
+    for binding in RETENTION_BINDINGS.get(relative, ()):
+        assert source.count('\n' + binding) == 1 and source.count(binding) == 1, 'Expected one exact retention binding'
+        source = source.replace(binding, '', 1)
+    assert not re.search(r'\bNewSQLLocalTrialConfigRetention\b', source), 'Custody consumer unexpectedly installed'
+
+
 def verify_source(root):
     for stage in REQUIRED.values():
         for path, expected in stage.items():
@@ -57,11 +75,10 @@ def verify_source(root):
     assert all(workflow.count(marker) == 1 for marker in MARKERS), 'Missing or duplicate custody gate'
     script = (root / 'tools/test_invitations.sh').read_text(encoding='utf-8')
     assert script.count('LocalTrialConfigOwnerUpgradePreservesAuthorityAndRollsBackLateDDL') == 1, 'Owner upgrade is not executed'
-    for folder in ('internal', 'cmd'):
-        for path in (root / folder).rglob('*.go'):
-            if path.name.endswith('_test.go') or path.name == 'local_trial_config_retention.go':
-                continue
-            assert not re.search(r'\bNewSQLLocalTrialConfigRetention\s*\(', path.read_text(encoding='utf-8')), 'Custody consumer unexpectedly installed'
+    assert all((root / p).is_file() for p in RETENTION_BINDINGS), 'Missing retention source'
+    for path in root.rglob('*.go'):
+        if not path.name.endswith('_test.go'):
+            verify_retention_wiring(path.relative_to(root).as_posix(), path.read_text(encoding='utf-8'))
 
 
 def pairs(items):

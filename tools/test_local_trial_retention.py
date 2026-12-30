@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_local_trial_retention import MARKERS, PREFIX, REQUIRED, verify, verify_source
+from check_local_trial_retention import MARKERS, PREFIX, REQUIRED, RETENTION_BINDINGS, verify, verify_source
 
 
 def rows(stage):
@@ -57,16 +57,19 @@ class TrialRetentionEvidenceTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             verify(['{"Action":"pass","Action":"fail","Package":"x"}'], 'ordinary')
 
-    def test_source_and_existing_gates_remain_mandatory(self):
+    def copy_sources(self, target):
         root = Path(__file__).resolve().parent.parent
-        verify_source(root)
+        paths = [name for group in REQUIRED.values() for name in group] + list(RETENTION_BINDINGS)
+        for name in paths + ['.github/workflows/ci.yml', 'tools/test_invitations.sh']:
+            path = target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((root / name).read_bytes())
+
+    def test_source_and_existing_gates_remain_mandatory(self):
+        verify_source(Path(__file__).resolve().parent.parent)
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)
-            paths = [name for group in REQUIRED.values() for name in group] + ['.github/workflows/ci.yml', 'tools/test_invitations.sh']
-            for name in paths:
-                path = target / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes((root / name).read_bytes())
+            self.copy_sources(target)
             verify_source(target)
             path = target / '.github/workflows/ci.yml'
             original = path.read_text(encoding='utf-8')
@@ -79,6 +82,37 @@ class TrialRetentionEvidenceTest(unittest.TestCase):
             injected.write_text('package unexpected\nfunc install(){NewSQLLocalTrialConfigRetention()}\n', encoding='utf-8')
             with self.assertRaises(AssertionError):
                 verify_source(target)
+
+    def test_retention_calls_are_pinned_to_the_owner_and_config_factory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            verify_source(target)
+            alias = '\nvar extra = NewSQLLocalTrialConfigRetention\n'
+            for name, bindings in RETENTION_BINDINGS.items():
+                path = target / name
+                original = path.read_text(encoding='utf-8')
+                path.unlink()
+                with self.assertRaisesRegex(AssertionError, 'Missing retention source'):
+                    verify_source(target)
+                for binding in bindings:
+                    for changed in (original.replace(binding, ''), original + binding,
+                                    original.replace(binding, '//' + binding)):
+                        path.write_text(changed, encoding='utf-8')
+                        with self.subTest(name=name, binding=binding), self.assertRaisesRegex(
+                                AssertionError, 'Expected one exact retention binding'):
+                            verify_source(target)
+                path.write_text(original + alias, encoding='utf-8')
+                with self.assertRaisesRegex(AssertionError, 'Custody consumer unexpectedly installed'):
+                    verify_source(target)
+                path.write_text(original, encoding='utf-8')
+                for other in (target / 'cmd' / path.name, target / 'tools' / path.name):
+                    other.parent.mkdir(parents=True, exist_ok=True)
+                    for extra in (alias, bindings[-1]):
+                        other.write_text(extra, encoding='utf-8')
+                        with self.assertRaisesRegex(AssertionError, 'Custody consumer unexpectedly installed'):
+                            verify_source(target)
+                    other.unlink()
 
 
 if __name__ == '__main__':

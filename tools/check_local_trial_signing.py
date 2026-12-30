@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import re
 
+from check_local_trial_retention import FACTORY_ENTRY, FACTORY_RETENTION, verify_retention_wiring
+
 PREFIX = 'github.com/nd4y/syn443-control-plane/'
 OWNER_ENTRY = 'cmd/enrollment-admin/main.go'
 OWNER_DDL = (
@@ -23,6 +25,23 @@ READER_BINDINGS = (
     '\t\treader, err := NewLocalTrialPolicyReader(id, authority, retained, config)\n',
     '\t\tcustody, err := NewLocalTrialPolicyCustody(reader, policy)\n',
     '\t\tdelivery, err := NewLocalTrialDelivery(compiler, custody)\n',
+)
+FACTORY_BINDINGS = (
+    '\treturn NewAuthenticatedLocalTrialConfigAuthority(ctx, o.Store, o.Verifier, head, o.Origin, o.AssuranceACR, o.AdmissionRoots, o.Baseline, bound)\n',
+    '// NewLocalTrialConfigSignerFactory prepares fresh authenticated CONFIG\n'
+    '// authority on every opening. No raw or unprojected fallback is available.\n'
+    'func NewLocalTrialConfigSignerFactory(ctx context.Context, in LocalTrialOwnerInputs, kid string, key *ecdsa.PrivateKey) (LocalTrialConfigSignerFactory, error) {\n',
+    FACTORY_RETENTION,
+    '\t\tapprover, err := NewLocalTrialConfigApprover(step, o.Store, o.Sources, o.Origin, o.AdmissionRoots, auth, retained)\n',
+    '\t\tsigner, err := NewProjectedLocalTrialConfigSigner(step, approver, kid, signing, o.ConfigRoots)\n',
+    '// NewLocalTrialPolicyIssuerFactory reopens retained CONFIG evidence with\n'
+    '// independent POLICY custody. It accepts no CONFIG signing capability.\n'
+    'func NewLocalTrialPolicyIssuerFactory(ctx context.Context, in LocalTrialOwnerInputs, kid string, key *ecdsa.PrivateKey) (LocalTrialPolicyIssuerFactory, error) {\n',
+    '\tretained, err := NewSQLLocalTrialPolicyStore(start, o.Store.DB)\n',
+    '\t\tauthority, err := NewAuthenticatedLocalTrialPolicyAuthority(auth, o.Sources)\n',
+    '\t\treader, err := NewLocalTrialPolicyReader(id, authority, retained, o.ConfigRoots)\n',
+    '\t\tcustody, err := NewLocalTrialPolicyCustody(reader, o.PolicyRoots)\n',
+    '\t\tissuer, err := NewLocalTrialPolicyIssuer(custody, kid, signing, o.ConfigRoots, o.PolicyRoots)\n',
 )
 REQUIRED = {
     'ordinary': {
@@ -179,6 +198,7 @@ def verify_source(root):
     assert (root / 'tools/test_invitations.sh').read_text(encoding='utf-8').count(
         'LocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1, 'Missing POLICY owner upgrade test'
     assert (root / READER_ENTRY).is_file(), 'Missing independent trial reader'
+    assert (root / FACTORY_ENTRY).is_file(), 'Missing trial owner factories'
     assert all((root / p).is_file() for p in PREPARATION), 'Missing preparation stage'
     allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
     for path in root.rglob('*.go'):
@@ -214,6 +234,33 @@ def verify_source(root):
             assert 'func NewLocalTrialReaderFactory(' in source, 'Missing reader constructor'
         else:
             assert not re.search(r'\bNewLocalTrialReaderFactory\b', source), 'Trial reader factory unexpectedly installed'
+        if relative == FACTORY_ENTRY:
+            # Keep the shared authority, CONFIG owner and POLICY owner in that order.
+            previous = -1
+            for binding in FACTORY_BINDINGS:
+                assert source.count('\n' + binding) == 1 and source.count(binding) == 1, 'Expected one exact owner binding'
+                position = source.index(binding)
+                assert position > previous, 'Trial owner binding order changed'
+                previous = position
+            for binding in FACTORY_BINDINGS:
+                source = source.replace(binding, '', 1)
+            assert not re.search(r'\b(?:init|Sign|SignCompact|Issue|Approve|Publish|Seal|ExecContext)\s*\(',
+                                 source), 'A trial owner factory cannot invoke a writer'
+            assert not re.search(r'\bNewSQLLocalTrialConfigRetention\b', source), 'Extra trial retention binding'
+            verify_read_wiring(relative, source)
+        else:
+            verify_retention_wiring(relative, source)
+        assert not re.search(r'\bNewLocalTrial(?:ConfigSigner|PolicyIssuer)Factory\b',
+                             source), 'Trial owner factory unexpectedly installed'
+        # The two CONFIG declarations and their explanatory comments remain local.
+        config = source
+        if relative == 'internal/deviceprovisioning/local_trial_config_authority.go':
+            config = config.replace('func NewAuthenticatedLocalTrialConfigAuthority(', '', 1)
+        if relative == 'internal/deviceprovisioning/local_trial_config.go':
+            config = config.replace('func NewLocalTrialConfigApprover(', '', 1)
+        config = re.sub(r'(?m)^[ \t]*//[^\n]*', '', config)
+        assert not re.search(r'\b(?:NewAuthenticatedLocalTrialConfigAuthority|NewLocalTrialConfigApprover)\b',
+                             config), 'Extra trial CONFIG binding'
         # The signer and reader exemptions below do not authorize custody wiring.
         clock = 'internal/deviceprovisioning/local_trial_policy_clock.go'
         authority = 'internal/deviceprovisioning/local_trial_policy_authority.go'

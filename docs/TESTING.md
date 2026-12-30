@@ -377,6 +377,22 @@ the response. The required checks are
 - `TestLocalTrialJourneyWithMutuallyAuthenticatedDelivery`
 - `TestLocalTrialDeliveryTransportRequiresFreshProofAfterLostResponse`
 
+Each preparation service also opens a new owner for the requested
+admission. The test passes live CONFIG and POLICY factories through both
+preparation channels and the separate delivery channel. It verifies
+post-commit withdrawal, a changed epoch, invalid publisher roles, changed
+adapters and independence from mutable caller keys. The following
+outcomes are required in addition to the pre-bound tests.
+
+- `TestLocalTrialOwnerFactoriesRejectIncompleteOrReboundInstallation`
+- `TestLocalTrialOwnerFactoriesRefuseCrossRoleKeysBeforeStorage`
+- `TestLocalTrialOwnerFactoryPinsAdaptersAndRejectsLateSubstitution`
+- `TestLocalTrialOwnerFactoryRejectsUnboundRequestAndRedactsInputs`
+- `TestLocalTrialJourneyWithOwnerFactories`
+- `TestLocalTrialOwnerFactoriesOwnKeysRootsAndAdmissionScopes`
+- `TestLocalTrialOwnerFactoriesRequirePublisherRoleAndLiveInstallation`
+- `TestLocalTrialOwnerFactoriesRecheckRevocationAndEpoch`
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the
