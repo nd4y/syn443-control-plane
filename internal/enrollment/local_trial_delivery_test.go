@@ -2,6 +2,7 @@ package enrollment
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -18,6 +19,27 @@ type unavailableTrialSource struct{}
 
 func (*unavailableTrialSource) DeliverLocalTrial(context.Context, LocalTrialDeliveryRequest, time.Time) (LocalTrialDeliveryResult, error) {
 	panic("delivery cannot be enabled implicitly")
+}
+
+func TestLocalTrialReaderRequiresInitializedStoreAndExactPool(t *testing.T) {
+	db := new(sql.DB) // Identity check only. No driver or connection is opened.
+	store, err := NewStore(db, make([]byte, 32))
+	if err != nil || !store.TrialReaderReady(db) {
+		t.Fatal("configured reader rejected")
+	}
+	if store.TrialReaderReady(nil) || store.TrialReaderReady(new(sql.DB)) ||
+		(*Store)(nil).TrialReaderReady(db) || (&Store{DB: db}).TrialReaderReady(db) {
+		t.Fatal("accepted a partial or foreign reader")
+	}
+	store.telemetryOnly = true
+	if store.TrialReaderReady(db) {
+		t.Fatal("telemetry reader accepted")
+	}
+	store.DB = nil
+	store.telemetryOnly = false
+	if store.TrialReaderReady(nil) {
+		t.Fatal("missing pool accepted")
+	}
 }
 
 func TestLocalTrialDeliveryRequiresInstalledV2AndExplicitSource(t *testing.T) {

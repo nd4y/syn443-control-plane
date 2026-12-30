@@ -19,6 +19,12 @@ import (
 
 const localTrialDeviceDeliveryPath = "/v1/device/local-trial/delivery"
 
+// TrialReaderReady checks the local prerequisites for opening stored material.
+// The caller must still check the database role and the authenticated record.
+func (s *Store) TrialReaderReady(db *sql.DB) bool {
+	return s != nil && db != nil && s.DB == db && s.box != nil && !s.telemetryOnly
+}
+
 // LocalTrialDeliveryRequest is a post-commit projection from the existing
 // v2 witness. It never contains a token, session identifier or user credential.
 type LocalTrialDeliveryRequest struct {

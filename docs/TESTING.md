@@ -312,6 +312,18 @@ original candidate buffer to be cleared, and route both device HTTP reads.
 - `TestLocalTrialRouterDropsCandidateOnLateAuthorityChange`
 - `TestLocalTrialJourneyWithCommittedAdmissionRouter`
 
+A separate journey opens two readers after the writers have withdrawn.
+The hosted gates require the following tests of the store, the independent
+reader and the device calls. A missing first approval must stay missing.
+
+- `TestLocalTrialReaderRequiresInitializedStoreAndExactPool`
+- `TestLocalTrialReaderFactoryRequiresUnboundScopeAndSeparateRoots`
+- `TestLocalTrialReaderFactoryDeniesRetention`
+- `TestLocalTrialReaderFactoryServesRetainedPermitWithoutWriters`
+- `TestLocalTrialReaderFactoryRejectsChangedOwnersAndEpoch`
+- `TestLocalTrialReaderFactoryNeverCreatesClockOrPermit`
+- `TestLocalTrialJourneyWithIndependentReaders`
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the

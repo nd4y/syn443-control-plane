@@ -665,6 +665,7 @@ jobs:
             TestLocalTrialDeliveryRequiresInstalledV2AndExplicitSource \
             TestLocalTrialDeliveryProjectionIsNeverSerialized \
             TestLocalTrialDeliveryChecksClosedV2RequestAndPurpose \
+            TestLocalTrialReaderRequiresInitializedStoreAndExactPool \
             TestLocalTrialReviewResponseIsClosedAndCannotReleaseCandidate \
             TestLocalTrialReviewRejectsMissingBindingsAndUnsafeAuthority \
             TestLocalTrialReviewProjectionsHideAdmissionDuringFormatting \
@@ -677,6 +678,8 @@ jobs:
             TestLocalTrialRouterRejectsInvalidInputsBeforeLookup \
             TestLocalTrialRouterWaitsOnlyForTheOriginalCommittedStages \
             TestLocalTrialRouterDropsPartialResponsesWithoutRetry \
+            TestLocalTrialReaderFactoryRequiresUnboundScopeAndSeparateRoots \
+            TestLocalTrialReaderFactoryDeniesRetention \
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","run"],["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","pass"]]' exit-country-core-tests.jsonl
           done
@@ -1591,6 +1594,10 @@ jobs:
             TestLocalTrialRouterRechecksHiddenBindingsAndRejectsForeignReader \
             TestLocalTrialRouterDropsCandidateOnLateAuthorityChange \
             TestLocalTrialJourneyWithCommittedAdmissionRouter \
+            TestLocalTrialReaderFactoryServesRetainedPermitWithoutWriters \
+            TestLocalTrialReaderFactoryRejectsChangedOwnersAndEpoch \
+            TestLocalTrialReaderFactoryNeverCreatesClockOrPermit \
+            TestLocalTrialJourneyWithIndependentReaders \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \

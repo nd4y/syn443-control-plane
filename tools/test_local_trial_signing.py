@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_local_trial_signing import COVERAGE, OWNER_DDL, OWNER_ENTRY, PREFIX, REQUIRED, verify, verify_coverage, verify_source
+from check_local_trial_signing import COVERAGE, OWNER_DDL, OWNER_ENTRY, PREFIX, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_source
 
 
 def rows(stage):
@@ -69,7 +69,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
 
     def copy_sources(self, target):
         root = Path(__file__).resolve().parent.parent
-        paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, 'tools/test_invitations.sh']
+        paths = [path for group in REQUIRED.values() for path in group] + ['.github/workflows/ci.yml', OWNER_ENTRY, READER_ENTRY, 'tools/test_invitations.sh']
         for name in paths:
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -115,6 +115,35 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, 'Trial policy custody unexpectedly installed'):
                         verify_source(target)
                     path.unlink()
+
+    def test_explicit_trial_reader_bindings_do_not_authorize_an_installation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            reader = target / READER_ENTRY
+            source = reader.read_text(encoding='utf-8')
+            verify_source(target)
+            reader.unlink()
+            with self.assertRaisesRegex(AssertionError, 'Missing independent trial reader'):
+                verify_source(target)
+            for fragment in READER_BINDINGS:
+                for value in (source.replace(fragment, ''), source + fragment):
+                    reader.write_text(value, encoding='utf-8')
+                    with self.assertRaisesRegex(AssertionError, 'Expected one exact reader binding'):
+                        verify_source(target)
+            for value in ('NewLocalTrialPolicyCustody', 'NewLocalTrialPolicyReader',
+                          'NewAuthenticatedLocalTrialPolicyAuthority', 'NewSQLLocalTrialPolicyStore',
+                          'NewLocalTrialConfigApprover', 'NewLocalTrialDelivery', 'NewLocalTrialPolicyIssuer',
+                          'LocalTrialPolicyClockOwnerDefinitions', 'NewLocalTrialReaderFactory',
+                          'writer.Issue()', 'writer.Approve()', 'writer.Seal()', 'tx.ExecContext()'):
+                reader.write_text(source + '\nvar unexpected = ' + value + '\n', encoding='utf-8')
+                with self.subTest(value=value), self.assertRaises(AssertionError):
+                    verify_source(target)
+            reader.write_text(source, encoding='utf-8')
+            (target / 'cmd/test.go').write_text('var start = deviceprovisioning.NewLocalTrialReaderFactory\n',
+                                               encoding='utf-8')
+            with self.assertRaisesRegex(AssertionError, 'Trial reader factory unexpectedly installed'):
+                verify_source(target)
 
     def test_owner_upgrade_is_required_scoped_atomic_and_never_installs_runtime(self):
         with tempfile.TemporaryDirectory() as temp:
