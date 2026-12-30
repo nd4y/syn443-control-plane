@@ -1569,6 +1569,7 @@ jobs:
             TestLocalTrialReviewHTTPRejectsChangedEvidenceAndClearsCandidate \
             TestLocalTrialReviewHTTPFencesSessionAfterSource \
             TestLocalTrialReviewHTTPKeepsMobileRecoveryReserve \
+            TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \

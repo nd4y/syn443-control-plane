@@ -161,3 +161,26 @@ a local experiment nor acknowledges a new assignment. The normal publication,
 acknowledged VPN and original expiry remain unchanged. Production installation,
 review on the device, explicit consent and physical rollback still require
 separate acceptance.
+
+## One device through both reads
+
+The PostgreSQL journey installs a synthetic signed descriptor before the
+device fetches its baseline. The device API, administrator and panel share
+one origin. The installed roots cover both the ordinary assignment and the
+separate test permit. The fixture verifies the enrolled device signature,
+acknowledges the current assignment and requests a one-device preview through
+the administrator API. A changed request ID must fail before the real
+admission can proceed. A retry of the original request retains its expiry.
+
+The fixture invokes the two signing owners explicitly. The device builds the
+expected document from the preview, its confirmed assignment and the review,
+then checks the permit against those independent values. The test removes
+one unused profile alias and compares both compiled documents byte for byte.
+The candidate matches Android's single HTTP hop with system DNS and a UDP
+drop rule. The trial lasts 30 seconds with 60 seconds reserved for recovery.
+The exact expiry must reject the permit and the reads must leave the ordinary
+publication and signing audit unchanged.
+
+This checks the server protocol with an in-process device. A live mobile
+handover, the Android foreground confirmation and the native rollback still
+need their own evidence.

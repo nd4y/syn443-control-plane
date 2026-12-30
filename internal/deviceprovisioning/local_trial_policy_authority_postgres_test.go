@@ -46,6 +46,21 @@ func newAuthenticatedTrialPolicyFixtureWithClock(t *testing.T, clock localTrialC
 func authenticatedTrialPolicyFromAdmission(t *testing.T, f *trialAdmissionFixture, clock localTrialClockPolicy,
 	observed *atomic.Pointer[enrollment.LocalTrialBaselineEvidence]) *authenticatedTrialPolicyFixture {
 	t.Helper()
+	installTrialPolicyDefinitions(t)
+	profile, _ := seedTrialBootstrapWitnessProfile(t, f, f.now())
+	if err := f.device.InstallLocalTrialBootstrapWitness(t.Context(), f.epoch); err != nil {
+		t.Fatal("install v2 witness", err)
+	}
+	body := trialBootstrapWitnessBody(t, f, profile)
+	f.request.WitnessID = readTrialBootstrapWitnessReply(t, f.deviceCall(t, http.MethodPost, trialWitnessPath, body, f.n.f.phone, true), 2).WitnessID
+	id := trialAdmissionView(t, f.call(t)).AdmissionID
+	x := &authenticatedTrialPolicyFixture{f: f, id: id, policyKey: trialOwnerKey(t), witness: body}
+	x.bindTrialPolicyOwners(t, clock, profile["serviceAuthority"].(string), observed)
+	return x
+}
+
+func installTrialPolicyDefinitions(t *testing.T) {
+	t.Helper()
 	ctx := t.Context()
 	ddl := append(LocalTrialConfigBootstrapFenceOwnerDefinitions(), enrollment.RouteDiagnosticActivationReadSchema)
 	ddl = append(ddl, LocalTrialProjectionOwnerDefinitions()...)
@@ -56,13 +71,12 @@ func authenticatedTrialPolicyFromAdmission(t *testing.T, f *trialAdmissionFixtur
 			t.Fatal("install optional trial definitions", err)
 		}
 	}
-	profile, _ := seedTrialBootstrapWitnessProfile(t, f, f.now())
-	if err := f.device.InstallLocalTrialBootstrapWitness(ctx, f.epoch); err != nil {
-		t.Fatal("install v2 witness", err)
-	}
-	body := trialBootstrapWitnessBody(t, f, profile)
-	f.request.WitnessID = readTrialBootstrapWitnessReply(t, f.deviceCall(t, http.MethodPost, trialWitnessPath, body, f.n.f.phone, true), 2).WitnessID
-	id := trialAdmissionView(t, f.call(t)).AdmissionID
+}
+
+func (x *authenticatedTrialPolicyFixture) bindTrialPolicyOwners(t *testing.T, clock localTrialClockPolicy, service string,
+	observed *atomic.Pointer[enrollment.LocalTrialBaselineEvidence]) {
+	t.Helper()
+	ctx, f, id := t.Context(), x.f, x.id
 	ordinary := joinedTrialOrdinarySnapshot(t, f.n.target.Device)
 	baseline, err := enrollment.NewStoredLocalTrialBaselineVerifier(ctx, f.n.deviceStore, f.epoch,
 		func(context.Context) (time.Time, error) { return f.now(), nil }, f.device.Roots)
@@ -82,7 +96,7 @@ func authenticatedTrialPolicyFromAdmission(t *testing.T, f *trialAdmissionFixtur
 	if err != nil {
 		t.Fatal("pin Enrollment verifier", err)
 	}
-	scope := LocalTrialConfigScope{AdmissionID: id, ServiceAuthority: profile["serviceAuthority"].(string),
+	scope := LocalTrialConfigScope{AdmissionID: id, ServiceAuthority: service,
 		ClockPolicyHash: clock.hash, ClockVersion: clock.version, TrialMs: clock.trialMs, ReserveMs: clock.reserveMs}
 	store, err := enrollment.NewStore(fixtureSigner, bytes.Repeat([]byte{91}, 32))
 	if err != nil {
@@ -110,7 +124,7 @@ func authenticatedTrialPolicyFromAdmission(t *testing.T, f *trialAdmissionFixtur
 	if err != nil {
 		t.Fatal("CONFIG signer", err)
 	}
-	return &authenticatedTrialPolicyFixture{f, id, ordinary, source, signer, roots, trialOwnerKey(t), body}
+	x.ordinary, x.source, x.signer, x.roots = ordinary, source, signer, roots
 }
 
 func (x *authenticatedTrialPolicyFixture) approve(t *testing.T) LocalTrialSignedApproval {

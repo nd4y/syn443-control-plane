@@ -287,6 +287,13 @@ late DDL rollback. Original own-device/MFA authority remains an explicit
 synthetic capability, not M3 acceptance. No consumer, worker, POLICY owner or
 physical cleanup is installed.
 
+The hosted provisioning job also requires
+`TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
+follows one device, administrator and signed service installation through the
+ordinary acknowledgement, proposal preview, witness, admission, independent
+review and byte-exact delivery. The temporary PostgreSQL database and all
+signing keys belong to that test. See the [checks at each step](local-trial-signing.md#one-device-through-both-reads).
+
 The [local-trial signing owners](local-trial-signing.md) require 26 ordinary
 tests and 29 PostgreSQL tests, including [first POLICY permit and issue
 audit](local-trial-policy-custody.md) and four restricted store cases.
