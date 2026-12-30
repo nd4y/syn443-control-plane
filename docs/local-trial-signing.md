@@ -338,6 +338,49 @@ over mutually authenticated TLS. Production installation remains an
 explicit follow-up. Neither constructor creates a listener, changes a
 database role or starts a service.
 
+## Private signature processes
+
+Build the isolated owner with the same revision as Control and Enrollment.
+Each process reads exactly one of these variables. With neither present it
+exits without opening files or a listener. Setting both is an error.
+
+- `SYN443_LOCAL_TRIAL_CONFIG_OWNER_FILE` selects `config`.
+- `SYN443_LOCAL_TRIAL_POLICY_OWNER_FILE` selects `policy`.
+
+Each variable names an owner-only document with `schemaVersion` 1, the
+matching `role`, one `kid`, its PKCS#8 P-256 `keyFile` and a `node` object.
+Mount only this role's key. Never reuse the administrative approval key.
+The node requires the following inputs.
+
+| Fields | Purpose |
+| --- | --- |
+| `listen` | Fixed private or loopback IP and port for this one method. |
+| `apiOrigin`, `issuer`, `publisherFile` | Exact public identities and the separate publisher runtime file. Require version 2 and a live `supportStatusEpochFile`. |
+| `server` | Inbound identity, client CA and the Control caller pin. |
+| `baselineOrigin`, `baseline` | Distinct baseline service, outgoing client identity, server CA and server pin. |
+| `serviceAuthority`, `clockVersion`, `trialMs`, `reserveMs` | Original installation digest and clock policy. For Android use whole seconds, 30-120 seconds of trial and 49-120 for restoration. |
+| `configRoots`, `policyRoots` | Separate maps of key IDs to standard Base64 P-256 SPKIs. Neither map supplies a private key. |
+
+Both TLS objects contain `caFile`, `certificateFile`, `keyFile` and
+`peerPin`. Use distinct absolute file names. The pin is an unpadded
+base64url SHA-256 digest of the peer SPKI. Do not mount another role's
+credentials. The baseline verifier accepts a single caller pin, so deploy
+a separate instance for each outgoing identity. Keep both owner listeners
+off the public gateway. A shared client CA does not replace a pin.
+
+Before binding, each owner checks the actual publisher login and the
+restricted SQL functions for its stage. Both stages use the existing
+publisher SQL role. Signing authority is separated by the key material
+available to each process. No migration or grant runs at startup. A missing
+grant, stale installation or ambiguous credential prevents serving.
+Control calls the pinned endpoints in order and rechecks durable evidence.
+
+Actions builds the private command and exercises disabled and conflicting
+configurations. These checks do not deploy it or change the current API.
+For rollback, disable the Control opt-in first, let in-flight calls finish
+and stop the two private processes. Retain the original evidence and
+database permissions for existing requests.
+
 ## Trial admission startup
 
 Control only loads trial admission when SYN443_LOCAL_TRIAL_CONTROL_CONFIG

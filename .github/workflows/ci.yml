@@ -1262,6 +1262,18 @@ jobs:
           go build -trimpath -ldflags='-s -w -buildid=' -o "$verifier" ./cmd/route-activation-verifier
           test -x "$verifier"
           timeout 2s env -u SYN443_ROUTE_ACTIVATION_CONFIG -u SYN443_LOCAL_TRIAL_BASELINE_CONFIG "$verifier"
+      - name: Build the isolated preparation owner and verify its disabled default
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          owner="$RUNNER_TEMP/syn443-local-trial-owner"
+          go build -trimpath -ldflags='-s -w -buildid=' -o "$owner" ./cmd/local-trial-owner
+          test -x "$owner"
+          timeout 2s env -u SYN443_LOCAL_TRIAL_CONFIG_OWNER_FILE -u SYN443_LOCAL_TRIAL_POLICY_OWNER_FILE "$owner"
+          code=0
+          status=$(timeout 2s env SYN443_LOCAL_TRIAL_CONFIG_OWNER_FILE=/missing-config SYN443_LOCAL_TRIAL_POLICY_OWNER_FILE=/missing-policy "$owner" 2>&1) || code=$?
+          test "$code" = 1
+          test "$status" = trial_owner_unavailable
       - name: Verify and scan the bundled console assets
         run: |
           test -s internal/chatweb/assets/control/ui/console.js

@@ -49,6 +49,27 @@ FACTORY_BINDINGS = (
 )
 REQUIRED = {
     'ordinary': {
+        'cmd/local-trial-owner/main_test.go': frozenset((
+            'TestTrialOwnerCommandRequiresOneExplicitFile',
+            'TestTrialOwnerCommandLoadsOnlyDeclaredKeyAndLiveEpoch',
+            'TestTrialOwnerCommandRefusesWrongScopeAndInstallations',
+            'TestTrialOwnerCommandRejectsMixedSigningMaterial',
+            'TestTrialOwnerCommandRefusesLateOrPartialStartup',
+        )),
+        'internal/trialtransport/runtime_test.go': frozenset((
+            'TestTrialRuntimeClockBoundsAndCancellation',
+            'TestTrialRuntimePrivateListenRequiresCanonicalLiteral',
+            'TestTrialRuntimeRejectsIncompleteMTLSBeforeBind',
+            'TestTrialRuntimeRejectsInvalidOrLateListener',
+            'TestTrialRuntimeClosesOwnedListenerOnCancellation',
+        )),
+        'internal/trialtransport/server_test.go': frozenset((
+            'TestTrialServerTLSSeparatesPeerTrustAndEndpointRoles',
+            'TestTrialServerTLSRejectsAmbiguousPinsAndPaths',
+            'TestTrialServerTLSRejectsInvalidCertificatesAndMissingSAN',
+            'TestTrialServerTLSRejectsMalformedOrMismatchedKeys',
+            'TestTrialServerTLSBoundsReadsAndClearsBuffersOnCancellation',
+        )),
         'cmd/enrollment-admin/local_trial_policy_owner_install_test.go': frozenset((
             'TestLocalTrialPolicyOwnerCLIRequiresExactExplicitCommand',
         )),
@@ -100,6 +121,17 @@ REQUIRED = {
         )),
     },
     'postgres': {
+        'cmd/local-trial-owner/main_postgres_test.go': frozenset((
+            'TestLocalTrialOwnerStartupRequiresExplicitUpgradePostgres',
+            'TestLocalTrialOwnerStartupBindsPrivateRolesPostgres',
+            'TestLocalTrialOwnerStartupRejectsInvalidInputsPostgres',
+        )),
+        'internal/deviceprovisioning/local_trial_owner_preflight_postgres_test.go': frozenset((
+            'TestLocalTrialPublisherPreflightRequiresRealPublisher',
+            'TestLocalTrialPublisherPreflightVerifiesStageGrants',
+            'TestLocalTrialPublisherPreflightRejectsPublicAndForeignExecution',
+            'TestLocalTrialPublisherPreflightRejectsDirectStorageAccess',
+        )),
         'cmd/enrollment-admin/local_trial_policy_owner_install_postgres_test.go': frozenset((
             'TestLocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow',
         )),
@@ -190,6 +222,60 @@ PREPARATION = {
 }
 
 
+PREPARATION_COMMAND = 'cmd/local-trial-owner/main.go'
+OWNER_SERVER = (
+    "func newOwnerServer(ctx context.Context, role, kid string, key *ecdsa.PrivateKey, in deviceprovisioning.LocalTrialOwnerInputs, clock func(context.Context) (time.Time, error), roots *x509.CertPool, cert tls.Certificate, clientPin [sha256.Size]byte) (*http.Server, error) {\n"
+    "\tif ctx == nil || ctx.Err() != nil || key == nil || clock == nil || in.Store == nil ||\n"
+    "\t\t(role != \"config\" && role != \"policy\") || deviceprovisioning.LocalTrialPublisherPreflight(ctx, in.Store.DB, role) != nil {\n"
+    "\t\treturn nil, enrollment.ErrDenied\n"
+    "\t}\n"
+    "\tvar stage deviceprovisioning.LocalTrialPreparationStage\n"
+    "\tvar err error\n"
+    "\tswitch role {\n"
+    "\tcase \"config\":\n"
+    "\t\tsign, openErr := deviceprovisioning.NewLocalTrialConfigSignerFactory(ctx, in, kid, key)\n"
+    "\t\tif openErr != nil {\n"
+    "\t\t\treturn nil, enrollment.ErrDenied\n"
+    "\t\t}\n"
+    "\t\tstage, err = deviceprovisioning.NewLocalTrialConfigPreparation(sign)\n"
+    "\tcase \"policy\":\n"
+    "\t\tissue, openErr := deviceprovisioning.NewLocalTrialPolicyIssuerFactory(ctx, in, kid, key)\n"
+    "\t\tif openErr != nil {\n"
+    "\t\t\treturn nil, enrollment.ErrDenied\n"
+    "\t\t}\n"
+    "\t\tstage, err = deviceprovisioning.NewLocalTrialPolicyPreparation(issue)\n"
+    "\tdefault:\n"
+    "\t\treturn nil, enrollment.ErrDenied\n"
+    "\t}\n"
+    "\tif err != nil || ctx.Err() != nil {\n"
+    "\t\treturn nil, enrollment.ErrDenied\n"
+    "\t}\n"
+    "\treturn deviceprovisioning.NewLocalTrialPreparationServer(stage, clock, roots, cert, clientPin)\n"
+    "}\n"
+)
+COMMAND_WIRING = (
+    "\tserver, err := newOwnerServer(ctx, o.role, o.kid, o.signing, in, clock, i.ClientRoots, i.Server, i.ClientPin)",
+    "\trole, path, err := selectOwner(getenv)",
+    "\to, err := loadOwner(start, role, path, read, at)",
+    "\treturn trialtransport.ServePrivate(ctx, i.Listen, server, listen)",
+    "\tif runOwner(ctx, getenv, enrollment.PrivateFile, time.Now, openOwner, (&net.ListenConfig{}).Listen) != nil {",
+)
+
+
+def verify_preparation_command(relative, source):
+    """Only this exact, grant-checked owner may expose the private prepare method."""
+    if relative == PREPARATION_COMMAND:
+        assert source.count('\n' + OWNER_SERVER) == 1, 'Expected one role-specific owner constructor'
+        source = source.replace(OWNER_SERVER, '', 1)
+        for line in COMMAND_WIRING:
+            assert source.splitlines().count(line) == 1 and source.count(line) == 1, 'Missing owner boundary'
+            source = source.replace(line, '', 1)
+        assert not re.search(r'\b(?:init|Sign|SignCompact|Publish|Approve|Issue|ExecContext|ServePrivate|ServeTLS|ListenAndServe)\s*\(',
+                             source), 'Unexpected owner effect'
+    assert not re.search(r'\bnewOwnerServer\b', source), 'Unexpected trial owner binding'
+    return source
+
+
 def verify_source(root):
     for group in REQUIRED.values():
         for path, expected in group.items():
@@ -200,6 +286,7 @@ def verify_source(root):
         'LocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1, 'Missing POLICY owner upgrade test'
     assert (root / READER_ENTRY).is_file(), 'Missing independent trial reader'
     assert (root / FACTORY_ENTRY).is_file(), 'Missing trial owner factories'
+    assert (root / PREPARATION_COMMAND).is_file(), 'Missing private owner process'
     verify_startup_files(root)
     assert all((root / p).is_file() for p in PREPARATION), 'Missing preparation stage'
     allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
@@ -207,7 +294,7 @@ def verify_source(root):
         if path.name.endswith('_test.go'):
             continue
         relative = path.relative_to(root).as_posix()
-        source = path.read_text(encoding='utf-8')
+        source = verify_preparation_command(relative, path.read_text(encoding='utf-8'))
         # Exempt only the verified blocks, retaining every other owner and listener check.
         preparation = verify_startup_wiring(relative, source) if relative in (STARTUP_ENTRY, CONTROL_ENTRY) else source
         for binding in PREPARATION.get(relative, ()):

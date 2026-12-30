@@ -423,6 +423,35 @@ and rejection of a partial installation before the public listener starts.
 - `TestControlLocalTrialStartupAdvertisesOnlyInstalledPairPostgres`
 - `TestControlLocalTrialStartupRejectsPartialInstallationPostgres`
 
+The isolated preparation command only accepts one role per process.
+The signing inventory checks the exact constructor, the separate keys
+and the gate before binding. Fifteen ordinary and seven PostgreSQL cases
+cover failed startup, independent TLS identities and real SQL grants.
+The private binary is built and its disabled default exercised in Actions.
+
+- `TestTrialOwnerCommandRequiresOneExplicitFile`
+- `TestTrialOwnerCommandLoadsOnlyDeclaredKeyAndLiveEpoch`
+- `TestTrialOwnerCommandRefusesWrongScopeAndInstallations`
+- `TestTrialOwnerCommandRejectsMixedSigningMaterial`
+- `TestTrialOwnerCommandRefusesLateOrPartialStartup`
+- `TestTrialRuntimeClockBoundsAndCancellation`
+- `TestTrialRuntimePrivateListenRequiresCanonicalLiteral`
+- `TestTrialRuntimeRejectsIncompleteMTLSBeforeBind`
+- `TestTrialRuntimeRejectsInvalidOrLateListener`
+- `TestTrialRuntimeClosesOwnedListenerOnCancellation`
+- `TestTrialServerTLSSeparatesPeerTrustAndEndpointRoles`
+- `TestTrialServerTLSRejectsAmbiguousPinsAndPaths`
+- `TestTrialServerTLSRejectsInvalidCertificatesAndMissingSAN`
+- `TestTrialServerTLSRejectsMalformedOrMismatchedKeys`
+- `TestTrialServerTLSBoundsReadsAndClearsBuffersOnCancellation`
+- `TestLocalTrialOwnerStartupRequiresExplicitUpgradePostgres`
+- `TestLocalTrialOwnerStartupBindsPrivateRolesPostgres`
+- `TestLocalTrialOwnerStartupRejectsInvalidInputsPostgres`
+- `TestLocalTrialPublisherPreflightRequiresRealPublisher`
+- `TestLocalTrialPublisherPreflightVerifiesStageGrants`
+- `TestLocalTrialPublisherPreflightRejectsPublicAndForeignExecution`
+- `TestLocalTrialPublisherPreflightRejectsDirectStorageAccess`
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the
@@ -430,8 +459,8 @@ ordinary acknowledgement, proposal preview, witness, admission, independent
 review and byte-exact delivery. The temporary PostgreSQL database and all
 signing keys belong to that test. See the [checks at each step](local-trial-signing.md#one-device-through-both-reads).
 
-The [local-trial signing owners](local-trial-signing.md) require 27 ordinary
-tests and 30 PostgreSQL tests, including [first POLICY permit and issue
+The [local-trial signing owners](local-trial-signing.md) require 42 ordinary
+tests and 37 PostgreSQL tests, including [first POLICY permit and issue
 audit](local-trial-policy-custody.md) and four restricted store cases.
 Five further cases cover the original clock plan, missing or replaced clocks,
 deadline expiry while waiting for a lock and database permissions.
