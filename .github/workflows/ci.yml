@@ -670,6 +670,12 @@ jobs:
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/enrollment","run"],["github.com/nd4y/syn443-control-plane/internal/enrollment","pass"]]' exit-country-core-tests.jsonl
           done
+          for outcome in \
+            TestLocalTrialProtocolClosedOptIn \
+            TestLocalTrialProtocolRequiresExplicitOwner \
+          ; do
+            jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","run"],["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","pass"]]' exit-country-core-tests.jsonl
+          done
           python3 tools/check_local_trial_retention.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_local_trial_admission.py exit-country-core-tests.jsonl --stage ordinary
           python3 tools/check_local_trial_compaction.py exit-country-core-tests.jsonl --stage ordinary
@@ -1570,6 +1576,8 @@ jobs:
             TestLocalTrialReviewHTTPFencesSessionAfterSource \
             TestLocalTrialReviewHTTPKeepsMobileRecoveryReserve \
             TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery \
+            TestLocalTrialProtocolAuthenticatedReadHasNoEffects \
+            TestLocalTrialProtocolBindsExactInstallation \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \
