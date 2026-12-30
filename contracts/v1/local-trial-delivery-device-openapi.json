@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "SYN443 local trial delivery to the enrolled device",
+    "title": "SYN443 local trial review and delivery to the enrolled device",
     "version": "1.0.0",
     "description": "Disabled by default. A read does not issue, publish, activate or extend a policy."
   },
@@ -9,7 +9,7 @@
     "/v1/device/local-trial/delivery": {
       "post": {
         "operationId": "readLocalTrialForOwnDevice",
-        "description": "Repeat the exact canonical v2 witness assertion with a fresh proof for this POST and its body. No browser Origin. The same active session must still own the acknowledged baseline and original service bootstrap. Do not retain, log or cache either direction.",
+        "description": "Repeat the exact canonical v2 witness assertion with a fresh proof for this POST and its body. No browser Origin. The same active session must still own the acknowledged baseline and original service bootstrap. Do not retain, log or cache either direction. A prior review is optional. Its proof cannot be reused for delivery.",
         "security": [
           {
             "deviceDPoP": []
@@ -146,6 +146,202 @@
                       "maxLength": 349526,
                       "pattern": "^[A-Za-z0-9_-]+$",
                       "description": "Canonical unpadded base64url of the approved engine configuration, 1 to 262144 bytes. Verify the signed content hash before use."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid request, nonce or proof."
+          },
+          "403": {
+            "description": "The device is no longer authorized."
+          },
+          "404": {
+            "description": "The optional operation is unavailable."
+          },
+          "409": {
+            "description": "The original witness cannot be used."
+          },
+          "429": {
+            "description": "Request limit reached."
+          },
+          "503": {
+            "description": "No current delivery could be verified."
+          }
+        }
+      }
+    },
+    "/v1/device/local-trial/review": {
+      "post": {
+        "operationId": "reviewLocalTrialForOwnDevice",
+        "description": "Send the same canonical v2 witness bytes as for delivery with a fresh device proof bound to this POST URI and exact body. Proofs for the witness, review and delivery are not interchangeable. No browser Origin. The same active session must still own the acknowledged baseline and original service bootstrap. Do not retain, log or cache either direction.",
+        "security": [
+          {
+            "deviceDPoP": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Fresh device proof bound to the exact request bytes and active opaque device session."
+          }
+        ],
+        "x-syn443-max-request-bytes": 1024,
+        "x-syn443-max-success-response-bytes": 1024,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "adminIntentHash",
+                  "baselineActivationGeneration",
+                  "baselineEnvelopeHash",
+                  "baselinePolicyRevision",
+                  "installedBootstrap",
+                  "schemaVersion",
+                  "targetDevice",
+                  "trialId"
+                ],
+                "properties": {
+                  "adminIntentHash": {
+                    "$ref": "local-trial.schema.json#/$defs/digest"
+                  },
+                  "baselineActivationGeneration": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "baselineEnvelopeHash": {
+                    "$ref": "local-trial.schema.json#/$defs/digest"
+                  },
+                  "baselinePolicyRevision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "installedBootstrap": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "anchorHash",
+                      "descriptorHash",
+                      "descriptorRevision",
+                      "serviceAuthority",
+                      "serviceId"
+                    ],
+                    "properties": {
+                      "anchorHash": {
+                        "$ref": "local-trial.schema.json#/$defs/digest"
+                      },
+                      "descriptorHash": {
+                        "$ref": "local-trial.schema.json#/$defs/digest"
+                      },
+                      "descriptorRevision": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "serviceAuthority": {
+                        "$ref": "local-trial.schema.json#/$defs/digest"
+                      },
+                      "serviceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                      }
+                    }
+                  },
+                  "schemaVersion": {
+                    "const": 2
+                  },
+                  "targetDevice": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{24,64}$"
+                  },
+                  "trialId": {
+                    "$ref": "local-trial.schema.json#/$defs/digest"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Metadata only for the original admission. The response is a single compact JSON object in listed order without a trailing newline. It contains neither a permit nor candidate bytes. Check it against the original one-device preview, current identity and verified baseline. All times are Unix milliseconds. Trial authority must extend past trialUntilMs and baseline authority past restoreUntilMs, within the respective current limits. This read does not authorize activation.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schemaVersion",
+                    "admissionId",
+                    "adminIntentHash",
+                    "previewHash",
+                    "proposalHash",
+                    "authorizationBinding",
+                    "candidateContentHash",
+                    "createdAtMs",
+                    "trialUntilMs",
+                    "restoreUntilMs",
+                    "trialAuthorityUntilMs",
+                    "baselineAuthorityUntilMs"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "const": 1
+                    },
+                    "admissionId": {
+                      "$ref": "local-trial.schema.json#/$defs/digest"
+                    },
+                    "adminIntentHash": {
+                      "$ref": "local-trial.schema.json#/$defs/digest"
+                    },
+                    "previewHash": {
+                      "$ref": "local-trial.schema.json#/$defs/digest"
+                    },
+                    "proposalHash": {
+                      "$ref": "local-trial.schema.json#/$defs/digest"
+                    },
+                    "authorizationBinding": {
+                      "$ref": "local-trial.schema.json#/$defs/digest"
+                    },
+                    "candidateContentHash": {
+                      "$ref": "local-trial.schema.json#/$defs/contentHash"
+                    },
+                    "createdAtMs": {
+                      "$ref": "local-trial.schema.json#/$defs/timestamp"
+                    },
+                    "trialUntilMs": {
+                      "$ref": "local-trial.schema.json#/$defs/timestamp"
+                    },
+                    "restoreUntilMs": {
+                      "$ref": "local-trial.schema.json#/$defs/timestamp"
+                    },
+                    "trialAuthorityUntilMs": {
+                      "$ref": "local-trial.schema.json#/$defs/timestamp"
+                    },
+                    "baselineAuthorityUntilMs": {
+                      "$ref": "local-trial.schema.json#/$defs/timestamp"
                     }
                   }
                 }

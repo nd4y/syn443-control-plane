@@ -268,7 +268,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isSupportStatus := a.supportStatus != nil && supportStatusDevicePath(path) && r.Method == http.MethodPost
 	isSupportReconnect := a.supportReconnect != nil && supportReconnectDevicePath(path) && r.Method == http.MethodPost
 	isAssignedRoute := a.assignedRouteDiagnostic != nil && assignedRouteDevicePath(path) && r.Method == http.MethodPost
-	isLocalTrialDelivery := a.localTrialDelivery != nil && path == localTrialDeviceDeliveryPath && r.Method == http.MethodPost
+	isLocalTrialDelivery := a.localTrialDelivery != nil && (path == localTrialDeviceDeliveryPath || path == localTrialDeviceReviewPath) && r.Method == http.MethodPost
 	isLocalTrialWitness := a.localTrialWitness != nil && path == localTrialDeviceWitnessPath && r.Method == http.MethodPost
 	isControlPanel := a.ControlPanelDiscovery && path == controlPanelPath && r.Method == "GET"
 	if a.TelemetryStore != nil && path == telemetryPath && r.Method == http.MethodPost {

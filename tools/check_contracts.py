@@ -1,7 +1,7 @@
 from pathlib import Path
 import base64,hashlib,json,re
 root=Path(__file__).resolve().parent.parent
-from check_local_trial_contract import verify_contract, verify_source
+from check_local_trial_contract import load as load_trial_contract, verify_contract, verify_source
 verify_contract(root)
 verify_source(root)
 lock=json.loads((root/"contracts/lock.json").read_text())
@@ -366,47 +366,109 @@ for _key in ("owner", "grantHash", "serviceId", "bootstrapRevision"):
 assert _recipient["properties"]["observedAt"] == _recipient["properties"]["maximumExpires"] == _inputs["expires"]
 print("Owner-only invitation lookup and six review fields verified")
 
-# A request has the bytes of a v2 bootstrap witness and a new DPoP purpose.
+# Both reads use the original canonical v2 witness but distinct POST proof targets.
 delivery_file = "local-trial-delivery-device-openapi.json"
 assert delivery_file in lock["files"]
-delivery = json.loads((root / "contracts/v1" / delivery_file).read_bytes())
-path = "/v1/device/local-trial/delivery"
-assert delivery["openapi"] == "3.1.0" and set(delivery["paths"]) == {path}
-assert set(delivery["paths"][path]) == {"post"}
-op = delivery["paths"][path]["post"]
-assert delivery["components"]["securitySchemes"] == status_transport["components"]["securitySchemes"]
-assert op["security"] == [{"deviceDPoP": []}] and op["parameters"] == status_transport["paths"][offer_path]["post"]["parameters"]
-assert op["x-syn443-max-request-bytes"] == 1024 and op["x-syn443-max-success-response-bytes"] == 353718
-assert op["requestBody"]["required"] is True
-request = op["requestBody"]["content"]["application/json"]["schema"]
-bootstrap = request["properties"]["installedBootstrap"]
-success = op["responses"]["200"]
-assert set(op["responses"]) == {"200", "401", "403", "404", "409", "429", "503"}
-assert success["headers"]["Cache-Control"]["schema"]["const"] == "no-store"
-result = success["content"]["application/json"]["schema"]
-for shape, fields in [
-    (request, {"schemaVersion", "trialId", "targetDevice", "adminIntentHash", "baselinePolicyRevision",
-               "baselineEnvelopeHash", "baselineActivationGeneration", "installedBootstrap"}),
-    (bootstrap, {"serviceId", "descriptorRevision", "descriptorHash", "anchorHash", "serviceAuthority"}),
-    (result, {"schemaVersion", "candidate", "permit"}),
+delivery = load_trial_contract(root / "contracts/v1" / delivery_file)
+delivery_path = "/v1/device/local-trial/delivery"
+review_path = "/v1/device/local-trial/review"
+assert delivery["openapi"] == "3.1.0" and set(delivery["paths"]) == {delivery_path, review_path}
+assert delivery["components"] == {"securitySchemes": status_transport["components"]["securitySchemes"]}
+assert delivery["info"]["description"].startswith("Disabled by default.")
+
+trial_defs = load_trial_contract(root / "contracts/v1/local-trial.schema.json")["$defs"]
+positive = {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+assert trial_defs["timestamp"] == positive
+assert trial_defs["digest"] == {"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}
+digest_ref = {"$ref": "local-trial.schema.json#/$defs/digest"}
+time_ref = {"$ref": "local-trial.schema.json#/$defs/timestamp"}
+
+
+def trial_object(properties):
+    return {"type": "object", "additionalProperties": False, "required": list(properties), "properties": properties}
+
+
+trial_witness = trial_object({
+    "adminIntentHash": digest_ref,
+    "baselineActivationGeneration": positive,
+    "baselineEnvelopeHash": digest_ref,
+    "baselinePolicyRevision": positive,
+    "installedBootstrap": trial_object({
+        "anchorHash": digest_ref,
+        "descriptorHash": digest_ref,
+        "descriptorRevision": positive,
+        "serviceAuthority": digest_ref,
+        "serviceId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+    }),
+    "schemaVersion": {"const": 2},
+    # Enrolled sessions enforce a longer device ID than synthetic trial vectors.
+    "targetDevice": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{24,64}$"},
+    "trialId": digest_ref,
+})
+delivery_result = trial_object({
+    "schemaVersion": {"const": 1},
+    "permit": {"type": "string", "maxLength": 4096, "pattern": "^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$"},
+    "candidate": {
+        "type": "string", "minLength": 2, "pattern": "^[A-Za-z0-9_-]+$",
+        "maxLength": len(base64.urlsafe_b64encode(bytes(262144)).rstrip(b"=")),
+    },
+})
+review_result = trial_object({
+    "schemaVersion": {"const": 1},
+    "admissionId": digest_ref,
+    "adminIntentHash": digest_ref,
+    "previewHash": digest_ref,
+    "proposalHash": digest_ref,
+    "authorizationBinding": digest_ref,
+    "candidateContentHash": {"$ref": "local-trial.schema.json#/$defs/contentHash"},
+    "createdAtMs": time_ref,
+    "trialUntilMs": time_ref,
+    "restoreUntilMs": time_ref,
+    "trialAuthorityUntilMs": time_ref,
+    "baselineAuthorityUntilMs": time_ref,
+})
+
+for path, operation, limit, result in [
+    (delivery_path, "readLocalTrialForOwnDevice", 353718, delivery_result),
+    (review_path, "reviewLocalTrialForOwnDevice", 1024, review_result),
 ]:
-    assert shape["type"] == "object" and shape["additionalProperties"] is False
-    assert set(shape["required"]) == set(shape["properties"]) == fields
-assert request["properties"]["schemaVersion"] == {"const": 2}
-# Enrolled endpoints also enforce the session device minimum. The generic
-# trial object alone permits shorter subjects, including synthetic vectors.
-assert request["properties"]["targetDevice"] == {"type": "string", "pattern": "^[a-zA-Z0-9_-]{24,64}$"}
-assert result["properties"]["schemaVersion"] == {"const": 1}
-assert result["properties"]["permit"]["maxLength"] == 4096
-assert result["properties"]["candidate"]["maxLength"] == len(base64.urlsafe_b64encode(bytes(262144)).rstrip(b"="))
-# Approval, delivery and runtime installation are independent changes.
+    assert set(delivery["paths"][path]) == {"post"}
+    op = delivery["paths"][path]["post"]
+    assert set(op) == {"operationId", "description", "security", "parameters", "requestBody", "responses",
+                       "x-syn443-max-request-bytes", "x-syn443-max-success-response-bytes"}
+    assert op["operationId"] == operation and op["security"] == [{"deviceDPoP": []}]
+    assert op["parameters"] == status_transport["paths"][offer_path]["post"]["parameters"]
+    assert op["x-syn443-max-request-bytes"] == 1024 and op["x-syn443-max-success-response-bytes"] == limit
+    body = {"required": True, "content": {"application/json": {"schema": trial_witness}}}
+    # JSON comparison distinguishes booleans from numeric schema constants.
+    assert json.dumps(op["requestBody"], sort_keys=True) == json.dumps(body, sort_keys=True), path
+    responses = op["responses"]
+    assert set(responses) == {"200", "401", "403", "404", "409", "429", "503"}
+    for status, error in responses.items():
+        if status != "200":
+            assert set(error) == {"description"} and error == delivery["paths"][delivery_path]["post"]["responses"][status]
+    success = responses["200"]
+    assert set(success) == {"description", "headers", "content"}
+    assert success["headers"] == {"Cache-Control": {"required": True, "schema": {"const": "no-store"}}}
+    assert success["headers"]["Cache-Control"]["required"] is True
+    content = success["content"]
+    if path == delivery_path:
+        for field in ("permit", "candidate"):
+            # These existing descriptions do not affect the wire schema.
+            content["application/json"]["schema"]["properties"][field].pop("description", None)
+    expected = {"application/json": {"schema": result}}
+    assert json.dumps(content, sort_keys=True) == json.dumps(expected, sort_keys=True), path
+
+# Approval, delivery and runtime installation are independent changes. Only
+# the declarations may exist outside tests, including in their owning files.
 for folder in ("internal", "cmd"):
     for file in (root / folder).rglob("*.go"):
         if file.name.endswith("_test.go"):
             continue
         passage = file.read_text(encoding="utf-8")
-        if file != root / "internal/enrollment/local_trial_delivery.go":
-            assert not re.search(r"\bInstallLocalTrialDelivery\s*\(", passage), "Unexpected trial delivery installation"
-        if file != root / "internal/deviceprovisioning/local_trial_delivery.go":
-            assert not re.search(r"\bNewLocalTrialDelivery\s*\(", passage), "Unexpected trial delivery wiring"
-print("Local trial delivery keeps the exact witness, device proof and closed response fields")
+        if file == root / "internal/enrollment/local_trial_delivery.go":
+            passage = passage.replace("func (a *API) InstallLocalTrialDelivery(", "", 1)
+        if file == root / "internal/deviceprovisioning/local_trial_delivery.go":
+            passage = passage.replace("func NewLocalTrialDelivery(", "", 1)
+        assert not re.search(r"\b(?:Install|New)LocalTrial(?:Delivery|Review)\s*\(", passage), "Unexpected trial read wiring"
+print("Local trial review and delivery keep the exact witness, device proof and closed response fields")

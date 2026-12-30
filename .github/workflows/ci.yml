@@ -664,6 +664,9 @@ jobs:
             TestLocalTrialDeliveryRequiresInstalledV2AndExplicitSource \
             TestLocalTrialDeliveryProjectionIsNeverSerialized \
             TestLocalTrialDeliveryChecksClosedV2RequestAndPurpose \
+            TestLocalTrialReviewResponseIsClosedAndCannotReleaseCandidate \
+            TestLocalTrialReviewRejectsMissingBindingsAndUnsafeAuthority \
+            TestLocalTrialReviewProjectionsHideAdmissionDuringFormatting \
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/enrollment","run"],["github.com/nd4y/syn443-control-plane/internal/enrollment","pass"]]' exit-country-core-tests.jsonl
           done
@@ -1562,6 +1565,10 @@ jobs:
             TestLocalTrialDeliveryHTTPRequiresFreshDeviceProofAndReplaysFirst \
             TestLocalTrialDeliveryHTTPRejectsChangedResultAndLostAuthority \
             TestLocalTrialDeliveryHTTPFencesSessionAfterSource \
+            TestLocalTrialReviewHTTPRequiresFreshPurposeBoundProof \
+            TestLocalTrialReviewHTTPRejectsChangedEvidenceAndClearsCandidate \
+            TestLocalTrialReviewHTTPFencesSessionAfterSource \
+            TestLocalTrialReviewHTTPKeepsMobileRecoveryReserve \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \

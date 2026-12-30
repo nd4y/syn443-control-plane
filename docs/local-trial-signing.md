@@ -109,6 +109,27 @@ installation, production delivery, explicit Android consent, single-use executio
 management-path checks and native rollback remain separate work. A signed permit
 alone provides no evidence of a successful device trial or restored connectivity.
 
+## Reviewing a trial before downloading its configuration
+
+An enrolled device can POST the canonical v2 witness to
+`/v1/device/local-trial/review`. It must prove possession for this exact
+URL and body with the original session. A witness proof or a delivery proof
+cannot be reused here. An unconfigured server does not expose this path.
+
+The read uses the same approval, independent compiler, signature checks,
+session recheck and deadline as delivery. Enrollment clears the candidate
+buffer even when the proof of current authority fails. The response is a
+compact, non-cacheable JSON object of at most 1024 bytes. It identifies the
+admission, intent, preview, proposal, authorization binding and candidate
+using commitments, and reports the original five absolute timestamps.
+No endpoint, credential, policy document or permit is included.
+
+A client must match this metadata against its own administrator action,
+original preview and active device, then independently verify the signed
+permit and candidate during delivery. An earlier review never authorizes
+a later download. Existing clients can still request delivery directly.
+Neither read publishes a revision or restarts a VPN.
+
 ## Reading an existing permit on its original device
 
 The optional [delivery operation](../contracts/v1/local-trial-delivery-device-openapi.json)

@@ -772,3 +772,12 @@ again using fresh proof. Replaying a proof, substituting a candidate, changing
 the signature, withdrawing a grant, updating a source or rotating the session
 after the source read must fail. The fixture checks the first permit and audit
 counts and observes that no ordinary policy was published.
+
+Three additional ordinary checks verify the closed review projection, time
+bounds and redaction. Four PostgreSQL checks use a separate device proof
+for each review. They reject cross-operation and replayed proofs, stale
+identity, changed approval evidence and candidate substitution. They check
+that every captured candidate is cleared. One case provisions a 30-second
+trial and a 60-second restore reserve before approval. Both HTTP responses
+must preserve the original database clock. This is a server-side timing
+check. Physical VPN recovery still requires handset evidence.
