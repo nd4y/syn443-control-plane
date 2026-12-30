@@ -136,6 +136,21 @@ def pairs(items):
     return out
 
 
+def verify_read_wiring(relative, source):
+    """No production installation. Only the exact compiler-to-reader edge is linked."""
+    if relative == 'internal/enrollment/local_trial_delivery.go':
+        source = source.replace('func (a *API) InstallLocalTrialDelivery(', '', 1)
+    if relative == 'internal/deviceprovisioning/local_trial_delivery.go':
+        source = source.replace('func NewLocalTrialDelivery(', '', 1)
+    if relative == READER_ENTRY:
+        binding = '\t\tdelivery, err := NewLocalTrialDelivery(compiler, custody)\n'
+        assert binding in READER_BINDINGS and source.splitlines(keepends=True).count(binding) == 1, 'Unexpected trial reader edge'
+        source = source.replace(binding, '', 1)
+    # Standalone Go line comments document the factory and declarations.
+    source = re.sub(r'(?m)^[ \t]*//[^\n]*', '', source)
+    assert not re.search(r'\b(?:Install|New)LocalTrial(?:Delivery|Review)\b', source), 'Unexpected trial read wiring'
+
+
 def verify_source(root):
     for group in REQUIRED.values():
         for path, expected in group.items():
@@ -159,7 +174,7 @@ def verify_source(root):
             # Remove only the reviewed calls. No writer, owner DDL or second
             # constructor may be introduced in this file or other packages.
             for binding in READER_BINDINGS:
-                assert source.count(binding) == 1, 'Expected one exact reader binding'
+                assert source.splitlines(keepends=True).count(binding) == 1, 'Expected one exact reader binding'
                 source = source.replace(binding, '', 1)
             assert not re.search(r'\b(?:NewAuthenticatedLocalTrialConfigAuthority|NewLocalTrialConfigApprover|NewLocalTrialDelivery)\b',
                                  source), 'Extra trial reader binding'

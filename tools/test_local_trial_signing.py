@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_local_trial_signing import COVERAGE, OWNER_DDL, OWNER_ENTRY, PREFIX, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_source
+from check_local_trial_signing import COVERAGE, OWNER_DDL, OWNER_ENTRY, PREFIX, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_read_wiring, verify_source
 
 
 def rows(stage):
@@ -115,6 +115,21 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, 'Trial policy custody unexpectedly installed'):
                         verify_source(target)
                     path.unlink()
+
+    def test_reader_edge_does_not_authorize_http_installation(self):
+        reader = Path(__file__).resolve().parent.parent / READER_ENTRY
+        content = reader.read_text(encoding='utf-8')
+        verify_read_wiring(READER_ENTRY, content)
+        edge, = [line for line in READER_BINDINGS if 'NewLocalTrialDelivery' in line]
+        for change in (content.replace(edge, ''), content + edge, content.replace(edge, '// ' + edge),
+                       content.replace('compiler, custody', 'compiler, other'),
+                       content + 'var run = api.InstallLocalTrialDelivery\n',
+                       content + 'var construct = NewLocalTrialReview\n',
+                       content + 'func start() { api.InstallLocalTrialDelivery(ctx, reader) }\n'):
+            with self.assertRaises(AssertionError):
+                verify_read_wiring(READER_ENTRY, change)
+        with self.assertRaises(AssertionError):
+            verify_read_wiring('cmd/other/local_trial_reader.go', content)
 
     def test_explicit_trial_reader_bindings_do_not_authorize_an_installation(self):
         with tempfile.TemporaryDirectory() as temp:
