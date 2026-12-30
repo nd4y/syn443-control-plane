@@ -153,57 +153,73 @@ func TestSQLSubscriptionExpiryReceiptRequiresExactOptInAndPublication(t *testing
 }
 
 func TestSQLSubscriptionExpiryFallbacksPreserveAuthorization(t *testing.T) {
-	f := newFixture(t, 1)
-	signer := key(t)
-	s, _, _ := f.registerWithCapabilities(t, signer, slices.Clone(f.grant.Template.RequiredCapabilities))
-	publisher := f.publisher()
-	deadline := f.now.Add(time.Minute).UnixMilli()
-	late := f.now.Add(3 * time.Hour).UnixMilli()
-	prepared, _, _ := configuredPreparation(t)
-	prepared.Source = measurementScopePreparation(t).Source
-	publisher.Configurations = fixtureConfigurationAuthority(func(context.Context, ConfigurationTarget, time.Time) (*PreparedConfiguration, error) {
-		return prepared, nil
-	})
-	managed := prepared.Source
+	const deadline, late = time.Minute, 3 * time.Hour
 	for _, c := range []struct {
 		name      string
-		deadline  int64
-		provider  int64
-		confirmed int64
+		deadline  time.Duration
+		provider  time.Duration
+		confirmed time.Duration
 		wantCheck bool
 	}{
 		{"missing", deadline, 0, deadline, false},
-		{"earlier-configuration", deadline, deadline + 1000, deadline + 1000, false},
+		{"earlier-configuration", deadline, deadline + time.Second, deadline + time.Second, false},
 		{"earlier-grant", late, late, late, false},
 		{"unlinked", deadline, deadline, deadline, false},
+		{"unlink-after-managed", deadline, deadline, deadline, false},
 		{"legacy-fence", deadline, deadline, deadline, false},
 		{"missing-on-recheck", deadline, deadline, 0, true},
-		{"changed-on-recheck", deadline, deadline, deadline + 1000, true},
+		{"changed-on-recheck", deadline, deadline, deadline + time.Second, true},
 		{"denied-on-recheck", deadline, deadline, deadline, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			fence := &subscriptionConfirmation{confirmed: c.confirmed}
-			prepared.UntilMs = c.deadline
-			prepared.SubscriptionExpiresMs = c.provider
-			prepared.Source = managed
+			f := newFixture(t, 1)
+			signer := key(t)
+			s, _, _ := f.registerWithCapabilities(t, signer, slices.Clone(f.grant.Template.RequiredCapabilities))
+			publisher := f.publisher()
+			at := func(offset time.Duration) int64 {
+				if offset == 0 {
+					return 0
+				}
+				return f.now.Add(offset).UnixMilli()
+			}
+			prepared, _, _ := configuredPreparation(t)
+			prepared.Source = measurementScopePreparation(t).Source
+			prepared.UntilMs = at(c.deadline)
+			publisher.Configurations = fixtureConfigurationAuthority(func(context.Context, ConfigurationTarget, time.Time) (*PreparedConfiguration, error) {
+				return prepared, nil
+			})
+			// A denied change must leave a previously issued policy readable.
+			// Once a device is managed, dropping its source is forbidden.
+			if c.name == "unlink-after-managed" || c.name == "denied-on-recheck" {
+				if err := publisher.publish(t.Context(), s.DeviceID, f.now); err != nil {
+					t.Fatal("seed managed publication", err)
+				}
+			}
+			fence := &subscriptionConfirmation{confirmed: at(c.confirmed)}
+			prepared.SubscriptionExpiresMs = at(c.provider)
 			prepared.Fence = fence
+			wantLocks := 2
+			var wantErr error
 			switch c.name {
 			case "unlinked":
 				prepared.Source = ConfigurationSource{}
+			case "unlink-after-managed":
+				prepared.Source = ConfigurationSource{}
+				wantLocks, wantErr = 0, ErrDenied
 			case "legacy-fence":
 				prepared.Fence = &fence.fixtureConfigurationFence
 			case "denied-on-recheck":
-				fence.err = ErrDenied
+				fence.err, wantErr = ErrDenied, ErrDenied
 			}
 			var before int64
 			if err := fixtureOwner.QueryRow("SELECT revision FROM identity_devices WHERE id=$1", s.DeviceID).Scan(&before); err != nil {
 				t.Fatal(err)
 			}
 			err := publisher.publish(t.Context(), s.DeviceID, f.now)
-			if fence.calls != 2 || fence.checks > 1 || (fence.checks == 1) != c.wantCheck {
+			if fence.calls != wantLocks || fence.checks > 1 || (fence.checks == 1) != c.wantCheck {
 				t.Fatal("provider check was skipped or replaced a required authorization", err)
 			}
-			if fence.err == nil && err != nil || fence.err != nil && !errors.Is(err, fence.err) {
+			if !errors.Is(err, wantErr) {
 				t.Fatal("optional metadata changed publication authorization", err)
 			}
 			r := fetchExpiryPolicy(t, f, signer, s, false, "1")
@@ -213,7 +229,7 @@ func TestSQLSubscriptionExpiryFallbacksPreserveAuthorization(t *testing.T) {
 			if err := fixtureOwner.QueryRow("SELECT revision,publication_subscription_expiry IS NULL FROM identity_devices WHERE id=$1", s.DeviceID).Scan(&after, &missing); err != nil {
 				t.Fatal(err)
 			}
-			if fence.err == nil {
+			if wantErr == nil {
 				before++
 			}
 			if !missing || after != before || len(r.Header().Values(subscriptionExpiryHeader)) != 0 {

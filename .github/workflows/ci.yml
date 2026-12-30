@@ -1920,6 +1920,7 @@ jobs:
               "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/earlier-configuration",
               "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/earlier-grant",
               "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/unlinked",
+              "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/unlink-after-managed",
               "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/legacy-fence",
               "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/missing-on-recheck",
               "TestSQLSubscriptionExpiryFallbacksPreserveAuthorization/changed-on-recheck",
