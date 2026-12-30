@@ -544,6 +544,7 @@ func TestSQLQueueReplayRechecksReadGrantAndRejectsConflict(t *testing.T) {
 		t.Fatal("replay duplicated job or audit", err)
 	}
 }
+
 // A locked ACL row is not a permanent grant. Advance only the durable clock
 // once PostgreSQL has observed the real waiter, without sleeping to a deadline.
 func TestSQLRetirementRechecksTimeAfterLocks(t *testing.T) {
