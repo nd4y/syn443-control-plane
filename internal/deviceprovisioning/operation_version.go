@@ -18,6 +18,7 @@ type ConfigurationProtocol struct {
 	PublicationComment          bool                      `json:"publicationComment,omitempty"`
 	PromotionPrepare            *promotionPrepareProtocol `json:"promotionPrepare,omitempty"`
 	PromotionDraftCreate        *promotionPrepareProtocol `json:"promotionDraftCreate,omitempty"`
+	LocalTrialPreflight         *localTrialProtocol       `json:"localTrialPreflight,omitempty"`
 }
 
 type promotionPrepareProtocol struct {
@@ -53,9 +54,11 @@ func (c *ConfigurationControl) protocolInformation(ctx context.Context, payload 
 		IncludePublicationComment   json.RawMessage `json:"includePublicationComment,omitempty"`
 		IncludePromotionPrepare     json.RawMessage `json:"includePromotionPrepare,omitempty"`
 		IncludePromotionDraftCreate json.RawMessage `json:"includePromotionDraftCreate,omitempty"`
+		IncludeLocalTrialPreflight  json.RawMessage `json:"includeLocalTrialPreflight,omitempty"`
 	}
 	if identity.DecodeConfiguration(payload, &input) != nil ||
 		(input.IncludePublicationComment != nil && string(input.IncludePublicationComment) != "true") ||
+		(input.IncludeLocalTrialPreflight != nil && string(input.IncludeLocalTrialPreflight) != "true") ||
 		(input.IncludePromotionPrepare != nil && string(input.IncludePromotionPrepare) != "true") ||
 		(input.IncludePromotionDraftCreate != nil && string(input.IncludePromotionDraftCreate) != "true") {
 		return result, enrollment.ErrDenied
@@ -70,6 +73,15 @@ func (c *ConfigurationControl) protocolInformation(ctx context.Context, payload 
 	}
 	if input.IncludePromotionDraftCreate != nil {
 		result.PromotionDraftCreate = &promotionPrepareProtocol{Version: 1, Fields: []string{promotionStrategyField}, TargetKinds: []string{"group", "template"}}
+	}
+	if input.IncludeLocalTrialPreflight != nil && version == 2 && c.localTrialPreflight.matches(c) {
+		if current().Unix() >= until || ctx.Err() != nil {
+			return ConfigurationProtocol{}, enrollment.ErrDenied
+		}
+		result.LocalTrialPreflight = &localTrialProtocol{
+			Version: 1, WitnessVersion: 2, AdmissionVersion: 1, ReviewVersion: 1, DeliveryVersion: 1,
+			TargetKind: "ownDevice", Mode: "checkOnly",
+		}
 	}
 	return result, nil
 }

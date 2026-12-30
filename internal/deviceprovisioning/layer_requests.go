@@ -136,6 +136,7 @@ type ConfigurationControl struct {
 	SupportArchive              ArchiveOperatorBackend
 	SupportRouteDiagnostic      RouteDiagnosticOperatorBackend
 	LocalTrialAdmission         *LocalTrialAdmissionControl
+	localTrialPreflight         *localTrialProtocolOwner
 }
 
 func (*ConfigurationControl) String() string   { return "ConfigurationControl([redacted])" }

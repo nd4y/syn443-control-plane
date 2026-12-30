@@ -34,9 +34,10 @@ func LocalTrialAdmissionOwnerDefinitions() []string {
 }
 
 // LocalTrialAdmissionControl has no candidate/decryption/signing capability.
-// Its sole result joins two authenticated intents. It is not a CONFIG authority
-// provider: future CONFIG admission and device delivery remain unimplemented.
+// Its sole result joins two authenticated intents. CONFIG authorization and
+// device delivery remain separate operations under their respective owners.
 type LocalTrialAdmissionControl struct {
+	db    *sql.DB
 	head  supportstatusauthority.EpochHead
 	roots map[string]*ecdsa.PublicKey
 }
@@ -61,7 +62,7 @@ func NewLocalTrialAdmissionControl(ctx context.Context, db *sql.DB, head support
 	if _, err := localtrial.AdmissionEpoch(ctx, head); err != nil {
 		return nil, enrollment.ErrDenied
 	}
-	return &LocalTrialAdmissionControl{head: head, roots: owned}, nil
+	return &LocalTrialAdmissionControl{db: db, head: head, roots: owned}, nil
 }
 
 type localTrialAdmissionView struct {

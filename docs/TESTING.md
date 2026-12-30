@@ -287,6 +287,15 @@ late DDL rollback. Original own-device/MFA authority remains an explicit
 synthetic capability, not M3 acceptance. No consumer, worker, POLICY owner or
 physical cleanup is installed.
 
+Two ordinary checks and two PostgreSQL checks cover the mobile trial
+descriptor. Each must run and pass exactly once in device provisioning.
+
+- `TestLocalTrialProtocolClosedOptIn` and `TestLocalTrialProtocolRequiresExplicitOwner`
+  check the request grammar and the owner's explicit declaration.
+- `TestLocalTrialProtocolAuthenticatedReadHasNoEffects` and `TestLocalTrialProtocolBindsExactInstallation`
+  check the authenticated response, rejection of foreign proofs and unchanged
+  business records. Changing any installed dependency hides the descriptor.
+
 The hosted provisioning job also requires
 `TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery`. It
 follows one device, administrator and signed service installation through the

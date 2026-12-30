@@ -242,6 +242,42 @@
             "const": true,
             "description": "Returned only after the request explicitly opts in to publication-comment capability discovery."
           },
+          "localTrialPreflight": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "witnessVersion": {
+                "const": 2
+              },
+              "admissionVersion": {
+                "const": 1
+              },
+              "reviewVersion": {
+                "const": 1
+              },
+              "deliveryVersion": {
+                "const": 1
+              },
+              "targetKind": {
+                "const": "ownDevice"
+              },
+              "mode": {
+                "const": "checkOnly"
+              }
+            },
+            "required": [
+              "version",
+              "witnessVersion",
+              "admissionVersion",
+              "reviewVersion",
+              "deliveryVersion",
+              "targetKind",
+              "mode"
+            ]
+          },
           "promotionDraftCreate": {
             "type": "object",
             "additionalProperties": false,
@@ -285,7 +321,7 @@
           "version",
           "configurationRequestVersion"
         ],
-        "description": "Closed reply to version-one configuration.protocol.get. An empty payload receives only version and configurationRequestVersion. The explicit includePublicationComment opt-in also receives publicationComment. Current control JWT, exact DPoP and the restricted runtime role remain required. This is nonsecret service eligibility, not object/tenant data, ACL, fresh MFA, a preview, publication or device activation authority. Omitted/zero/one owner configuration advertises one; only an explicit owner declaration after a coordinated schema and all-consumer upgrade advertises two. The declaration does not attest deployment. Existing signed five-field administrative metadata, bootstrap, device/key projection and sessions do not change. Original pending bytes/versions are never rewritten. Only an explicit includePromotionPrepare request adds promotionPrepare. This descriptor grants no destination or recipient rights."
+        "description": "Closed reply to version-one configuration.protocol.get. An empty payload receives only version and configurationRequestVersion. The explicit includePublicationComment opt-in also receives publicationComment. Current control JWT, exact DPoP and the restricted runtime role remain required. This is nonsecret service eligibility, not object/tenant data, ACL, fresh MFA, a preview, publication or device activation authority. Omitted/zero/one owner configuration advertises one; only an explicit owner declaration after a coordinated schema and all-consumer upgrade advertises two. The declaration does not attest deployment. Existing signed five-field administrative metadata, bootstrap, device/key projection and sessions do not change. Original pending bytes/versions are never rewritten. Only an explicit includePromotionPrepare request adds promotionPrepare. This descriptor grants no destination or recipient rights. Only the explicit includeLocalTrialPreflight request may receive localTrialPreflight on a version-two installation with a separate owner declaration. Its absence means unavailable. It describes an own-device reachability check and grants no right to replace an active route."
       },
       "ConfigurationOperationReconcile": {
         "type": "object",
@@ -1150,6 +1186,9 @@
                   "includePublicationComment": {
                     "const": true
                   },
+                  "includeLocalTrialPreflight": {
+                    "const": true
+                  },
                   "includePromotionDraftCreate": {
                     "const": true
                   },
@@ -1165,7 +1204,7 @@
               "requestId",
               "payload"
             ],
-            "description": "Read-only service eligibility on the existing control action route; reply uses ConfigurationProtocol. An empty payload selects the original two-field response. An explicit includePublicationComment asks whether this service supports the optional publish comment and authorized comment history. Current control token, scope, exact one-use DPoP and runtime role are required. The request envelope remains version one; version two is still restricted to the existing four mutations. A known unsupported old server may require a legacy probe and conservative version-one creation of a NEW mutation. Authentication/MFA denial, quota, uncertainty or transport failure is not unsupported. Never substitute an uncommented publication or rewrite retained pending bytes or versions. Explicit includePromotionPrepare requests the closed bounded promotion preparation descriptor; an empty request and existing comment-only reply stay unchanged."
+            "description": "The existing control action route returns ConfigurationProtocol for a read-only eligibility request. Only an explicit includeLocalTrialPreflight request asks for the own-device check descriptor. An empty payload selects the original two-field response. An explicit includePublicationComment asks whether this service supports the optional publish comment and authorized comment history. Current control token, scope, exact one-use DPoP and runtime role are required. The request envelope remains version one; version two is still restricted to the existing four mutations. A known unsupported old server may require a legacy probe and conservative version-one creation of a NEW mutation. Authentication/MFA denial, quota, uncertainty or transport failure is not unsupported. Never substitute an uncommented publication or rewrite retained pending bytes or versions. Explicit includePromotionPrepare requests the closed bounded promotion preparation descriptor; an empty request and existing comment-only reply stay unchanged."
           },
           {
             "type": "object",

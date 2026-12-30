@@ -162,6 +162,28 @@ acknowledged VPN and original expiry remain unchanged. Production installation,
 review on the device, explicit consent and physical rollback still require
 separate acceptance.
 
+## Discovering the mobile check
+
+Before offering the check, an editor requests `configuration.protocol.get`
+with `{"includeLocalTrialPreflight":true}`. The response includes
+`localTrialPreflight` only after a separate installation declaration and
+only for the version-two configuration service. The closed descriptor
+selects witness version two, admission, review and delivery version one,
+the enrolled device as target and a check without activation. Clients hide
+the action on an absent, incompatible or unverified response. An empty
+request payload still receives the original two fields.
+
+An owner calls `EnableLocalTrialPreflight` before serving the configured
+instance. It checks the runtime role, original admission database, epoch
+source, trust roots, verifier set and configured origin. Reads compare the
+installation in memory. The declaration cannot prove that the downstream
+workers are currently reachable. An actual operation still needs fresh
+MFA, the enrolled proof, a current preview, authorization for the same
+device, and separate CONFIG and POLICY decisions.
+
+Only isolated tests enable the descriptor in this revision. Existing
+production commands and gateways keep it disabled.
+
 ## One device through both reads
 
 The PostgreSQL journey installs a synthetic signed descriptor before the
