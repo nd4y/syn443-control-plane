@@ -193,22 +193,26 @@ func trialJourneyPreview(t *testing.T, f *trialAdmissionFixture, p LayerProposal
 }
 
 func TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery(t *testing.T) {
-	runConfirmedTrialJourney(t, false, false, false)
+	runConfirmedTrialJourney(t, false, false, false, false)
 }
 
 func TestLocalTrialJourneyWithCommittedAdmissionRouter(t *testing.T) {
-	runConfirmedTrialJourney(t, true, false, false)
+	runConfirmedTrialJourney(t, true, false, false, false)
 }
 
 func TestLocalTrialJourneyWithIndependentReaders(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true, false)
+	runConfirmedTrialJourney(t, true, true, false, false)
 }
 
 func TestLocalTrialJourneyWithPreparedOwners(t *testing.T) {
-	runConfirmedTrialJourney(t, true, true, true)
+	runConfirmedTrialJourney(t, true, true, true, false)
 }
 
-func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic bool) {
+func TestLocalTrialJourneyWithMutuallyAuthenticatedOwners(t *testing.T) {
+	runConfirmedTrialJourney(t, true, true, true, true)
+}
+
+func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic, transport bool) {
 	t.Helper()
 	// Use a normal publication and a single advancing clock from the start.
 	started := time.Now()
@@ -254,10 +258,14 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic bool)
 	}
 	f.request.WitnessID = witness.WitnessID
 	x.id = identity.Hash([]byte(localtrial.Action + "\x00" + n.actor.ID + "\x00" + f.requestID))
+	var peers *trialPreparationPeers
 	if automatic {
 		x.bindTrialPolicyOwners(t, trialClockPolicyForTest(1, 30_000, 60_000), authority, nil)
 		enableTrialReady(t, control)
 		config, policy := trialPreparationOwners(t, x)
+		if transport {
+			config, policy, peers = startTrialPreparationPeers(t, f.now, config, policy, false)
+		}
 		if err := control.InstallLocalTrialPreparation(config, policy); err != nil {
 			t.Fatal("install distinct owners", err)
 		}
@@ -271,14 +279,23 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic bool)
 		t.Fatal("unexpected response to mismatched admission request ID", wrong.Code)
 	}
 	f.counts(t, 1, 0, 1)
+	if transport {
+		peers.check(t, 0, 0, false)
+	}
 	before := f.now().UnixMilli()
 	admission := trialAdmissionView(t, f.call(t))
 	after := f.now().UnixMilli()
 	if automatic {
 		x.check(t, 1, 1, 1)
 	}
+	if transport {
+		peers.check(t, 1, 1, false)
+	}
 	committed := trialReviewAudit(t)
 	retry := trialAdmissionView(t, f.call(t))
+	if transport {
+		peers.check(t, 1, 2, false)
+	}
 	if trialReviewAudit(t) != committed {
 		t.Fatal("exact retry changed the committed audit")
 	}
@@ -446,6 +463,9 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent, automatic bool)
 	}
 	f.counts(t, 1, 1, 2)
 	c.checkReviewUnchanged(t, audit)
+	if transport {
+		peers.check(t, 1, 2, false)
+	}
 	if routed && opened != 2 {
 		t.Fatal("review and delivery did not independently resolve their admission", opened)
 	}

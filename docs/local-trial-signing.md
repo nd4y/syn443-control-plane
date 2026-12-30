@@ -263,6 +263,29 @@ continues the operation after returning a response. Production still needs
 an explicit binding to isolated signing services and their operational
 limits. The local adapters are used in PostgreSQL tests only.
 
+## Separate private listeners
+
+The dispatcher connects to different pinned CONFIG and POLICY listeners
+with a dedicated client certificate. Each listener serves one POST path
+over mutually authenticated TLS 1.3. The server verifies both its private
+CA chain and a permitted client public key. The client verifies the
+server name, chain and role-specific public key on each connection.
+Redirects and automatic retries are disabled.
+
+Canonical requests contain a schema version, admission ID, epoch, short
+deadline and commitments to any observed approval and permit. CONFIG
+accepts only empty commitments. POLICY requires the approval hash.
+Neither path accepts an administrative credential, destination, policy
+body or untrusted time base. The owner uses its own clock and performs its
+own authority checks. The dispatcher requires one empty no-store response
+and still reads the original committed audit and current authority.
+
+The listener limits concurrent work to four requests. A disconnect can
+leave a committed result, so retries must return to the original admission
+fence. The PostgreSQL journey tests both the complete path and a lost
+response after projection. This library does not open a port at startup,
+issue certificates or install signing keys.
+
 ## One device through both reads
 
 The PostgreSQL journey installs a synthetic signed descriptor before the

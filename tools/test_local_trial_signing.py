@@ -173,7 +173,8 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                         with self.assertRaisesRegex(AssertionError, 'Expected one exact preparation declaration'):
                             verify_source(target)
                     source.write_text(body, encoding="utf-8")
-            for name in ('InstallLocalTrialPreparation', 'NewLocalTrialConfigPreparation', 'NewLocalTrialPolicyPreparation'):
+            for name in ('InstallLocalTrialPreparation', 'NewLocalTrialConfigPreparation', 'NewLocalTrialPolicyPreparation',
+                         'NewLocalTrialPreparationClients', 'NewLocalTrialPreparationServer'):
                 (target / 'cmd/unreviewed.go').write_text('var start = owner.' + name + '\n', encoding='utf-8')
                 with self.assertRaisesRegex(AssertionError, 'Trial preparation unexpectedly installed'):
                     verify_source(target)

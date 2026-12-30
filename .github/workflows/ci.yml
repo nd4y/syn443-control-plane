@@ -685,6 +685,12 @@ jobs:
             TestLocalTrialPreparationRejectsLateSuccessAndOwnerDetails \
             TestLocalTrialPreparationOwnersRejectInvalidJobsBeforeOpening \
             TestLocalTrialPreparationOwnersRejectUntrustedFactories \
+            TestLocalTrialPreparationWirePinsRoleVersionAndWindow \
+            TestLocalTrialPreparationWireRejectsExtraInput \
+            TestLocalTrialPreparationTransportRequiresDistinctPinnedPeers \
+            TestLocalTrialPreparationTransportChecksEachCredentialAndRole \
+            TestLocalTrialPreparationTransportRevokesLateOrCancelledReplies \
+            TestLocalTrialPreparationTransportRequiresOneEmptyNoStoreResponse \
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","run"],["github.com/nd4y/syn443-control-plane/internal/deviceprovisioning","pass"]]' exit-country-core-tests.jsonl
           done
@@ -1610,6 +1616,8 @@ jobs:
             TestLocalTrialPreparationOwnersRejectForeignScopeAndLateAuthority \
             TestLocalTrialPreparationOwnersCannotFillMissingEvidence \
             TestLocalTrialJourneyWithPreparedOwners \
+            TestLocalTrialPreparationTransportRecoversCommittedProjection \
+            TestLocalTrialJourneyWithMutuallyAuthenticatedOwners \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/witness \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/trial \
             TestLocalTrialDeliveryRejectsSubstitutedDeviceEvidence/intent \
