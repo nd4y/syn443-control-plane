@@ -367,6 +367,10 @@ expected.update({
     'phone clears profile transfer data after access is revoked',
     'phone discards a late profile transfer after leaving publication',
 })
+expected.update({
+    'desktop manual source refresh follows the current job and recovers from conflicts',
+    'mobile manual source refresh retries uncertain requests without duplicating jobs',
+})
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
 assert all(not any(c.find(tag) is not None for tag in ('skipped','failure','error')) for c in cases)

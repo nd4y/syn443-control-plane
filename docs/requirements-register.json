@@ -453,7 +453,10 @@
         "internal/catalog/worker.go",
         "internal/catalog/store_postgres_test.go",
         "internal/catalog/resource_postgres_test.go",
-        "internal/catalog/review_postgres_test.go"
+        "internal/catalog/review_postgres_test.go",
+        "internal/chatweb/assets/control/app.js",
+        "web-tests/control.spec.js",
+        "tools/check_web_evidence.py"
       ]
     },
     {
