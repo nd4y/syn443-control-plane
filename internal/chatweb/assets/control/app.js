@@ -23,6 +23,7 @@ let promotionEditor=null,promotionSource=null,promotionReview=null,promotionTime
 let assignmentRequest=null,assignmentChoice=null,assignmentTimer=null,assignmentSourceChoices='';
 let inventoryEpoch=0,cardExpiries=[],cardReceiptTimer;
 let sectionVisit=0,historyEditorFocus=null;
+let profileTransfer=null;
 let revocationRead=null,revocationReview=null,revocationTimer;
 let historyRequest=null,historyDecisionRollback=null,historyDeviceRestore=null;
 let diagnosticWindow=null,diagnosticRequest=null,diagnosticRetry=null,diagnosticTimer;
@@ -1047,6 +1048,7 @@ function controls(){
  sourceReplacementControls();
 }
 function clearInventory(){
+ retireProfileTransfer();
  clearDeviceRevocation();
  $('inventory-application').textContent='';
  legacyRuntimeRead=false;
@@ -4311,6 +4313,23 @@ function resetSourceReplacement(dependencies){
 }
 // An assignment, a list of recipients or a layer is not a personal draft.
 // Work only on the exact selected target and a fully understood static table.
+function staticProfilePlan(plan){
+ const record=v=>v&&typeof v==='object'&&!Array.isArray(v);
+ if(!record(plan)||!record(plan.graph)||!record(plan.network))return false;
+ const graph=plan.graph;
+ if(plan.schemaVersion!==1||Object.keys(plan).sort().join(',')!=='activation,graph,network,schemaVersion'||
+    !record(plan.activation)||plan.network.schemaVersion!==1||
+    Object.keys(graph).some(key=>!['profiles','chains','balancers','final','netbird'].includes(key))||
+    !record(graph.profiles)||Object.keys(graph.profiles).length>32||
+    (graph.chains!=null&&!record(graph.chains))||(graph.balancers!=null&&!record(graph.balancers))||
+    typeof graph.final!=='string'||!deviceID.test(graph.final))return false;
+ for(const [tag,ref] of Object.entries(graph.profiles)){
+  if(!deviceID.test(tag)||tag==='direct'||tag.startsWith('syn443_')||!record(ref)||
+     Object.keys(ref).length!==2||typeof ref.sourceId!=='string'||!/^[A-Za-z0-9_-]{1,48}$/.test(ref.sourceId)||
+     typeof ref.profileId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(ref.profileId))return false;
+ }
+ return true;
+}
 function replacementDraft(){
  if(!replacementDependencies||!authenticated||!sourceIdentity||$('owner').value.trim()!==sourceIdentity.owner||
     !opened||referenceRecipient||revision<1||revision===Number.MAX_SAFE_INTEGER||$('plan').readOnly||
@@ -4321,19 +4340,9 @@ function replacementDraft(){
  if(text!==opened.text)return null;
  let plan;
  try{plan=routeDraft().value;}catch{return null;}
- const record=v=>v&&typeof v==='object'&&!Array.isArray(v);
- const graph=plan.graph;
- if(plan.schemaVersion!==1||Object.keys(plan).sort().join(',')!=='activation,graph,network,schemaVersion'||
-    !record(plan.activation)||plan.network.schemaVersion!==1||
-    Object.keys(graph).some(key=>!['profiles','chains','balancers','final','netbird'].includes(key))||
-    !record(graph.profiles)||Object.keys(graph.profiles).length>32||
-    (graph.chains!=null&&!record(graph.chains))||(graph.balancers!=null&&!record(graph.balancers))||
-    typeof graph.final!=='string'||!deviceID.test(graph.final))return null;
+ if(!staticProfilePlan(plan))return null;
  const matches=new Map();
- for(const [tag,ref] of Object.entries(graph.profiles)){
-  if(!deviceID.test(tag)||tag==='direct'||tag.startsWith('syn443_')||!record(ref)||
-     Object.keys(ref).length!==2||typeof ref.sourceId!=='string'||!/^[A-Za-z0-9_-]{1,48}$/.test(ref.sourceId)||
-     typeof ref.profileId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(ref.profileId))return null;
+ for(const [tag,ref] of Object.entries(plan.graph.profiles)){
   if(ref.sourceId!==sourceIdentity.id||!replacementDependencies.profileIds.includes(ref.profileId))continue;
   if(!matches.has(ref.profileId))matches.set(ref.profileId,[]);
   matches.get(ref.profileId).push(tag);
@@ -4402,6 +4411,29 @@ function activeReplacement(source,id){
   source.validUntil>Math.floor(Date.now()/1000)&&typeof source.activeSnapshot==='string'&&
   /^[A-Za-z0-9_-]{1,128}$/.test(source.activeSnapshot);
 }
+function sameReplacementDraft(saved,draft,version){
+ return saved?.id===draft.id&&saved.revision===version&&saved.targetKind===draft.kind&&saved.targetId===draft.target&&
+  saved.baseRevision===draft.baseRevision&&saved.baseHash===draft.baseHash&&equal(saved.plan,JSON.parse(draft.text));
+}
+function sourceFitsDevice(s,device){
+ return Array.isArray(s.networkModes)&&s.networkModes.includes(device.mode)&&
+  (s.mode!=='device'||s.owner===device.owner&&s.fetchDeviceId===device.device);
+}
+async function readReplacementProfile(read,id,profileId,device=null){
+ const source=await read('source.get',{id});
+ if(!activeReplacement(source,id)||device&&!sourceFitsDevice(source,device))throw Error('unavailable');
+ const view=await read('source.snapshot',{id,snapshot:source.activeSnapshot});
+ // A snapshot read also accepts historical IDs. Confirm the active head
+ // again after checking the exact ID, count and uniqueness of every row.
+ if(!reviewProfiles(view,id,source.activeSnapshot).has(profileId)||
+    view.snapshot.sourceRevision!==source.revision||view.snapshot.state!=='active')throw Error('unavailable');
+ const head=await read('source.get',{id}),now=Math.floor(Date.now()/1000);
+ const until=view.snapshot.validUntil,expiry=view.snapshot.quota?.expiresAt??0;
+ if(!activeReplacement(head,id)||!sameSourceBinding(head,source)||head.revision!==source.revision||
+    head.activeSnapshot!==source.activeSnapshot||!Number.isSafeInteger(until)||until<=now||
+    !Number.isSafeInteger(expiry)||expiry!==0&&expiry<=now)throw Error('unavailable');
+ return {source,view,head};
+}
 async function applySourceReplacement(review){
  if(!replacementCurrent(review)||review.request)return;
  review.request=new AbortController();
@@ -4419,20 +4451,8 @@ async function applySourceReplacement(review){
   if(!validSourceBinding(previous)||!sameSourceBinding(previous,owner)||previous.revision!==review.sourceRevision||
      !equal(sourceDependencySummary(previous.routeDependencies),review.dependencies))throw Error('conflict');
   const saved=await read('configuration.draft.get',{id:draft.id});
-  if(saved?.id!==draft.id||saved.revision!==review.revision||saved.targetKind!==draft.kind||saved.targetId!==draft.target||
-     saved.baseRevision!==draft.baseRevision||saved.baseHash!==draft.baseHash||!equal(saved.plan,JSON.parse(draft.text)))throw Error('conflict');
-  const id=review.newSource,source=await read('source.get',{id});
-  if(!activeReplacement(source,id))throw Error('unavailable');
-  const view=await read('source.snapshot',{id,snapshot:source.activeSnapshot});
-  // A snapshot read also accepts historical IDs. Confirm the active head
-  // again after checking the exact ID, count and uniqueness of every row.
-  if(!reviewProfiles(view,id,source.activeSnapshot).has(review.newProfile)||
-     view.snapshot.sourceRevision!==source.revision||view.snapshot.state!=='active')throw Error('unavailable');
-  const head=await read('source.get',{id}),now=Math.floor(Date.now()/1000);
-  const until=view.snapshot.validUntil,expiry=view.snapshot.quota?.expiresAt??0;
-  if(!activeReplacement(head,id)||!sameSourceBinding(head,source)||head.revision!==source.revision||
-     head.activeSnapshot!==source.activeSnapshot||!Number.isSafeInteger(until)||until<=now||
-     !Number.isSafeInteger(expiry)||expiry!==0&&expiry<=now)throw Error('unavailable');
+  if(!sameReplacementDraft(saved,draft,review.revision))throw Error('conflict');
+  await readReplacementProfile(read,review.newSource,review.newProfile);
   if(!replacementCurrent(review))return;
   clearSourceReplacement();
   $('plan').value=review.updated;
@@ -5573,6 +5593,155 @@ function transferMeshRoute(){
  setNewLayerDraft(device,device.mode,device.layers,device.approvalUntilMs);
  status('Путь NetBird перенесён в черновик слоя устройства. Сохраните и проверьте изменения перед публикацией.');
 }
+// Derive a single change from the saved plan. A matching display label or
+// a matching profile ID from another source is not an identity.
+function deviceProfileChange(){
+ try{
+  const device=layerInventory;
+  if(!authenticated||reauthenticationNeeded||pending||referenceRecipient||!opened||opened.kind!=='device'||
+     !Number.isSafeInteger(revision)||revision<1||!device||opened.target!==device.device||
+     !deviceID.test(device.device)||typeof device.owner!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(device.owner)||
+     device.currentRevision!==device.revision||opened.baseRevision!==device.revision||opened.baseHash!==device.hash||
+     $('inventory-device').value.trim()!==device.device||$('draft-id').value!==opened.id||
+     $('target-kind').value!=='device'||$('target-id').value!==device.device||$('base-revision').value!==String(device.revision)||
+     $('base-hash').value!==device.hash||$('plan').readOnly||$('plan').value!==opened.text)return null;
+  assignmentTemplate(device,device.device,Date.now());
+  const own=ownDeviceLayer(device),effective=device.effective,original=effective?.document;
+  if(device.layers.filter(l=>l.kind==='device').length!==1||device.layers.some(l=>l.kind==='local')||
+     !Number.isSafeInteger(own?.revision)||own.revision<1||own.revision>=Number.MAX_SAFE_INTEGER||
+     !Array.isArray(own.changes)||!effective.fields||!staticProfilePlan(original))return null;
+  const edits=own.changes.filter(c=>c.path==='/graph'||c.path.startsWith('/graph/'));
+  if(edits.length!==1||edits[0].path!=='/graph'||edits[0].operation!=='set'||
+     !sameLayerValue(edits[0].value,original.graph))return null;
+  const candidate=routeDraft().value;
+  if(!staticProfilePlan(candidate))return null;
+  const previous=original.graph.profiles,next=candidate.graph.profiles,tags=Object.keys(previous);
+  const first=tags.find(tag=>!sameLayerValue(previous[tag],next[tag]));
+  if(!first||!Object.hasOwn(next,first))return null;
+  const from=previous[first],to=next[first],matching=tags.filter(tag=>sameLayerValue(previous[tag],from));
+  const expected=structuredClone(original);
+  for(const tag of matching){
+   // A split origin would replace a value controlled by another layer.
+   for(const leaf of ['sourceId','profileId']){
+    const origin=effective.fields['/graph/profiles/'+tag+'/'+leaf];
+    if(origin?.kind!=='device'||origin.layerId!==own.id||origin.revision!==own.revision)return null;
+   }
+   expected.graph.profiles[tag]=to;
+  }
+  if(!sameLayerValue(expected,candidate))return null;
+  return {from,to,tags:matching};
+ }catch{return null;}
+}
+
+function validProfileForLayer(selection,device){
+ const {head,source,view}=selection,snapshot=view.snapshot,quota=snapshot.quota,now=Math.floor(Date.now()/1000);
+ // Device-scoped fetches have an immutable recipient. Sharing for other
+ // modes and the final policy dependencies are checked by the publisher.
+ if(!activeReplacement(head,source.id)||!sourceFitsDevice(head,device)||
+    !Number.isSafeInteger(head.maxStaleSeconds)||head.maxStaleSeconds<300||head.maxStaleSeconds>604800||
+    !Number.isSafeInteger(snapshot.observedAt)||snapshot.observedAt<=0||snapshot.observedAt>now+30||
+    snapshot.observedAt+head.maxStaleSeconds<=now||snapshot.validUntil<=now)return false;
+ if(!quota||typeof quota.known!=='boolean'||!Number.isSafeInteger(quota.expiresAt)||
+    quota.expiresAt!==0&&quota.expiresAt<=now)return false;
+ if(!quota.known)return true;
+ const used=byteCount(view.trafficBytes?.used,quota.used),limit=byteCount(view.trafficBytes?.limit,quota.limit);
+ return used!==null&&limit!==null&&(limit===0n||used<limit);
+}
+
+function matchingProfileHead(current,original){
+ return !!current&&!current.historical&&current.state==='assigned'&&current.device===original.device&&
+  current.owner===original.owner&&current.revision===original.revision&&current.currentRevision===original.revision&&
+  current.hash===original.hash&&current.mode===original.mode&&current.approvalUntilMs===original.approvalUntilMs&&
+  current.approvalUntilMs>Date.now()&&sameLayerValue(current.layers,original.layers)&&
+  sameLayerValue(current.effective,original.effective);
+}
+
+function retireProfileTransfer(){
+ const owner=profileTransfer;profileTransfer=null;owner?.controller.abort();
+ $('layer-profile-status').textContent='';
+}
+function profileLayerControls(blocked){
+ const button=$('layer-from-profile-plan'),summary=$('layer-profile-review');
+ const visible=authenticated&&location.hash==='#layer-title'&&!document.hidden&&layerInventory?.state==='assigned'&&
+  !!opened&&opened.kind==='device'&&opened.target===layerInventory.device;
+ $('layer-profile-plan').hidden=!visible;
+ const change=visible?deviceProfileChange():null;
+ button.disabled=blocked||!change||!!profileTransfer;
+ summary.hidden=!change;
+ if(!change){
+  summary.textContent='';button.onclick=()=>{};
+  return;
+ }
+ const source=layerInventory,draft=opened,version=revision;
+ const visit=sectionVisit,session=sessionEpoch,epoch=inventoryEpoch;
+ const id=$('layer-id').value,proposal=$('layer-proposal').value;
+ const {from,to,tags}=change;
+ const label=source.device+' · версия '+source.revision+'. Заменить '+from.sourceId+'/'+from.profileId+
+  ' на '+to.sourceId+'/'+to.profileId+'. Затронутые выходы - '+tags.join(', ')+'.';
+ if(summary.textContent!==label)summary.textContent=label;
+ const same=()=>authenticated&&sessionEpoch===session&&sectionVisit===visit&&inventoryEpoch===epoch&&
+  location.hash==='#layer-title'&&!document.hidden&&!pending&&!layerJob&&!reauthenticationNeeded&&
+  source===layerInventory&&opened===draft&&revision===version&&$('layer-id').value===id&&
+  $('layer-proposal').value===proposal&&!hasUnsavedLayerProposal()&&sameLayerValue(deviceProfileChange(),change);
+ button.onclick=()=>{
+  if(button.disabled||busy||profileTransfer)return;
+  if(!same()){
+   if(source===layerInventory&&opened===draft&&session===sessionEpoch&&visit===sectionVisit){
+    layerControls();
+    $('layer-profile-status').textContent='Выбор устарел. Обновите карточку устройства и откройте план заново.';
+   }
+   return;
+  }
+  void work(()=>transferDeviceProfile({source,draft,version,change,same,controller:new AbortController()}));
+ };
+}
+async function transferDeviceProfile(owner){
+ if(!owner.same()||profileTransfer)return;
+ profileTransfer=owner;
+ const {source,draft,version,change:{from,to,tags}}=owner;
+ const active=()=>profileTransfer===owner&&owner.same();
+ const read=async(name,payload)=>{
+  if(!active())throw Error('cancelled');
+  const value=await action(name,payload,owner.controller.signal);
+  if(!active())throw Error('cancelled');
+  return value;
+ };
+ try{
+  $('layer-profile-status').textContent='Проверяем сохранённый план, профили и текущий слой устройства…';
+  const saved=await read('configuration.draft.get',{id:draft.id});
+  if(!sameReplacementDraft(saved,draft,version))throw Error('conflict');
+  const previous=await read('source.get',{id:from.sourceId});
+  const dependencies=sourceDependencySummary(previous?.routeDependencies);
+  if(!validSourceBinding(previous)||previous.id!==from.sourceId||!Number.isSafeInteger(previous.revision)||previous.revision<1||
+     !dependencies||dependencies.incomplete||!dependencies.profileIds.includes(from.profileId))throw Error('conflict');
+  const selection=await readReplacementProfile(read,to.sourceId,to.profileId,source);
+  if(from.sourceId===to.sourceId&&(!sameSourceBinding(selection.head,previous)||
+     previous.revision!==selection.head.revision))throw Error('conflict');
+  if(!validProfileForLayer(selection,source))throw Error('unavailable');
+  const current=await read('configuration.inventory.get',{id:source.device});
+  if(!matchingProfileHead(current,source)||!validProfileForLayer(selection,source))throw Error('conflict');
+  const layers=structuredClone(current.layers),own=ownDeviceLayer({device:source.device,layers});
+  const graph=own.changes.find(change=>change.path==='/graph').value;
+  for(const tag of tags)graph.profiles[tag]={...to};
+  own.revision++;
+  if(!active())return;
+  setNewLayerDraft(current,current.mode,layers,current.approvalUntilMs,true);
+  $('layer-profile-status').textContent='';
+  status('Замена перенесена в новый черновик слоя. Сохраните его и проверьте перед публикацией. На устройстве пока ничего не изменилось.');
+ }catch(error){
+  if(['login','denied','reauth','stale_session'].includes(error.message))throw error;
+  if(profileTransfer!==owner)return;
+  $('layer-profile-status').textContent='';
+  if(error.message==='cancelled'){
+   $('layer-profile-status').textContent='Выбор изменился. Откройте план и проверьте замену ещё раз.';
+   return;
+  }
+  if(error.message==='size')throw error;
+  $('layer-profile-status').textContent=error.message==='conflict'?'Версия, владелец или зависимости изменились. Обновите карточку устройства и откройте план заново.':
+   'Не удалось подтвердить профиль для этой сети. Проверьте источник и срок подписки. Черновик слоя не изменён.';
+ }finally{if(profileTransfer===owner)profileTransfer=null;}
+}
+
 function assignmentTemplate(view,device,now){
  if(!view||view.historical||view.device!==device||view.state!=='assigned'||
    !Number.isSafeInteger(view.revision)||view.revision<1||typeof view.hash!=='string'||!/^[0-9a-f]{64}$/.test(view.hash)||
@@ -5851,6 +6020,7 @@ function layerControls(){
  $('layer-cellular-plan').hidden=!layerInventory||layerInventory.state==='unassigned';
  $('layer-from-cellular-plan').disabled=disabled||!!layerJob||unsaved||!cellularLayerSource();
  $('layer-from-mesh-plan').disabled=disabled||!!layerJob||unsaved||!meshLayerSource();
+ profileLayerControls(disabled||!!layerJob||unsaved);
  $('layer-unsaved-hint').hidden=!layerInventory||!unsaved;
  const first=layerInventory?.state==='unassigned';
  $('layer-first-device').hidden=!first;
@@ -5963,11 +6133,15 @@ function firstDeviceLayer(){
  setNewLayerDraft(v,mode,[template],Date.now()+3600000);
  status('Первый черновик создан в редакторе. Сохраните его и запросите предварительную проверку.');
 }
-function setNewLayerDraft(device,mode,layers,approvalUntilMs){
+function setNewLayerDraft(device,mode,layers,approvalUntilMs,checkSize=false){
+ const id=crypto.randomUUID();
+ const proposal={draftId:id,draftRevision:1,targetKind:'device',targetId:device.device,mode,approvalUntilMs,
+  bundles:[{device:device.device,baseRevision:device.revision,baseHash:device.hash,layers}]};
+ if(checkSize&&!layerDraftEnvelope({draft:{id,revision:0,proposal,savedAtMs:0}}))throw Error('size');
  clearPublicationContext();
  layerRevision=0;layerOpened=null;layerSaved=null;layerPublishedEditor=null;layerJob=null;clearLayerReview();clearLayerComparison();
- const id=crypto.randomUUID();$('layer-id').value=id;
- $('layer-proposal').value=JSON.stringify({draftId:id,draftRevision:1,targetKind:'device',targetId:device.device,mode,approvalUntilMs,bundles:[{device:device.device,baseRevision:device.revision,baseHash:device.hash,layers}]},null,2);
+ $('layer-id').value=id;
+ $('layer-proposal').value=JSON.stringify(proposal,null,2);
  $('layer-version').textContent='Новый черновик слоёв';$('layer-job').textContent='';
 }
 function acceptLayerMutation(kind,result){
@@ -6274,6 +6448,14 @@ $('promotion-target').onchange=()=>{clearLayerReview();layerControls();};
 $('promotion-prepare').onclick=()=>work(preparePromotion);
 $('promotion-confirm').onchange=layerControls;
 $('promotion-copy').onclick=()=>work(copyPromotion);
+function updateProfileVisit(){
+ retireProfileTransfer();
+ profileLayerControls(busy||!!pending||!!layerJob||hasUnsavedLayerProposal());
+}
+window.addEventListener('hashchange',updateProfileVisit);
+window.addEventListener('pagehide',retireProfileTransfer);
+window.addEventListener('syn443-console-session-ended',retireProfileTransfer);
+document.addEventListener('visibilitychange',updateProfileVisit);
 $('layer-from-device').onclick=()=>work(async()=>editDeviceLayer());
 $('layer-from-cellular-plan').onclick=()=>work(async()=>transferCellularDetection());
 $('layer-from-mesh-plan').onclick=()=>work(async()=>transferMeshRoute());

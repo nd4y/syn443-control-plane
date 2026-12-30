@@ -15,6 +15,17 @@ is revoked during these tests.
 See [registration revocation](device-runtime-observations.md#block-a-lost-device)
 for access requirements and the limits of the confirmation.
 
+## Replace an assigned device profile
+
+Require the phone-sized publication tests in the browser evidence. Save a
+personal plan and stage one replacement across both references owned by
+the target device. Compare the entire proposed layer document with the
+expected change. Record the six authorized reads and require zero new
+server writes. Exercise incomplete dependencies, a missing or inherited
+field, a different owner, stale revisions, source validity, quota, network
+mode, revoked access, unsaved edits and a delayed response after leaving.
+Inspect the synthetic 320-pixel preview in `profile.png`.
+
 ## Device filters and rollback receipts
 
 Required phone-sized Playwright cases combine favorites with the application

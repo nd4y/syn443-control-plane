@@ -600,6 +600,288 @@ test('phone protects unsaved plans and layers during NetBird transfer',async({pa
  expect(JSON.parse(await editor.inputValue())).toEqual(other);
  await onlyPersonalSave();
 });
+const profileLayerNow=1800000000;
+const profileLayerReads=[
+ ['configuration.draft.get',{id:'profiles-a'}],
+ ['source.get',{id:'source-bound'}],
+ ['source.get',{id:'next-source'}],
+ ['source.snapshot',{id:'next-source',snapshot:'next-active'}],
+ ['source.get',{id:'next-source'}],
+ ['configuration.inventory.get',{id:'device-a'}],
+];
+async function startProfileBridge(page,request,width=390){
+ await request.post(origin+'/fixture/reset',{data:{remoteChanged:true,runtimeSecondDevice:true,chatEmpty:true}});
+ await page.setViewportSize({width,height:820});
+ await page.clock.setFixedTime(new Date(profileLayerNow*1000));
+ const old={sourceId:'source-bound',profileId:'old-profile'},next={sourceId:'next-source',profileId:'next-profile'};
+ const plan={schemaVersion:1,graph:{
+  profiles:{primary:next,backup:next,similar:{...old,profileId:'old-profile-2'},foreign:{...old,sourceId:'other-source'}},
+  chains:{work:{dialOrder:['similar','primary']}},
+  balancers:{pool:{type:'selector',members:['backup','foreign'],default:'backup',interruptExisting:false}},final:'pool'},
+  network:{schemaVersion:1,requiredNetworks:['tcp'],dnsFinal:'system',dnsStrategy:'prefer_ipv4',
+   rules:[{id:'work-rule',match:{domainSuffixes:['example.invalid']},action:'route',outbound:'work',matchAll:false}]},
+  activation:{timeoutSeconds:30,allowDegraded:false,checks:[{id:'internet',type:'https_204',target:'https://health.example.invalid/generate_204',required:true}]}};
+ const assigned=structuredClone(plan);
+ for(const tag of ['primary','backup'])assigned.graph.profiles[tag]={...old};
+ const own={id:'device-a',kind:'device',priority:0,revision:3,permissions:[{path:'/network/dnsStrategy',mode:'locked'}],
+  changes:[{path:'/graph',operation:'set',value:assigned.graph}]};
+ const source={id:old.sourceId,owner:'synthetic-user',name:'Synthetic source',mode:'resource',resourceId:'panel-a',
+  externalUserId:'42',format:'uri',enabled:true,state:'active',revision:7,networkModes:['wifi'],
+  validUntil:profileLayerNow+600,refreshSeconds:3600,maxStaleSeconds:86400};
+ const previous={...source,routeDependencies:{profileIds:[old.profileId,'old-profile-2'],incomplete:false}};
+ const target={...source,id:next.sourceId,externalUserId:'43',revision:9,activeSnapshot:'next-active'};
+ const snapshot={snapshot:{id:target.activeSnapshot,sourceId:target.id,sourceRevision:target.revision,state:'active',count:1,
+  observedAt:profileLayerNow-60,validUntil:profileLayerNow+300,quota:{known:false,used:0,limit:0,expiresAt:0}},
+  profiles:[{id:next.profileId,kind:'http',name:'Synthetic proxy'}]};
+ function card(view){
+  const layer=view.layers.find(l=>l.kind==='device');
+  Object.assign(layer,structuredClone(own),{id:view.device});
+  view.currentRevision=view.revision;
+  view.effective.document=structuredClone(assigned);
+  for(const tag of Object.keys(assigned.graph.profiles))for(const field of ['sourceId','profileId']){
+   view.effective.fields['/graph/profiles/'+tag+'/'+field]={kind:'device',layerId:view.device,revision:layer.revision};
+  }
+  return layer;
+ }
+ const reads=[],checks={};
+ let checking=false,alterCard=()=>{};
+ await page.route('**/control/action',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(checking)reads.push([action,payload]);
+  if(action==='configuration.inventory.get'){
+   if(checking&&checks.revoke)await request.post(origin+'/fixture/revoke',{data:{}});
+   const response=await route.fetch();
+   if(!response.ok())return route.fulfill({response});
+   const view=await response.json(),layer=card(view);
+   alterCard(view,layer);
+   if(checking)checks.inventory?.(view,layer);
+   return route.fulfill({response,json:view});
+  }
+  if(!checking)return route.continue();
+  if(action==='configuration.draft.get'){
+   const response=await route.fetch(),draft=await response.json();
+   checks.draft?.(draft);
+   return route.fulfill({response,json:draft});
+  }
+  if(action==='source.get'||action==='source.snapshot'){
+   const key=action==='source.snapshot'?'snapshot':payload.id===old.sourceId?'previous':
+    reads.at(-2)?.[0]==='source.snapshot'?'head':'target';
+   const reply=structuredClone({previous,target,snapshot,head:target}[key]);
+   checks[key]?.(reply);
+   return route.fulfill({json:reply});
+  }
+  // No other action belongs to the transfer. Record even an unsuccessful write attempt.
+  return route.fulfill({status:400,json:{}});
+ });
+ const bridge=page.locator('#layer-from-profile-plan'),review=page.locator('#layer-profile-review');
+ const editor=page.locator('#layer-proposal'),id=page.locator('#layer-id');
+ async function load(device){
+  await page.locator('#inventory-device').fill(device);await page.locator('#load-inventory').click();
+  await expect(page.locator('#inventory-status')).toHaveText('Конфигурация загружена.');
+ }
+ await page.goto(origin);await expect(page.locator('#load-inventory')).toBeEnabled();
+ await load('device-a');await meshSection(page,'Черновики');
+ await page.locator('#draft-id').fill('profiles-a');await page.locator('#target-id').fill('device-a');
+ await page.locator('#base-revision').fill('8');await page.locator('#base-hash').fill('d'.repeat(64));
+ await page.locator('#plan').fill(JSON.stringify(plan));await page.locator('#save-draft').click();
+ await expect(page.locator('#draft-version')).toHaveText('Версия черновика: 1');
+ await meshSection(page,'Публикация');
+ await expect(bridge).toBeEnabled();await expect(editor).toHaveValue('');
+ checking=true;
+ async function reload(change,device='device-a'){
+  checking=false;alterCard=change;
+  await meshSection(page,'Устройства');await load(device);await meshSection(page,'Публикация');
+  checking=true;
+ }
+ async function refused(){
+  const raw=await editor.inputValue(),before=await id.inputValue();
+  await expect(bridge).toBeDisabled();
+  await bridge.dispatchEvent('click');
+  await expect(editor).toBeEnabled();await expect(editor).toHaveValue(raw);await expect(id).toHaveValue(before);
+  expect(reads).toEqual([]);
+ }
+ async function onlyPersonalSave(){
+  const result=await state(request);
+  expect(result.operations).toBe(1);expect(result.layerDrafts).toEqual([]);
+  expect(result.drafts).toEqual([{id:'profiles-a',targetKind:'device',targetId:'device-a',revision:1,
+   baseRevision:8,baseHash:'d'.repeat(64),savedAt:profileLayerNow,plan}]);
+  expect(result.calls.filter(op=>op==='configuration.draft.put')).toHaveLength(1);
+  for(const op of ['source.put','configuration.layers.draft.put','configuration.preview.request','configuration.publish'])
+   expect(result.calls).not.toContain(op);
+ }
+ return {bridge,review,editor,id,reads,checks,plan,own,reload,refused,onlyPersonalSave};
+}
+test('phone stages one exact profile replacement across both device tags without writes',async({page,request})=>{
+ const {bridge,review,editor,id,reads,plan,own,refused,onlyPersonalSave}=await startProfileBridge(page,request,320);
+ await expect(bridge).toBeVisible();await expect(bridge).toHaveAccessibleName('Перенести замену профиля в слой');
+ await expect(review).toBeVisible();
+ for(const text of ['source-bound/old-profile','next-source/next-profile','primary','backup','device-a'])
+  await expect(review).toContainText(text);
+ await expect(review).not.toContainText('foreign');await expect(review).not.toContainText('similar');
+ await expect(id).toHaveValue('');expect(reads).toEqual([]);
+ await page.locator('#layer-profile-plan').screenshot({path:'test-results/console-visual/profile.png',animations:'disabled'});
+ await bridge.click();
+ await expect(id).not.toHaveValue('');
+ const draftId=await id.inputValue(),expected=structuredClone(own);
+ expect(draftId).not.toBe('profiles-a');
+ expected.revision++;
+ for(const tag of ['primary','backup'])expected.changes[0].value.profiles[tag]=plan.graph.profiles[tag];
+ expect(JSON.parse(await editor.inputValue())).toEqual({draftId,draftRevision:1,targetKind:'device',targetId:'device-a',
+  mode:'wifi',approvalUntilMs:1800003600000,bundles:[{device:'device-a',baseRevision:8,baseHash:'d'.repeat(64),layers:[
+   {id:'template-a',kind:'template',priority:0,revision:2,changes:[],permissions:null},expected,
+  ]}]});
+ expect(reads).toEqual(profileLayerReads);
+ await expect(page.locator('#layer-version')).toHaveText('Новый черновик слоёв');
+ await expect(page.locator('#layer-save')).toBeEnabled();await expect(page.locator('#layer-preview')).toBeDisabled();
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ await expect(page.locator('#plan')).toHaveValue(JSON.stringify(plan,null,2));
+ reads.length=0;await refused();await onlyPersonalSave();
+});
+
+test('phone blocks profile transfer before reads for a mismatched layer or dirty editor',async({page,request})=>{
+ const {bridge,editor,reload,refused,onlyPersonalSave}=await startProfileBridge(page,request);
+ const obsolete=await bridge.evaluateHandle(button=>button.onclick);
+ // Alter the two copies together to isolate changes outside the one allowed pair.
+ const bothGraphs=edit=>(view,layer)=>{
+  edit(layer.changes[0].value);edit(view.effective.document.graph);
+ };
+ for(const [name,change] of [
+  ['advanced head',v=>v.currentRevision++],
+  ['different base hash',v=>v.hash='e'.repeat(64)],
+  ['approval boundary',v=>v.approvalUntilMs=profileLayerNow*1000],
+  ['unsupported network mode',v=>v.mode='unsupported'],
+  ['inherited graph',v=>v.layers.pop()],
+  ['deleted graph',(_,l)=>l.changes[0].operation='delete'],
+  ['overlapping graph edit',(_,l)=>l.changes.push({path:'/graph/final',operation:'set',value:'pool'})],
+  ['effective graph differs',v=>v.effective.document.graph.final='primary'],
+  ['network differs',v=>v.effective.document.network.dnsStrategy='ipv4_only'],
+  ['activation differs',v=>v.effective.document.activation.timeoutSeconds++],
+  ['adaptive document',v=>v.effective.document.adaptive={metadataB64:'synthetic',bindingsB64:'synthetic',groups:{work:'adaptive-work'}}],
+  ['inherited source',v=>v.effective.fields['/graph/profiles/backup/sourceId']={kind:'template',layerId:'template-a',revision:2}],
+  ['missing profile origin',v=>delete v.effective.fields['/graph/profiles/primary/profileId']],
+  ['old layer revision',v=>v.effective.fields['/graph/profiles/backup/profileId'].revision--],
+  ['other device layer',v=>v.effective.fields['/graph/profiles/primary/sourceId'].layerId='device-b'],
+  ['two previous pairs',bothGraphs(g=>g.profiles.backup.profileId='another-profile')],
+  ['one occurrence left behind',bothGraphs(g=>{for(const tag of ['primary','backup'])g.profiles[tag]={...g.profiles.foreign};})],
+  ['chain reordered',bothGraphs(g=>g.chains.work.dialOrder.reverse())],
+ ]){
+  await test.step(name,async()=>{await reload(change);await refused();});
+ }
+ await reload(()=>{},'device-b');await refused();
+ await reload(()=>{});await expect(bridge).toBeEnabled();
+ await obsolete.evaluate(invoke=>invoke());await obsolete.dispose();
+ await expect(editor).toBeEnabled();await expect(editor).toHaveValue('');expect(reads).toEqual([]);
+ for(const [selector,replacement] of [['#plan',null],['#base-revision','7'],['#base-hash','b'.repeat(64)],['#draft-id','another-plan']]){
+  await meshSection(page,'Черновики');
+  const field=page.locator(selector),saved=await field.inputValue();
+  await field.fill(replacement??saved+' ');await meshSection(page,'Публикация');await refused();
+  await meshSection(page,'Черновики');await field.fill(saved);await meshSection(page,'Публикация');
+  await expect(bridge).toBeEnabled();
+ }
+ await page.locator('#layer-from-device').click();
+ await expect(editor).not.toHaveValue('');await refused();await onlyPersonalSave();
+});
+
+test('phone stops profile transfer on stale dependencies profiles or device ownership',async({page,request})=>{
+ const {bridge,editor,id,reads,checks,onlyPersonalSave}=await startProfileBridge(page,request);
+ // The old JSON number fields have already rounded these distinct byte counts to the same value.
+ const limit='9223372036854775807',oneLeft='9223372036854775806';
+ const quota=used=>view=>{
+  view.snapshot.quota={known:true,used:Number(used),limit:Number(limit),expiresAt:0};
+  view.trafficBytes={used,limit};
+ };
+ const deviceSource=(owner,fetchDeviceId)=>source=>{
+  delete source.resourceId;delete source.externalUserId;
+  Object.assign(source,{mode:'device',owner,fetchDeviceId});
+ };
+ const order=['draft','previous','target','snapshot','head','inventory'];
+ for(const [name,step,mutate,count=order.indexOf(step)+1] of [
+  ['saved revision advanced','draft',d=>d.revision++],
+  ['changed recipient','draft',d=>d.targetId='device-b'],
+  ['saved profile changed','draft',d=>d.plan.graph.profiles.backup.profileId='different'],
+  ['incomplete dependencies','previous',s=>s.routeDependencies.incomplete=true],
+  ['similar dependency only','previous',s=>s.routeDependencies.profileIds=['old-profile-2']],
+  ['wrong network','target',s=>s.networkModes=['cellular']],
+  ['source bound to a different owner','target',deviceSource('other-user','device-a')],
+  ['source bound to a different device','target',deviceSource('synthetic-user','device-b')],
+  ['source validity boundary','target',s=>s.validUntil=profileLayerNow],
+  ['similar profile only','snapshot',s=>s.profiles[0].id='next-profile-2'],
+  ['previous snapshot revision','snapshot',s=>s.snapshot.sourceRevision--],
+  ['snapshot stale at boundary','snapshot',s=>s.snapshot.observedAt=profileLayerNow-86400,5],
+  ['quota expired at boundary','snapshot',s=>s.snapshot.quota.expiresAt=profileLayerNow,5],
+  ['exact byte quota exhausted','snapshot',quota(limit),5],
+  ['changed head','head',s=>s.activeSnapshot='new-head'],
+  ['network mode withdrawn','head',s=>s.networkModes=['cellular']],
+  ['network mode changed on device','inventory',v=>v.mode='cellular'],
+  ['device owner changed','inventory',v=>v.owner='different-user'],
+  ['device changed','inventory',v=>v.device='device-b'],
+  ['historical device','inventory',v=>v.historical=true],
+  ['device advanced','inventory',v=>v.currentRevision++],
+  ['expired approval','inventory',v=>v.approvalUntilMs=profileLayerNow*1000],
+  ['profile now inherited','inventory',v=>delete v.effective.fields['/graph/profiles/backup/sourceId']],
+ ]){
+  await test.step(name,async()=>{
+   reads.length=0;checks[step]=mutate;
+   await expect(bridge).toBeEnabled();await bridge.click();
+   await expect(editor).toBeEnabled();
+   await expect(page.locator('#layer-profile-status')).not.toHaveText('');
+   expect(reads).toEqual(profileLayerReads.slice(0,count));
+   await expect(editor).toHaveValue('');await expect(id).toHaveValue('');
+   await expect(page.locator('#layer-publish')).toBeDisabled();
+   delete checks[step];
+  });
+ }
+ reads.length=0;checks.snapshot=quota(oneLeft);
+ await bridge.click();await expect(id).not.toHaveValue('');
+ expect(reads).toEqual(profileLayerReads);
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ await onlyPersonalSave();
+});
+
+test('phone clears profile transfer data after access is revoked',async({page,request})=>{
+ const {bridge,review,reads,checks,onlyPersonalSave}=await startProfileBridge(page,request,320);
+ await expect(review).toContainText('old-profile');
+ checks.revoke=true;await bridge.click();
+ await expect(page.locator('#login')).toBeEnabled();
+ await expect(page.locator('#status')).toContainText('Доступ отозван или недостаточно прав');
+ await expect(page.locator('#workspace')).toBeHidden();
+ for(const field of ['draft-id','plan','layer-id','layer-proposal'])await expect(page.locator('#'+field)).toHaveValue('');
+ await expect(review).toHaveText('');await expect(bridge).toBeDisabled();
+ expect(reads).toEqual(profileLayerReads);await onlyPersonalSave();
+});
+
+test('phone discards a late profile transfer after leaving publication',async({page,request})=>{
+ const {bridge,editor,id,plan,reads,onlyPersonalSave}=await startProfileBridge(page,request);
+ // Suspend the decoded final response, so even aborting fetch cannot make this test pass on its own.
+ await page.evaluate(()=>{
+  const original=window.fetch.bind(window);
+  window.fetch=async(url,options)=>{
+   const response=await original(url,options);
+   if(url==='/control/action'&&JSON.parse(options.body).action==='configuration.inventory.get'){
+    const read=response.json.bind(response);
+    response.json=async()=>{
+     const body=await read();
+     await new Promise(resolve=>{window.releaseProfileLayer=resolve;});
+     return body;
+    };
+   }
+   return response;
+  };
+ });
+ try{
+  await bridge.click();
+  await page.waitForFunction(()=>typeof window.releaseProfileLayer==='function');
+  await expect(bridge).toBeDisabled();
+  await meshSection(page,'Черновики');
+ }finally{await page.evaluate(()=>window.releaseProfileLayer?.());}
+ await expect(page.locator('#open-draft')).toBeEnabled();
+ await expect(page.locator('#plan')).toHaveValue(JSON.stringify(plan,null,2));
+ await expect(page.locator('#draft-id')).toHaveValue('profiles-a');
+ await meshSection(page,'Публикация');
+ await expect(editor).toHaveValue('');await expect(id).toHaveValue('');
+ expect(reads).toEqual(profileLayerReads);await onlyPersonalSave();
+});
+
 for(const whole of [false,true]){
  test(`saved cellular plan stages only the exact device layer ${whole?'with a whole network change':'with separate fields'}`,async({page,request})=>{
   const existingNetwork={schemaVersion:1,dnsStrategy:'prefer_ipv4',modeSelection:{preferredMode:'WIFI',userModes:[],maxOverrideMinutes:0}};

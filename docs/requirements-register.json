@@ -481,6 +481,8 @@
       "text": "При выводе источника из эксплуатации панель показывает зависимости и предлагает замену или отключение. Публикация с висячими ссылками запрещена. Пользователь получает понятное состояние «подписка истекла», а не только сетевой timeout.",
       "status": "partial",
       "evidence": [
+        "docs/control-catalog.md",
+        "web-tests/control-layer.spec.js",
         "internal/catalog/source.go",
         "internal/catalog/model.go",
         "internal/catalog/store_postgres_test.go",
@@ -498,8 +500,8 @@
         "internal/deviceprovisioning/network_postgres_test.go",
         "console-ui/workspace.jsx"
       ],
-      "implementationScope": "The source editor shows distinct profile IDs, indexed device/profile pairs and recorded layer references without listing recipients. It marks incomplete history and rechecks the summary before sending a confirmed disable request. An unchanged, saved personal draft can preview and replace exact source/profile pairs in its static graph after fresh reads of the draft, both sources and the active target snapshot. Saving, publishing and disabling are separate actions. Existing sources can be disabled after expiry, including a bound source on a stopped Remnawave panel. The catalog protects committed static and adaptive references during feed updates, recovers historical references and checks profile eligibility again at publication. The console distinguishes expiry, revocation, exhausted quota and disablement.",
-      "remainingScope": "Replacement across recipients, layers and adaptive plans remains open. The source write checks its revision separately from the dependency preview. The preview cannot establish a recipient's right to use the replacement. Android end-user expiry messaging and deployed end-to-end behavior require separate evidence."
+      "implementationScope": "The source editor shows distinct profile IDs, indexed device/profile pairs and recorded layer references without listing recipients. It marks incomplete history and rechecks the summary before sending a confirmed disable request. An unchanged, saved personal draft can preview and replace exact source/profile pairs in its static graph after fresh reads of the draft, both sources and the active target snapshot. The console can stage all occurrences of one exact pair from a saved plan in the current device layer when both fields belong to that layer. Saving, publishing and disabling are separate actions. Existing sources can be disabled after expiry, including a bound source on a stopped Remnawave panel. The catalog protects committed static and adaptive references during feed updates, recovers historical references and checks profile eligibility again at publication. The console distinguishes expiry, revocation, exhausted quota and disablement.",
+      "remainingScope": "Replacement across recipients, inherited or split references and adaptive plans remains open. The source write checks its revision separately from the dependency preview. The preview cannot establish a recipient's right to use the replacement. Android end-user expiry messaging and deployed end-to-end behavior require separate evidence."
     },
     {
       "id": "EXT-01",
@@ -2252,13 +2254,18 @@
       "text": "По источнику поля сервер формирует правку соответствующего слоя политики. Нельзя загрузить плоский effective config поверх всех шаблонов: это уничтожило бы наследование. Когда требуется повысить локальную правку до шаблона, администратор явно выбирает переносимые поля; локальные счётчики, identity files и права конкретного устройства не переносятся.",
       "status": "partial",
       "evidence": [
+        "docs/control-catalog.md",
+        "web-tests/control-layer.spec.js",
+        "internal/chatweb/assets/control/app.js",
         "docs/layered-configuration.md",
         "internal/configuration/layers.go",
         "internal/configuration/layers_test.go",
         "internal/configuration/rebase_test.go",
         "internal/deviceprovisioning/layer_inventory.go",
         "internal/deviceprovisioning/layer_inventory_postgres_test.go"
-      ]
+      ],
+      "implementationScope": "The console checks field origin and re-reads both the assigned device and personal draft before staging a single profile substitution. The proposed change preserves the other layers, permissions, network mode and approval deadline.",
+      "remainingScope": "General server-generated edits from field provenance and broader field promotion still require acceptance."
     },
     {
       "id": "EDIT-06",

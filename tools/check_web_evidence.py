@@ -354,6 +354,11 @@ expected.update({
     'mobile source replacement requires complete matching dependencies and a clean personal draft',
     'mobile source replacement ignores stale clicks and late reads after switching drafts',
     'mobile source replacement clears private data when profile access is lost',
+    'phone stages one exact profile replacement across both device tags without writes',
+    'phone blocks profile transfer before reads for a mismatched layer or dirty editor',
+    'phone stops profile transfer on stale dependencies profiles or device ownership',
+    'phone clears profile transfer data after access is revoked',
+    'phone discards a late profile transfer after leaving publication',
 })
 assert len(cases) >= 79
 assert expected <= {c.get('name') for c in cases}, 'Required browser scenarios missing'
