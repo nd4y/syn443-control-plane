@@ -30,6 +30,27 @@ class AdaptiveEvidenceTest(unittest.TestCase):
                 for invalid in (missing, wrong):
                     with self.assertRaises(AssertionError):
                         self.check(invalid, 'core')
+    def test_numeric_mesh_resolvers_require_compilation_and_issuance(self):
+        names = {name for name in REQUIRED['core'] if name.startswith((
+            'TestMeshDNSNumericResolverSelectorCoverage',
+            'TestPreparedStaticMeshDNSFollowsNumericResolverSelectors',
+            'TestAdaptiveIssuedMeshDNSNumericSelector',
+        ))}
+        self.assertEqual(len(names), 29)
+        rows = self.rows('core')
+        for name in sorted(names):
+            with self.subTest(case=name):
+                package = REQUIRED['core'][name]
+                expected = 'enrollment' if name.startswith('TestPrepared') else 'configuration'
+                self.assertEqual(package, 'github.com/nd4y/syn443-control-plane/internal/' + expected)
+                other = 'configuration' if expected == 'enrollment' else 'enrollment'
+                wrong = package.rsplit('/', 1)[0] + '/' + other
+                for invalid in (
+                    [row for row in rows if row.get('Test') != name],
+                    [dict(row, Package=wrong) if row.get('Test') == name else row for row in rows],
+                ):
+                    with self.assertRaises(AssertionError):
+                        self.check(invalid, 'core')
     def test_package_failure_or_missing_completion_cannot_be_green(self):
         for stage in REQUIRED:
             rows=self.rows(stage)
