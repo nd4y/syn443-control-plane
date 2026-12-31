@@ -1274,6 +1274,18 @@ jobs:
           status=$(timeout 2s env SYN443_LOCAL_TRIAL_CONFIG_OWNER_FILE=/missing-config SYN443_LOCAL_TRIAL_POLICY_OWNER_FILE=/missing-policy "$owner" 2>&1) || code=$?
           test "$code" = 1
           test "$status" = trial_owner_unavailable
+          reader="$RUNNER_TEMP/syn443-local-trial-reader"
+          go build -trimpath -ldflags='-s -w -buildid=' -o "$reader" ./cmd/local-trial-reader
+          test -x "$reader"
+          timeout 2s env -u SYN443_LOCAL_TRIAL_DELIVERY_FILE "$reader"
+          code=0
+          status=$(timeout 2s env SYN443_LOCAL_TRIAL_DELIVERY_FILE=/missing-reader "$reader" 2>&1) || code=$?
+          test "$code" = 1
+          test "$status" = trial_reader_unavailable
+          code=0
+          status=$(timeout 2s env -u SYN443_LOCAL_TRIAL_DELIVERY_FILE "$reader" extra 2>&1) || code=$?
+          test "$code" = 2
+          test "$status" = trial_reader_unavailable
       - name: Verify and scan the bundled console assets
         run: |
           test -s internal/chatweb/assets/control/ui/console.js

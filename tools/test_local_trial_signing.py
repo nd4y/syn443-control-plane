@@ -79,6 +79,38 @@ class TrialSigningEvidenceTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((root / name).read_bytes())
 
+    def test_delivery_reader_needs_both_roles_and_its_private_listener(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            path = target / 'cmd/local-trial-reader/main.go'
+            original = path.read_text(encoding='utf-8')
+            verify_source(target)
+            for before, after in (
+                ('readerTrust(admissionRoots, in)', 'true'),
+                ('LocalTrialPublisherPreflight(ctx, in.Store.DB, "reader")', 'LocalTrialPublisherPreflight(ctx, in.Store.DB, "policy")'),
+                ('!audit', 'false'),
+                ('layers.DB, in.Epoch, admissionRoots', 'in.Store.DB, in.Epoch, admissionRoots'),
+                ('cc.LayerStore(ctx, control.DB, false)', 'cc.LayerStore(ctx, db.DB, false)'),
+                ('NewLocalTrialRouter(control, open)', 'NewLocalTrialRouter(control, nil)'),
+                ('NewLocalTrialDeliveryServer(router, clock, roots, cert, clientPin)', 'NewLocalTrialDeliveryServer(router, clock, roots, cert)'),
+                ('ServePrivate(ctx, i.Listen, server, listen)', 'ServePrivate(ctx, i.Listen, other, listen)'),
+            ):
+                self.assertEqual(1, original.count(before), before)
+                path.write_text(original.replace(before, after), encoding='utf-8')
+                with self.subTest(binding=before), self.assertRaises(AssertionError):
+                    verify_source(target)
+            for extra in ('var extra = newReaderServer', 'var extra = deviceprovisioning.NewLocalTrialReaderFactory',
+                          'var extra = deviceprovisioning.NewLocalTrialDeliveryServer', 'func init() {}'):
+                path.write_text(original + '\n' + extra + '\n', encoding='utf-8')
+                with self.subTest(extra=extra), self.assertRaises(AssertionError):
+                    verify_source(target)
+            path.write_text(original, encoding='utf-8')
+            second = target / 'cmd/local-trial-reader/other.go'
+            second.write_text('package main\nvar extra = newReaderServer\n', encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                verify_source(target)
+
     def test_owner_requires_exact_preflight_role_key_and_private_listener(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)
@@ -450,7 +482,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                 verify_source(target)
 
     def test_old_and_new_hosted_invocations_are_additive_and_mandatory(self):
-        self.assertEqual({'ordinary': 42, 'postgres': 37},
+        self.assertEqual({'ordinary': 51, 'postgres': 40},
                          {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()})
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)

@@ -418,6 +418,37 @@ available only after both preparation clients are installed. Any error
 aborts startup. Disable the option by removing its setting and restarting
 Control. Preserve the epoch and receipt history during rollback.
 
+## Private delivery process
+
+Build `cmd/local-trial-reader` from the same commit as the API services.
+Set `SYN443_LOCAL_TRIAL_DELIVERY_FILE` only for this process. Without a file
+the command exits successfully and serves nothing. With a file it requires
+no arguments and rejects an incomplete installation before opening a port.
+
+The owner-only document has four members. Use `schemaVersion` 1,
+`purpose` equal to `delivery`, the shared `node` format described above and
+a separate `controlFile`. That file contains only `database`, a DSN for
+`syn443_control_api`. The node publisher must use `syn443_identity_publisher`.
+The two connections must name the same database, host and port, including
+fallbacks. They must use distinct files and pools. The control role resolves
+the existing admission and checks audit entries. The publisher role reads
+the existing CONFIG projection, clock and issued POLICY permit. The process
+has no CONFIG or POLICY signing key, approval endpoint or grant installer.
+The database roles retain their existing rights. Keep both credentials
+private and mount only the inputs for this instance.
+
+Configure the inbound peer pin for Enrollment. The outgoing baseline client
+uses its own identity and a separately pinned verifier. Use a private
+listener and keep it outside the public gateway. A delivery still needs a
+fresh authenticated request, a valid epoch and evidence from both owners.
+There is no public management path on this port. A missing SQL privilege,
+a mismatched root, an expired certificate or a revoked epoch prevents startup.
+
+Actions builds the private command for checks only. Deployment needs the
+matching runtime files and explicit opt-in on Enrollment and Control. To
+stop new reads, disable the opt-in on those clients first and then stop
+this listener. Keep the existing audit and recovery records.
+
 ## Trial reader startup
 
 Enrollment keeps its existing API when SYN443_LOCAL_TRIAL_READER_CONFIG
