@@ -128,7 +128,89 @@ CONTROL_BINDINGS = (
     '\tif service.EnableLocalTrialPreflight(check) != nil ||\n',
     '\t\tservice.InstallLocalTrialPreparation(trial.config, trial.policy) != nil || check.Err() != nil {\n',
 )
+READER_COMMAND = 'cmd/local-trial-reader/main.go'
 STARTUP_BLOCKS = {
+    READER_COMMAND: (
+        "const readerEnvironment = \"SYN443_LOCAL_TRIAL_DELIVERY_FILE\"\n",
+        "func readerTrust(roots map[string]*ecdsa.PublicKey, in deviceprovisioning.LocalTrialOwnerInputs) bool {\n"
+        "\tif len(roots) == 0 || len(roots) != len(in.AdmissionRoots) {\n"
+        "\t\treturn false\n"
+        "\t}\n"
+        "\tfor kid, key := range roots {\n"
+        "\t\tif key == nil || in.AdmissionRoots[kid] == nil || !key.Equal(in.AdmissionRoots[kid]) {\n"
+        "\t\t\treturn false\n"
+        "\t\t}\n"
+        "\t\tfor _, set := range []map[string]*ecdsa.PublicKey{in.ConfigRoots, in.PolicyRoots} {\n"
+        "\t\t\tfor _, other := range set {\n"
+        "\t\t\t\tif other == nil || key.Equal(other) {\n"
+        "\t\t\t\t\treturn false\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\treturn true\n"
+        "}\n",
+        "func newReaderServer(ctx context.Context, cc deviceprovisioning.ConfigurationRuntimeConfig, layers *enrollment.Store,\n"
+        "\tin deviceprovisioning.LocalTrialOwnerInputs, clock func(context.Context) (time.Time, error), roots *x509.CertPool,\n"
+        "\tcert tls.Certificate, clientPin [sha256.Size]byte) (*http.Server, error) {\n"
+        "\tif ctx == nil || ctx.Err() != nil || layers == nil || layers.DB == nil || in.Store == nil ||\n"
+        "\t\tin.Store.DB == nil || in.Store.DB == layers.DB || in.Sources == nil || in.Sources.DB != in.Store.DB ||\n"
+        "\t\tin.Verifier == nil || in.Epoch == nil || in.Baseline == nil || clock == nil || cc.ConfigurationRequestVersion != 2 ||\n"
+        "\t\tin.Origin != cc.ControlOrigin || in.AssuranceACR != cc.AssuranceACR {\n"
+        "\t\treturn nil, enrollment.ErrDenied\n"
+        "\t}\n"
+        "\tadmissionRoots, err := cc.PublicRoots()\n"
+        "\tif err != nil || !readerTrust(admissionRoots, in) {\n"
+        "\t\treturn nil, enrollment.ErrDenied\n"
+        "\t}\n"
+        "\t// Resolving an existing admission and both audit records requires a\n"
+        "\t// separate table grant in addition to the definer and publisher grants.\n"
+        "\tvar audit bool\n"
+        "\tif err := layers.DB.QueryRowContext(ctx, \"SELECT pg_catalog.has_table_privilege(current_user, 'public.catalog_audit', 'SELECT')\").Scan(&audit); err != nil || !audit {\n"
+        "\t\treturn nil, enrollment.ErrDenied\n"
+        "\t}\n"
+        "\tif deviceprovisioning.LocalTrialPublisherPreflight(ctx, in.Store.DB, \"reader\") != nil {\n"
+        "\t\treturn nil, enrollment.ErrDenied\n"
+        "\t}\n"
+        "\tadmission, err := deviceprovisioning.NewLocalTrialAdmissionControl(ctx, layers.DB, in.Epoch, admissionRoots)\n"
+        "\tif err != nil {\n"
+        "\t\treturn nil, enrollment.ErrDenied\n"
+        "\t}\n"
+        "\tcontrol := &deviceprovisioning.ConfigurationControl{Store: layers, Verifier: in.Verifier, Origin: cc.ControlOrigin,\n"
+        "\t\tAssuranceACR: cc.AssuranceACR, ConfigurationRequestVersion: cc.ConfigurationRequestVersion, LocalTrialAdmission: admission}\n"
+        "\tif control.EnableLocalTrialPreflight(ctx) != nil {\n"
+        "\t\treturn nil, enrollment.ErrDenied\n"
+        "\t}\n"
+        "\topen, err := deviceprovisioning.NewLocalTrialReaderFactory(ctx, control, in.Store, in.Sources, in.Baseline, in.Scope, in.ConfigRoots, in.PolicyRoots)\n"
+        "\tif err != nil {\n"
+        "\t\treturn nil, enrollment.ErrDenied\n"
+        "\t}\n"
+        "\trouter, err := deviceprovisioning.NewLocalTrialRouter(control, open)\n"
+        "\tif err != nil || ctx.Err() != nil {\n"
+        "\t\treturn nil, enrollment.ErrDenied\n"
+        "\t}\n"
+        "\tserver, err := deviceprovisioning.NewLocalTrialDeliveryServer(router, clock, roots, cert, clientPin)\n"
+        "\tif err != nil || server == nil || ctx.Err() != nil {\n"
+        "\t\treturn nil, enrollment.ErrDenied\n"
+        "\t}\n"
+        "\treturn server, nil\n"
+        "}\n",
+        "\tcc := i.Publisher.Configuration\n",
+        "\tdb, err := catalog.OpenStore(catalog.RuntimeConfig{Database: i.Publisher.Database, EncryptionKey: cc.SourceEncryptionKey})\n",
+        "\tcontrol, err := catalog.OpenStore(controlDB)\n",
+        "\tlayers, err := cc.LayerStore(ctx, control.DB, false)\n",
+        "\tin := i.Inputs\n",
+        "\tin.Store, err = cc.LayerStore(ctx, db.DB, true)\n",
+        "\tin.Sources, err = cc.SourceStore(ctx, db.DB)\n",
+        "\tin.Verifier, err = cc.AdminVerifier(ctx, nil)\n",
+        "\tserver, err := newReaderServer(ctx, cc, layers, in, clock, i.ClientRoots, i.Server, i.ClientPin)\n",
+        "\tpath := getenv(readerEnvironment)\n",
+        "\ti, control, err := loadReader(start, path, at, read)\n",
+        "\tserver, release, err := open(start, i, control, clock)\n",
+        "\tif _, err := i.Inputs.Epoch(start); err != nil || start.Err() != nil {\n",
+        "\treturn trialtransport.ServePrivate(ctx, i.Listen, server, listen)\n",
+        "\tif runReader(ctx, getenv, enrollment.PrivateFile, time.Now, openReader, (&net.ListenConfig{}).Listen) != nil {\n",
+    ),
     CONTROL_MAIN: (
         '\tconfigurationPath := os.Getenv("SYN443_CONFIGURATION_CONFIG")\n'
         '\ttrial, e := loadControlTrial(ctx, os.Getenv(controlTrialEnvironment), configurationPath, c, enrollment.PrivateFile, time.Now())\n'
@@ -221,7 +303,7 @@ STARTUP_DECLARATIONS = {
 
 
 def verify_startup_wiring(relative, source):
-    """Only the explicit, complete Enrollment and Control startup paths may install a trial."""
+    """Require a complete opt-in path in each process that installs a trial reader or authority."""
     control = relative in (CONTROL_MAIN, CONTROL_ENTRY)
     if relative in (STARTUP_ENTRY, CONTROL_ENTRY):
         lines = source.splitlines(keepends=True)
@@ -233,7 +315,7 @@ def verify_startup_wiring(relative, source):
             previous = position
     blocks = STARTUP_BLOCKS.get(relative, ())
     previous = -1
-    owner = 'Control' if control else 'Enrollment'
+    owner = 'Reader' if relative == READER_COMMAND else 'Control' if control else 'Enrollment'
     for block in blocks:
         assert source.count('\n' + block) == 1 and source.count(block) == 1, f'Expected one exact {owner} startup block'
         position = source.index(block)
@@ -251,7 +333,13 @@ def verify_startup_wiring(relative, source):
     assert not re.search(r'\b(?:InstallLocalTrial(?:BootstrapWitness|Witness|Delivery|Preparation)|NewLocalTrial(?:AdmissionControl|DeliveryClient|PreparationClients)|EnableLocalTrialPreflight)\b',
                          source), 'Unexpected runtime installation'
     assert not re.search(r'\bLocalTrialAdmission\s*(?:[,:]|=(?!=))', source), 'Unexpected trial admission assignment'
+    assert not re.search(r'\b(?:newReaderServer|readerEnvironment|readerTrust|SYN443_LOCAL_TRIAL_DELIVERY_FILE)\b',
+                         source), 'Unexpected delivery process binding'
+    if relative.startswith('cmd/local-trial-reader/'):
+        assert not re.search(r'\b(?:init|Sign|SignCompact|Approve|Publish|Issue|RetainFirst|Seal|ExecContext|ServePrivate|ServeTLS|ListenAndServe)\s*\(',
+                             source), 'Unexpected delivery process effect'
     if relative.startswith('cmd/'):
+        assert not re.search(r'\bNewLocalTrialRouter\b', source), 'Unexpected delivery router'
         assert not re.search(r'\bLocalTrialAdmission\b|\.\s*ControlAction\b|\bConfigurationControl\s*\{|\bapi\s*\.\s*Configurations\s*=(?!=)', source), 'Unexpected Control service wiring'
     if relative == CONTROL_ENTRY:
         assert not re.search(r'\breturn\s+service\b|\bfunc\s+init\s*\(', source), 'Unexpected trial service exposure'
@@ -260,7 +348,7 @@ def verify_startup_wiring(relative, source):
 
 def verify_startup_files(root):
     for path in STARTUP_BLOCKS:
-        owner = 'Control' if path in (CONTROL_MAIN, CONTROL_ENTRY) else 'Enrollment'
+        owner = 'Reader' if path == READER_COMMAND else 'Control' if path in (CONTROL_MAIN, CONTROL_ENTRY) else 'Enrollment'
         assert (root / path).is_file(), f'Missing trial {owner} startup'
 
 

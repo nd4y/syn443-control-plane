@@ -6,7 +6,7 @@ import re
 
 from check_local_trial_admission import (
     CONTROL_ENTRY, DELIVERY_CLIENT_DECLARATION, PREPARATION_CLIENT_DECLARATION, PREPARATION_INSTALL_DECLARATION,
-    STARTUP_ENTRY, verify_startup_files, verify_startup_wiring,
+    READER_COMMAND, STARTUP_ENTRY, verify_startup_files, verify_startup_wiring,
 )
 from check_local_trial_retention import FACTORY_ENTRY, FACTORY_RETENTION, verify_retention_wiring
 
@@ -49,6 +49,19 @@ FACTORY_BINDINGS = (
 )
 REQUIRED = {
     'ordinary': {
+        'cmd/local-trial-reader/config_test.go': frozenset((
+            'TestLocalTrialReaderStartupLoadsSeparatedReadOnlyInputs',
+            'TestLocalTrialReaderStartupRejectsMixedDatabaseTargets',
+            'TestLocalTrialReaderStartupRejectsDuplicateAndExtraFields',
+            'TestLocalTrialReaderStartupRejectsSharedPathsAndKeys',
+            'TestLocalTrialReaderStartupClearsFailedReadsAndStopsOnCancellation',
+        )),
+        'cmd/local-trial-reader/main_test.go': frozenset((
+            'TestLocalTrialReaderStartupCommandIsExplicitAndRedacted',
+            'TestLocalTrialReaderStartupStopsBeforeOpenOnInvalidInput',
+            'TestLocalTrialReaderStartupRechecksTrustBeforeListening',
+            'TestLocalTrialReaderStartupReleasesAfterListenerShutdown',
+        )),
         'cmd/local-trial-owner/main_test.go': frozenset((
             'TestTrialOwnerCommandRequiresOneExplicitFile',
             'TestTrialOwnerCommandLoadsOnlyDeclaredKeyAndLiveEpoch',
@@ -121,6 +134,11 @@ REQUIRED = {
         )),
     },
     'postgres': {
+        'cmd/local-trial-reader/main_postgres_test.go': frozenset((
+            'TestLocalTrialReaderStartupRequiresBothRolesPostgres',
+            'TestLocalTrialReaderStartupRejectsReboundInstallationPostgres',
+            'TestLocalTrialReaderStartupServesOnlyPrivateReadsPostgres',
+        )),
         'cmd/local-trial-owner/main_postgres_test.go': frozenset((
             'TestLocalTrialOwnerStartupRequiresExplicitUpgradePostgres',
             'TestLocalTrialOwnerStartupBindsPrivateRolesPostgres',
@@ -284,6 +302,8 @@ def verify_source(root):
     assert (root / OWNER_ENTRY).read_text(encoding='utf-8').count(OWNER_DDL) == 1, 'Expected one explicit POLICY owner upgrade'
     assert (root / 'tools/test_invitations.sh').read_text(encoding='utf-8').count(
         'LocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1, 'Missing POLICY owner upgrade test'
+    assert (root / 'tools/test_invitations.sh').read_text(encoding='utf-8').count(
+        "-run '^TestLocalTrialReaderStartup.*Postgres$' ./cmd/local-trial-reader") == 1, 'Missing delivery process role checks'
     assert (root / READER_ENTRY).is_file(), 'Missing independent trial reader'
     assert (root / FACTORY_ENTRY).is_file(), 'Missing trial owner factories'
     assert (root / PREPARATION_COMMAND).is_file(), 'Missing private owner process'
@@ -296,7 +316,7 @@ def verify_source(root):
         relative = path.relative_to(root).as_posix()
         source = verify_preparation_command(relative, path.read_text(encoding='utf-8'))
         # Exempt only the verified blocks, retaining every other owner and listener check.
-        preparation = verify_startup_wiring(relative, source) if relative in (STARTUP_ENTRY, CONTROL_ENTRY) else source
+        preparation = verify_startup_wiring(relative, source) if relative in (STARTUP_ENTRY, CONTROL_ENTRY, READER_COMMAND) else source
         for binding in PREPARATION.get(relative, ()):
             assert source.splitlines().count(binding) == 1, 'Expected one exact preparation declaration'
             preparation = preparation.replace(binding, '', 1)
@@ -306,6 +326,9 @@ def verify_source(root):
         assert not re.search(r'\b(?:InstallLocalTrialPreparation|NewLocalTrial(?:Config|Policy)Preparation|NewLocalTrialPreparation(?:Server|Clients)|NewLocalTrialDelivery(?:Server|Client))\b',
                              preparation), 'Trial preparation unexpectedly installed'
         verify_read_wiring(relative, source)
+        if relative == READER_COMMAND:
+            # Remove only the startup blocks whose exact order was checked above.
+            source = preparation
         # Only the reviewed, explicit owner command can install both definitions.
         # All other references in the same file remain subject to every check.
         if relative == OWNER_ENTRY:
@@ -372,6 +395,7 @@ def verify_source(root):
     workflow = (root / '.github/workflows/ci.yml').read_text(encoding='utf-8')
     for marker in (
         'python3 tools/check_local_trial_signing.py exit-country-core-tests.jsonl --stage ordinary --coverage coverage.out',
+        'go build -trimpath -ldflags=\'-s -w -buildid=\' -o "$reader" ./cmd/local-trial-reader',
         'python3 tools/check_local_trial_signing.py exit-country-postgres-tests.jsonl --stage postgres',
         "python3 -m unittest discover -s tools -p 'test_local_trial_signing.py'",
         'python3 tools/check_local_trial_config.py exit-country-core-tests.jsonl --stage ordinary',
