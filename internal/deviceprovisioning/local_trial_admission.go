@@ -132,6 +132,19 @@ func localTrialSQLFailure(err error) error {
 	return enrollment.ErrUnavailable
 }
 
+// The transaction clock adds two whole-millisecond values. Truncating the
+// absolute observation separately can carry a fractional millisecond from
+// the anchor, placing the request ahead of the authority clock.
+func localTrialRequestedAtMs(anchor, observed time.Time) (int64, error) {
+	if observed.Before(anchor) {
+		return 0, enrollment.ErrDenied
+	}
+	if observed.Sub(anchor) >= 15*time.Second {
+		return 0, enrollment.ErrUnavailable
+	}
+	return anchor.UnixMilli() + observed.Sub(anchor).Milliseconds(), nil
+}
+
 func (c *ConfigurationControl) requestLocalTrialAdmission(parent context.Context, receipt invitation.Receipt, current func() time.Time) (any, error) {
 	if c.LocalTrialAdmission == nil {
 		return nil, enrollment.ErrDenied
@@ -174,9 +187,13 @@ func (c *ConfigurationControl) requestLocalTrialAdmission(parent context.Context
 		return nil, enrollment.ErrDenied
 	}
 	recipient := preview.Recipients[0]
+	requestedAt, err := localTrialRequestedAtMs(anchor, current())
+	if err != nil {
+		return nil, err
+	}
 	q := map[string]any{"id": scope.id, "actor": scope.actor, "requestId": scope.requestID, "bodyHash": scope.bodyHash, "intentHash": scope.intentHash,
 		"witnessId": input.WitnessID, "previewId": input.PreviewID, "previewHash": input.PreviewHash, "trialId": input.TrialID,
-		"jkt": scope.proof.Thumbprint, "jti": scope.proof.Claims.Jti, "epoch": epoch, "authorityUntilMs": scope.until, "requestedAtMs": current().UnixMilli()}
+		"jkt": scope.proof.Thumbprint, "jti": scope.proof.Claims.Jti, "epoch": epoch, "authorityUntilMs": scope.until, "requestedAtMs": requestedAt}
 	q["previewDevice"] = recipient.Device
 	q["previewOwner"] = recipient.Owner
 	q["previewKey"] = recipient.Thumbprint

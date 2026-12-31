@@ -7,19 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/deviceprovisioning"
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
-	"github.com/nd4y/syn443-control-plane/internal/supportdiagnostic/contract"
+	"github.com/nd4y/syn443-control-plane/internal/trialtransport"
 )
 
 var errUnavailable = errors.New("route_activation_unavailable")
@@ -27,19 +25,12 @@ var errUnavailable = errors.New("route_activation_unavailable")
 // This clock never updates identity_clock. The SQL adapter separately rejects
 // a durable floor ahead of this process, and every operation advances deadlines.
 func ownedClock(now func() time.Time) enrollment.RouteDiagnosticActivationClock {
-	var mu sync.Mutex
-	var last time.Time
+	clock := trialtransport.Clock(now)
 	return func(ctx context.Context) (time.Time, error) {
-		if ctx == nil || ctx.Err() != nil || now == nil {
+		at, err := clock(ctx)
+		if err != nil {
 			return time.Time{}, errUnavailable
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		at := now()
-		if ctx.Err() != nil || at.Before(time.UnixMilli(1)) || at.After(time.UnixMilli(contract.MaxInteger-900000)) || !last.IsZero() && at.UnixMilli() < last.UnixMilli() {
-			return time.Time{}, errUnavailable
-		}
-		last = at
 		return at, nil
 	}
 }
@@ -131,53 +122,10 @@ func run(ctx context.Context, path string, read func(string, int64) ([]byte, err
 }
 
 func servePrivate(ctx context.Context, address string, server *http.Server, listen listenerFactory) error {
-	// The existing handler exposes only its closed internal method; TLS request
-	// errors, client identifiers and panic details are not emitted to stdout/logs.
-	server.ErrorLog = log.New(io.Discard, "", 0)
-	server.BaseContext = func(net.Listener) context.Context { return ctx }
-	bind, cancel := context.WithTimeout(ctx, 2*time.Second)
-	listener, err := listen(bind, "tcp", address)
-	late := bind.Err() != nil
-	cancel()
-	if err != nil || late {
-		if listener != nil {
-			listener.Close()
-		}
+	if trialtransport.ServePrivate(ctx, address, server, listen) != nil {
 		return errUnavailable
 	}
-	if listener == nil {
-		return errUnavailable
-	}
-	defer listener.Close()
-	if listener.Addr().String() != address || !privateListen(listener.Addr().String()) {
-		return errUnavailable
-	}
-	if ctx.Err() != nil {
-		return errUnavailable
-	}
-	return serve(ctx, server, listener)
-}
-
-func serve(ctx context.Context, server *http.Server, listener net.Listener) error {
-	finished := make(chan error, 1)
-	go func() { finished <- server.ServeTLS(listener, "", "") }()
-	select {
-	case err := <-finished:
-		_ = server.Close()
-		if errors.Is(err, http.ErrServerClosed) && ctx.Err() != nil {
-			return nil
-		}
-		return errUnavailable
-	case <-ctx.Done():
-		stop, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = server.Shutdown(stop)
-		cancel()
-		_ = server.Close()
-		// Close synchronously unblocks the owned ServeTLS call. No background
-		// shutdown goroutine survives a bind/serve error or normal process exit.
-		<-finished
-		return nil
-	}
+	return nil
 }
 
 func selectStartupConfiguration(getenv func(string) string) (path string, baseline bool, err error) {

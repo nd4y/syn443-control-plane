@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
-	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/enrollment"
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 	"github.com/nd4y/syn443-control-plane/internal/supportstatusauthority"
+	"github.com/nd4y/syn443-control-plane/internal/trialtransport"
 )
 
 const configEnvironment = "SYN443_ROUTE_ACTIVATION_CONFIG"
@@ -69,9 +69,7 @@ func privatePath(value string) bool {
 	return len(value) > 0 && len(value) <= 4096 && filepath.IsAbs(value) && filepath.Clean(value) == value && strings.IndexByte(value, 0) < 0
 }
 func privateListen(value string) bool {
-	address, err := netip.ParseAddrPort(value)
-	return err == nil && address.Port() != 0 && address.String() == value && address.Addr().Zone() == "" && !address.Addr().Is4In6() &&
-		(address.Addr().IsLoopback() || address.Addr().IsPrivate())
+	return trialtransport.PrivateListen(value)
 }
 func pin(value string) ([sha256.Size]byte, bool) {
 	var result [sha256.Size]byte

@@ -1,5 +1,5 @@
 // Package trialtransport reads bounded, owner-controlled files for the private
-// trial clients. It has no access to an application database or signing key.
+// trial endpoints. It has no access to an application database or policy signing key.
 package trialtransport
 
 import (
@@ -20,7 +20,7 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/identity"
 )
 
-// Paths requires distinct, clean absolute names for every input of a client.
+// Paths requires distinct, clean absolute names for every endpoint input.
 func Paths(paths ...string) bool {
 	seen := map[string]bool{}
 	for _, p := range paths {
@@ -95,7 +95,16 @@ func trialSinglePEM(data []byte, label string) (*pem.Block, error) {
 // ClientTLS binds one private client identity to one or two independently
 // pinned servers. Server trust is never inferred from the client issuer.
 func ClientTLS(ctx context.Context, read func(string, int64) ([]byte, error), caPath, certPath, keyPath string, now time.Time, pins ...[sha256.Size]byte) (*x509.CertPool, tls.Certificate, error) {
+	return endpointTLS(ctx, read, caPath, certPath, keyPath, now, x509.ExtKeyUsageClientAuth, pins...)
+}
+
+// Trust applies only to the peer. Keep each local identity bound to a single
+// role, even when both endpoint types are installed on the same host.
+func endpointTLS(ctx context.Context, read func(string, int64) ([]byte, error), caPath, certPath, keyPath string, now time.Time, usage x509.ExtKeyUsage, pins ...[sha256.Size]byte) (*x509.CertPool, tls.Certificate, error) {
 	fail := func() (*x509.CertPool, tls.Certificate, error) { return nil, tls.Certificate{}, identity.ErrInvalid }
+	if usage != x509.ExtKeyUsageClientAuth && usage != x509.ExtKeyUsageServerAuth {
+		return fail()
+	}
 	if now.IsZero() || !Paths(caPath, certPath, keyPath) || len(pins) < 1 || len(pins) > 2 {
 		return fail()
 	}
@@ -136,7 +145,8 @@ func ClientTLS(ctx context.Context, read func(string, int64) ([]byte, error), ca
 	}
 	leaf, err := x509.ParseCertificate(leafBlock.Bytes)
 	if err != nil || leaf.IsCA || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) ||
-		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth || len(leaf.UnknownExtKeyUsage) != 0 ||
+		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != usage || len(leaf.UnknownExtKeyUsage) != 0 ||
+		(usage == x509.ExtKeyUsageServerAuth && !hasServerSAN(leaf)) ||
 		leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 || leaf.KeyUsage&x509.KeyUsageCertSign != 0 ||
 		bytes.Equal(ca.RawSubjectPublicKeyInfo, leaf.RawSubjectPublicKeyInfo) ||
 		seen[sha256.Sum256(leaf.RawSubjectPublicKeyInfo)] {
