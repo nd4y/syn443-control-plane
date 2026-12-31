@@ -55,6 +55,23 @@ graph. It does not expand the supported subscription format. A compiled
 policy is only one part of acceptance. The device still needs end-to-end
 checks for overlay name resolution, route selection and network changes.
 
+## Numeric DNS through NetBird selectors
+
+An explicit domain on a DNS rule needs private coverage if any selection
+can reach the mesh. To prove that coverage, every leaf in its resolver
+path must lead to the same NetBird exit. A numeric server behind a
+one-member alias qualifies. A mixed selector can choose a physical exit,
+even if it starts on the mesh. Native SDK DNS still requires a direct
+reference to the NetBird outbound.
+
+The core gate checks 29 outcomes for this distinction. Source compilation,
+static issuance and adaptive validation must agree. Cases include query-type
+limits, a public HTTPS exception before the private zone, an independent
+control, default resolvers, hostname bootstrap and nested alternatives.
+Accepted static engine bytes must remain identical. These checks cover
+resolver selection. They do not prove numeric application traffic after
+the response or a real device handover.
+
 ## Managed NetBird recovery
 
 The enrollment release gate requires the actual SQL roles and a TLS provider

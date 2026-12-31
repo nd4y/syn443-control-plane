@@ -1057,9 +1057,13 @@
         "internal/configuration/netbird_test.go",
         "internal/enrollment/netbird_configuration_postgres_test.go",
         "internal/configuration/adaptive_dns_test.go",
-        "tools/check_adaptive_runtime_evidence.py"
+        "tools/check_adaptive_runtime_evidence.py",
+        "internal/configuration/netbird_dns_scope.go",
+        "internal/configuration/netbird_dns_scope_test.go",
+        "internal/enrollment/configuration_authority_test.go",
+        "tools/test_adaptive_runtime_evidence.py"
       ],
-      "implementationScope": "Direct-first SDK/strict VLESS detour, local identity and bounded roster/probes. Compiler and issuance checks require resolvers independent of adaptive groups, including chains, selectors and XHTTP download detours.",
+      "implementationScope": "Direct-first SDK/strict VLESS detour, local identity and bounded roster/probes. Compiler and issuance checks require resolvers independent of adaptive groups, including chains, selectors and XHTTP download detours. Private DNS declarations follow all reachable mesh choices. A numeric resolver proves coverage only when all selector alternatives end on the same NetBird exit.",
       "remainingScope": "Live assigned-zone updates, DNS failure and route selection on devices, overlap warnings and Wi-Fi/cellular transitions remain open."
     },
     {

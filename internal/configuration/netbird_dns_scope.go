@@ -88,6 +88,7 @@ func meshDNSCovered(target meshName, rules []meshDNSRule, privateDefault bool) b
 func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 	tag := ""
 	parents := map[string][]string{}
+	unproven := map[string]int{}
 	for _, raw := range graph.Outbounds {
 		var node struct {
 			Type    string   `json:"type"`
@@ -98,6 +99,7 @@ func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 			return ErrInvalid
 		}
 		if node.Type == "selector" || node.Type == "urltest" {
+			unproven[node.Tag] = len(node.Members)
 			for _, member := range node.Members {
 				parents[member] = append(parents[member], node.Tag)
 			}
@@ -124,9 +126,32 @@ func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 			}
 		}
 	}
+	// Reaching the overlay on one branch makes an explicit name private.
+	// To prove coverage every possible choice must end on that overlay.
+	// Promote each selector once, after proving all of its children. The
+	// work is bounded by the number of edges even for shared subgraphs.
+	only := map[string]bool{tag: true}
+	pending = []string{tag}
+	for i := 0; i < len(pending); i++ {
+		for _, parent := range parents[pending[i]] {
+			unproven[parent]--
+			if unproven[parent] == 0 {
+				only[parent] = true
+				pending = append(pending, parent)
+			}
+		}
+	}
 	private := func(id string) bool {
 		server, ok := settings.DNSServers[id]
-		return ok && server.Outbound == tag && (server.Transport == "netbird" || net.ParseIP(server.Address) != nil)
+		if !ok {
+			return false
+		}
+		if server.Transport == "netbird" {
+			// SDK DNS refers directly to an outbound, never a selector.
+			return server.Outbound == tag
+		}
+		// A resolver specified by name needs a separate system bootstrap.
+		return only[server.Outbound] && net.ParseIP(server.Address) != nil
 	}
 	protected := map[meshName]bool{}
 	for _, r := range settings.Rules {
@@ -139,7 +164,7 @@ func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 	rules := make([]meshDNSRule, 0, len(settings.DNSRules))
 	for _, r := range settings.DNSRules {
 		names := meshNames(r.HostMatch)
-		if private(r.Server) {
+		if server, ok := settings.DNSServers[r.Server]; ok && exits[server.Outbound] {
 			for _, n := range names {
 				protected[n] = true
 			}

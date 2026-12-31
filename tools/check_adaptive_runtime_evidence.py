@@ -36,6 +36,48 @@ for name in (*DNS_CASES, 'TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughRe
     REQUIRED['core'][name] = 'github.com/nd4y/syn443-control-plane/internal/configuration'
 
 
+# A DNS declaration can reach a mesh peer through a chain alias. Require
+# both the source and the actual issuance path, including every negative.
+MESH_NUMERIC = 'TestMeshDNSNumericResolverSelectorCoverage'
+MESH_PREPARED = 'TestPreparedStaticMeshDNSFollowsNumericResolverSelectors'
+MESH_ADAPTIVE = 'TestAdaptiveIssuedMeshDNSNumericSelector'
+for root, package, paths in (
+    (MESH_NUMERIC, 'configuration', (
+            'alias_all_types',
+            'alias_A_only',
+            'alias_A_private_final',
+            'nested_all_mesh',
+            'nested_A_AAAA_only',
+            'nested_private_final',
+            'nested_public_HTTPS_first',
+            'alias_system_bootstrap',
+            'mixed_direct_mesh_default',
+            'nested_mixed_exit_default',
+            'mixed_A_private_final',
+    )),
+    (MESH_PREPARED, 'enrollment', (
+            'physical_A_only',
+            'alias_all_types',
+            'alias_A_only',
+            'pool_A_only',
+            'pool_A_with_private_final',
+            'pool_private_first',
+            'pool_public_HTTPS_first',
+            'mixed_all_types',
+            'nested_mixed_all_types',
+            'named_private_pool',
+            'named_private_final',
+            'named_mixed_final',
+            'native_exact_peer',
+            'native_alias',
+            'native_private_pool',
+    )),
+    (MESH_ADAPTIVE, 'configuration', ()),
+):
+    for name in (root, *(root + '/' + child for child in paths)):
+        REQUIRED['core'][name] = 'github.com/nd4y/syn443-control-plane/internal/' + package
+
+
 def verify(lines, stage):
     assert stage in REQUIRED, 'Unknown evidence stage'
     required = REQUIRED[stage]

@@ -1,6 +1,7 @@
 package configuration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -131,5 +132,140 @@ func TestMeshDNSFollowsNestedSelectorsAndAliasButNotTransit(t *testing.T) {
 		if (err == nil) != (tag == "exit") {
 			t.Fatal("lost nested mesh selector or overblocked independent exit", tag, err)
 		}
+	}
+}
+
+func TestMeshDNSNumericResolverSelectorCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name, detour, final string
+		types               []string
+		exception           string
+		valid               bool
+	}{
+		{"alias_all_types", "alias", "system", nil, "", true},
+		{"alias_A_only", "alias", "system", []string{"A"}, "", false},
+		{"alias_A_private_final", "alias", "private", []string{"A"}, "", true},
+		{"nested_all_mesh", "nested", "system", nil, "", true},
+		{"nested_A_AAAA_only", "nested", "system", []string{"A", "AAAA"}, "", false},
+		{"nested_private_final", "nested", "home-dns", []string{"A"}, "", true},
+		{"nested_public_HTTPS_first", "nested", "home-dns", nil, "early", false},
+		{"alias_system_bootstrap", "alias", "system", nil, "bootstrap", false},
+		{"mixed_direct_mesh_default", "mixed", "system", nil, "", false},
+		{"nested_mixed_exit_default", "outer", "system", nil, "", false},
+		{"mixed_A_private_final", "mixed", "private", []string{"A"}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The only declaration of the private name is in DNS. The IP rule
+			// cannot make the coverage check pass by protecting the zone itself.
+			plan := netbirdPlan()
+			plan.Network.Rules[0].IPPrefixes = []string{"192.0.2.53/32"}
+			plan.Graph.Chains["alias"] = Chain{DialOrder: []string{"home"}}
+			plan.Graph.Balancers["nested"] = Balancer{Type: "selector", Members: []string{"alias", "home"}, Default: "alias"}
+			plan.Graph.Balancers["mixed"] = Balancer{Type: "selector", Members: []string{"nested", "direct"}, Default: "nested"}
+			plan.Graph.Balancers["outer"] = Balancer{Type: "selector", Members: []string{"exit", "nested"}, Default: "exit"}
+			server := DNSServer{Transport: "udp", Address: "192.0.2.53", Port: 53, Outbound: "exit"}
+			plan.Network.DNSServers["home-dns"] = server
+			plan.Network.DNSServers["private"] = DNSServer{Transport: "netbird", Outbound: "home"}
+			plan.Network.DNSFinal = tc.final
+			plan.Network.DNSRules[0].QueryTypes = tc.types
+			switch tc.exception {
+			case "early":
+				earlier := DNSRule{ID: "earlier", HostMatch: HostMatch{Domains: []string{"nas.home.example.invalid"}}, QueryTypes: []string{"HTTPS"}, Server: "system"}
+				plan.Network.DNSRules = append([]DNSRule{earlier}, plan.Network.DNSRules...)
+			case "bootstrap":
+				plan.Network.DNSServers["bootstrap"] = DNSServer{Transport: "tls", Address: "resolver.home.example.invalid", Port: 853, Outbound: "direct"}
+			}
+
+			// Hold every other byte of the issued DNS document constant. With an
+			// independent exit the synthetic DNS zone is not a mesh declaration.
+			resolve := defaultGraphResolver()
+			control, err := CompileNetworkPlan(t.Context(), plan, resolve)
+			var wire map[string]json.RawMessage
+			independent := []byte(`"detour":"exit"`)
+			if err != nil || json.Unmarshal(control.EngineConfig, &wire) != nil || ValidateStaticMeshDNS(wire) != nil || bytes.Count(wire["dns"], independent) != 1 {
+				t.Fatal("independent DNS control failed", err)
+			}
+			server.Outbound = tc.detour
+			plan.Network.DNSServers["home-dns"] = server
+			wire["dns"] = bytes.Replace(wire["dns"], independent, []byte(`"detour":"`+tc.detour+`"`), 1)
+
+			// Require both inputs to reach the scope validator. A malformed graph,
+			// unsupported transport or invalid DNS selector is not a negative proof.
+			graph, err := CompileGraph(plan.Graph, resolve)
+			if err != nil {
+				t.Fatal("invalid source graph", err)
+			}
+			if _, err := emitDNSServer("home-dns", server, graph); err != nil {
+				t.Fatal("invalid source resolver path", err)
+			}
+			issued, err := staticMeshDNSGraph(wire["outbounds"])
+			decoded := NetworkSettings{DNSServers: map[string]DNSServer{}}
+			if err != nil || adaptiveIssuedRoute(wire["route"], issued, &decoded) != nil || adaptiveIssuedDNS(wire["dns"], issued, &decoded) != nil ||
+				decoded.DNSServers["home-dns"].Outbound != tc.detour {
+				t.Fatal("issued resolver path did not round-trip", err)
+			}
+			var want error
+			if !tc.valid {
+				want = ErrInvalid
+			}
+			if validateMeshDNS(graph, plan.Network) != want || validateMeshDNS(issued, decoded) != want {
+				t.Fatal("source or issued mesh DNS scope differs from expected coverage")
+			}
+			compiled, err := CompileNetworkPlan(t.Context(), plan, resolve)
+			if err != want || ValidateStaticMeshDNS(wire) != want {
+				t.Fatal("unexpected compilation or issue outcome", err)
+			}
+			if !tc.valid {
+				if len(compiled.EngineConfig) != 0 {
+					t.Fatal("rejected DNS path left a partial policy")
+				}
+				return
+			}
+			var actual map[string]json.RawMessage
+			if json.Unmarshal(compiled.EngineConfig, &actual) != nil || !bytes.Equal(actual["dns"], wire["dns"]) || ValidateStaticMeshDNS(actual) != nil {
+				t.Fatal("compiler changed the approved resolver, order or query types")
+			}
+		})
+	}
+}
+
+func TestAdaptiveIssuedMeshDNSNumericSelector(t *testing.T) {
+	plan, profiles := adaptiveCompilerFixture(t, 1, "NON_RU")
+	plan.Graph.NetBird = managedNetBird()
+	plan.Graph.Chains["alias"] = Chain{DialOrder: []string{"home"}}
+	plan.Graph.Balancers["nested"] = Balancer{Type: "selector", Members: []string{"alias", "home"}, Default: "alias"}
+	plan.Graph.Balancers["mixed"] = Balancer{Type: "selector", Members: []string{"nested", "direct"}, Default: "nested"}
+	// The explicit mesh route requires a proof that every alternative of
+	// the DNS path stays private, independent of the current selection.
+	match := HostMatch{Domains: []string{"nas.home.example.invalid"}}
+	plan.Network.Rules = []RouteRule{{ID: "name", HostMatch: match, Action: "route", Outbound: "home"}}
+	server := DNSServer{Transport: "udp", Address: "192.0.2.53", Port: 53, Outbound: "nested"}
+	plan.Network.DNSServers = map[string]DNSServer{"resolver": server}
+	plan.Network.DNSRules = []DNSRule{{ID: "peer", HostMatch: match, Server: "resolver"}}
+	resolve := adaptiveCompilerResolver(profiles)
+	compiled, err := CompileNetworkPlan(t.Context(), plan, resolve)
+	private := []byte(`"detour":"nested"`)
+	if err != nil || bytes.Count(compiled.EngineConfig, private) != 1 || ValidateAdaptiveIssuedEngine(compiled.EngineConfig) != nil {
+		t.Fatal("all-mesh selector did not protect the requested name", err)
+	}
+	var doc struct {
+		Outbounds []json.RawMessage `json:"outbounds"`
+	}
+	if json.Unmarshal(compiled.EngineConfig, &doc) != nil || len(doc.Outbounds) == 0 {
+		t.Fatal("missing adaptive graph")
+	}
+	graph := CompiledGraph{Outbounds: doc.Outbounds}
+	if validateMeshDNS(graph, plan.Network) != nil {
+		t.Fatal("all-mesh control failed the scope check")
+	}
+	server.Outbound = "mixed"
+	plan.Network.DNSServers["resolver"] = server
+	if validateMeshDNS(graph, plan.Network) != ErrInvalid {
+		t.Fatal("scope check accepted the direct alternative")
+	}
+	rejected, err := CompileNetworkPlan(t.Context(), plan, resolve)
+	altered := bytes.Replace(compiled.EngineConfig, private, []byte(`"detour":"mixed"`), 1)
+	if err != ErrInvalid || len(rejected.EngineConfig) != 0 || ValidateAdaptiveIssuedEngine(altered) != ErrInvalid {
+		t.Fatal("a mixed DNS selector could use an independent exit", err)
 	}
 }

@@ -351,3 +351,81 @@ func TestPreparedStaticMeshKeepsLegacyIPOnlyAndRejectsPartialDNS(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedStaticMeshDNSFollowsNumericResolverSelectors(t *testing.T) {
+	// Keep every outbound in both positive and negative documents. The mixed
+	// selector starts on NetBird, but a later selection may leave the mesh.
+	const nodes = preparedMeshNode + `,
+		{"type":"direct","tag":"direct"},
+		{"type":"selector","tag":"alias","outbounds":["mesh"],"default":"mesh"},
+		{"type":"selector","tag":"private-pool","outbounds":["alias","mesh"],"default":"alias"},
+		{"type":"selector","tag":"mixed","outbounds":["private-pool","direct"],"default":"private-pool"},
+		{"type":"selector","tag":"nested","outbounds":["mixed"],"default":"mixed"}`
+	const ip = `{"action":"route","ip_cidr":["192.0.2.0/24"],"outbound":"mesh"}`
+	const named = `{"action":"route","domain":["nas.home.example.invalid"],"outbound":"mesh"}`
+	const zone = `{"action":"route","domain_suffix":["home.example.invalid"],"server":"resolver"}`
+	const onlyA = `{"action":"route","domain_suffix":["home.example.invalid"],"query_type":["A"],"server":"resolver"}`
+	const exception = `{"action":"route","domain":["nas.home.example.invalid"],"query_type":["HTTPS"],"server":"syn443_dns_system"}`
+	const system = "syn443_dns_system"
+	udp := func(via string) string {
+		const server = `{"type":"udp","tag":"resolver","server":"192.0.2.53","server_port":53`
+		if via == "" {
+			return server + `}`
+		}
+		return server + `,"detour":"` + via + `"}`
+	}
+	native := func(via string) string {
+		return `{"type":"netbird","tag":"resolver","outbound":"` + via + `"}`
+	}
+
+	for _, tc := range []struct {
+		name, route, server, rules, final string
+		ok                                bool
+	}{
+		// With only an IP route the DNS rule itself is the sole source of
+		// protected names. A physical resolver does not create that scope.
+		{"physical_A_only", ip, udp(""), onlyA, system, true},
+		{"alias_all_types", ip, udp("alias"), zone, system, true},
+		{"alias_A_only", ip, udp("alias"), onlyA, system, false},
+		{"pool_A_only", ip, udp("private-pool"), onlyA, system, false},
+		{"pool_A_with_private_final", ip, udp("private-pool"), onlyA, "resolver", true},
+		{"pool_private_first", ip, udp("private-pool"), zone + "," + exception, system, true},
+		{"pool_public_HTTPS_first", ip, udp("private-pool"), exception + "," + zone, system, false},
+		{"mixed_all_types", ip, udp("mixed"), zone, system, false},
+		{"nested_mixed_all_types", ip, udp("nested"), zone, system, false},
+		// A route naming a mesh destination independently needs full proof.
+		{"named_private_pool", named, udp("private-pool"), zone, system, true},
+		{"named_private_final", named, udp("private-pool"), "", "resolver", true},
+		{"named_mixed_final", named, udp("mixed"), "", "resolver", false},
+		{"native_exact_peer", named, native("mesh"), zone, system, true},
+		{"native_alias", named, native("alias"), zone, system, false},
+		{"native_private_pool", named, native("private-pool"), zone, system, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"outbounds":[` + nodes + `],"route":{"rules":[` + tc.route + `],"final":"direct"},
+				"dns":{"strategy":"prefer_ipv4","servers":[{"type":"local","tag":"syn443_dns_system"},` +
+				tc.server + `],"rules":[` + tc.rules + `],"final":"` + tc.final + `"}}`)
+			var root map[string]json.RawMessage
+			if identity.DecodeConfiguration(raw, &root) != nil || configuration.ValidateOutboundDepth(root["outbounds"]) != nil ||
+				configuration.ValidateIssuedCheckPlans(raw) != nil {
+				t.Fatal("invalid static fixture outside mesh DNS validation")
+			}
+			if err := configuration.ValidateStaticMeshDNS(root); (err == nil) != tc.ok {
+				t.Fatal("unexpected static DNS decision", err)
+			}
+			prepared, payload, now := configuredPreparation(t)
+			prepared.EngineConfig = raw
+			prepared.RequiredCapabilities = []string{"netbird.direct"}
+			caps := append(payload.RequiredCapabilities, "netbird.direct")
+			err := applyPreparedConfiguration(&payload, prepared, caps, now)
+			if tc.ok {
+				if err != nil || payload.EngineConfigB64 != base64.RawURLEncoding.EncodeToString(raw) {
+					t.Fatal("permitted static DNS document rejected or rewritten", err)
+				}
+			} else if !errors.Is(err, identity.ErrInvalid) || payload.EngineConfigB64 != "" ||
+				payload.ContentHash != "" || len(payload.RequiredCapabilities) != 3 {
+				t.Fatal("unsafe static DNS document admitted or candidate modified")
+			}
+		})
+	}
+}
