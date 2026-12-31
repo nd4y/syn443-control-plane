@@ -195,6 +195,18 @@ validator used by signed policies. It returns owned native bytes, their SHA256,
 activation and protocol-feature inventory. Schema/version/size, capabilities,
 source errors, cancellation and caller mutation remain bounded and fail closed.
 
+The API describes both the concise wizard input and the normalized server
+document. For example, an IP-only route can omit the host match. An HTTPS 204
+check can omit the unused port and banner. A TCP banner check needs both.
+An SDK DNS server names its NetBird outbound directly. The six other network
+transports can reach a numeric resolver through eligible groups.
+
+The automatic cellular alternative belongs to the same NetBird identity.
+It requires an adaptive plan and a cellular detection grant. The HOME_WIFI
+mode needs a home proof. The schema describes these structural constraints.
+The policy compiler checks the actual graph, resource bindings, canonical
+origins, public or private address ranges and byte limits before issuance.
+
 Layers can merge/rebase this document with field provenance and locks before
 compilation. This component has no source-fetch, SQL, signature or publication
 authority: the independent publisher must use an authenticated source selection

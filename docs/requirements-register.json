@@ -1064,9 +1064,11 @@
         "tools/test_adaptive_runtime_evidence.py",
         "internal/configuration/netbird_dns_issued.go",
         "docs/TESTING.md#numeric-dns-through-netbird-selectors",
-        "internal/enrollment/mesh_resolver_wire_test.go"
+        "internal/enrollment/mesh_resolver_wire_test.go",
+        "internal/configuration/network_plan_contract_test.go",
+        "contracts/v1/control-openapi.json"
       ],
-      "implementationScope": "Direct-first SDK/strict VLESS detour, local identity and bounded roster/probes. Compiler and issuance checks require resolvers independent of adaptive groups, including chains, selectors and XHTTP download detours. Private DNS declarations follow all reachable mesh choices. A numeric resolver proves coverage only when all selector alternatives end on the same NetBird exit. Static issuance also rejects ambiguous membership, mismatched selector defaults and blank tags on unrelated paths. A direct wrapper inherits the carrier capabilities and potential mesh reachability without becoming a verified resolver owner. Prepared static plans cover numeric resolvers over six transports with exact wire preservation and tests for transport-specific restrictions.",
+      "implementationScope": "Direct-first SDK/strict VLESS detour, local identity and bounded roster/probes. Compiler and issuance checks require resolvers independent of adaptive groups, including chains, selectors and XHTTP download detours. Private DNS declarations follow all reachable mesh choices. A numeric resolver proves coverage only when all selector alternatives end on the same NetBird exit. Static issuance also rejects ambiguous membership, mismatched selector defaults and blank tags on unrelated paths. A direct wrapper inherits the carrier capabilities and potential mesh reachability without becoming a verified resolver owner. Prepared static plans cover numeric resolvers over six transports with exact wire preservation and tests for transport-specific restrictions. OpenAPI describes the managed node, adaptive fallback and typed DNS transports.",
       "remainingScope": "Live assigned-zone updates, DNS failure and route selection on devices, overlap warnings and Wi-Fi/cellular transitions remain open."
     },
     {
@@ -2432,9 +2434,11 @@
         "internal/chatweb/assets/control/app.js",
         "internal/configuration/group_review.go",
         "internal/chatweb/group_review_test.go",
-        "internal/configuration/group_review_mesh_test.go"
+        "internal/configuration/group_review_mesh_test.go",
+        "internal/configuration/network_plan_contract_test.go",
+        "contracts/v1/control-openapi.json"
       ],
-      "implementationScope": "The blank single-device editor creates separate invited and personal plans. An invited plan uses only its chosen internet profile and resolver. A personal plan adds expressly assigned NetBird, private DNS and routing references. Local inputs and recipient bindings are per draft. Before group publication the console flags possible DNS use of NetBird through chains or nested groups for each effective recipient, including a device-specific override. This does not grant resource access.",
+      "implementationScope": "The blank single-device editor creates separate invited and personal plans. An invited plan uses only its chosen internet profile and resolver. A personal plan adds expressly assigned NetBird, private DNS and routing references. Local inputs and recipient bindings are per draft. Before group publication the console flags possible DNS use of NetBird through chains or nested groups for each effective recipient, including a device-specific override. This does not grant resource access. Raw and normalized invited and personal reference plans pass through the same schema and compiler checks in CI.",
       "remainingScope": "Effective overlay, overlay DNS and home proof are reviewed per group or template recipient. Other private dependencies, upstream least-privilege and real operator/device acceptance remain open."
     },
     {

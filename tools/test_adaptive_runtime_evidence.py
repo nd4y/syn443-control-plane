@@ -30,6 +30,19 @@ class AdaptiveEvidenceTest(unittest.TestCase):
                 for invalid in (missing, wrong):
                     with self.assertRaises(AssertionError):
                         self.check(invalid, 'core')
+    def test_full_portable_network_contract_needs_complete_schema_and_compiler_pairs(self):
+        names = {name for name in REQUIRED['core'] if name.startswith('TestNetworkPlanOpenAPIReferencePlans')}
+        self.assertEqual(len(names), 55)
+        rows = self.rows('core')
+        for name in sorted(names):
+            with self.subTest(case=name):
+                self.assertEqual(REQUIRED['core'][name], 'github.com/nd4y/syn443-control-plane/internal/configuration')
+                for invalid in (
+                    [row for row in rows if row.get('Test') != name],
+                    [dict(row, Package='wrong/package') if row.get('Test') == name else row for row in rows],
+                ):
+                    with self.assertRaises(AssertionError):
+                        self.check(invalid, 'core')
     def test_numeric_mesh_resolvers_require_compilation_and_issuance(self):
         names = {name for name in REQUIRED['core'] if name.startswith((
             'TestMeshDNSNumericResolverSelectorCoverage',
