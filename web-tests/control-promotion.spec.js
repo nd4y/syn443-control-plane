@@ -66,7 +66,7 @@ async function open(page,request,options={}){
  });
  await page.route('**/control/group-network-impact',route=>{
   const {effectiveHash,bundles}=route.request().postDataJSON();
-  return route.fulfill({json:{effectiveHash,recipients:bundles.map(b=>({device:b.device,netbird:false,overlayDns:false,homeProof:false,literalNetworks:{dnsAddress:false,routePrefix:false}}))}});
+  return route.fulfill({json:{effectiveHash,recipients:bundles.map(b=>({device:b.device,netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,literalNetworks:{dnsAddress:false,routePrefix:false}}))}});
  });
  await page.goto(origin);
  await expect(page.locator('#load-inventory')).toBeEnabled();

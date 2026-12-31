@@ -1,5 +1,6 @@
 // Synthetic UI fixture. Actual SQL/CAS, OAuth/DPoP and scope are Go-tested.
 import http from 'node:http';import fs from 'node:fs';import crypto from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 let auth=true,denied=false,failSave=false,drafts=new Map(),operations=new Map(),calls=[];
 const originalSource=()=>({id:'source-a',owner:'synthetic-user',name:'<img src=x onerror="window.injected=true">',mode:'server',format:'uri',enabled:true,state:'active',revision:1,networkModes:['wifi'],activeSnapshot:'snapshot-a',validUntil:1800003600,refreshSeconds:3600,maxStaleSeconds:86400});
 let sources=new Map([['source-a',originalSource()]]),jobs=new Map();
@@ -88,6 +89,25 @@ const server=http.createServer(async(req,res)=>{
   headers['X-Syn443-Chat-Context']=(await backend.json()).chatContext;
   const response=await fetch('http://127.0.0.1:17850'+req.url,{method:'POST',headers,body:raw,signal:AbortSignal.timeout(20000)});
   send(response.status,await response.json());return;
+ }
+ if(req.url==='/control/group-network-impact'){
+  if(req.method!=='POST'||!body||Object.keys(body).sort().join(',')!=='bundles,effectiveHash,includeInternalRoutes,includeLiteralNetworks'||
+     body.includeLiteralNetworks!==true||body.includeInternalRoutes!==true||!Array.isArray(body.bundles)||
+     body.bundles.length<1||body.bundles.length>64){send(400,{});return;}
+  // Use the immutable preview request, never a later draft or a client-supplied recipient list.
+  const ready=[...configurationJobs.values()].reverse().find(job=>job.state==='ready'&&job.result.preview.effectiveHash===body.effectiveHash);
+  const preview=ready?.result.preview;
+  const proposal=ready&&JSON.parse(operations.get(ready.id).raw).payload.proposal;
+  if(!preview||preview.expiresAtMs<=Date.now()||preview.draftId!==proposal.draftId||
+     !isDeepStrictEqual(proposal.bundles,body.bundles)){send(400,{});return;}
+  const {targetKind,targetId,recipients}=preview;
+  const scoped=targetKind==='device'&&recipients.length===1&&recipients[0].device===targetId||
+   targetKind==='user'&&recipients.every(r=>r.owner===targetId);
+  if(!scoped||new Set(recipients.map(r=>r.device)).size!==recipients.length){send(400,{});return;}
+  send(200,{effectiveHash:preview.effectiveHash,recipients:recipients.map(({device})=>({
+   device,netbird:false,overlayDns:false,homeProof:false,internalRoutes:options.internalRoutes===true,
+   literalNetworks:{dnsAddress:false,routePrefix:false},
+  }))});return;
  }
  if((!importing&&req.url!=='/control/action')||body.version!==1){send(404,{});return;}
  if(importing!==(body.action==='source.import')){send(400,{});return;}
@@ -189,7 +209,9 @@ const server=http.createServer(async(req,res)=>{
  case 'configuration.preview.request':{
   const old=operations.get(body.requestId);if(old){send(old.raw===raw?200:409,old.value);break;}
   const id=body.requestId,value={id,state:'queued'},proposal=p.proposal;
-  const result={previewId:'synthetic-preview-'+id,ticket:'synthetic-ticket-for-browser-fixture',preview:{schemaVersion:1,draftId:options.previewMismatch?'different-draft':proposal.draftId,draftRevision:proposal.draftRevision,targetKind:proposal.targetKind,targetId:proposal.targetId,mode:proposal.mode,expiresAtMs:Date.now()+(options.previewExpired?-1000:120000),recipients:proposal.bundles.map(b=>({device:b.device,owner:b.device==='device-b'?'synthetic-second':'synthetic-user',baseRevision:b.baseRevision,baseHash:b.baseHash})),draftHash:'d'.repeat(64),effectiveHash:'b'.repeat(64),dependencyHash:'c'.repeat(64)}};
+  const result={previewId:'synthetic-preview-'+id,ticket:'synthetic-ticket-for-browser-fixture',preview:{schemaVersion:1,draftId:options.previewMismatch?'different-draft':proposal.draftId,draftRevision:proposal.draftRevision,targetKind:proposal.targetKind,targetId:proposal.targetId,mode:proposal.mode,expiresAtMs:Date.now()+(options.previewExpired?-1000:120000),recipients:proposal.bundles.map(b=>({device:b.device,owner:options.opaqueOwners?(b.device==='device-b'?'v':'u').repeat(43):b.device==='device-b'?'synthetic-second':'synthetic-user',baseRevision:b.baseRevision,baseHash:b.baseHash})),draftHash:'d'.repeat(64),effectiveHash:'b'.repeat(64),dependencyHash:'c'.repeat(64)}};
+  // Disambiguate simultaneous synthetic reviews without exposing the saved request in the job.
+  if(['device','user'].includes(proposal.targetKind))result.preview.effectiveHash=crypto.createHash('sha256').update(raw).digest('hex');
   if(options.publicationReview){
    const layer=proposal.bundles[0].layers.find(l=>l.kind===proposal.targetKind);
    result.review={omittedLayers:0,assignments:proposal.bundles.map(b=>({device:b.device,before:b.layers.length,after:b.layers.length,added:0,removed:0,changed:1})),layers:[{

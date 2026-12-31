@@ -13,12 +13,16 @@ func reviewGroupNetworkImpact(ctx context.Context, w http.ResponseWriter, raw []
 		Bundles                []configuration.LayerBundle `json:"bundles"`
 		EffectiveHash          string                      `json:"effectiveHash"`
 		IncludeLiteralNetworks bool                        `json:"includeLiteralNetworks"`
+		IncludeInternalRoutes  bool                        `json:"includeInternalRoutes"`
 	}
 	if identity.DecodeConfiguration(raw, &input) != nil {
 		fail(w, http.StatusBadRequest)
 		return
 	}
-	impacts, err := configuration.ReviewGroupNetworkImpact(ctx, input.Bundles, input.EffectiveHash, input.IncludeLiteralNetworks)
+	impacts, err := configuration.ReviewNetworkImpact(ctx, input.Bundles, input.EffectiveHash, configuration.NetworkImpactOptions{
+		IncludeLiteralNetworks: input.IncludeLiteralNetworks,
+		IncludeInternalRoutes:  input.IncludeInternalRoutes,
+	})
 	if err != nil {
 		fail(w, http.StatusBadRequest)
 		return

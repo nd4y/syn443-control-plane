@@ -43,6 +43,18 @@ class AdaptiveEvidenceTest(unittest.TestCase):
                 ):
                     with self.assertRaises(AssertionError):
                         self.check(invalid, 'core')
+    def test_private_route_review_is_bound_to_each_recipient_and_the_right_package(self):
+        names = {name for name in REQUIRED['core'] if name.startswith('TestGroupReviewInternalRoutes')}
+        self.assertEqual(len(names), 16)
+        rows = self.rows('core')
+        for name in sorted(names):
+            with self.subTest(case=name):
+                pkg = 'chatweb' if name == 'TestGroupReviewInternalRoutesPerRecipient' else 'configuration'
+                self.assertEqual(REQUIRED['core'][name], 'github.com/nd4y/syn443-control-plane/internal/' + pkg)
+                with self.assertRaises(AssertionError):
+                    self.check([row for row in rows if row.get('Test') != name], 'core')
+                with self.assertRaises(AssertionError):
+                    self.check([dict(row, Package='wrong/package') if row.get('Test') == name else row for row in rows], 'core')
     def test_numeric_mesh_resolvers_require_compilation_and_issuance(self):
         names = {name for name in REQUIRED['core'] if name.startswith((
             'TestMeshDNSNumericResolverSelectorCoverage',

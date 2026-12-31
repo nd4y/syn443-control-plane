@@ -97,6 +97,7 @@ expected = {
     'diagnostic result rejects substituted device and window and keeps the console on scoped absence or MFA',
     'diagnostic result ignores a delayed old card response and clears counts when the session ends',
     'group publication review shows each owner and the network dependencies declared for that device',
+    'user impact preview validates device owners before showing private routes',
     'a confirmed publication review expires while the administrator is reading it',
     'layer editor preserves inheritance and requires explicit reviewed publication',
     'publication preview shows server reviewed before and after and clears on editing',

@@ -55,6 +55,15 @@ graph. It does not expand the supported subscription format. A compiled
 policy is only one part of acceptance. The device still needs end-to-end
 checks for overlay name resolution, route selection and network changes.
 
+## Internal routes in publication review
+
+The core suite requires 16 package-bound outcomes for the internal route
+indicator. They cover adaptive and fixed routing, inheritance, a recipient
+override, stale hashes, the old projection, the new projection and session
+checks. The browser suite verifies a user with two devices and rejects a
+recipient owned by another user. Reversing the device order must not move
+the warning. Missing flags block publication and a fresh review can retry.
+
 ## Network plan contract
 
 The core report must contain all 81 outcomes of the full-plan contract test.

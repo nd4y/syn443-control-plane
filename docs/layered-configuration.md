@@ -701,8 +701,8 @@ Preparing a plan fills the editable document and binds it to that device. Starti
 
 ## Effective group network dependencies
 
-Before an operator can confirm a group or template publication in the web console,
-the console checks the effective network settings of every device against the
+Before an operator can confirm a publication to a device, user, group or
+template, the web console checks every device's effective settings against the
 effective hash from its current server preview. The panel lists a configured
 NetBird connection, NetBird DNS and authenticated home network proof separately
 for each recipient. A device override can remove an inherited dependency.
@@ -711,7 +711,16 @@ whose outbound can reach NetBird through a chain or a group. It includes a
 mixed group even if a different exit is currently selected. The indicator
 describes possible use. The compiler independently checks that private names
 stay on protected paths.
-The review returns only device identifiers and three Boolean fields. The server
+For a user target every recipient must belong to that user. An internal
+route is reported when the effective plan declares an INTERNAL failover
+or an adaptive group with that intent. An ordinary-looking name can still
+be private. Names and tags alone never set the indicator. A device override
+can remove it. This review describes potential use before route activation.
+
+The control client requests the optional internal route flag as well as
+the literal network fields. A missing or malformed requested field blocks
+confirmation. Older clients that omit the new flag receive the same fields
+as before. The projection contains identifiers and booleans only. The server
 uses the same ordered layer merge and digest as the publisher without contacting
 a VPN provider. If the comparison fails, the operator can retry the job status
 while the original preview remains valid. Upstream resource grants are checked
