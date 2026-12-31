@@ -6,7 +6,7 @@ import re
 
 from check_local_trial_admission import (
     CONTROL_ENTRY, DELIVERY_CLIENT_DECLARATION, PREPARATION_CLIENT_DECLARATION, PREPARATION_INSTALL_DECLARATION,
-    READER_COMMAND, STARTUP_ENTRY, verify_startup_files, verify_startup_wiring,
+    PROTOCOL_OWNER, PROTOCOL_REPLY, READER_COMMAND, STARTUP_ENTRY, verify_startup_files, verify_startup_wiring,
 )
 from check_local_trial_retention import FACTORY_ENTRY, FACTORY_RETENTION, verify_retention_wiring
 
@@ -92,6 +92,11 @@ REQUIRED = {
         'internal/policy/local_trial_interop_test.go': frozenset((
             'TestLocalTrialGoInteropSpecimen',
         )),
+        'internal/deviceprovisioning/local_trial_protocol_test.go': frozenset((
+            'TestLocalTrialProtocolClosedOptIn',
+            'TestLocalTrialProtocolRequiresExplicitOwner',
+            'TestLocalTrialLaunchProtocolClosedOptIn',
+        )),
         'internal/deviceprovisioning/local_trial_policy_sources_test.go': frozenset((
             'TestLocalTrialPolicySourcesRequireAuthenticatedOwner',
         )),
@@ -153,6 +158,11 @@ REQUIRED = {
         'cmd/enrollment-admin/local_trial_policy_owner_install_postgres_test.go': frozenset((
             'TestLocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow',
         )),
+        'internal/deviceprovisioning/local_trial_protocol_postgres_test.go': frozenset((
+            'TestLocalTrialProtocolAuthenticatedReadHasNoEffects',
+            'TestLocalTrialProtocolBindsExactInstallation',
+            'TestLocalTrialLaunchProtocolBindsInstalledStages',
+        )),
         'internal/deviceprovisioning/local_trial_policy_sources_postgres_test.go': frozenset((
             'TestLocalTrialPolicySourcesRejectWithdrawalAfterApproval',
             'TestLocalTrialPolicySourcesRejectWithdrawalBeforeCommitFirst',
@@ -212,6 +222,11 @@ def pairs(items):
 def verify_read_wiring(relative, source):
     """Only Enrollment may install the reader alongside the v2 witness."""
     source = verify_startup_wiring(relative, source)
+    if relative in (PROTOCOL_OWNER, PROTOCOL_REPLY):
+        # A declaration cannot call a preparation owner or acquire a writer.
+        assert not re.search(r'\b(?:PrepareLocalTrial|DeliverLocalTrial|InstallLocalTrialPreparation|Dispatch|'
+                             r'Sign|SignCompact|Approve|Publish|Issue|RetainFirst|Seal|ExecContext)\b',
+                             source), 'Unexpected trial protocol effect'
     if relative == 'internal/deviceprovisioning/local_trial_delivery.go':
         source = source.replace('func NewLocalTrialDelivery(', '', 1)
     if relative == READER_ENTRY:

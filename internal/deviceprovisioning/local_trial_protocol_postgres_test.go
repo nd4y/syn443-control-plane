@@ -243,3 +243,109 @@ func TestLocalTrialProtocolBindsExactInstallation(t *testing.T) {
 		t.Fatal("owner startup changed durable state")
 	}
 }
+
+func TestLocalTrialLaunchProtocolBindsInstalledStages(t *testing.T) {
+	f := newTrialAdmissionFixture(t)
+	c := f.control
+	c.ConfigurationRequestVersion = 2
+	f.n.f.v.p.AuthTime = f.n.f.now.Add(-time.Hour).Unix()
+	before := trialProtocolCounts(t)
+	headCalls := 0
+	c.LocalTrialAdmission.head = func(ctx context.Context) (int64, error) {
+		headCalls++
+		return f.epoch(ctx)
+	}
+	read := func(owner *ConfigurationControl, body, want string) {
+		t.Helper()
+		got, err := owner.protocolInformation(t.Context(), json.RawMessage(body), f.now().Unix()+60, f.now)
+		wire, marshalErr := json.Marshal(got)
+		if err != nil || marshalErr != nil || string(wire) != want {
+			t.Fatal("unexpected protocol binding")
+		}
+	}
+	if c.EnableLocalTrialPreflight(t.Context()) != nil || !errors.Is(c.EnableLocalTrialLaunch(t.Context()), enrollment.ErrDenied) {
+		t.Fatal("preflight alone enabled launch")
+	}
+	config, policy := &preparationStub{}, &preparationStub{}
+	if c.InstallLocalTrialPreparation(config, policy) != nil {
+		t.Fatal("install distinct stages")
+	}
+	read(c, trialLaunchOptIn, trialProtocolV2)
+	if c.EnableLocalTrialLaunch(t.Context()) != nil {
+		t.Fatal("launch opt-in rejected")
+	}
+	read(c, "{}", trialProtocolV2)
+	read(c, trialProtocolOptIn, trialProtocolWire)
+	read(c, trialLaunchOptIn, trialLaunchWire)
+
+	// A protocol read authenticates the exact request but cannot promote MFA.
+	raw, access, proof := configurationCall(t, f.n, c, "configuration.protocol.get", identity.Hash([]byte("launch-read")), json.RawMessage(trialLaunchOptIn))
+	if _, err := c.Dispatch(t.Context(), access, proof, append(bytes.Clone(raw), ' '), f.n.f.now); !errors.Is(err, enrollment.ErrDenied) {
+		t.Fatal("proof accepted for a changed request")
+	}
+	got, err := c.Dispatch(t.Context(), access, proof, raw, f.n.f.now)
+	wire, marshalErr := json.Marshal(got)
+	if err != nil || marshalErr != nil || string(wire) != trialLaunchWire {
+		t.Fatal("authenticated launch declaration unavailable")
+	}
+	req := f.controlRequest(t, f.request, f.requestID)
+	defer req.Body.Close()
+	admission, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatal("admission fixture")
+	}
+	if _, err = c.Dispatch(t.Context(), token, req.Header.Get("DPoP"), admission, f.now()); !errors.Is(err, catalog.ErrReauthentication) {
+		t.Fatal("launch read promoted the admission principal")
+	}
+
+	copyControl := *c
+	read(&copyControl, trialLaunchOptIn, trialProtocolV2)
+	installed := c.localTrialPreparation
+	copied := *installed
+	c.localTrialPreparation = &copied
+	read(c, trialLaunchOptIn, trialProtocolV2)
+	c.localTrialPreparation = installed
+	for _, stage := range []LocalTrialPreparationStage{nil, (*preparationStub)(nil), nonPointerStage(1), policy, &preparationStub{}} {
+		installed.config = stage
+		read(c, trialLaunchOptIn, trialProtocolV2)
+	}
+	installed.config = config
+	installed.policy = &preparationStub{}
+	read(c, trialLaunchOptIn, trialProtocolV2)
+	installed.policy = policy
+	installed.config, installed.policy = policy, config
+	read(c, trialLaunchOptIn, trialProtocolV2)
+	*installed = copied
+	c.LocalTrialAdmission = nil
+	read(c, trialLaunchOptIn, trialProtocolV2)
+	c.LocalTrialAdmission = copyControl.LocalTrialAdmission
+	read(c, trialLaunchOptIn, trialLaunchWire)
+
+	now := f.now()
+	clockReads := 0
+	late, err := c.protocolInformation(t.Context(), json.RawMessage(trialLaunchOptIn), now.Unix()+1, func() time.Time {
+		clockReads++
+		if clockReads == 3 {
+			return now.Add(time.Second)
+		}
+		return now
+	})
+	if !errors.Is(err, enrollment.ErrDenied) || late != (ConfigurationProtocol{}) {
+		t.Fatal("expired launch receipt")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if !errors.Is(c.EnableLocalTrialLaunch(ctx), enrollment.ErrDenied) {
+		t.Fatal("canceled declaration accepted")
+	}
+	read(c, trialLaunchOptIn, trialProtocolV2)
+	read(c, trialProtocolOptIn, trialProtocolWire)
+	if c.EnableLocalTrialLaunch(t.Context()) != nil || headCalls != 1 || c.EnableLocalTrialPreflight(t.Context()) != nil {
+		t.Fatal("unexpected installation head read")
+	}
+	read(c, trialLaunchOptIn, trialProtocolV2)
+	if !errors.Is(c.EnableLocalTrialLaunch(t.Context()), enrollment.ErrDenied) || headCalls != 2 ||
+		config.calls != 0 || policy.calls != 0 || !maps.Equal(before, trialProtocolCounts(t)) {
+		t.Fatal("preflight rebound existing preparation or discovery acquired authority")
+	}
+}

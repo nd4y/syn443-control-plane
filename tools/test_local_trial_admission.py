@@ -145,6 +145,8 @@ class TrialAdmissionEvidenceTest(unittest.TestCase):
                     ('roots, err := cc.PublicRoots()', 'roots, err := other.PublicRoots()'),
                     ('trial.head, roots)', 'trial.head, other)'),
                     ('trial.config, trial.policy', 'trial.policy, trial.config'),
+                    (CONTROL_BINDINGS[-2] + '\t\treturn nil, identity.ErrInvalid',
+                     CONTROL_BINDINGS[-2] + '\t\treturn service, nil'),
                     (CONTROL_BINDINGS[-1] + '\t\treturn nil, identity.ErrInvalid',
                      CONTROL_BINDINGS[-1] + '\t\treturn service, nil'),
                 )),
@@ -157,6 +159,54 @@ class TrialAdmissionEvidenceTest(unittest.TestCase):
                     with self.subTest(name=name, before=before), self.assertRaises(AssertionError):
                         verify_source(target)
                 path.write_text(source, encoding='utf-8')
+
+    def test_control_launch_requires_the_explicit_boolean_after_both_stages(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            self.copy_sources(target)
+            verify_source(target)
+            path = target / CONTROL_ENTRY
+            source = path.read_text(encoding='utf-8')
+            for before, after in (
+                ('enableLocalTrialLaunch,omitempty', 'launch,omitempty'),
+                ('identity.Decode(raw, &cfg, true)', 'identity.Decode(raw, &cfg, false)'),
+                ('launch := string(cfg.EnableLocalTrialLaunch) == "true"', 'launch := true'),
+                ('!launch && string(cfg.EnableLocalTrialLaunch) != "false"', 'false'),
+                ('launch: launch', 'launch: true'),
+                ('if trial.launch && (', 'if true && ('),
+                ('service.EnableLocalTrialLaunch(check)', 'service.EnableLocalTrialLaunch(ctx)'),
+                ('service.EnableLocalTrialLaunch(check) != nil || check.Err() != nil', 'false'),
+                ('for _, endpoint := range', 'launch = true\n\tfor _, endpoint := range'),
+            ):
+                self.assertEqual(source.count(before), 1)
+                path.write_text(source.replace(before, after), encoding='utf-8')
+                with self.subTest(before=before), self.assertRaises(AssertionError):
+                    verify_source(target)
+            # Moving the only valid launch invocation before the preparation
+            # installation must fail even when both individual lines remain.
+            launch = CONTROL_BINDINGS[-1] + '\t\treturn nil, identity.ErrInvalid\n\t}\n'
+            self.assertEqual(source.count(launch), 1)
+            early = source.replace(launch, '').replace(CONTROL_BINDINGS[3], launch + CONTROL_BINDINGS[3])
+            path.write_text(early, encoding='utf-8')
+            with self.assertRaisesRegex(AssertionError, 'Trial startup order changed'):
+                verify_source(target)
+            path.write_text(source, encoding='utf-8')
+            main = target / CONTROL_MAIN
+            main.write_text(main.read_text(encoding='utf-8') + '\ntrial.launch = true\n', encoding='utf-8')
+            with self.assertRaisesRegex(AssertionError, 'Unexpected trial launch switch'):
+                verify_source(target)
+
+    def test_control_launch_requires_separate_ordinary_and_postgres_evidence(self):
+        self.assertEqual({'ordinary': 23, 'postgres': 41},
+                         {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()})
+        for stage, name in (
+            ('ordinary', 'TestControlLocalTrialStartupRequiresBooleanLaunchOptIn'),
+            ('postgres', 'TestControlLocalTrialStartupAdvertisesLaunchOnlyAfterOptInPostgres'),
+        ):
+            values = rows(stage)
+            self.assertEqual([row['Action'] for row in values if row.get('Test') == name], ['run', 'pass'])
+            with self.assertRaises(AssertionError):
+                self.check([row for row in values if row.get('Test') != name], stage)
 
     def test_trial_startup_does_not_allow_extra_calls_or_method_values(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -171,7 +221,7 @@ class TrialAdmissionEvidenceTest(unittest.TestCase):
                 for ref in ('api.InstallLocalTrialWitness', 'api.InstallLocalTrialBootstrapWitness',
                             'api.InstallLocalTrialDelivery', 'owner.NewLocalTrialAdmissionControl',
                             'owner.NewLocalTrialDeliveryClient', 'owner.NewLocalTrialPreparationClients',
-                            'service.EnableLocalTrialPreflight', 'service.InstallLocalTrialPreparation'):
+                            'service.EnableLocalTrialPreflight', 'service.EnableLocalTrialLaunch', 'service.InstallLocalTrialPreparation'):
                     for suffix in ('', '()'):
                         path.write_text(original + f'\nvar extra = {ref}{suffix}\n', encoding='utf-8')
                         with self.subTest(name=name, ref=ref, suffix=suffix), self.assertRaisesRegex(

@@ -231,12 +231,13 @@ adds five ordinary and four restricted PostgreSQL roots, required by
 `tools/check_local_trial_baseline.py`. This is separate from final CONFIG
 `LockExact`, a deployed baseline channel and actual runtime trial/restore.
 
-The default-disabled [local-trial admission boundary](local-trial-admission.md)
-adds three ordinary and twelve PostgreSQL roots through
-`tools/check_local_trial_admission.py`. Actual restricted enrollment and catalog
-HTTP fixtures cover the one-use own-device/admin join and atomic audit/replay.
-CONFIG authority, candidate delivery and native trial execution remain separate
-release dependencies; this gate does not establish them.
+The [local-trial admission boundary](local-trial-admission.md) is disabled by
+default. Across admission, witness, lineage and startup,
+`tools/check_local_trial_admission.py` requires 23 ordinary and 41 PostgreSQL
+tests. The original three ordinary and twelve PostgreSQL tests include
+restricted Enrollment and catalog HTTP fixtures for the one-use own-device
+and admin join, atomic audit and replay. CONFIG authority, candidate delivery
+and native trial execution require separate evidence.
 
 The [original admission lineage](local-trial-admission-lineage.md) adds two
 ordinary and seven real-role PostgreSQL roots to that same mandatory exact gate.
@@ -251,7 +252,7 @@ post-lock expiry and bounded owner purge. CONFIG still needs current signed
 baseline verification and an authority fence before trial delivery.
 
 The [current CONFIG admission metadata](local-trial-config-admission-metadata.md)
-adds two ordinary and six PostgreSQL roots to the same mandatory admission gate.
+adds three ordinary and seven PostgreSQL roots to the same mandatory admission gate.
 It returns no ciphertext and installs no CONFIG authority or delivery path.
 
 The explicit [owner compaction](local-trial-admission-compaction.md) adds three
@@ -287,14 +288,25 @@ late DDL rollback. Original own-device/MFA authority remains an explicit
 synthetic capability, not M3 acceptance. No consumer, worker, POLICY owner or
 physical cleanup is installed.
 
-Two ordinary checks and two PostgreSQL checks cover the mobile trial
-descriptor. Each must run and pass exactly once in device provisioning.
+Three ordinary checks and three PostgreSQL checks cover
+[mobile trial discovery](local-trial-signing.md#discovering-the-mobile-check).
+The signing gate requires each to run and pass exactly once in device
+provisioning. The workflow checks the same names against the package events.
 
 - `TestLocalTrialProtocolClosedOptIn` and `TestLocalTrialProtocolRequiresExplicitOwner`
-  check the request grammar and the owner's explicit declaration.
+  check the existing request grammar and the owner's explicit declaration.
+- `TestLocalTrialLaunchProtocolClosedOptIn` rejects ambiguous flags and mixed
+  requests. A service without the explicit opt-in omits `localTrialLaunch`.
 - `TestLocalTrialProtocolAuthenticatedReadHasNoEffects` and `TestLocalTrialProtocolBindsExactInstallation`
   check the authenticated response, rejection of foreign proofs and unchanged
-  business records. Changing any installed dependency hides the descriptor.
+  business records. Replacing the admission owner hides the descriptor.
+- `TestLocalTrialLaunchProtocolBindsInstalledStages` requires the original
+  Control instance and preparation pair. It checks expiry, cancellation and
+  stale MFA. Reading the declaration cannot call either preparation service
+  or create an admission.
+
+These checks leave launch disabled in the pilot. Foreground consent and
+restoration of the acknowledged VPN still require separate Android evidence.
 
 The admission router has three ordinary and seven PostgreSQL requirements.
 A controlled monotonic clock covers the complete waiting schedule. The SQL
@@ -409,9 +421,12 @@ must reject anonymous requests without writing to the registry.
 - `TestEnrollmentLocalTrialStartupDiscardsPartialInstallationPostgres`
 - `TestEnrollmentLocalTrialStartupRejectsPrivilegeDriftPostgres`
 
-Control also runs six client setup checks and three isolated PostgreSQL
-startup checks. They exercise explicit migration, advertised capability
-and rejection of a partial installation before the public listener starts.
+Control runs seven client setup checks and four isolated PostgreSQL startup
+checks. They exercise explicit migration and reject a partial installation
+before the public listener starts. The optional `enableLocalTrialLaunch`
+flag accepts only a JSON boolean. Omitting it or setting it to `false`
+keeps the existing check-only behavior. A true value requires both CONFIG
+and POLICY clients before the service advertises `confirmAfterReview`.
 
 - `TestControlLocalTrialStartupDisabledWithoutExplicitFile`
 - `TestControlLocalTrialStartupKeepsLiveEpochAndClearsKey`
@@ -419,9 +434,11 @@ and rejection of a partial installation before the public listener starts.
 - `TestControlLocalTrialStartupBoundsPrivateFilesAndPaths`
 - `TestControlLocalTrialStartupRejectsInvalidPinsAndCredentials`
 - `TestControlLocalTrialStartupRejectsUnavailableOrCancelledAuthority`
+- `TestControlLocalTrialStartupRequiresBooleanLaunchOptIn`
 - `TestControlLocalTrialStartupRequiresExplicitUpgradePostgres`
 - `TestControlLocalTrialStartupAdvertisesOnlyInstalledPairPostgres`
 - `TestControlLocalTrialStartupRejectsPartialInstallationPostgres`
+- `TestControlLocalTrialStartupAdvertisesLaunchOnlyAfterOptInPostgres`
 
 The isolated preparation command only accepts one role per process.
 The signing inventory checks the exact constructor, the separate keys
@@ -459,8 +476,8 @@ ordinary acknowledgement, proposal preview, witness, admission, independent
 review and byte-exact delivery. The temporary PostgreSQL database and all
 signing keys belong to that test. See the [checks at each step](local-trial-signing.md#one-device-through-both-reads).
 
-The [local-trial signing owners](local-trial-signing.md) require 51 ordinary
-tests and 40 PostgreSQL tests, including [first POLICY permit and issue
+The [local-trial signing owners](local-trial-signing.md) require 54 ordinary
+tests and 43 PostgreSQL tests, including [first POLICY permit and issue
 audit](local-trial-policy-custody.md) and four restricted store cases.
 Five further cases cover the original clock plan, missing or replaced clocks,
 deadline expiry while waiting for a lock and database permissions.

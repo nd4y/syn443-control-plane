@@ -16,8 +16,8 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/localtrial"
 )
 
-// This declaration describes a check-only exchange. It carries no device,
-// admission, credential, policy or evidence of current provider availability.
+// A protocol declaration carries no device, admission, credential, policy
+// or evidence of current provider availability. Neither mode starts a trial.
 type localTrialProtocol struct {
 	Version          int    `json:"version"`
 	WitnessVersion   int    `json:"witnessVersion"`
@@ -26,6 +26,13 @@ type localTrialProtocol struct {
 	DeliveryVersion  int    `json:"deliveryVersion"`
 	TargetKind       string `json:"targetKind"`
 	Mode             string `json:"mode"`
+}
+
+func trialProtocolMode(mode string) *localTrialProtocol {
+	return &localTrialProtocol{
+		Version: 1, WitnessVersion: 2, AdmissionVersion: 1, ReviewVersion: 1, DeliveryVersion: 1,
+		TargetKind: "ownDevice", Mode: mode,
+	}
 }
 
 type localTrialProtocolOwner struct {
@@ -71,6 +78,7 @@ func (c *ConfigurationControl) EnableLocalTrialPreflight(ctx context.Context) er
 		return enrollment.ErrDenied
 	}
 	c.localTrialPreflight = nil
+	c.localTrialLaunch = nil
 	a := c.LocalTrialAdmission
 	if ctx == nil || ctx.Err() != nil || c.ConfigurationRequestVersion != 2 ||
 		c.Store == nil || c.Store.DB == nil || a == nil || a.db != c.Store.DB || a.head == nil ||
@@ -102,5 +110,40 @@ func (c *ConfigurationControl) EnableLocalTrialPreflight(ctx context.Context) er
 		return enrollment.ErrDenied
 	}
 	c.localTrialPreflight = owner
+	return nil
+}
+
+// Only an explicit installation opts into confirmation after review. Bind the
+// exact preparation pair as well as the original preflight declaration.
+type localTrialLaunchDeclaration struct {
+	installed *localTrialPreparation
+	bound     localTrialPreparation
+}
+
+func (d *localTrialLaunchDeclaration) matches(c *ConfigurationControl) bool {
+	if d == nil || c == nil || d.installed == nil || d.installed != c.localTrialPreparation {
+		return false
+	}
+	p := d.installed
+	return p.owner == c.localTrialPreflight && p.owner.matches(c) &&
+		distinctTrialStages(p.config, p.policy) && *p == d.bound
+}
+
+// EnableLocalTrialLaunch is a startup-only declaration. It does not prepare
+// a candidate, grant access or replace the device's fresh confirmation.
+func (c *ConfigurationControl) EnableLocalTrialLaunch(ctx context.Context) error {
+	if c == nil {
+		return enrollment.ErrDenied
+	}
+	c.localTrialLaunch = nil
+	p := c.localTrialPreparation
+	if ctx == nil || ctx.Err() != nil || p == nil {
+		return enrollment.ErrDenied
+	}
+	declaration := &localTrialLaunchDeclaration{installed: p, bound: *p}
+	if !declaration.matches(c) || ctx.Err() != nil {
+		return enrollment.ErrDenied
+	}
+	c.localTrialLaunch = declaration
 	return nil
 }

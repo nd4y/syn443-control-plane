@@ -469,6 +469,7 @@ jobs:
             TestControlLocalTrialStartupBoundsPrivateFilesAndPaths \
             TestControlLocalTrialStartupRejectsInvalidPinsAndCredentials \
             TestControlLocalTrialStartupRejectsUnavailableOrCancelledAuthority \
+            TestControlLocalTrialStartupRequiresBooleanLaunchOptIn \
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/cmd/control-api","run"],["github.com/nd4y/syn443-control-plane/cmd/control-api","pass"]]' exit-country-core-tests.jsonl
           done
@@ -695,6 +696,7 @@ jobs:
           for outcome in \
             TestLocalTrialProtocolClosedOptIn \
             TestLocalTrialProtocolRequiresExplicitOwner \
+            TestLocalTrialLaunchProtocolClosedOptIn \
             TestLocalTrialRouterRejectsInvalidInputsBeforeLookup \
             TestLocalTrialRouterWaitsOnlyForTheOriginalCommittedStages \
             TestLocalTrialRouterDropsPartialResponsesWithoutRetry \
@@ -1641,6 +1643,7 @@ jobs:
             TestControlLocalTrialStartupRequiresExplicitUpgradePostgres \
             TestControlLocalTrialStartupAdvertisesOnlyInstalledPairPostgres \
             TestControlLocalTrialStartupRejectsPartialInstallationPostgres \
+            TestControlLocalTrialStartupAdvertisesLaunchOnlyAfterOptInPostgres \
           ; do
             jq -es --arg name "$outcome" '[.[] | select(.Test == $name and .Action != "output") | [.Package,.Action]] == [["github.com/nd4y/syn443-control-plane/cmd/control-api","run"],["github.com/nd4y/syn443-control-plane/cmd/control-api","pass"]]' exit-country-postgres-tests.jsonl
           done
@@ -1673,6 +1676,7 @@ jobs:
             TestLocalTrialJourneyFromConfirmedDeviceToBoundReviewAndDelivery \
             TestLocalTrialProtocolAuthenticatedReadHasNoEffects \
             TestLocalTrialProtocolBindsExactInstallation \
+            TestLocalTrialLaunchProtocolBindsInstalledStages \
             TestLocalTrialReadyTracksCommittedStagesWithoutEffects \
             TestLocalTrialReadyRejectsAmbiguousOrForeignAudit \
             TestLocalTrialReadyRechecksOwnerEpochAndDeadline \

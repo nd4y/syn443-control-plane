@@ -486,3 +486,54 @@ func TestControlLocalTrialStartupRejectsUnavailableOrCancelledAuthority(t *testi
 	f.save(t)
 	f.reject(t)
 }
+
+func TestControlLocalTrialStartupRequiresBooleanLaunchOptIn(t *testing.T) {
+	f := newControlStartupFixture(t, nil)
+	const field = "enableLocalTrialLaunch"
+	for _, value := range []any{nil, false, true} {
+		if value != nil {
+			f.fields[field] = value
+		}
+		f.save(t)
+		got, err := f.inspectKey(t, t.Context(), nil)
+		if err != nil || got == nil || got.launch != (value == true) {
+			t.Fatal("wrong explicit launch declaration")
+		}
+	}
+	// Validate the opt-in before opening any dependent TLS material.
+	reject := func() {
+		t.Helper()
+		read := func(p string, limit int64) ([]byte, error) {
+			if p != f.path {
+				t.Fatal("invalid flag reached a private file")
+			}
+			return enrollment.PrivateFile(p, limit)
+		}
+		got, err := loadControlTrial(t.Context(), f.path, f.configurationPath, f.config, read, f.now)
+		if got != nil || err != identity.ErrInvalid {
+			t.Fatal("ambiguous launch switch accepted")
+		}
+	}
+	for _, value := range []any{nil, 0, 1, "true", "false", []bool{true}, map[string]bool{"enable": true}} {
+		f.fields[field] = value
+		f.save(t)
+		reject()
+	}
+	delete(f.fields, field)
+	f.fields["EnableLocalTrialLaunch"] = true
+	f.save(t)
+	reject()
+	delete(f.fields, "EnableLocalTrialLaunch")
+	f.fields[field] = true
+	raw, err := json.Marshal(f.fields)
+	if err != nil {
+		t.Fatal("fixture encoding")
+	}
+	defer clear(raw)
+	for _, prefix := range []string{`{"enableLocalTrialLaunch":true,`, `{"enableLocalTrialLaunc\u0068":false,`} {
+		duplicate := append([]byte(prefix), raw[1:]...)
+		controlStartupWrite(t, f.path, duplicate)
+		clear(duplicate)
+		reject()
+	}
+}

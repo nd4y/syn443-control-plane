@@ -138,6 +138,7 @@ type ConfigurationControl struct {
 	LocalTrialAdmission         *LocalTrialAdmissionControl
 	localTrialPreflight         *localTrialProtocolOwner
 	localTrialPreparation       *localTrialPreparation
+	localTrialLaunch            *localTrialLaunchDeclaration
 }
 
 func (*ConfigurationControl) String() string   { return "ConfigurationControl([redacted])" }

@@ -3,7 +3,17 @@
 This source adds an opt-in, two-party admission record. It does not deliver a
 candidate, approve CONFIG/POLICY issuance, start a trial, change a VPN or prove
 foreground possession. The normal default remains disabled. Installation and
-runtime wiring are separate operator decisions; no deployment is included.
+runtime wiring are separate operator decisions. This change leaves the pilot
+configuration unchanged.
+
+Control can [declare a confirmation step after review](local-trial-signing.md#discovering-the-mobile-check)
+only when explicitly configured. The existing `checkOnly` response never
+enables launch. The separate `confirmAfterReview` descriptor carries no
+admission, authorization or candidate bytes. Both admission legs below
+remain mandatory. The descriptors specify the
+[version 2 bootstrap witness](local-trial-device-witness.md#installed-bootstrap-evidence).
+Discovery reads no witness. The original seven-field witness alone cannot
+establish that binding for admission.
 
 The explicit owner command `upgrade-local-trial-admission` installs the existing
 trial ACL-incarnation source and two new immutable sidecars in one protected
@@ -112,8 +122,11 @@ and separate CONFIG ciphertext cleanup remain release dependencies.
 Source fixtures use disposable databases and synthetic keys only; actual hosted
 outcomes, deployment and physical Android acceptance are separate evidence.
 
-The mandatory gate `tools/check_local_trial_admission.py` checks three ordinary
-and twelve PostgreSQL roots, including actual enrollment and catalog HTTP calls,
+The mandatory gate `tools/check_local_trial_admission.py` requires 23 ordinary
+and 41 PostgreSQL tests, including the Control and Enrollment startup checks.
+The Control cases require a strict boolean launch flag and verify the
+declaration only after both preparation clients are installed. The original
+admission cases cover actual Enrollment and catalog HTTP calls,
 fresh generation-zero sessions, immutable retry, atomic audit/replay rollback,
 ambiguous action rejection, scope/MFA/regrant/epoch/expiry denial, concurrent
 pending capacity, opaque late replies, exact role grants and repeatable owner

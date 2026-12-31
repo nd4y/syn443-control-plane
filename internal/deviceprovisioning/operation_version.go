@@ -19,6 +19,7 @@ type ConfigurationProtocol struct {
 	PromotionPrepare            *promotionPrepareProtocol `json:"promotionPrepare,omitempty"`
 	PromotionDraftCreate        *promotionPrepareProtocol `json:"promotionDraftCreate,omitempty"`
 	LocalTrialPreflight         *localTrialProtocol       `json:"localTrialPreflight,omitempty"`
+	LocalTrialLaunch            *localTrialProtocol       `json:"localTrialLaunch,omitempty"`
 }
 
 type promotionPrepareProtocol struct {
@@ -55,8 +56,11 @@ func (c *ConfigurationControl) protocolInformation(ctx context.Context, payload 
 		IncludePromotionPrepare     json.RawMessage `json:"includePromotionPrepare,omitempty"`
 		IncludePromotionDraftCreate json.RawMessage `json:"includePromotionDraftCreate,omitempty"`
 		IncludeLocalTrialPreflight  json.RawMessage `json:"includeLocalTrialPreflight,omitempty"`
+		IncludeLocalTrialLaunch     json.RawMessage `json:"includeLocalTrialLaunch,omitempty"`
 	}
 	if identity.DecodeConfiguration(payload, &input) != nil ||
+		(input.IncludeLocalTrialLaunch != nil && (string(input.IncludeLocalTrialLaunch) != "true" || input.IncludeLocalTrialPreflight != nil ||
+			input.IncludePublicationComment != nil || input.IncludePromotionPrepare != nil || input.IncludePromotionDraftCreate != nil)) ||
 		(input.IncludePublicationComment != nil && string(input.IncludePublicationComment) != "true") ||
 		(input.IncludeLocalTrialPreflight != nil && string(input.IncludeLocalTrialPreflight) != "true") ||
 		(input.IncludePromotionPrepare != nil && string(input.IncludePromotionPrepare) != "true") ||
@@ -78,10 +82,13 @@ func (c *ConfigurationControl) protocolInformation(ctx context.Context, payload 
 		if current().Unix() >= until || ctx.Err() != nil {
 			return ConfigurationProtocol{}, enrollment.ErrDenied
 		}
-		result.LocalTrialPreflight = &localTrialProtocol{
-			Version: 1, WitnessVersion: 2, AdmissionVersion: 1, ReviewVersion: 1, DeliveryVersion: 1,
-			TargetKind: "ownDevice", Mode: "checkOnly",
+		result.LocalTrialPreflight = trialProtocolMode("checkOnly")
+	}
+	if input.IncludeLocalTrialLaunch != nil && version == 2 && c.localTrialLaunch.matches(c) {
+		if current().Unix() >= until || ctx.Err() != nil {
+			return ConfigurationProtocol{}, enrollment.ErrDenied
 		}
+		result.LocalTrialLaunch = trialProtocolMode("confirmAfterReview")
 	}
 	return result, nil
 }

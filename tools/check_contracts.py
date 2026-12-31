@@ -160,6 +160,26 @@ print("Bounded route check profile: common syntax, truth and legacy-hash fixture
 # Keep the actual authenticated HTTP Action schema in sync without external refs.
 profile_schema=json.loads((root/"contracts/v1/route-check-profile-v2.schema.json").read_text())
 profile_api=json.loads((root/"contracts/v1/control-openapi.json").read_text())["components"]["schemas"]
+trial_actions = [p for p in profile_api["Action"]["oneOf"]
+                 if p.get("properties", {}).get("action", {}).get("const") == "configuration.protocol.get"]
+assert len(trial_actions) == 1
+trial_opt_in = trial_actions[0]["properties"]["payload"]
+assert trial_opt_in["additionalProperties"] is False
+assert trial_opt_in["if"] == {"required": ["includeLocalTrialLaunch"]}
+assert trial_opt_in["then"] == {"maxProperties": 1}
+trial_reply = profile_api["ConfigurationProtocol"]
+assert trial_reply["additionalProperties"] is False
+assert trial_reply["if"] == {"required": ["localTrialLaunch"]}
+assert trial_reply["then"] == {"maxProperties": 3, "properties": {"configurationRequestVersion": {"const": 2}}}
+for field, trial_mode in (("localTrialPreflight", "checkOnly"), ("localTrialLaunch", "confirmAfterReview")):
+    opt_in = "include" + field[0].upper() + field[1:]
+    assert trial_opt_in["properties"][opt_in] == {"const": True} and opt_in not in trial_opt_in.get("required", [])
+    values = {"version": 1, "witnessVersion": 2, "admissionVersion": 1, "reviewVersion": 1,
+              "deliveryVersion": 1, "targetKind": "ownDevice", "mode": trial_mode}
+    closed = {"type": "object", "additionalProperties": False, "required": list(values),
+              "properties": {k: {"const": v} for k, v in values.items()}}
+    assert field not in trial_reply["required"]
+    assert json.dumps(trial_reply["properties"][field], sort_keys=True) == json.dumps(closed, sort_keys=True)
 profile_refs={"check":"RouteCheckProfileV2Check","leaf":"RouteCheckProfileV2Leaf","expr":"RouteCheckProfileV2Expr"}
 def profile_api_value(value):
     if isinstance(value,dict):return {key:profile_api_value(item) for key,item in value.items()}

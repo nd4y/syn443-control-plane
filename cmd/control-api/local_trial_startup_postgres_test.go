@@ -186,11 +186,20 @@ func (f *controlTrialPG) start(t *testing.T, layers *enrollment.Store, opt *cont
 // discovery surface is independent of permission to request an admission.
 func (f *controlTrialPG) protocol(t *testing.T, service *deviceprovisioning.ConfigurationControl, request, enabled bool) {
 	t.Helper()
-	before, calls, reads := f.state(t), f.verifier.calls, f.reads
 	payload := json.RawMessage(`{}`)
 	if request {
 		payload = json.RawMessage(`{"includeLocalTrialPreflight":true}`)
 	}
+	want := `{"version":1,"configurationRequestVersion":2}`
+	if enabled && request {
+		want = `{"version":1,"configurationRequestVersion":2,"localTrialPreflight":{"version":1,"witnessVersion":2,"admissionVersion":1,"reviewVersion":1,"deliveryVersion":1,"targetKind":"ownDevice","mode":"checkOnly"}}`
+	}
+	f.expectProtocol(t, service, payload, want)
+}
+
+func (f *controlTrialPG) expectProtocol(t *testing.T, service *deviceprovisioning.ConfigurationControl, payload json.RawMessage, want string) {
+	t.Helper()
+	before, calls, reads := f.state(t), f.verifier.calls, f.reads
 	var nonce [32]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		t.Fatal("synthetic discovery id", err)
@@ -228,10 +237,6 @@ func (f *controlTrialPG) protocol(t *testing.T, service *deviceprovisioning.Conf
 	result, err := service.Dispatch(t.Context(), token, proof, raw, f.now)
 	declaration, ok := result.(deviceprovisioning.ConfigurationProtocol)
 	wire, marshalErr := json.Marshal(declaration)
-	want := `{"version":1,"configurationRequestVersion":2}`
-	if enabled && request {
-		want = `{"version":1,"configurationRequestVersion":2,"localTrialPreflight":{"version":1,"witnessVersion":2,"admissionVersion":1,"reviewVersion":1,"deliveryVersion":1,"targetKind":"ownDevice","mode":"checkOnly"}}`
-	}
 	if err != nil || !ok || marshalErr != nil || string(wire) != want || f.verifier.calls <= calls {
 		t.Fatal("unexpected authenticated protocol declaration", err)
 	}
@@ -335,4 +340,40 @@ func TestControlLocalTrialStartupRejectsPartialInstallationPostgres(t *testing.T
 	}
 	f.protocol(t, f.start(t, f.layers, nil, true), true, false)
 	f.protocol(t, f.start(t, f.layers, &f.trial, true), true, true)
+}
+
+func TestControlLocalTrialStartupAdvertisesLaunchOnlyAfterOptInPostgres(t *testing.T) {
+	f := newControlTrialPG(t)
+	f.upgrade(t)
+	payload := json.RawMessage(`{"includeLocalTrialLaunch":true}`)
+	const base = `{"version":1,"configurationRequestVersion":2}`
+	const launch = `{"version":1,"configurationRequestVersion":2,"localTrialLaunch":{"version":1,"witnessVersion":2,"admissionVersion":1,"reviewVersion":1,"deliveryVersion":1,"targetKind":"ownDevice","mode":"confirmAfterReview"}}`
+	disabled := f.start(t, f.layers, nil, true)
+	legacy := f.start(t, f.layers, &f.trial, true)
+	f.expectProtocol(t, disabled, payload, base)
+	f.expectProtocol(t, legacy, payload, base)
+	f.protocol(t, legacy, true, true)
+
+	files := newControlStartupFixture(t, nil)
+	files.fields["apiOrigin"], files.fields["issuer"] = f.settings.Origin, f.settings.Issuer
+	files.fields["enableLocalTrialLaunch"] = true
+	files.save(t)
+	trial, err := loadControlTrial(t.Context(), files.path, files.configurationPath, f.settings, enrollment.PrivateFile, files.now)
+	if err != nil || trial == nil || !trial.launch {
+		t.Fatal("explicit launch configuration rejected")
+	}
+	// Keep the real file-backed epoch, and account for every owner call without
+	// using a live preparation endpoint.
+	head := trial.head
+	trial.head = func(ctx context.Context) (int64, error) { f.reads++; return head(ctx) }
+	trial.config, trial.policy = &f.config, &f.policy
+	partial := *trial
+	partial.policy = (*controlTrialPGStage)(nil)
+	f.start(t, f.layers, &partial, false)
+	active := f.start(t, f.layers, trial, true)
+	f.protocol(t, active, false, true)
+	f.protocol(t, active, true, true)
+	f.expectProtocol(t, active, payload, launch)
+	f.expectProtocol(t, legacy, payload, base)
+	f.expectProtocol(t, disabled, payload, base)
 }

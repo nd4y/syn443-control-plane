@@ -14,6 +14,7 @@ REQUIRED = {
             'TestControlLocalTrialStartupBoundsPrivateFilesAndPaths',
             'TestControlLocalTrialStartupRejectsInvalidPinsAndCredentials',
             'TestControlLocalTrialStartupRejectsUnavailableOrCancelledAuthority',
+            'TestControlLocalTrialStartupRequiresBooleanLaunchOptIn',
         ),
         'cmd/enrollment-api/local_trial_startup_test.go': (
             'TestEnrollmentLocalTrialStartupDisabledWithoutExplicitFile',
@@ -49,6 +50,7 @@ REQUIRED = {
             'TestControlLocalTrialStartupRequiresExplicitUpgradePostgres',
             'TestControlLocalTrialStartupAdvertisesOnlyInstalledPairPostgres',
             'TestControlLocalTrialStartupRejectsPartialInstallationPostgres',
+            'TestControlLocalTrialStartupAdvertisesLaunchOnlyAfterOptInPostgres',
         ),
         'cmd/enrollment-api/local_trial_startup_postgres_test.go': (
             'TestEnrollmentLocalTrialStartupRequiresExplicitUpgradePostgres',
@@ -127,9 +129,110 @@ CONTROL_BINDINGS = (
     '\tservice.LocalTrialAdmission = admission\n',
     '\tif service.EnableLocalTrialPreflight(check) != nil ||\n',
     '\t\tservice.InstallLocalTrialPreparation(trial.config, trial.policy) != nil || check.Err() != nil {\n',
+    '\tif trial.launch && (service.EnableLocalTrialLaunch(check) != nil || check.Err() != nil) {\n',
 )
+PROTOCOL_OWNER = 'internal/deviceprovisioning/local_trial_protocol.go'
+PROTOCOL_REPLY = 'internal/deviceprovisioning/operation_version.go'
+PROTOCOL_DISPATCH = 'internal/deviceprovisioning/layer_requests.go'
 READER_COMMAND = 'cmd/local-trial-reader/main.go'
 STARTUP_BLOCKS = {
+    # The explicit confirmation mode must stay bound to the installed pair.
+    # A legacy check-only response never advertises it.
+    PROTOCOL_OWNER: (
+        'type localTrialProtocol struct {\n'
+        '\tVersion          int    `json:"version"`\n'
+        '\tWitnessVersion   int    `json:"witnessVersion"`\n'
+        '\tAdmissionVersion int    `json:"admissionVersion"`\n'
+        '\tReviewVersion    int    `json:"reviewVersion"`\n'
+        '\tDeliveryVersion  int    `json:"deliveryVersion"`\n'
+        '\tTargetKind       string `json:"targetKind"`\n'
+        '\tMode             string `json:"mode"`\n}\n\n'
+        'func trialProtocolMode(mode string) *localTrialProtocol {\n\treturn &localTrialProtocol{\n'
+        '\t\tVersion: 1, WitnessVersion: 2, AdmissionVersion: 1, ReviewVersion: 1, DeliveryVersion: 1,\n'
+        '\t\tTargetKind: "ownDevice", Mode: mode,\n\t}\n}\n',
+        'func (o *localTrialProtocolOwner) matches(c *ConfigurationControl) bool {\n'
+        '\tif o == nil || c == nil || o.control != c || c.ConfigurationRequestVersion != 2 ||\n'
+        '\t\tc.Store == nil || c.Store != o.store || c.Store.DB != o.db ||\n'
+        '\t\tc.LocalTrialAdmission != o.admission || o.admission == nil || o.admission.db != o.db || o.admission.head == nil ||\n'
+        '\t\tc.Origin != o.origin || c.AssuranceACR != o.acr {\n\t\treturn false\n\t}\n'
+        '\tverifiers, grouped := localTrialVerifiers(c.Verifier)\n'
+        '\treturn grouped == o.grouped && slices.Equal(o.verifiers, verifiers) &&\n'
+        '\t\tmaps.EqualFunc(o.roots, o.admission.roots, func(expected, actual *ecdsa.PublicKey) bool {\n'
+        '\t\t\treturn validReconnectPolicyPublicKey(actual) && expected.Equal(actual)\n'
+        '\t\t})\n}\n',
+        '\tc.localTrialPreflight = nil\n'
+        '\tc.localTrialLaunch = nil\n'
+        '\ta := c.LocalTrialAdmission\n',
+        'type localTrialLaunchDeclaration struct {\n'
+        '\tinstalled *localTrialPreparation\n'
+        '\tbound     localTrialPreparation\n}\n\n'
+        'func (d *localTrialLaunchDeclaration) matches(c *ConfigurationControl) bool {\n'
+        '\tif d == nil || c == nil || d.installed == nil || d.installed != c.localTrialPreparation {\n'
+        '\t\treturn false\n\t}\n'
+        '\tp := d.installed\n\treturn p.owner == c.localTrialPreflight && p.owner.matches(c) &&\n'
+        '\t\tdistinctTrialStages(p.config, p.policy) && *p == d.bound\n}\n',
+        'func (c *ConfigurationControl) EnableLocalTrialLaunch(ctx context.Context) error {\n'
+        '\tif c == nil {\n\t\treturn enrollment.ErrDenied\n\t}\n'
+        '\tc.localTrialLaunch = nil\n'
+        '\tp := c.localTrialPreparation\n'
+        '\tif ctx == nil || ctx.Err() != nil || p == nil {\n\t\treturn enrollment.ErrDenied\n\t}\n'
+        '\tdeclaration := &localTrialLaunchDeclaration{installed: p, bound: *p}\n'
+        '\tif !declaration.matches(c) || ctx.Err() != nil {\n\t\treturn enrollment.ErrDenied\n\t}\n'
+        '\tc.localTrialLaunch = declaration\n\treturn nil\n}\n',
+    ),
+    PROTOCOL_REPLY: (
+        'type ConfigurationProtocol struct {\n'
+        '\tVersion                     int                       `json:"version"`\n'
+        '\tConfigurationRequestVersion int                       `json:"configurationRequestVersion"`\n'
+        '\tPublicationComment          bool                      `json:"publicationComment,omitempty"`\n'
+        '\tPromotionPrepare            *promotionPrepareProtocol `json:"promotionPrepare,omitempty"`\n'
+        '\tPromotionDraftCreate        *promotionPrepareProtocol `json:"promotionDraftCreate,omitempty"`\n'
+        '\tLocalTrialPreflight         *localTrialProtocol       `json:"localTrialPreflight,omitempty"`\n'
+        '\tLocalTrialLaunch            *localTrialProtocol       `json:"localTrialLaunch,omitempty"`\n}\n',
+        'func (c *ConfigurationControl) protocolInformation(ctx context.Context, payload json.RawMessage, until int64, current func() time.Time) (ConfigurationProtocol, error) {\n'
+        '\tvar result ConfigurationProtocol\n'
+        '\tif c == nil || ctx == nil || current == nil || ctx.Err() != nil || current().Unix() >= until {\n'
+        '\t\treturn result, enrollment.ErrDenied\n\t}\n'
+        '\tvar input struct {\n'
+        '\t\tIncludePublicationComment   json.RawMessage `json:"includePublicationComment,omitempty"`\n'
+        '\t\tIncludePromotionPrepare     json.RawMessage `json:"includePromotionPrepare,omitempty"`\n'
+        '\t\tIncludePromotionDraftCreate json.RawMessage `json:"includePromotionDraftCreate,omitempty"`\n'
+        '\t\tIncludeLocalTrialPreflight  json.RawMessage `json:"includeLocalTrialPreflight,omitempty"`\n'
+        '\t\tIncludeLocalTrialLaunch     json.RawMessage `json:"includeLocalTrialLaunch,omitempty"`\n\t}\n'
+        '\tif identity.DecodeConfiguration(payload, &input) != nil ||\n'
+        '\t\t(input.IncludeLocalTrialLaunch != nil && (string(input.IncludeLocalTrialLaunch) != "true" || input.IncludeLocalTrialPreflight != nil ||\n'
+        '\t\t\tinput.IncludePublicationComment != nil || input.IncludePromotionPrepare != nil || input.IncludePromotionDraftCreate != nil)) ||\n'
+        '\t\t(input.IncludePublicationComment != nil && string(input.IncludePublicationComment) != "true") ||\n'
+        '\t\t(input.IncludeLocalTrialPreflight != nil && string(input.IncludeLocalTrialPreflight) != "true") ||\n'
+        '\t\t(input.IncludePromotionPrepare != nil && string(input.IncludePromotionPrepare) != "true") ||\n'
+        '\t\t(input.IncludePromotionDraftCreate != nil && string(input.IncludePromotionDraftCreate) != "true") {\n'
+        '\t\treturn result, enrollment.ErrDenied\n\t}\n'
+        '\tversion, e := declaredConfigurationRequestVersion(c.ConfigurationRequestVersion)\n'
+        '\tif e != nil || ctx.Err() != nil || current().Unix() >= until {\n\t\treturn result, enrollment.ErrDenied\n\t}\n'
+        '\tresult = ConfigurationProtocol{Version: 1, ConfigurationRequestVersion: version, PublicationComment: input.IncludePublicationComment != nil}\n'
+        '\tif input.IncludePromotionPrepare != nil {\n'
+        '\t\tresult.PromotionPrepare = &promotionPrepareProtocol{Version: 1, Fields: []string{promotionStrategyField}, TargetKinds: []string{"group", "template"}}\n'
+        '\t}\n'
+        '\tif input.IncludePromotionDraftCreate != nil {\n'
+        '\t\tresult.PromotionDraftCreate = &promotionPrepareProtocol{Version: 1, Fields: []string{promotionStrategyField}, TargetKinds: []string{"group", "template"}}\n'
+        '\t}\n'
+        '\tif input.IncludeLocalTrialPreflight != nil && version == 2 && c.localTrialPreflight.matches(c) {\n'
+        '\t\tif current().Unix() >= until || ctx.Err() != nil {\n'
+        '\t\t\treturn ConfigurationProtocol{}, enrollment.ErrDenied\n\t\t}\n'
+        '\t\tresult.LocalTrialPreflight = trialProtocolMode("checkOnly")\n\t}\n'
+        '\tif input.IncludeLocalTrialLaunch != nil && version == 2 && c.localTrialLaunch.matches(c) {\n'
+        '\t\tif current().Unix() >= until || ctx.Err() != nil {\n'
+        '\t\t\treturn ConfigurationProtocol{}, enrollment.ErrDenied\n\t\t}\n'
+        '\t\tresult.LocalTrialLaunch = trialProtocolMode("confirmAfterReview")\n\t}\n\treturn result, nil\n}\n',
+    ),
+    PROTOCOL_DISPATCH: (
+        '\tlocalTrialPreflight         *localTrialProtocolOwner\n'
+        '\tlocalTrialPreparation       *localTrialPreparation\n'
+        '\tlocalTrialLaunch            *localTrialLaunchDeclaration\n}\n',
+        '\tif envelope.Action == "configuration.protocol.get" {\n'
+        '\t\treturn c.protocolInformation(ctx, envelope.Payload, authorityUntil, func() time.Time { return now.Add(time.Since(started)) })\n'
+        '\t}\n',
+    ),
     READER_COMMAND: (
         "const readerEnvironment = \"SYN443_LOCAL_TRIAL_DELIVERY_FILE\"\n",
         "func readerTrust(roots map[string]*ecdsa.PublicKey, in deviceprovisioning.LocalTrialOwnerInputs) bool {\n"
@@ -227,10 +330,27 @@ STARTUP_BLOCKS = {
     ),
     CONTROL_ENTRY: (
         'const controlTrialEnvironment = "SYN443_LOCAL_TRIAL_CONTROL_CONFIG"\n',
+        '\tEnableLocalTrialLaunch json.RawMessage `json:"enableLocalTrialLaunch,omitempty"`\n}\n',
+        'type controlTrialStartup struct {\n'
+        '\torigin, issuer string\n'
+        '\thead           supportstatusauthority.EpochHead\n'
+        '\tconfig, policy deviceprovisioning.LocalTrialPreparationStage\n'
+        '\tlaunch         bool\n}\n',
         'func loadControlTrial(ctx context.Context, path, configurationPath string, c catalog.RuntimeConfig, read func(string, int64) ([]byte, error), now time.Time) (*controlTrialStartup, error) {\n'
         '\tif path == "" {\n\t\treturn nil, nil\n\t}\n'
         '\tissuerOrigin, err := trialtransport.IssuerOrigin(c.Origin, c.Issuer, c.FixtureHTTP || c.FixtureLoopback)\n'
         '\tif err != nil || now.IsZero() || !trialtransport.Paths(path, configurationPath) {\n'
+        '\t\treturn nil, identity.ErrInvalid\n\t}\n',
+        '\traw, err := trialtransport.Read(ctx, read, path, 16384)\n'
+        '\tif err != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n'
+        '\tdefer clear(raw)\n'
+        '\tvar cfg controlTrialConfig\n'
+        '\tif identity.Decode(raw, &cfg, true) != nil || cfg.SchemaVersion != 1 ||\n'
+        '\t\tcfg.Origin != c.Origin || cfg.Issuer != c.Issuer || cfg.ConfigOrigin == cfg.PolicyOrigin ||\n'
+        '\t\t!trialtransport.Paths(path, configurationPath, cfg.EpochFile, cfg.CAFile, cfg.CertificateFile, cfg.KeyFile) {\n'
+        '\t\treturn nil, identity.ErrInvalid\n\t}\n',
+        '\tlaunch := string(cfg.EnableLocalTrialLaunch) == "true"\n'
+        '\tif cfg.EnableLocalTrialLaunch != nil && !launch && string(cfg.EnableLocalTrialLaunch) != "false" {\n'
         '\t\treturn nil, identity.ErrInvalid\n\t}\n',
         '\thead, err := loadControlSupportStatusEpoch(ctx, configurationPath, cfg.EpochFile)\n'
         '\tif err != nil || head == nil || ctx.Err() != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n'
@@ -238,7 +358,7 @@ STARTUP_BLOCKS = {
         '\tif err != nil || ctx.Err() != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n' +
         CONTROL_BINDINGS[0] +
         '\tif err != nil || config == nil || policy == nil || ctx.Err() != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n'
-        '\treturn &controlTrialStartup{origin: cfg.Origin, issuer: cfg.Issuer, head: head, config: config, policy: policy}, nil\n'
+        '\treturn &controlTrialStartup{origin: cfg.Origin, issuer: cfg.Issuer, head: head, config: config, policy: policy, launch: launch}, nil\n'
         '}\n',
         'func newConfigurationWithLocalTrial(ctx context.Context, layers *enrollment.Store, providers catalog.VerifierGroup, c catalog.RuntimeConfig,\n'
         '\tcc deviceprovisioning.ConfigurationRuntimeConfig, trial *controlTrialStartup) (*deviceprovisioning.ConfigurationControl, error) {\n'
@@ -253,6 +373,7 @@ STARTUP_BLOCKS = {
         CONTROL_BINDINGS[1] +
         '\tif err != nil || admission == nil || check.Err() != nil {\n\t\treturn nil, identity.ErrInvalid\n\t}\n' +
         CONTROL_BINDINGS[2] + CONTROL_BINDINGS[3] + CONTROL_BINDINGS[4] +
+        '\t\treturn nil, identity.ErrInvalid\n\t}\n' + CONTROL_BINDINGS[5] +
         '\t\treturn nil, identity.ErrInvalid\n\t}\n\treturn service, nil\n}\n',
     ),
     ENROLLMENT_MAIN: (
@@ -285,7 +406,7 @@ PREPARATION_INSTALL_DECLARATION = 'func (c *ConfigurationControl) InstallLocalTr
 STARTUP_DECLARATIONS = {
     'internal/deviceprovisioning/local_trial_prepare_transport.go': (PREPARATION_CLIENT_DECLARATION,),
     'internal/deviceprovisioning/local_trial_prepare.go': (PREPARATION_INSTALL_DECLARATION,),
-    'internal/deviceprovisioning/local_trial_protocol.go': (
+    PROTOCOL_OWNER: (
         'func (c *ConfigurationControl) EnableLocalTrialPreflight(ctx context.Context) error {',
     ),
     'internal/enrollment/local_trial_device_admission.go': (
@@ -304,7 +425,7 @@ STARTUP_DECLARATIONS = {
 
 def verify_startup_wiring(relative, source):
     """Require a complete opt-in path in each process that installs a trial reader or authority."""
-    control = relative in (CONTROL_MAIN, CONTROL_ENTRY)
+    control = relative in (CONTROL_MAIN, CONTROL_ENTRY, PROTOCOL_OWNER, PROTOCOL_REPLY, PROTOCOL_DISPATCH)
     if relative in (STARTUP_ENTRY, CONTROL_ENTRY):
         lines = source.splitlines(keepends=True)
         previous = -1
@@ -330,8 +451,12 @@ def verify_startup_wiring(relative, source):
                          source), 'Unexpected Enrollment startup reference'
     assert not re.search(r'\b(?:loadControlTrial|newConfigurationWithLocalTrial|controlTrialEnvironment|SYN443_LOCAL_TRIAL_CONTROL_CONFIG)\b',
                          source), 'Unexpected Control startup reference'
-    assert not re.search(r'\b(?:InstallLocalTrial(?:BootstrapWitness|Witness|Delivery|Preparation)|NewLocalTrial(?:AdmissionControl|DeliveryClient|PreparationClients)|EnableLocalTrialPreflight)\b',
+    assert not re.search(r'\b(?:InstallLocalTrial(?:BootstrapWitness|Witness|Delivery|Preparation)|NewLocalTrial(?:AdmissionControl|DeliveryClient|PreparationClients)|EnableLocalTrial(?:Preflight|Launch))\b',
                          source), 'Unexpected runtime installation'
+    assert not re.search(r'\b(?:[Ll]ocalTrialLaunch(?:Declaration)?|[Ii]ncludeLocalTrialLaunch|enableLocalTrialLaunch|trialProtocolMode|confirmAfterReview)\b',
+                         source), 'Unexpected trial launch declaration'
+    if relative.startswith('cmd/control-api/'):
+        assert not re.search(r'(?:\.\s*launch\b|\blaunch\s*(?:[,:]|=(?!=))|&\s*launch\b)', source), 'Unexpected trial launch switch'
     assert not re.search(r'\bLocalTrialAdmission\s*(?:[,:]|=(?!=))', source), 'Unexpected trial admission assignment'
     assert not re.search(r'\b(?:newReaderServer|readerEnvironment|readerTrust|SYN443_LOCAL_TRIAL_DELIVERY_FILE)\b',
                          source), 'Unexpected delivery process binding'
@@ -348,7 +473,7 @@ def verify_startup_wiring(relative, source):
 
 def verify_startup_files(root):
     for path in STARTUP_BLOCKS:
-        owner = 'Reader' if path == READER_COMMAND else 'Control' if path in (CONTROL_MAIN, CONTROL_ENTRY) else 'Enrollment'
+        owner = 'Reader' if path == READER_COMMAND else 'Control' if path in (CONTROL_MAIN, CONTROL_ENTRY, PROTOCOL_OWNER, PROTOCOL_REPLY, PROTOCOL_DISPATCH) else 'Enrollment'
         assert (root / path).is_file(), f'Missing trial {owner} startup'
 
 
