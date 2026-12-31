@@ -398,10 +398,37 @@ test('layer conflict mismatched preview and expiry never enable publication',asy
 test('layer edit invalidates review and authorization withdrawal erases private proposal',async({page,request})=>{
  await start(page,request);await save(page);await preview(page);await page.locator('#layer-confirm').check();await expect(page.locator('#layer-publish')).toBeEnabled();
  const text=await page.locator('#layer-proposal').inputValue();await page.locator('#layer-proposal').fill(text+' ');await expect(page.locator('#layer-review')).toBeHidden();await expect(page.locator('#layer-publish')).toBeDisabled();await expect(page.locator('#layer-confirm')).not.toBeChecked();
- await page.locator('#layer-proposal').fill(text);await preview(page);await request.post(origin+'/fixture/revoke',{data:{}});await page.locator('#layer-load').click();
+ await page.locator('#layer-proposal').fill(text);
+ await preview(page);
+ // Finish the second network review before testing revocation on load.
+ // Otherwise the review can itself receive 403 and retire the session.
+ await expect(page.locator('#layer-review')).toBeVisible();
+ await expect(page.locator('#layer-confirm')).not.toBeChecked();
+ await expect(page.locator('#layer-load')).toBeEnabled();
+ await request.post(origin+'/fixture/revoke',{data:{}});
+ await page.locator('#layer-load').click();
  await expect(page.locator('#status')).toContainText('Доступ отозван');await expect(page.locator('#layer-proposal')).toHaveValue('');await expect(page.locator('#layer-impact')).toHaveText('');await expect(page.locator('#layer-id')).toHaveValue('');
  expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
- await start(page,request);await save(page);await preview(page);await page.locator('#logout').click();await expect(page.locator('#layer-proposal')).toHaveValue('');await expect(page.locator('#layer-impact')).toHaveText('');
+ await start(page,request);await save(page);
+ let denied=0;
+ await page.route('**/control/group-network-impact',async route=>{
+  await request.post(origin+'/fixture/revoke',{data:{}});
+  denied++;
+  await route.continue();
+ },{times:1});
+ await preview(page);
+ await expect(page.locator('#status')).toContainText('Доступ отозван');
+ expect(denied).toBe(1);
+ await expect(page.locator('#layer-review')).toBeHidden();
+ await expect(page.locator('#layer-proposal')).toHaveValue('');
+ await expect(page.locator('#layer-impact')).toHaveText('');
+ await expect(page.locator('#layer-id')).toHaveValue('');
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ expect((await state(request)).calls).not.toContain('configuration.publish');
+ expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
+ await start(page,request);await save(page);await preview(page);
+ await expect(page.locator('#layer-review')).toBeVisible();
+ await page.locator('#logout').click();await expect(page.locator('#layer-proposal')).toHaveValue('');await expect(page.locator('#layer-impact')).toHaveText('');
 });
 
 test('layer comparison resolves conflict into a draft without silently saving or publishing',async({page,request})=>{
