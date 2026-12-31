@@ -41,6 +41,9 @@ for name in (*DNS_CASES, 'TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughRe
 MESH_NUMERIC = 'TestMeshDNSNumericResolverSelectorCoverage'
 MESH_PREPARED = 'TestPreparedStaticMeshDNSFollowsNumericResolverSelectors'
 MESH_ADAPTIVE = 'TestAdaptiveIssuedMeshDNSNumericSelector'
+MESH_RESOLVER_PATHS = 'TestStaticMeshDNSResolverPaths'
+MESH_GROUP_BOUNDS = 'TestStaticMeshDNSGroupAndTagBounds'
+MESH_OWNER_INTEGRITY = 'TestPreparedStaticMeshDNSOwnerIntegrity'
 for root, package, paths in (
     (MESH_NUMERIC, 'configuration', (
             'alias_all_types',
@@ -73,6 +76,50 @@ for root, package, paths in (
             'native_private_pool',
     )),
     (MESH_ADAPTIVE, 'configuration', ()),
+    (MESH_RESOLVER_PATHS, 'configuration', (
+            'physical',
+            'wrapped_public',
+            'wrapped_private',
+            'wrapped_mixed_public',
+            'wrapped_mixed_private',
+            'outer_public',
+            'pool_public',
+            'pool_private',
+            'separate_exit',
+            'wrapped_dns_only',
+            'nested_dns_only',
+            'pool_dns_only',
+            'mixed_dns_only',
+            'separate_dns_only',
+    )),
+    (MESH_GROUP_BOUNDS, 'configuration', (
+            'urltest',
+            'urltest_duplicate',
+            'urltest_default',
+            'selector_empty_default',
+            'selector_null_default',
+            'selector_detour',
+            'direct_non_text_detour',
+            'max_tag_bytes',
+            'excess_tag_bytes',
+    )),
+    (MESH_OWNER_INTEGRITY, 'enrollment', (
+            'pool',
+            'alias_no_default',
+            'alias_duplicate',
+            'alias_foreign_default',
+            'alias_case_first',
+            'alias_case_last',
+            'unrelated_tag',
+            'unrelated_blank',
+            'unrelated_go_space',
+            'unrelated_jvm_space',
+            'unrelated_mixed_space',
+            'physical_dns_only',
+            'wrapped_private',
+            'wrapped_public',
+            'wrapped_case',
+    )),
 ):
     for name in (root, *(root + '/' + child for child in paths)):
         REQUIRED['core'][name] = 'github.com/nd4y/syn443-control-plane/internal/' + package

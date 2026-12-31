@@ -94,6 +94,7 @@ func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 			Type    string   `json:"type"`
 			Tag     string   `json:"tag"`
 			Members []string `json:"outbounds"`
+			Detour  string   `json:"detour"`
 		}
 		if json.Unmarshal(raw, &node) != nil {
 			return ErrInvalid
@@ -103,6 +104,11 @@ func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 			for _, member := range node.Members {
 				parents[member] = append(parents[member], node.Tag)
 			}
+		}
+		if node.Type == "direct" && node.Detour != "" {
+			// A transparent legacy wrapper can reach a peer. Unlike a
+			// selector it cannot own resolver assignments in the bridge.
+			parents[node.Detour] = append(parents[node.Detour], node.Tag)
 		}
 		if node.Type == "netbird" {
 			if tag != "" || node.Tag == "" {
@@ -115,7 +121,8 @@ func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 		return nil
 	}
 	// A selector may change members after compilation, including a generated
-	// single-member alias. Only follow alternatives, not upstream detours.
+	// single-member alias. Follow transparent wrappers but never the
+	// upstream detour of a proxy that supplies its own exit.
 	exits := map[string]bool{tag: true}
 	pending := []string{tag}
 	for i := 0; i < len(pending); i++ {
@@ -134,6 +141,9 @@ func validateMeshDNS(graph CompiledGraph, settings NetworkSettings) error {
 	pending = []string{tag}
 	for i := 0; i < len(pending); i++ {
 		for _, parent := range parents[pending[i]] {
+			if unproven[parent] == 0 { // Not a group with outstanding alternatives.
+				continue
+			}
 			unproven[parent]--
 			if unproven[parent] == 0 {
 				only[parent] = true

@@ -405,27 +405,80 @@ func TestPreparedStaticMeshDNSFollowsNumericResolverSelectors(t *testing.T) {
 			raw := []byte(`{"outbounds":[` + nodes + `],"route":{"rules":[` + tc.route + `],"final":"direct"},
 				"dns":{"strategy":"prefer_ipv4","servers":[{"type":"local","tag":"syn443_dns_system"},` +
 				tc.server + `],"rules":[` + tc.rules + `],"final":"` + tc.final + `"}}`)
-			var root map[string]json.RawMessage
-			if identity.DecodeConfiguration(raw, &root) != nil || configuration.ValidateOutboundDepth(root["outbounds"]) != nil ||
-				configuration.ValidateIssuedCheckPlans(raw) != nil {
-				t.Fatal("invalid static fixture outside mesh DNS validation")
-			}
-			if err := configuration.ValidateStaticMeshDNS(root); (err == nil) != tc.ok {
-				t.Fatal("unexpected static DNS decision", err)
-			}
-			prepared, payload, now := configuredPreparation(t)
-			prepared.EngineConfig = raw
-			prepared.RequiredCapabilities = []string{"netbird.direct"}
-			caps := append(payload.RequiredCapabilities, "netbird.direct")
-			err := applyPreparedConfiguration(&payload, prepared, caps, now)
-			if tc.ok {
-				if err != nil || payload.EngineConfigB64 != base64.RawURLEncoding.EncodeToString(raw) {
-					t.Fatal("permitted static DNS document rejected or rewritten", err)
-				}
-			} else if !errors.Is(err, identity.ErrInvalid) || payload.EngineConfigB64 != "" ||
-				payload.ContentHash != "" || len(payload.RequiredCapabilities) != 3 {
-				t.Fatal("unsafe static DNS document admitted or candidate modified")
-			}
+			checkPreparedStaticMeshDNS(t, raw, tc.ok)
 		})
+	}
+}
+
+func TestPreparedStaticMeshDNSOwnerIntegrity(t *testing.T) {
+	// Resolver ownership must survive deserialization in the native bridge.
+	// Keep an independent second resolver and a mixed selector in every case.
+	const fixed = preparedMeshNode + `,
+		{"type":"direct","tag":"direct"},
+		{"type":"selector","tag":"pool","outbounds":["alias","mesh"],"default":"alias"},
+		{"type":"selector","tag":"mixed","outbounds":["pool","direct"],"default":"direct"},`
+	const regular = `{"type":"selector","tag":"alias","outbounds":["mesh"],"default":"mesh"}`
+	const named = `{"action":"route","domain":["files.home.example.invalid"],"outbound":"mesh"}`
+	const physical = `{"action":"route","ip_cidr":["192.0.2.0/24"],"outbound":"mesh"}`
+	const wrapped = `{"type":"direct","tag":"wrapped","detour":"mixed"}`
+	const wrapRoute = `{"action":"route","domain":["files.home.example.invalid"],"outbound":"wrapped"}`
+	for _, tc := range []struct {
+		name, alias, extra, route, target string
+		ok                                bool
+	}{
+		{"pool", regular, "", named, "resolver", true},
+		{"alias_no_default", `{"type":"selector","tag":"alias","outbounds":["mesh"]}`, "", named, "resolver", true},
+		{"alias_duplicate", `{"type":"selector","tag":"alias","outbounds":["mesh","mesh"]}`, "", named, "resolver", false},
+		{"alias_foreign_default", `{"type":"selector","tag":"alias","outbounds":["mesh"],"default":"direct"}`, "", named, "resolver", false},
+		{"alias_case_first", `{"type":"selector","tag":"alias","outbounds":["mesh"],"Default":"direct","default":"mesh"}`, "", named, "resolver", false},
+		{"alias_case_last", `{"type":"selector","tag":"alias","outbounds":["mesh"],"default":"mesh","Default":"direct"}`, "", named, "resolver", false},
+		{"unrelated_tag", regular, `{"type":"direct","tag":"other route"}`, named, "resolver", true},
+		{"unrelated_blank", regular, `{"type":"direct","tag":" "}`, named, "resolver", false},
+		{"unrelated_go_space", regular, `{"type":"direct","tag":"\u0085"}`, named, "resolver", false},
+		{"unrelated_jvm_space", regular, `{"type":"direct","tag":"\u001c"}`, named, "resolver", false},
+		{"unrelated_mixed_space", regular, `{"type":"direct","tag":"\t\u001f\u0085 "}`, named, "resolver", false},
+		{"physical_dns_only", regular, "", physical, "public", true},
+		{"wrapped_private", regular, wrapped, wrapRoute, "resolver", true},
+		{"wrapped_public", regular, wrapped, wrapRoute, "public", false},
+		{"wrapped_case", regular, `{"type":"direct","tag":"wrapped","Detour":"mesh"}`, wrapRoute, "resolver", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := fixed + tc.alias
+			if tc.extra != "" {
+				nodes += "," + tc.extra
+			}
+			raw := []byte(`{"outbounds":[` + nodes + `],"route":{"rules":[` + tc.route + `],"final":"direct"},
+				"dns":{"strategy":"prefer_ipv4","servers":[{"type":"local","tag":"syn443_dns_system"},
+				{"type":"udp","tag":"resolver","server":"192.0.2.53","server_port":53,"detour":"pool"},
+				{"type":"tcp","tag":"public","server":"192.0.2.54","server_port":53}],
+				"rules":[{"action":"route","domain_suffix":["home.example.invalid"],"server":"` + tc.target + `"}],
+				"final":"syn443_dns_system"}}`)
+			checkPreparedStaticMeshDNS(t, raw, tc.ok)
+		})
+	}
+}
+
+func checkPreparedStaticMeshDNS(t *testing.T, raw []byte, ok bool) {
+	t.Helper()
+	var root map[string]json.RawMessage
+	if identity.DecodeConfiguration(raw, &root) != nil || configuration.ValidateOutboundDepth(root["outbounds"]) != nil ||
+		configuration.ValidateIssuedCheckPlans(raw) != nil {
+		t.Fatal("invalid static fixture outside mesh DNS validation")
+	}
+	if err := configuration.ValidateStaticMeshDNS(root); (err == nil) != ok {
+		t.Fatal("unexpected static DNS decision", err)
+	}
+	prepared, payload, now := configuredPreparation(t)
+	prepared.EngineConfig = raw
+	prepared.RequiredCapabilities = []string{"netbird.direct"}
+	caps := append(payload.RequiredCapabilities, "netbird.direct")
+	err := applyPreparedConfiguration(&payload, prepared, caps, now)
+	if ok {
+		if err != nil || payload.EngineConfigB64 != base64.RawURLEncoding.EncodeToString(raw) {
+			t.Fatal("permitted static DNS document rejected or rewritten", err)
+		}
+	} else if !errors.Is(err, identity.ErrInvalid) || payload.EngineConfigB64 != "" ||
+		payload.ContentHash != "" || len(payload.RequiredCapabilities) != 3 {
+		t.Fatal("unsafe static DNS document admitted or candidate modified")
 	}
 }
