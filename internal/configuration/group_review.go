@@ -75,6 +75,45 @@ type GroupNetworkImpact struct {
 	LiteralNetworks *LiteralNetworkImpact `json:"literalNetworks,omitempty"`
 }
 
+// A configured resolver may use a mesh hop even when a group can also
+// select another egress. This advisory does not prove DNS confinement.
+// Walk the uncompiled graph once, including networks inherited by layers.
+// A cyclic draft must not block a preview or trigger any profile lookup.
+func reviewOverlayDNS(plan NetworkPlan) bool {
+	mesh := plan.Graph.NetBird
+	var pending []string
+	seen := make(map[string]bool)
+	add := func(tag string) {
+		if tag != "" && tag != "direct" && !seen[tag] {
+			seen[tag] = true
+			pending = append(pending, tag)
+		}
+	}
+	for _, server := range plan.Network.DNSServers {
+		if server.Transport == "netbird" {
+			return true
+		}
+		add(server.Outbound)
+	}
+	if mesh == nil {
+		return false
+	}
+	for len(pending) > 0 {
+		tag := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if tag == mesh.Tag {
+			return true
+		}
+		for _, member := range plan.Graph.Chains[tag].DialOrder {
+			add(member)
+		}
+		for _, member := range plan.Graph.Balancers[tag].Members {
+			add(member)
+		}
+	}
+	return false
+}
+
 // ReviewGroupNetworkImpact compares the review to the effective hash from the
 // user's current signed preview. It never fetches a source or takes a DB lock.
 func ReviewGroupNetworkImpact(ctx context.Context, bundles []LayerBundle, expected string, includeLiteralNetworks bool) ([]GroupNetworkImpact, error) {
@@ -88,12 +127,11 @@ func ReviewGroupNetworkImpact(ctx context.Context, bundles []LayerBundle, expect
 	}
 	var impacts []GroupNetworkImpact
 	digest, err := inspectEffectivePlans(ctx, bundles, func(device string, plan NetworkPlan) error {
-		impact := GroupNetworkImpact{Device: device, NetBird: plan.Graph.NetBird != nil, HomeProof: plan.Network.HomeProof != nil}
-		for _, server := range plan.Network.DNSServers {
-			if server.Transport == "netbird" {
-				impact.OverlayDNS = true
-				break
-			}
+		impact := GroupNetworkImpact{
+			Device:     device,
+			NetBird:    plan.Graph.NetBird != nil,
+			OverlayDNS: reviewOverlayDNS(plan),
+			HomeProof:  plan.Network.HomeProof != nil,
 		}
 		if includeLiteralNetworks {
 			literal := reviewLiteralNetworks(plan.Network)

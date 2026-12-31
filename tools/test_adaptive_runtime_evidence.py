@@ -38,13 +38,18 @@ class AdaptiveEvidenceTest(unittest.TestCase):
             'TestStaticMeshDNSResolverPaths',
             'TestStaticMeshDNSGroupAndTagBounds',
             'TestPreparedStaticMeshDNSOwnerIntegrity',
+            'TestPreparedStaticMeshDNSResolverWire',
+            'TestGroupReviewMeshDNSPaths',
+            'TestGroupReviewNumericMeshResolverPerRecipient',
         ))}
-        self.assertEqual(len(names), 70)
+        self.assertEqual(len(names), 155)
         rows = self.rows('core')
         for name in sorted(names):
             with self.subTest(case=name):
                 package = REQUIRED['core'][name]
                 expected = 'enrollment' if name.startswith('TestPrepared') else 'configuration'
+                if name == 'TestGroupReviewNumericMeshResolverPerRecipient':
+                    expected = 'chatweb'
                 self.assertEqual(package, 'github.com/nd4y/syn443-control-plane/internal/' + expected)
                 other = 'configuration' if expected == 'enrollment' else 'enrollment'
                 wrong = package.rsplit('/', 1)[0] + '/' + other

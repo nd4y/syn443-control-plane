@@ -64,7 +64,7 @@ one-member alias qualifies. A mixed selector can choose a physical exit,
 even if it starts on the mesh. Native SDK DNS still requires a direct
 reference to the NetBird outbound.
 
-The core gate checks 70 outcomes for this distinction. Source compilation,
+The core gate checks 155 outcomes for this distinction. Source compilation,
 static issuance and adaptive validation must agree. Cases include query-type
 limits, a public HTTPS exception before the private zone, an independent
 control, default resolvers, hostname bootstrap and nested alternatives.
@@ -79,6 +79,13 @@ members, conflicting defaults and a tag made entirely of whitespace even
 when it belongs to a different outbound. A malformed unrelated tag would
 otherwise prevent the client from associating the valid DNS server with
 its owner. Positive controls keep the accepted policy bytes unchanged.
+
+Group review follows each effective DNS path, including aliases, intermediate
+hops and a possible mesh branch in a mixed group. The API test keeps the same
+overlay on two devices and overrides only the resolver outbound on one. It
+rejects a stale preview and checks that no private address is in either reply.
+Static issuance covers UDP, TCP, TLS, HTTPS, QUIC and HTTP/3. It rejects
+untrusted TLS options and unexpected bootstrap paths before publication.
 
 ## Managed NetBird recovery
 

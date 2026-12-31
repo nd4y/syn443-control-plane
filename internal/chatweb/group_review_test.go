@@ -13,7 +13,8 @@ import (
 	"github.com/nd4y/syn443-control-plane/internal/configuration"
 )
 
-func TestGroupReviewChecksEffectivePlansAndNeverFetchesPrivateResources(t *testing.T) {
+func groupReviewReference(t *testing.T) (map[string]map[string]json.RawMessage, configuration.NetworkSettings) {
+	t.Helper()
 	raw, err := os.ReadFile("../../docs/examples/first-device-reference-plans.json")
 	if err != nil {
 		t.Fatal(err)
@@ -26,23 +27,76 @@ func TestGroupReviewChecksEffectivePlansAndNeverFetchesPrivateResources(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	return plans, network
+}
+
+func TestGroupReviewChecksEffectivePlansAndNeverFetchesPrivateResources(t *testing.T) {
+	plans, network := groupReviewReference(t)
 	server := network.DNSServers["resolver"]
 	server.Address = "127.0.0.1"
 	network.DNSServers["resolver"] = server
 	network.Rules[0].IPPrefixes = []string{"fd00:1::/64"}
-	plans["personal"]["network"], err = json.Marshal(network)
-	if err != nil {
-		t.Fatal(err)
-	}
-	template := configuration.Layer{ID: "template-a", Kind: "template", Revision: 1}
-	for _, field := range []string{"schemaVersion", "graph", "network", "activation"} {
-		template.Changes = append(template.Changes, configuration.Change{Path: "/" + field, Operation: "set", Value: plans["personal"][field]})
-	}
+	template := groupReviewTemplate(t, plans["personal"], network)
 	// The second device replaces inherited private routes and DNS.
 	override := configuration.Layer{ID: "device-b", Kind: "device", Revision: 1}
 	for _, field := range []string{"graph", "network"} {
 		override.Changes = append(override.Changes, configuration.Change{Path: "/" + field, Operation: "set", Value: plans["invited"][field]})
 	}
+	checkGroupReviewEndpoint(t, template, override,
+		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false}]`,
+		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":true,"routePrefix":true}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`)
+}
+
+func TestGroupReviewNumericMeshResolverPerRecipient(t *testing.T) {
+	plans, network := groupReviewReference(t)
+	personal := plans["personal"]
+	graph, err := configuration.DecodeGraph(personal["graph"])
+	if err != nil || graph.NetBird == nil {
+		t.Fatal("missing reference overlay")
+	}
+	graph.Chains["home-alias"] = configuration.Chain{DialOrder: []string{graph.NetBird.Tag}}
+	graph.Balancers["home-pool"] = configuration.Balancer{
+		Type: "selector", Members: []string{"home-alias", graph.NetBird.Tag}, Default: "home-alias",
+	}
+	graph.Chains["dns-path"] = configuration.Chain{DialOrder: []string{"home-pool"}}
+	personal["graph"], err = json.Marshal(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both recipients keep the same overlay and IP route. Only
+	// the numeric TLS resolver's effective outbound changes on device B.
+	network.DNSServers = map[string]configuration.DNSServer{
+		"resolver": {Transport: "tls", Address: "198.51.100.53", Port: 853, ServerName: "resolver.example.invalid", Outbound: "dns-path"},
+	}
+	network.DNSRules = nil
+	network.DNSFinal = "resolver"
+	template := groupReviewTemplate(t, personal, network)
+	override := configuration.Layer{ID: "device-b", Kind: "device", Revision: 1,
+		Changes: []configuration.Change{{
+			Path: "/network/dnsServers/resolver/outbound", Operation: "set", Value: json.RawMessage(`"direct"`),
+		}},
+	}
+	checkGroupReviewEndpoint(t, template, override,
+		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false},{"device":"device-b","netbird":true,"overlayDns":false,"homeProof":false}]`,
+		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}},{"device":"device-b","netbird":true,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`)
+}
+
+func groupReviewTemplate(t *testing.T, personal map[string]json.RawMessage, network configuration.NetworkSettings) configuration.Layer {
+	t.Helper()
+	raw, err := json.Marshal(network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal["network"] = raw
+	template := configuration.Layer{ID: "template-a", Kind: "template", Revision: 1}
+	for _, field := range []string{"schemaVersion", "graph", "network", "activation"} {
+		template.Changes = append(template.Changes, configuration.Change{Path: "/" + field, Operation: "set", Value: personal[field]})
+	}
+	return template
+}
+
+func checkGroupReviewEndpoint(t *testing.T, template, override configuration.Layer, recipients, withLiterals string) {
+	t.Helper()
 	bundles := []configuration.LayerBundle{
 		{Device: "device-a", Layers: []configuration.Layer{template}},
 		{Device: "device-b", Layers: []configuration.Layer{template, override}},
@@ -70,20 +124,27 @@ func TestGroupReviewChecksEffectivePlansAndNeverFetchesPrivateResources(t *testi
 	s, _, principal := webFixture(t)
 	const path = "/control/group-network-impact"
 	chat := loginWeb(t, s)
+	issuerTransport := s.client.Transport
+	denyFetch := consoleTransportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("unexpected upstream request")
+		return nil, nil
+	})
+	s.client.Transport = denyFetch
 	if got := webCall(s, path, body(digest), chat); got.Code != 404 {
 		t.Fatal("available in user chat", got.Code)
 	}
+	s.client.Transport = issuerTransport
 	s.config.ControlConsole = true
 	principal.Scope = "syn443.control"
 	session := loginWeb(t, s)
-	s.client.Transport = consoleTransportFunc(func(*http.Request) (*http.Response, error) { t.Fatal("unexpected upstream request"); return nil, nil })
+	s.client.Transport = denyFetch
 	got := webCall(s, path, body(digest), session)
-	want := `{"effectiveHash":"` + digest + `","recipients":[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false}]}`
+	want := `{"effectiveHash":"` + digest + `","recipients":` + recipients + `}`
 	if got.Code != 200 || strings.TrimSpace(got.Body.String()) != want {
 		t.Fatalf("incorrect projection: %d %s", got.Code, got.Body.String())
 	}
 	extended := strings.TrimSuffix(body(digest), "}") + `,"includeLiteralNetworks":true}`
-	want = `{"effectiveHash":"` + digest + `","recipients":[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":true,"routePrefix":true}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]}`
+	want = `{"effectiveHash":"` + digest + `","recipients":` + withLiterals + `}`
 	if got := webCall(s, path, extended, session); got.Code != 200 || strings.TrimSpace(got.Body.String()) != want {
 		t.Fatalf("unexpected literal review: %d %s", got.Code, got.Body.String())
 	}

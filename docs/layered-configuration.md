@@ -687,6 +687,11 @@ the console checks the effective network settings of every device against the
 effective hash from its current server preview. The panel lists a configured
 NetBird connection, NetBird DNS and authenticated home network proof separately
 for each recipient. A device override can remove an inherited dependency.
+The DNS indicator covers the SDK resolver and any configured DNS server
+whose outbound can reach NetBird through a chain or a group. It includes a
+mixed group even if a different exit is currently selected. The indicator
+describes possible use. The compiler independently checks that private names
+stay on protected paths.
 The review returns only device identifiers and three Boolean fields. The server
 uses the same ordered layer merge and digest as the publisher without contacting
 a VPN provider. If the comparison fails, the operator can retry the job status
