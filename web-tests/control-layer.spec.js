@@ -221,7 +221,8 @@ test('group publication review shows each owner and the network dependencies dec
  const rows=review.locator(':scope > ul > li');
  await expect(rows).toHaveCount(2);
  await expect(rows.nth(0)).toContainText('В этих категориях частные зависимости не заданы.');
- await expect(rows.nth(1)).toContainText('В итоговой конфигурации: NetBird, DNS через NetBird, DNS по частному адресу, маршруты к частным подсетям');
+ await expect(rows.nth(0)).not.toContainText('DNS может использовать NetBird');
+ await expect(rows.nth(1)).toContainText('В итоговой конфигурации: NetBird, DNS может использовать NetBird, DNS по частному адресу, маршруты к частным подсетям');
  await expect(rows.nth(0)).toContainText('device-a · владелец synthetic-user · исходная версия 7');
  await expect(rows.nth(1)).toContainText('device-b · владелец synthetic-second · первая конфигурация');
  await expect(rows.nth(0).getByText('Разделы предложения',{exact:false})).toContainText('Профили подписок');

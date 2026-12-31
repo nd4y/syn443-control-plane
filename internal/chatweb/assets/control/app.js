@@ -6487,7 +6487,7 @@ function showLayerImpact(result,proposal,impacts){
    const impact=impacts.get(recipient.device);
    const names=[];
    if(impact.netbird)names.push('NetBird');
-   if(impact.overlayDns)names.push('DNS через NetBird');
+   if(impact.overlayDns)names.push('DNS может использовать NetBird');
    if(impact.homeProof)names.push('проверка домашней сети');
    if(impact.literalNetworks.dnsAddress)names.push('DNS по частному адресу');
    if(impact.literalNetworks.routePrefix)names.push('маршруты к частным подсетям');
