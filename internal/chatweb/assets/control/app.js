@@ -6346,6 +6346,7 @@ function checkedLayerPreview(result){
  const p=result&&result.preview,saved=layerSaved?.proposal;
  if(!saved||!result||!p||!Object.hasOwn(layerKindLabels,p.targetKind)||!Object.hasOwn(networkModeLabels,p.mode)||typeof result.previewId!=='string'||typeof result.ticket!=='string'||result.ticket.length<24||p.schemaVersion!==1||p.draftId!==saved.draftId||p.draftRevision!==saved.draftRevision||p.targetKind!==saved.targetKind||p.targetId!==saved.targetId||p.mode!==saved.mode||!Number.isSafeInteger(p.expiresAtMs)||p.expiresAtMs<=Date.now()||p.expiresAtMs>Date.now()+180000||!Array.isArray(p.recipients)||p.recipients.length!==saved.bundles.length||!/^([0-9a-f]{64})$/.test(p.effectiveHash)||!/^([0-9a-f]{64})$/.test(p.dependencyHash))throw Error('invalid');
  const seen=new Set();for(const r of p.recipients){const bundle=saved.bundles.find(b=>b.device===r.device);if(!bundle||seen.has(r.device)||typeof r.owner!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(r.owner)||r.baseRevision!==bundle.baseRevision||r.baseHash!==bundle.baseHash)throw Error('invalid');seen.add(r.device);}
+ if(p.targetKind==='user'&&p.recipients.some(recipient=>recipient.owner!==p.targetId))throw Error('invalid');
  if(p.targetKind==='device')devicePublicationContext(p);
  if(result.review!==undefined)checkPublicationReview(result.review,saved);
  return result;
@@ -6450,14 +6451,13 @@ function reviewLayerSections(layer){
  return Array.from(labels);
 }
 async function groupNetworkImpact(preview,proposal){
- if(!['group','template'].includes(preview.targetKind))return null;
- const result=await request('/control/group-network-impact',{bundles:proposal.bundles,effectiveHash:preview.effectiveHash,includeLiteralNetworks:true});
+ const result=await request('/control/group-network-impact',{bundles:proposal.bundles,effectiveHash:preview.effectiveHash,includeLiteralNetworks:true,includeInternalRoutes:true});
  if(!result||result.effectiveHash!==preview.effectiveHash||!Array.isArray(result.recipients)||
     result.recipients.length!==preview.recipients.length)throw Error('groupImpact');
  const impacts=new Map();
  for(const entry of result.recipients){
-  if(!entry||Object.keys(entry).sort().join(',')!=='device,homeProof,literalNetworks,netbird,overlayDns'||
-     !['homeProof','netbird','overlayDns'].every(key=>typeof entry[key]==='boolean')||
+  if(!entry||Object.keys(entry).sort().join(',')!=='device,homeProof,internalRoutes,literalNetworks,netbird,overlayDns'||
+     !['homeProof','internalRoutes','netbird','overlayDns'].every(key=>typeof entry[key]==='boolean')||
      impacts.has(entry.device)||!entry.literalNetworks||
      Object.keys(entry.literalNetworks).sort().join(',')!=='dnsAddress,routePrefix'||
      !['dnsAddress','routePrefix'].every(key=>typeof entry.literalNetworks[key]==='boolean'))throw Error('groupImpact');
@@ -6491,6 +6491,7 @@ function showLayerImpact(result,proposal,impacts){
    if(impact.homeProof)names.push('проверка домашней сети');
    if(impact.literalNetworks.dnsAddress)names.push('DNS по частному адресу');
    if(impact.literalNetworks.routePrefix)names.push('маршруты к частным подсетям');
+   if(impact.internalRoutes)names.push('путь к внутренней сети');
    element(item,'p',names.length?'В итоговой конфигурации: '+names.join(', '):
      'В этих категориях частные зависимости не заданы.');
   }

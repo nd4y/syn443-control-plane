@@ -73,6 +73,7 @@ type GroupNetworkImpact struct {
 	OverlayDNS      bool                  `json:"overlayDns"`
 	HomeProof       bool                  `json:"homeProof"`
 	LiteralNetworks *LiteralNetworkImpact `json:"literalNetworks,omitempty"`
+	InternalRoutes  *bool                 `json:"internalRoutes,omitempty"`
 }
 
 // A configured resolver may use a mesh hop even when a group can also
@@ -114,9 +115,47 @@ func reviewOverlayDNS(plan NetworkPlan) bool {
 	return false
 }
 
-// ReviewGroupNetworkImpact compares the review to the effective hash from the
-// user's current signed preview. It never fetches a source or takes a DB lock.
+// NetworkImpactOptions lets an older console keep its exact response shape.
+type NetworkImpactOptions struct {
+	IncludeLiteralNetworks bool
+	IncludeInternalRoutes  bool
+}
+
+// Report a declared internal intent, including a group that may be selected
+// later. Do not infer it from labels, endpoint names or profile credentials.
+func reviewInternalRoutes(plan NetworkPlan) (bool, error) {
+	if plan.Network.RouteFailover != nil && plan.Network.RouteFailover.Intent == "INTERNAL" {
+		return true, nil
+	}
+	if plan.Adaptive == nil {
+		return false, nil
+	}
+	snapshot, err := DecodeAdaptivePlan(*plan.Adaptive, plan.Graph)
+	if err != nil {
+		return false, ErrInvalid
+	}
+	graph := snapshot.Graph()
+	for _, group := range graph.GroupIDs() {
+		info, ok := graph.GroupInfo(group)
+		if !ok {
+			return false, ErrInvalid
+		}
+		if info.Intent == "INTERNAL" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ReviewGroupNetworkImpact preserves the original projection for callers
+// that only request the optional private address categories.
 func ReviewGroupNetworkImpact(ctx context.Context, bundles []LayerBundle, expected string, includeLiteralNetworks bool) ([]GroupNetworkImpact, error) {
+	return ReviewNetworkImpact(ctx, bundles, expected, NetworkImpactOptions{IncludeLiteralNetworks: includeLiteralNetworks})
+}
+
+// ReviewNetworkImpact compares the review to the effective hash from the
+// user's current signed preview. It never fetches a source or takes a DB lock.
+func ReviewNetworkImpact(ctx context.Context, bundles []LayerBundle, expected string, features NetworkImpactOptions) ([]GroupNetworkImpact, error) {
 	if !previewDigest.MatchString(expected) || len(bundles) > 64 {
 		return nil, ErrInvalid
 	}
@@ -133,9 +172,16 @@ func ReviewGroupNetworkImpact(ctx context.Context, bundles []LayerBundle, expect
 			OverlayDNS: reviewOverlayDNS(plan),
 			HomeProof:  plan.Network.HomeProof != nil,
 		}
-		if includeLiteralNetworks {
+		if features.IncludeLiteralNetworks {
 			literal := reviewLiteralNetworks(plan.Network)
 			impact.LiteralNetworks = &literal
+		}
+		if features.IncludeInternalRoutes {
+			internal, err := reviewInternalRoutes(plan)
+			if err != nil {
+				return err
+			}
+			impact.InternalRoutes = &internal
 		}
 		impacts = append(impacts, impact)
 		return nil

@@ -18,8 +18,9 @@ async function preview(page){await page.locator('#layer-preview').click();await 
 
 test('publication preview shows server reviewed before and after and clears on editing',async({page,request})=>{
  await page.setViewportSize({width:390,height:844});
- await start(page,request,{publicationReview:true});
+ await start(page,request,{publicationReview:true,internalRoutes:true});
  await save(page);await preview(page);
+ await expect(page.locator('#layer-impact > ul > li')).toContainText('путь к внутренней сети');
  const diff=page.getByRole('region',{name:'До и после публикации'});
  await expect(diff.getByRole('heading',{name:/Устройство device-a .*версия/})).toBeVisible();
  await expect(diff.getByText('До: Предпочитать IPv4 · После: Только IPv4')).toBeVisible();
@@ -193,15 +194,58 @@ test('empty private layer draft inventory preserves an unsaved proposal and does
  await expect(page.locator('#layer-open-saved')).toBeDisabled();await expect(page.locator('#layer-proposal')).toHaveValue(before);expect((await state(request)).operations).toBe(0);
 });
 
+test('user impact preview validates device owners before showing private routes',async({page,request})=>{
+ const reads=[];
+ page.on('request',req=>{
+  if(new URL(req.url()).pathname==='/control/group-network-impact')reads.push(req.postDataJSON());
+ });
+ for(const badOwner of [true,false]){
+  const proposal=await start(page,request,{internalRoutes:true,opaqueOwners:true});
+  const owner='u'.repeat(43);
+  proposal.targetKind='user';proposal.targetId=owner;
+  const first=proposal.bundles[0];
+  first.layers.splice(1,0,{id:owner,kind:'user',priority:0,revision:1,changes:[],permissions:[]});
+  const second=structuredClone(first);second.device=badOwner?'device-b':'device-c';
+  second.baseRevision=0;second.baseHash='';
+  second.layers.at(-1).id=second.device;
+  proposal.bundles.push(second);
+  await page.locator('#layer-proposal').fill(JSON.stringify(proposal));
+  await save(page);await preview(page);
+  if(badOwner){
+   await expect(page.locator('#layer-job')).toContainText('"state": "ready"');
+   await expect(page.locator('#status')).toContainText('Проверьте поля и структуру данных.');
+   await expect(page.locator('#layer-preview')).toBeEnabled();
+   await expect(page.locator('#layer-poll')).toBeDisabled();
+   await expect(page.locator('#layer-review')).toBeHidden();
+   await expect(page.locator('#layer-publish')).toBeDisabled();
+   expect(reads).toHaveLength(0);
+   continue;
+  }
+  const rows=page.locator('#layer-impact > ul > li');
+  await expect(rows).toHaveCount(2);
+  for(const [index,id] of ['device-a','device-c'].entries()){
+   await expect(rows.nth(index)).toContainText(id+' · владелец '+owner);
+   await expect(rows.nth(index)).toContainText('путь к внутренней сети');
+   await expect(rows.nth(index)).not.toContainText('DNS может использовать NetBird');
+  }
+  expect(reads).toHaveLength(1);
+  expect(reads[0]).toMatchObject({includeInternalRoutes:true,includeLiteralNetworks:true,bundles:proposal.bundles});
+  await expect(page.locator('#layer-confirm')).not.toBeChecked();
+  await expect(page.locator('#layer-publish')).toBeDisabled();
+  expect((await state(request)).calls).not.toContain('configuration.publish');
+ }
+});
+
 test('group publication review shows each owner and the network dependencies declared for that device',async({page,request})=>{
  const proposal=await start(page,request,{publicationReview:true});
  await page.route('**/control/group-network-impact',route=>{
-  const {effectiveHash,bundles,includeLiteralNetworks}=route.request().postDataJSON();
+  const {effectiveHash,bundles,includeLiteralNetworks,includeInternalRoutes}=route.request().postDataJSON();
+  expect(includeInternalRoutes).toBe(true);
   expect(includeLiteralNetworks).toBe(true);
   expect(bundles.map(bundle=>bundle.device)).toEqual(['device-a','device-b']);
   return route.fulfill({json:{effectiveHash,recipients:[
-   {device:'device-b',netbird:true,overlayDns:true,homeProof:false,literalNetworks:{dnsAddress:true,routePrefix:true}},
-   {device:'device-a',netbird:false,overlayDns:false,homeProof:false,literalNetworks:{dnsAddress:false,routePrefix:false}},
+   {device:'device-b',netbird:true,overlayDns:true,homeProof:false,internalRoutes:true,literalNetworks:{dnsAddress:true,routePrefix:true}},
+   {device:'device-a',netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,literalNetworks:{dnsAddress:false,routePrefix:false}},
   ]}});
  });
  await page.setViewportSize({width:360,height:800});
@@ -222,6 +266,8 @@ test('group publication review shows each owner and the network dependencies dec
  await expect(rows).toHaveCount(2);
  await expect(rows.nth(0)).toContainText('В этих категориях частные зависимости не заданы.');
  await expect(rows.nth(0)).not.toContainText('DNS может использовать NetBird');
+ await expect(rows.nth(0)).not.toContainText('путь к внутренней сети');
+ await expect(rows.nth(1)).toContainText('путь к внутренней сети');
  await expect(rows.nth(1)).toContainText('В итоговой конфигурации: NetBird, DNS может использовать NetBird, DNS по частному адресу, маршруты к частным подсетям');
  await expect(rows.nth(0)).toContainText('device-a · владелец synthetic-user · исходная версия 7');
  await expect(rows.nth(1)).toContainText('device-b · владелец synthetic-second · первая конфигурация');
@@ -244,20 +290,27 @@ test('group review can retry a mismatched impact without publishing or recreatin
  let attempt=0;
  await page.route('**/control/group-network-impact',route=>{
   const {effectiveHash}=route.request().postDataJSON();
-  const recipient={device:'device-a',netbird:false,overlayDns:false,homeProof:false,literalNetworks:{dnsAddress:false,routePrefix:false}};
+  const recipient={device:'device-a',netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,literalNetworks:{dnsAddress:false,routePrefix:false}};
   attempt++;
+  // A previous server can reject an unknown option before projecting recipients.
+  if(attempt===6)return route.fulfill({status:400,json:{}});
   return route.fulfill({json:{effectiveHash:attempt===1?'0'.repeat(64):effectiveHash,
    recipients:[attempt===2?{...recipient,device:'another-device'}:
-    attempt===3?{...recipient,literalNetworks:{dnsAddress:'private-address',routePrefix:false}}:recipient]}});
+    attempt===3?{...recipient,literalNetworks:{dnsAddress:'private-address',routePrefix:false}}:
+    attempt===4?{...recipient,internalRoutes:'false'}:
+    attempt===5?{...recipient,internalRoutes:undefined}:recipient]}});
  });
  await save(page);await preview(page);
- for(let failure=1;failure<=3;failure++){
+ for(let failure=1;failure<=6;failure++){
   await expect(page.getByText('Не удалось сверить итоговые настройки устройств.',{exact:false})).toBeVisible();
   await expect(page.locator('#layer-review')).toBeHidden();
   await expect(page.locator('#layer-publish')).toBeDisabled();
+  await expect(page.locator('#layer-poll')).toBeEnabled();
+  expect(attempt).toBe(failure);
   await page.locator('#layer-poll').click();
  }
  await expect(page.locator('#layer-review')).toBeVisible();
+ expect(attempt).toBe(7);
  await expect(page.locator('#layer-confirm')).not.toBeChecked();
  const observed=await state(request);
  expect(observed.calls.filter(call=>call==='configuration.preview.request')).toHaveLength(1);
@@ -345,10 +398,37 @@ test('layer conflict mismatched preview and expiry never enable publication',asy
 test('layer edit invalidates review and authorization withdrawal erases private proposal',async({page,request})=>{
  await start(page,request);await save(page);await preview(page);await page.locator('#layer-confirm').check();await expect(page.locator('#layer-publish')).toBeEnabled();
  const text=await page.locator('#layer-proposal').inputValue();await page.locator('#layer-proposal').fill(text+' ');await expect(page.locator('#layer-review')).toBeHidden();await expect(page.locator('#layer-publish')).toBeDisabled();await expect(page.locator('#layer-confirm')).not.toBeChecked();
- await page.locator('#layer-proposal').fill(text);await preview(page);await request.post(origin+'/fixture/revoke',{data:{}});await page.locator('#layer-load').click();
+ await page.locator('#layer-proposal').fill(text);
+ await preview(page);
+ // Finish the second network review before testing revocation on load.
+ // Otherwise the review can itself receive 403 and retire the session.
+ await expect(page.locator('#layer-review')).toBeVisible();
+ await expect(page.locator('#layer-confirm')).not.toBeChecked();
+ await expect(page.locator('#layer-load')).toBeEnabled();
+ await request.post(origin+'/fixture/revoke',{data:{}});
+ await page.locator('#layer-load').click();
  await expect(page.locator('#status')).toContainText('Доступ отозван');await expect(page.locator('#layer-proposal')).toHaveValue('');await expect(page.locator('#layer-impact')).toHaveText('');await expect(page.locator('#layer-id')).toHaveValue('');
  expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
- await start(page,request);await save(page);await preview(page);await page.locator('#logout').click();await expect(page.locator('#layer-proposal')).toHaveValue('');await expect(page.locator('#layer-impact')).toHaveText('');
+ await start(page,request);await save(page);
+ let denied=0;
+ await page.route('**/control/group-network-impact',async route=>{
+  await request.post(origin+'/fixture/revoke',{data:{}});
+  denied++;
+  await route.continue();
+ },{times:1});
+ await preview(page);
+ await expect(page.locator('#status')).toContainText('Доступ отозван');
+ expect(denied).toBe(1);
+ await expect(page.locator('#layer-review')).toBeHidden();
+ await expect(page.locator('#layer-proposal')).toHaveValue('');
+ await expect(page.locator('#layer-impact')).toHaveText('');
+ await expect(page.locator('#layer-id')).toHaveValue('');
+ await expect(page.locator('#layer-publish')).toBeDisabled();
+ expect((await state(request)).calls).not.toContain('configuration.publish');
+ expect(await page.evaluate(()=>localStorage.length+sessionStorage.length)).toBe(0);
+ await start(page,request);await save(page);await preview(page);
+ await expect(page.locator('#layer-review')).toBeVisible();
+ await page.locator('#logout').click();await expect(page.locator('#layer-proposal')).toHaveValue('');await expect(page.locator('#layer-impact')).toHaveText('');
 });
 
 test('layer comparison resolves conflict into a draft without silently saving or publishing',async({page,request})=>{
@@ -1111,7 +1191,7 @@ async function prepareRolloutGroup(page,request,options={}){
  for(const device of ['device-b','device-c','device-d'])proposal.bundles.push({...structuredClone(first),device,baseRevision:0,baseHash:''});
  await page.route('**/control/group-network-impact',route=>{
   const {effectiveHash,bundles}=route.request().postDataJSON();
-  return route.fulfill({json:{effectiveHash,recipients:bundles.map(({device})=>({device,netbird:false,overlayDns:false,homeProof:false,
+  return route.fulfill({json:{effectiveHash,recipients:bundles.map(({device})=>({device,netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,
    literalNetworks:{dnsAddress:false,routePrefix:false}}))}});
  });
  await page.locator('#layer-proposal').fill(JSON.stringify(proposal));

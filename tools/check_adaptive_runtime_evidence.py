@@ -293,6 +293,23 @@ for root, package, paths in (
             'absent',
     )),
     (MESH_DNS_RECIPIENT, 'chatweb', ()),
+    ('TestGroupReviewInternalRoutes', 'configuration', (
+            'adaptive_internal',
+            'adaptive_public',
+            'selector_internal',
+            'misleading_name',
+            'personal_mesh',
+            'group_override',
+            'device_override',
+            'removed_failover',
+            'internal_only',
+            'opt_out',
+            'legacy',
+            'legacy_literals',
+            'wrong_hash',
+            'changed_recipient',
+    )),
+    ('TestGroupReviewInternalRoutesPerRecipient', 'chatweb', ()),
 ):
     for name in (root, *(root + '/' + child for child in paths)):
         REQUIRED['core'][name] = 'github.com/nd4y/syn443-control-plane/internal/' + package

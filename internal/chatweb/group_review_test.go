@@ -44,7 +44,7 @@ func TestGroupReviewChecksEffectivePlansAndNeverFetchesPrivateResources(t *testi
 	}
 	checkGroupReviewEndpoint(t, template, override,
 		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false}]`,
-		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":true,"routePrefix":true}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`)
+		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":true,"routePrefix":true}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, false)
 }
 
 func TestGroupReviewNumericMeshResolverPerRecipient(t *testing.T) {
@@ -78,7 +78,29 @@ func TestGroupReviewNumericMeshResolverPerRecipient(t *testing.T) {
 	}
 	checkGroupReviewEndpoint(t, template, override,
 		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false},{"device":"device-b","netbird":true,"overlayDns":false,"homeProof":false}]`,
-		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}},{"device":"device-b","netbird":true,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`)
+		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}},{"device":"device-b","netbird":true,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, false)
+}
+
+func TestGroupReviewInternalRoutesPerRecipient(t *testing.T) {
+	plans, _ := groupReviewReference(t)
+	invited := plans["invited"]
+	network, err := configuration.DecodeNetworkSettings(invited["network"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The draft advertises a private use of an ordinary name. The review
+	// must be safe even before the selector itself is ready to publish.
+	original := invited["network"]
+	network.RouteFailover = &configuration.RouteFailoverPlan{NetworkMode: "wifi", Intent: "INTERNAL", Selector: "private-backup"}
+	template := groupReviewTemplate(t, invited, network)
+	override := configuration.Layer{ID: "device-b", Kind: "device", Revision: 1,
+		Changes: []configuration.Change{{
+			Path: "/network", Operation: "set", Value: original,
+		}},
+	}
+	checkGroupReviewEndpoint(t, template, override,
+		`[{"device":"device-a","netbird":false,"overlayDns":false,"homeProof":false},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false}]`,
+		`[{"device":"device-a","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, true)
 }
 
 func groupReviewTemplate(t *testing.T, personal map[string]json.RawMessage, network configuration.NetworkSettings) configuration.Layer {
@@ -95,7 +117,7 @@ func groupReviewTemplate(t *testing.T, personal map[string]json.RawMessage, netw
 	return template
 }
 
-func checkGroupReviewEndpoint(t *testing.T, template, override configuration.Layer, recipients, withLiterals string) {
+func checkGroupReviewEndpoint(t *testing.T, template, override configuration.Layer, recipients, withLiterals string, firstInternal bool) {
 	t.Helper()
 	bundles := []configuration.LayerBundle{
 		{Device: "device-a", Layers: []configuration.Layer{template}},
@@ -148,6 +170,23 @@ func checkGroupReviewEndpoint(t *testing.T, template, override configuration.Lay
 	if got := webCall(s, path, extended, session); got.Code != 200 || strings.TrimSpace(got.Body.String()) != want {
 		t.Fatalf("unexpected literal review: %d %s", got.Code, got.Body.String())
 	}
+	// Require exact per-device booleans. A response without the requested
+	// field must not silently appear as a clean review.
+	internal := strings.TrimSuffix(extended, "}") + `,"includeInternalRoutes":true}`
+	annotated := strings.ReplaceAll(withLiterals, "}}", `},"internalRoutes":false}`)
+	if firstInternal {
+		annotated = strings.Replace(annotated, `"internalRoutes":false`, `"internalRoutes":true`, 1)
+	}
+	want = `{"effectiveHash":"` + digest + `","recipients":` + annotated + `}`
+	if got := webCall(s, path, internal, session); got.Code != 200 || strings.TrimSpace(got.Body.String()) != want {
+		t.Fatalf("unexpected internal impact: %d %s", got.Code, got.Body.String())
+	}
+	if got := webCall(s, path, strings.Replace(internal, digest, strings.Repeat("a", 64), 1), session); got.Code != 400 {
+		t.Fatal("mismatched internal review", got.Code)
+	}
+	if got := webCall(s, path, strings.TrimSuffix(extended, "}")+`,"includeInternalRoutes":"true"}`, session); got.Code != 400 {
+		t.Fatal("non-boolean projection flag", got.Code)
+	}
 	if got := webCall(s, path, body(strings.Repeat("a", 64)), session); got.Code != 400 {
 		t.Fatal("mismatched manifest", got.Code)
 	}
@@ -155,10 +194,16 @@ func checkGroupReviewEndpoint(t *testing.T, template, override configuration.Lay
 	if got := webCall(s, path, body(digest), session); got.Code != 400 {
 		t.Fatal("changed effective plan", got.Code)
 	}
+	if got := webCall(s, path, internal, nil); got.Code != 401 {
+		t.Fatal("missing session for internal routes", got.Code)
+	}
 	if got := webCall(s, path, body(digest), nil); got.Code != 401 {
 		t.Fatal("missing session", got.Code)
 	}
 	s.sessions[session.Value].principal.Scope = "openid"
+	if got := webCall(s, path, internal, session); got.Code != 403 {
+		t.Fatal("missing scope for internal routes", got.Code)
+	}
 	if got := webCall(s, path, body(digest), session); got.Code != 403 {
 		t.Fatal("missing control scope", got.Code)
 	}
