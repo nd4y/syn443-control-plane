@@ -468,6 +468,13 @@ has no CONFIG or POLICY signing key, approval endpoint or grant installer.
 The database roles retain their existing rights. Keep both credentials
 private and mount only the inputs for this instance.
 
+One baseline listener accepts one pinned client. Use separate baseline
+listeners for CONFIG, POLICY and delivery when their client keys differ.
+Keep the enrollment role and epoch aligned. The device descriptor and
+Enrollment must both trust the independent POLICY public key. Keep all
+service clocks synchronized. Availability of the two preparation stages
+does not by itself prove delivery or restoration on Android.
+
 Configure the inbound peer pin for Enrollment. The outgoing baseline client
 uses its own identity and a separately pinned verifier. Use a private
 listener and keep it outside the public gateway. A delivery still needs a

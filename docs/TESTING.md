@@ -401,9 +401,21 @@ outcomes are required in addition to the pre-bound tests.
 - `TestLocalTrialOwnerFactoryPinsAdaptersAndRejectsLateSubstitution`
 - `TestLocalTrialOwnerFactoryRejectsUnboundRequestAndRedactsInputs`
 - `TestLocalTrialJourneyWithOwnerFactories`
+- `TestLocalTrialJourneyWithPrivateProcesses`
 - `TestLocalTrialOwnerFactoriesOwnKeysRootsAndAdmissionScopes`
 - `TestLocalTrialOwnerFactoriesRequirePublisherRoleAndLiveInstallation`
 - `TestLocalTrialOwnerFactoriesRecheckRevocationAndEpoch`
+
+The private process journey builds three commands from this checkout.
+In the invitation job only, it starts isolated CONFIG and POLICY owners,
+a delivery reader and one baseline verifier per client certificate. It
+uses a temporary HTTPS issuer, fresh TLS identities and restricted roles
+in the disposable PostgreSQL instance. The control and enrolled device
+handlers stay in the test process. No deployment input is used.
+
+The test stops both signers, then requires two independent rounds of
+the same reviewed bytes and permit with fresh device proofs. Both reads
+must fail closed after the reader exits. No ordinary policy may change.
 
 Enrollment runs six startup tests for the optional reader and four more
 under the restricted PostgreSQL role. The default and partial

@@ -1580,7 +1580,21 @@ jobs:
           cache: true
       - run: bash -n tools/test_invitations.sh
       - run: python3 -m unittest discover -s tools -p 'test_postgres_fixture_failure.py'
+      - name: Build private route trial commands for the disposable SQL fixture
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/syn443-trial-bin"
+          mkdir -m 700 -- "$root"
+          for name in route-activation-verifier local-trial-owner local-trial-reader; do
+            go build -trimpath -ldflags='-s -w -buildid=' -o "$root/$name" "./cmd/$name"
+            chmod 700 -- "$root/$name"
+            test -x "$root/$name"
+          done
       - name: Run complete invitation and provisioning race suites with country evidence
+        env:
+          SYN443_TEST_TRIAL_BIN_DIR: ${{ runner.temp }}/syn443-trial-bin
         run: |
           set -euo pipefail
           GOFLAGS=-json bash tools/test_invitations.sh | tee exit-country-postgres-tests.jsonl
@@ -1700,6 +1714,7 @@ jobs:
             TestLocalTrialJourneyWithMutuallyAuthenticatedDelivery \
             TestLocalTrialDeliveryTransportRequiresFreshProofAfterLostResponse \
             TestLocalTrialJourneyWithOwnerFactories \
+            TestLocalTrialJourneyWithPrivateProcesses \
             TestLocalTrialOwnerFactoriesOwnKeysRootsAndAdmissionScopes \
             TestLocalTrialOwnerFactoriesRequirePublisherRoleAndLiveInstallation \
             TestLocalTrialOwnerFactoriesRecheckRevocationAndEpoch \

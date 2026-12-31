@@ -43,6 +43,7 @@ type trialAdmissionFixture struct {
 	session      enrollment.Session
 	request      localtrial.AdmissionRequest
 	requestID    string
+	processToken string
 	baseline     policy.Payload
 	configRoots  map[string]*ecdsa.PublicKey
 	envelopeHash string
@@ -132,7 +133,7 @@ func (f *trialAdmissionFixture) acknowledgeTrialBaseline(t *testing.T, roots map
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.api, err = catalog.NewAPI(n.api, n.f.v, c.Origin, c.AssuranceACR, false)
+	f.api, err = catalog.NewAPI(n.api, c.Verifier, c.Origin, c.AssuranceACR, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,8 +260,12 @@ func (f *trialAdmissionFixture) rawControlRequest(t *testing.T, raw []byte) *htt
 	r := httptest.NewRequest(http.MethodPost, f.control.Origin+"/v1/control/action", bytes.NewReader(raw))
 	r.RemoteAddr = "127.0.0.1:41002"
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Authorization", "DPoP "+token)
-	r.Header.Set("DPoP", signed(t, f.n.f.key, f.control.Origin+"/v1/control/action", token, "", raw, f.now()))
+	access := token
+	if f.processToken != "" {
+		access = f.processToken
+	}
+	r.Header.Set("Authorization", "DPoP "+access)
+	r.Header.Set("DPoP", signed(t, f.n.f.key, f.control.Origin+"/v1/control/action", access, "", raw, f.now()))
 	return r
 }
 func (f *trialAdmissionFixture) call(t *testing.T) *httptest.ResponseRecorder {
