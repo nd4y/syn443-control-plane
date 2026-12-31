@@ -632,9 +632,13 @@ acceptance of the released bytes; it does not provide a complete enrollment
 container/stack, target migration, operational rollback or live acceptance.
 
 The managed process test continues through provider-reported registration,
-setup-key disable and deletion, replay rejection, late ACK, device revocation
-and receipt-based peer retirement by a restarted worker. The disposable TLS
-provider simulates registration and audit retention. The fixture advances
+a lost disable response, worker restart, key deletion, replay rejection,
+late ACK, device revocation and receipt-based peer retirement. The disposable
+TLS provider commits the first disable, then drops the response. The test
+checks durable use before that request and rejects another fetch both before
+and after restart. A new overlay worker reads the revoked key, recovers the
+peer receipt and completes cleanup. The campaign requires exactly one create
+and one disable, including after device retirement. The fixture advances
 only the provider retry timer in SQL. The binaries own every lease and state
 transition. The release evidence gate requires this subtest and the PostgreSQL
 cases for lost replies, regressing usage, expiry, withdrawal, retirement,

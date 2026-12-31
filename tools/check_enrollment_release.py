@@ -29,6 +29,7 @@ REQUIRED = (
     MANAGED, MANAGED+'/readiness_preserves_pending_provider_work',
     MANAGED+'/readiness_preserves_pending_provider_work/container_role_checks',
     MANAGED+'/registered_key_cleanup_and_device_retirement',
+    MANAGED+'/registered_key_cleanup_and_device_retirement/lost_disable_reply_and_worker_restart',
     'TestSQLBrokerDispatchAfterAccountCheck',
     'TestSQLBrokerDispatchAfterAccountCheck/account-retry',
     'TestSQLBrokerDispatchAfterAccountCheck/device-revoked',

@@ -170,6 +170,21 @@ class EnrollmentReleaseTests(unittest.TestCase):
                         rows[:2]+[rows[1]]+rows[2:], rows[:1]+[rows[2], rows[1]]+rows[3:]):
             with self.assertRaises(ValueError): self.verify_events(changed)
 
+    def test_cleanup_without_lost_disable_and_restart_is_not_release_evidence(self):
+        parent = gate.MANAGED + '/registered_key_cleanup_and_device_retirement'
+        lost = parent + '/lost_disable_reply_and_worker_restart'
+        rows = self.events()
+        self.assertIn(parent, gate.REQUIRED)
+        self.assertIn(lost, gate.REQUIRED)
+        for missing in (parent, lost):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                self.verify_events([row for row in rows if row.get('Test') != missing])
+        for row in rows:
+            if row.get('Test') == lost and row.get('Action') == 'pass':
+                row['Action'] = 'skip'
+        with self.assertRaises(ValueError):
+            self.verify_events(rows)
+
     def test_wrong_package_after_completion_and_malformed_json_rejected(self):
         rows = self.events()
         rows[1]['Package'] = 'substituted/package'

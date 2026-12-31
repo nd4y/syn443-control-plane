@@ -1013,7 +1013,7 @@
         "internal/enrollment/broker_renewal_postgres_test.go",
         "docs/overlay-delivery-design.md"
       ],
-      "implementationScope": "The worker persists observed use and verifies deletion. Only a confirmed unused, cleared key permits renewal. Publisher maintenance erases stale envelopes and retains a closed address for a late abandonment even if wrapping never occurred. The API binds the ACK to one operation and exact body. A superseded broker fetch returns a conflict without the replacement secret.",
+      "implementationScope": "The worker persists observed use and verifies deletion. A release-process test drops the disable reply after the provider accepts the request, checks both secret copies are erased and restarts the worker before a late ACK. Only a confirmed unused, cleared key permits renewal. Publisher maintenance erases stale envelopes and retains a closed address for a late abandonment even if wrapping never occurred. The API binds the ACK to one operation and exact body. A superseded broker fetch returns a conflict without the replacement secret.",
       "remainingScope": "Live renewal across provider outages, physical interruption and same-peer continuity on Android remain open."
     },
     {
@@ -1031,7 +1031,7 @@
         "internal/netbirdapi/revocation_test.go",
         "tools/check_enrollment_release.py"
       ],
-      "implementationScope": "Separate setup-key cleanup and device retirement use the persisted account-bound peer receipt. The process fixture exercises device revocation after provider audit expiry. Transport changes preserve the addressed namespace. Peer retirement requires verified absence after deletion, including when the worker resumes from a saved receipt.",
+      "implementationScope": "Separate setup-key cleanup and device retirement use the persisted account-bound peer receipt. The process fixture distinguishes recovery of a lost disable reply from device revocation after provider audit expiry. It requires a single create and disable across both restarts. Transport changes preserve the addressed namespace. Peer retirement requires verified absence after deletion, including when the worker resumes from a saved receipt.",
       "remainingScope": "Hosted lifecycle evidence for this revision, live peer retirement and physical Android identity continuity remain open."
     },
     {
