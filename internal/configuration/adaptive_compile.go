@@ -15,14 +15,22 @@ import (
 
 const AdaptiveTCPAlgorithm = "m4-graph-tcp-v1"
 
-// A static chain may use a managed group as its first complete prefix, but the
-// NetBird SDK underlay cannot yet borrow that ownership, even behind VLESS.
+// A static chain can use an adaptive prefix for application traffic. Android
+// requires DNS and the NetBird underlay to work before that prefix is verified.
+// Inspect the emitted graph, including compiler-generated aliases and hops.
 func adaptiveGraphDependency(outbounds []json.RawMessage, start string) bool {
 	type node struct {
-		Type    string   `json:"type"`
-		Tag     string   `json:"tag"`
-		Detour  string   `json:"detour"`
-		Members []string `json:"outbounds"`
+		Type             string   `json:"type"`
+		Tag              string   `json:"tag"`
+		Detour           string   `json:"detour"`
+		Members          []string `json:"outbounds"`
+		RestrictedDetour string   `json:"restricted_detour"`
+		Transport        struct {
+			Type     string `json:"type"`
+			Download struct {
+				Detour string `json:"detour"`
+			} `json:"download"`
+		} `json:"transport"`
 	}
 	nodes := make(map[string]node, len(outbounds))
 	for _, raw := range outbounds {
@@ -43,7 +51,12 @@ func adaptiveGraphDependency(outbounds []json.RawMessage, start string) bool {
 			return !ok
 		}
 		seen[tag] = true
-		if n.Type == "syn443-adaptive" || visit(n.Detour) {
+		if n.Type == "syn443-adaptive" || visit(n.Detour) || visit(n.RestrictedDetour) {
+			return true
+		}
+		// An explicit XHTTP download can use a separate prefix. Checking
+		// only the upload would miss this dependency.
+		if n.Type == "vless" && n.Transport.Type == "xhttp" && visit(n.Transport.Download.Detour) {
 			return true
 		}
 		for _, child := range n.Members {

@@ -97,13 +97,19 @@ func TestAdaptiveIssuedVerifierAcceptsActualCompilerAndAllFiveHundredBindings(t 
 	}
 	plan, profiles := adaptiveCompilerFixture(t, 1, "NON_RU")
 	plan.Graph.NetBird = &NetBirdNode{Tag: "overlay", OverlayID: "overlay-a", ResourceID: "resource-a", NetworkID: "network-a", IdentityEpoch: 1, ManagementURL: "https://management.example.invalid", Mode: "direct"}
-	plan.Network.DNSServers = map[string]DNSServer{"secure": {Transport: "https", Address: "192.0.2.2", Port: 443, ServerName: "resolver.example.invalid", Path: "/dns-query", Outbound: "adaptive-foreign"}, "overlay-dns": {Transport: "netbird", Outbound: "overlay"}}
+	plan.Network.DNSServers = map[string]DNSServer{"secure": {Transport: "https", Address: "192.0.2.2", Port: 443, ServerName: "resolver.example.invalid", Path: "/dns-query", Outbound: "direct"}, "overlay-dns": {Transport: "netbird", Outbound: "overlay"}}
 	plan.Network.DNSFinal = "secure"
 	plan.Network.DNSRules = []DNSRule{{ID: "fixture-dns", HostMatch: HostMatch{Domains: []string{"fixture.example.invalid"}}, QueryTypes: []string{"A", "AAAA"}, Server: "secure"}}
 	plan.Network.Rules = []RouteRule{{ID: "public-tcp", Networks: []string{"tcp"}, Action: "route", Outbound: "adaptive-foreign"}, {ID: "overlay-route", IPPrefixes: []string{"192.0.2.0/24"}, Networks: []string{"tcp", "udp"}, Action: "route", Outbound: "overlay"}}
 	compiled, e := CompileNetworkPlan(context.Background(), plan, adaptiveCompilerResolver(profiles))
 	if e != nil || ValidateAdaptiveIssuedEngine(compiled.EngineConfig) != nil {
 		t.Fatal("actual compiled TLS/DNS/NetBird destination rules were rejected", e)
+	}
+	secure := plan.Network.DNSServers["secure"]
+	secure.Outbound = "adaptive-foreign"
+	plan.Network.DNSServers["secure"] = secure
+	if rejected, err := CompileNetworkPlan(t.Context(), plan, adaptiveCompilerResolver(profiles)); err != ErrInvalid || len(rejected.EngineConfig) != 0 {
+		t.Fatal("NetBird policy accepted an adaptive bootstrap resolver", err)
 	}
 }
 

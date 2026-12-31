@@ -19,6 +19,17 @@ class AdaptiveEvidenceTest(unittest.TestCase):
                 [dict(r,Action='skip')if i==1 else r for i,r in enumerate(original)],
                 [dict(r,Package='foreign/package')if i==0 else r for i,r in enumerate(original)]):
                 with self.assertRaises(AssertionError):self.check(rows,stage)
+    def test_dns_checks_require_every_path_and_an_independent_positive_control(self):
+        names = {name for name in REQUIRED['core'] if name.startswith('TestAdaptiveDNS')}
+        self.assertEqual(len(names), 23)
+        rows = self.rows('core')
+        for name in sorted(names):
+            with self.subTest(case=name):
+                missing = [row for row in rows if row.get('Test') != name]
+                wrong = [dict(row, Package='wrong/package') if row.get('Test') == name else row for row in rows]
+                for invalid in (missing, wrong):
+                    with self.assertRaises(AssertionError):
+                        self.check(invalid, 'core')
     def test_package_failure_or_missing_completion_cannot_be_green(self):
         for stage in REQUIRED:
             rows=self.rows(stage)
