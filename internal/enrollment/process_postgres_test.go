@@ -345,7 +345,8 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 		var operationName string
 		var providerExpiry, registeredAt time.Time
 		var disabled, keyRemoved, peerRemoved bool
-		var peerReads, auditReads, removedKeyReads int
+		var recoveryAllowed, recoveredDisable bool
+		var disablePuts, peerReads, auditReads, removedKeyReads int
 		var providerMu sync.Mutex
 		provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			providerRequests.Add(1)
@@ -379,6 +380,12 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 				operationName = body.Name
 				providerExpiry = time.Now().UTC().Add(24 * time.Hour)
 			case "GET /api/setup-keys/key-a":
+				if disabled && !recoveryAllowed {
+					// Even a slow test runner cannot let the first worker finish
+					// reconciliation before its replacement starts.
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
 				if keyRemoved {
 					removedKeyReads++
 					if removedKeyReads == 1 {
@@ -389,7 +396,11 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
+				if disabled {
+					recoveredDisable = true
+				}
 			case "PUT /api/setup-keys/key-a":
+				disablePuts++
 				var body struct {
 					Revoked bool `json:"revoked"`
 				}
@@ -398,10 +409,23 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
+				// The worker must commit its observation before the first
+				// mutation, independently of any response from the provider.
+				var committed bool
+				if err := fixtureOwner.QueryRowContext(r.Context(), `SELECT state='disabled' AND provider_used=1
+ AND secret IS NULL AND peer_evidence IS NULL AND lease<>'' AND provider_id='key-a'
+ AND 'syn443-' || operation=$4 FROM identity_overlay_broker
+ WHERE device=$1 AND reference=$2 AND version=$3`, session.DeviceID, ref.SetupReference, ref.SetupVersion, operationName).Scan(&committed); err != nil || !committed {
+					t.Error("provider use was not durable before disable")
+					w.WriteHeader(http.StatusConflict)
+					return
+				}
 				disabled = true
+				// Apply the mutation, then drop the TLS response before any headers.
+				panic(http.ErrAbortHandler)
 			case "GET /api/events/audit":
 				auditReads++
-				if !disabled || keyRemoved {
+				if !disabled || !recoveredDisable || keyRemoved {
 					t.Error("unexpected audit after retention or before disable")
 					w.WriteHeader(http.StatusNotFound)
 					return
@@ -544,24 +568,40 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 			providerMu.Lock()
 			registeredAt = time.Now().UTC()
 			providerMu.Unlock()
-			waitFor := func(want string) {
+			waitFor := func(t *testing.T, want string) {
 				t.Helper()
 				deadline := time.Now().Add(15 * time.Second)
+				pausedUntil := deadline.Add(time.Minute).UnixMilli()
 				for time.Now().Before(deadline) {
+					// Pin the disposable retry timer only after the first failed
+					// disable has relinquished its lease. This also covers a slow
+					// publisher clearing the second ciphertext. The next wait
+					// advances this same timer once the replacement has started.
+					if want == "disabled" {
+						if _, err := fixtureOwner.Exec(`UPDATE identity_overlay_broker SET next_ms=$4
+ WHERE device=$1 AND reference=$2 AND version=$3 AND state='disabled'
+ AND lease='' AND lease_until_ms=0 AND provider_used=1 AND error_code='provider_unavailable'
+ AND next_ms<>$4`, session.DeviceID, ref.SetupReference, ref.SetupVersion, pausedUntil); err != nil {
+							t.Fatal("pause isolated provider retry", err)
+						}
+					}
 					// Advance only the disposable provider retry timer. All leases,
 					// authorization decisions and state transitions belong to the binaries.
 					if _, err := fixtureOwner.Exec(`UPDATE identity_overlay_broker SET next_ms=0
  WHERE device=$1 AND reference=$2 AND version=$3 AND lease='' AND next_ms>0
- AND (state IN ('issued','registered') OR state='established' AND retire)`, session.DeviceID, ref.SetupReference, ref.SetupVersion); err != nil {
+ AND (state IN ('issued','registered') OR state='established' AND retire
+ OR state='disabled' AND $4='established')`, session.DeviceID, ref.SetupReference, ref.SetupVersion, want); err != nil {
 						t.Fatal("schedule isolated provider retry", err)
 					}
 					var ready bool
 					if err := fixtureOwner.QueryRow(`SELECT b.state=$4 AND b.retire=($4='retired') AND
- b.provider_used=1 AND b.peer_evidence IS NOT NULL AND b.secret IS NULL AND g.envelope IS NULL
+ b.provider_used=1 AND b.secret IS NULL AND g.envelope IS NULL
+ AND CASE WHEN $4='disabled' THEN b.peer_evidence IS NULL AND b.lease='' AND b.lease_until_ms=0
+ AND b.error_code='provider_unavailable' AND b.next_ms=$5 ELSE b.peer_evidence IS NOT NULL END
  AND (d.consumed_ms IS NOT NULL)=($4='retired')
  FROM identity_overlay_broker b JOIN identity_overlay_grants g USING(device,reference,version)
  JOIN identity_overlay_deliveries d USING(device,reference,version)
- WHERE b.device=$1 AND b.reference=$2 AND b.version=$3`, session.DeviceID, ref.SetupReference, ref.SetupVersion, want).Scan(&ready); err != nil {
+ WHERE b.device=$1 AND b.reference=$2 AND b.version=$3`, session.DeviceID, ref.SetupReference, ref.SetupVersion, want, pausedUntil).Scan(&ready); err != nil {
 						t.Fatal("read isolated broker lifecycle", err)
 					}
 					if ready {
@@ -571,24 +611,54 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 				}
 				t.Fatal("managed provider lifecycle did not reach", want)
 			}
-			waitFor("established")
-			stopProvider()
+			checkFetchClosed := func(t *testing.T) {
+				t.Helper()
+				code, _, data := call("POST", "/v1/device/overlay/fetch", session.AccessToken, session.Nonce, "", request)
+				if code != http.StatusConflict || bytes.Contains(data, []byte(delivered.Envelope)) || bytes.Contains(data, []byte(setup)) {
+					t.Fatal("provider-confirmed use allowed another fetch", code)
+				}
+			}
+			if !t.Run("lost_disable_reply_and_worker_restart", func(t *testing.T) {
+				waitFor(t, "disabled")
+				stopProvider()
+				providerMu.Lock()
+				interrupted := disabled && disablePuts == 1 && creates.Load() == 1 && !recoveredDisable &&
+					!keyRemoved && !peerRemoved && auditReads == 0 && peerReads == 0
+				providerMu.Unlock()
+				if !interrupted {
+					t.Fatal("lost disable reply did not preserve the pending provider cleanup")
+				}
+				checkFetchClosed(t)
+
+				providerMu.Lock()
+				recoveryAllowed = true
+				providerMu.Unlock()
+				stopRecovery, recoveryLog := startProcess(t, "overlay-worker", []string{"SYN443_OVERLAY_BROKER_CONFIG=" + providerFile})
+				waitFor(t, "established")
+				stopRecovery()
+				if strings.Contains(recoveryLog.String(), setup) || strings.Contains(recoveryLog.String(), providerConfig.Resources[0].Token) ||
+					strings.Contains(recoveryLog.String(), delivered.Envelope) {
+					t.Fatal("provider recovery exposed a credential")
+				}
+			}) {
+				return
+			}
 			providerMu.Lock()
-			preserved := disabled && keyRemoved && removedKeyReads == 2 && !peerRemoved && peerReads == 1 && auditReads == 1
+			preserved := disabled && recoveredDisable && disablePuts == 1 && creates.Load() == 1 &&
+				keyRemoved && removedKeyReads == 2 && !peerRemoved && peerReads == 1 && auditReads == 1
 			providerMu.Unlock()
 			if !preserved {
 				t.Fatal("key cleanup did not preserve the registered peer")
 			}
-			code, _, data := call("POST", "/v1/device/overlay/fetch", session.AccessToken, session.Nonce, "", request)
-			if code != http.StatusConflict || bytes.Contains(data, []byte(delivered.Envelope)) {
-				t.Fatal("provider-confirmed use allowed another fetch", code)
+			checkFetchClosed(t)
+			for range 2 {
+				code, _, data := call("POST", "/v1/device/overlay/consume", session.AccessToken, session.Nonce, "", request)
+				var ack OverlayReply
+				if code != http.StatusOK || identity.Decode(data, &ack, true) != nil || !ack.Consumed || ack.Envelope != "" {
+					t.Fatal("late erasure ACK or idempotent retry failed", code)
+				}
 			}
-			code, _, data = call("POST", "/v1/device/overlay/consume", session.AccessToken, session.Nonce, "", request)
-			var ack OverlayReply
-			if code != http.StatusOK || identity.Decode(data, &ack, true) != nil || !ack.Consumed || ack.Envelope != "" {
-				t.Fatal("late erasure ACK failed", code)
-			}
-			code, _, data = call("GET", "/v1/device/policy", session.AccessToken, session.Nonce, "", nil)
+			code, _, data := call("GET", "/v1/device/policy", session.AccessToken, session.Nonce, "", nil)
 			if code != http.StatusOK || !bytes.Equal(data, bundle) {
 				t.Fatal("credential cleanup changed the signed policy", code)
 			}
@@ -606,10 +676,10 @@ func actualAPIPublisherProcessesAndRestart(t *testing.T, secure bool, managed ..
 			// A fresh worker must use the saved receipt. The audit endpoint is
 			// unavailable after key deletion and cannot authorize another peer.
 			stopRestored, restoredLog := startProcess(t, "overlay-worker", []string{"SYN443_OVERLAY_BROKER_CONFIG=" + providerFile})
-			waitFor("retired")
+			waitFor(t, "retired")
 			stopRestored()
 			providerMu.Lock()
-			retired := peerRemoved && peerReads == 4 && removedKeyReads == 3 && auditReads == 1 && creates.Load() == 1
+			retired := peerRemoved && peerReads == 4 && removedKeyReads == 3 && auditReads == 1 && creates.Load() == 1 && disablePuts == 1
 			providerMu.Unlock()
 			if !retired || strings.Contains(restoredLog.String(), setup) || strings.Contains(restoredLog.String(), providerConfig.Resources[0].Token) {
 				t.Fatal("retirement failed or exposed a provider secret")
