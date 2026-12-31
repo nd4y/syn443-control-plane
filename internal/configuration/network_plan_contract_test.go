@@ -120,7 +120,7 @@ func TestNetworkPlanOpenAPIReferencePlans(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"missing_collections", "legacy_null_collections", "invalid_collection"} {
+	for _, name := range []string{"missing_collections", "null_collections", "null_profiles", "null_chains", "null_balancers", "invalid_collection"} {
 		t.Run(name, func(t *testing.T) {
 			value := networkValue(t, examples["invited"])
 			graph := object{"final": "direct"}
@@ -128,10 +128,14 @@ func TestNetworkPlanOpenAPIReferencePlans(t *testing.T) {
 			dns := value["network"].(object)["dnsServers"].(object)["resolver"].(object)
 			delete(dns, "outbound")
 			switch name {
-			case "legacy_null_collections":
+			case "null_collections":
 				graph["profiles"], graph["chains"], graph["balancers"] = nil, nil, nil
+			case "null_profiles", "null_chains", "null_balancers":
+				graph[strings.TrimPrefix(name, "null_")] = nil
 			case "invalid_collection":
 				graph["chains"] = []any{}
+			}
+			if name != "missing_collections" {
 				check(t, marshal(t, value), false)
 				return
 			}

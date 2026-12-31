@@ -125,7 +125,10 @@ for root, package, paths in (
             'direct_with_empty_detour',
             'direct_with_null_detour',
             'missing_collections',
-            'legacy_null_collections',
+            'null_collections',
+            'null_profiles',
+            'null_chains',
+            'null_balancers',
             'invalid_collection',
     )),
     (MESH_NUMERIC, 'configuration', (

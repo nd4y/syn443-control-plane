@@ -3711,10 +3711,7 @@
         "additionalProperties": false,
         "properties": {
           "profiles": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "propertyNames": {
               "type": "string",
               "maxLength": 64,
@@ -3726,10 +3723,7 @@
             "maxProperties": 32
           },
           "chains": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "propertyNames": {
               "type": "string",
               "maxLength": 64,
@@ -3741,10 +3735,7 @@
             "maxProperties": 16
           },
           "balancers": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "propertyNames": {
               "type": "string",
               "maxLength": 64,

@@ -50,9 +50,9 @@ func DecodeNetworkPlan(raw []byte) (NetworkPlan, error) {
 	if !ok {
 		return NetworkPlan{}, ErrInvalid
 	}
-	// A direct graph needs no proxy collections. Older Go encoders
-	// used null for empty maps. Always return owned, writable maps
-	// so a subsequent edit can add its first proxy without a panic.
+	// A direct graph needs no proxy collections. Explicit null is
+	// invalid above. Replace omitted maps so the normalized plan can
+	// be read again and edited without creating a nil map.
 	if plan.Graph.Profiles == nil {
 		plan.Graph.Profiles = make(map[string]ProfileReference)
 	}

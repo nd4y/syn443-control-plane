@@ -202,8 +202,8 @@ An SDK DNS server names its NetBird outbound directly. The six other network
 transports can reach a numeric resolver through eligible groups.
 
 The three graph collections can be omitted when empty. The plan reader
-normalizes missing maps and legacy null maps to empty objects. An array
-in place of a map is invalid. The direct NetBird mode forbids a fixed
+normalizes missing maps to empty objects. Explicit null values and
+arrays in place of maps are invalid. The direct NetBird mode forbids a fixed
 detour even when a client supplies an empty string or null. Host lists
 reject empty and duplicate entries. The Go compiler additionally checks
 regular expression syntax, UTF-8 byte lengths and destination ownership.
