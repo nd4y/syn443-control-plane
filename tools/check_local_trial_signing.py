@@ -4,7 +4,10 @@ import json
 from pathlib import Path
 import re
 
-from check_local_trial_admission import DELIVERY_CLIENT_DECLARATION, STARTUP_BINDINGS, STARTUP_BLOCKS, STARTUP_ENTRY, verify_startup_wiring
+from check_local_trial_admission import (
+    CONTROL_ENTRY, DELIVERY_CLIENT_DECLARATION, PREPARATION_CLIENT_DECLARATION, PREPARATION_INSTALL_DECLARATION,
+    STARTUP_ENTRY, verify_startup_files, verify_startup_wiring,
+)
 from check_local_trial_retention import FACTORY_ENTRY, FACTORY_RETENTION, verify_retention_wiring
 
 PREFIX = 'github.com/nd4y/syn443-control-plane/'
@@ -175,10 +178,10 @@ PREPARATION = {
     ),
     'internal/deviceprovisioning/local_trial_prepare_transport.go': (
         'func NewLocalTrialPreparationServer(stage LocalTrialPreparationStage, clock func(context.Context) (time.Time, error), clientRoots *x509.CertPool, certificate tls.Certificate, clientPins ...[sha256.Size]byte) (*http.Server, error) {',
-        'func NewLocalTrialPreparationClients(configOrigin, policyOrigin string, serverRoots *x509.CertPool, certificate tls.Certificate, configPin, policyPin [sha256.Size]byte) (LocalTrialPreparationStage, LocalTrialPreparationStage, error) {',
+        PREPARATION_CLIENT_DECLARATION,
     ),
     'internal/deviceprovisioning/local_trial_prepare.go': (
-        'func (c *ConfigurationControl) InstallLocalTrialPreparation(config, policy LocalTrialPreparationStage) error {',
+        PREPARATION_INSTALL_DECLARATION,
     ),
     'internal/deviceprovisioning/local_trial_prepare_owners.go': (
         'func NewLocalTrialConfigPreparation(open LocalTrialConfigSignerFactory) (LocalTrialPreparationStage, error) {',
@@ -197,7 +200,7 @@ def verify_source(root):
         'LocalTrialPolicyOwnerUpgradeIsAtomicRepeatableAndNarrow') == 1, 'Missing POLICY owner upgrade test'
     assert (root / READER_ENTRY).is_file(), 'Missing independent trial reader'
     assert (root / FACTORY_ENTRY).is_file(), 'Missing trial owner factories'
-    assert all((root / p).is_file() for p in STARTUP_BLOCKS), 'Missing trial Enrollment startup'
+    verify_startup_files(root)
     assert all((root / p).is_file() for p in PREPARATION), 'Missing preparation stage'
     allowed = {'internal/deviceprovisioning/local_trial_signing.go', 'internal/deviceprovisioning/local_trial_policy.go'}
     for path in root.rglob('*.go'):
@@ -205,9 +208,8 @@ def verify_source(root):
             continue
         relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding='utf-8')
-        # Only the explicit Enrollment startup may construct a delivery client.
-        # verify_read_wiring checks its exact count, location and companion calls.
-        preparation = source.replace(STARTUP_BINDINGS[0], '', 1) if relative == STARTUP_ENTRY else source
+        # Exempt only the verified blocks, retaining every other owner and listener check.
+        preparation = verify_startup_wiring(relative, source) if relative in (STARTUP_ENTRY, CONTROL_ENTRY) else source
         for binding in PREPARATION.get(relative, ()):
             assert source.splitlines().count(binding) == 1, 'Expected one exact preparation declaration'
             preparation = preparation.replace(binding, '', 1)

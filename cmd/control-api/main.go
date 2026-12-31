@@ -41,6 +41,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	configurationPath := os.Getenv("SYN443_CONFIGURATION_CONFIG")
+	trial, e := loadControlTrial(ctx, os.Getenv(controlTrialEnvironment), configurationPath, c, enrollment.PrivateFile, time.Now())
+	if e != nil {
+		return identity.ErrInvalid
+	}
 	routePath := os.Getenv(deviceprovisioning.SupportRouteDiagnosticControlEnvironment)
 	if routePath != "" && configurationPath == "" {
 		return identity.ErrInvalid
@@ -101,7 +105,10 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		service := &deviceprovisioning.ConfigurationControl{Store: layers, Verifier: providers, Origin: c.Origin, AssuranceACR: c.AssuranceACR, ConfigurationRequestVersion: cc.ConfigurationRequestVersion}
+		service, err := newConfigurationWithLocalTrial(ctx, layers, providers, c, cc, trial)
+		if err != nil {
+			return identity.ErrInvalid
+		}
 		check, cancel = context.WithTimeout(ctx, 5*time.Second)
 		routeRuntime, err := deviceprovisioning.ReadRouteDiagnosticControlRuntime(check, routePath)
 		cancel()

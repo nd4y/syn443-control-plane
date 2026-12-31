@@ -338,6 +338,43 @@ over mutually authenticated TLS. Production installation remains an
 explicit follow-up. Neither constructor creates a listener, changes a
 database role or starts a service.
 
+## Trial admission startup
+
+Control only loads trial admission when SYN443_LOCAL_TRIAL_CONTROL_CONFIG
+points to a separate private configuration file. Without this setting
+the existing configuration service does not offer a trial. Enabling this
+option does not enable temporary traffic in Android. The only advertised
+operation remains a check of the signed-in device's own route.
+
+Require a matching, upgraded configuration service and version 2 requests.
+Use independent mTLS client certificates for Control and Enrollment.
+Provision the private preparation endpoints for CONFIG and POLICY before
+enabling the client. A successful startup checks the configuration and the
+admission database, but does not contact the two signers. A successful
+trial request still requires their responses and the independent reader.
+
+The private configuration uses an exact JSON object of at most 16384
+bytes. Reject unknown or duplicate keys and fixture modes. Every file
+path must be absolute, normalized, distinct and owner-only.
+
+| Field | Required value |
+| --- | --- |
+| schemaVersion | Integer 1 |
+| apiOrigin, issuer | Exact public origin and issuer of this Control installation |
+| configOrigin, policyOrigin | Distinct private HTTPS origins separate from Control and the issuer |
+| configPin, policyPin | Distinct unpadded base64url SHA-256 digests of the two server SPKIs |
+| epochFile | Current admission epoch from the existing authority |
+| caFile | One PEM CA certificate for both servers, up to 16384 bytes |
+| certificateFile | One PEM client certificate with client authentication only, up to 32768 bytes |
+| keyFile | One matching PEM PKCS#8 private key, up to 8192 bytes |
+
+Control uses its existing restricted database role and the configuration
+service's public verification roots. It retains neither signer key. It
+constructs the candidate service privately and makes the handlers
+available only after both preparation clients are installed. Any error
+aborts startup. Disable the option by removing its setting and restarting
+Control. Preserve the epoch and receipt history during rollback.
+
 ## Trial reader startup
 
 Enrollment keeps its existing API when SYN443_LOCAL_TRIAL_READER_CONFIG

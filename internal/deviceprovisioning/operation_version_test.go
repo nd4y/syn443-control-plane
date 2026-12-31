@@ -258,35 +258,92 @@ func TestOperationVersionOwnerFileAndActualApiWiringCannotInferOrOverrideEligibi
 	if e != nil {
 		t.Fatal(e)
 	}
-	bound := 0
-	ast.Inspect(source, func(node ast.Node) bool {
-		lit, ok := node.(*ast.CompositeLit)
-		if !ok {
-			return true
-		}
-		typ, ok := lit.Type.(*ast.SelectorExpr)
-		if !ok || typ.Sel.Name != "ConfigurationControl" {
-			return true
-		}
-		for _, entry := range lit.Elts {
-			kv, ok := entry.(*ast.KeyValueExpr)
-			if !ok {
-				continue
+	startup, e := parser.ParseFile(set, filepath.Join(filepath.Dir(here), "../../cmd/control-api/local_trial_startup.go"), nil, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Follow the operator-selected file into the sole constructor. Enabling
+	// trial admission must neither select nor overwrite the request version.
+	id := func(expr ast.Expr, name string) bool { x, ok := expr.(*ast.Ident); return ok && x.Name == name }
+	var constructor *ast.FuncDecl
+	for _, decl := range startup.Decls {
+		f, ok := decl.(*ast.FuncDecl)
+		if ok && f.Name.Name == "newConfigurationWithLocalTrial" {
+			if constructor != nil {
+				t.Fatal("ambiguous configuration constructor")
 			}
-			name, ok := kv.Key.(*ast.Ident)
-			if !ok || name.Name != "ConfigurationRequestVersion" {
-				continue
-			}
-			value, ok := kv.Value.(*ast.SelectorExpr)
-			if ok && value.Sel.Name == "ConfigurationRequestVersion" {
-				if owner, ok := value.X.(*ast.Ident); ok && owner.Name == "cc" {
-					bound++
+			constructor = f
+		}
+	}
+	if constructor == nil || constructor.Body == nil || constructor.Type.Params.NumFields() != 6 {
+		t.Fatal("configuration constructor unavailable")
+	}
+	var args []string
+	for _, field := range constructor.Type.Params.List {
+		for _, name := range field.Names {
+			args = append(args, name.Name)
+		}
+	}
+	if len(args) != 6 || args[4] != "cc" {
+		t.Fatal("missing explicit owner parameter")
+	}
+	loads, calls, controls, bound := 0, 0, 0, 0
+	var readAt, passedAt gotoken.Pos
+	for _, file := range []*ast.File{source, startup} {
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch v := node.(type) {
+			case *ast.AssignStmt:
+				for _, lhs := range v.Lhs {
+					if selector, ok := lhs.(*ast.SelectorExpr); ok && selector.Sel.Name == "ConfigurationRequestVersion" {
+						t.Fatal("startup changed the operator request version")
+					}
+				}
+				if len(v.Rhs) != 1 || len(v.Lhs) == 0 {
+					return true
+				}
+				call, ok := v.Rhs[0].(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if method, ok := call.Fun.(*ast.SelectorExpr); ok && method.Sel.Name == "ReadConfigurationRuntime" {
+					if file != source || !id(method.X, "deviceprovisioning") || !id(v.Lhs[0], "cc") ||
+						len(call.Args) != 1 || !id(call.Args[0], "configurationPath") {
+						t.Fatal("unexpected configuration owner")
+					}
+					loads++
+					readAt = v.Pos()
+				}
+				if id(call.Fun, "newConfigurationWithLocalTrial") {
+					if file != source || !id(v.Lhs[0], "service") || len(call.Args) != 6 || !id(call.Args[4], "cc") {
+						t.Fatal("startup detached the original configuration")
+					}
+					calls++
+					passedAt = v.Pos()
+				}
+			case *ast.CompositeLit:
+				typ, ok := v.Type.(*ast.SelectorExpr)
+				if !ok || typ.Sel.Name != "ConfigurationControl" {
+					return true
+				}
+				controls++
+				if file != startup || v.Pos() < constructor.Body.Pos() || v.End() > constructor.Body.End() || !id(typ.X, "deviceprovisioning") {
+					t.Fatal("configuration owner escaped the dedicated constructor")
+				}
+				for _, entry := range v.Elts {
+					kv, ok := entry.(*ast.KeyValueExpr)
+					if !ok || !id(kv.Key, "ConfigurationRequestVersion") {
+						continue
+					}
+					value, ok := kv.Value.(*ast.SelectorExpr)
+					if ok && value.Sel.Name == "ConfigurationRequestVersion" && id(value.X, "cc") {
+						bound++
+					}
 				}
 			}
-		}
-		return true
-	})
-	if bound != 1 {
+			return true
+		})
+	}
+	if loads != 1 || calls != 1 || readAt >= passedAt || controls != 1 || bound != 1 {
 		t.Fatal("API eligibility is not pinned to the explicit owner configuration")
 	}
 	if strings.Contains(fmt.Sprintf("%v %#v", c, c), c.LayerEncryptionKey) {
