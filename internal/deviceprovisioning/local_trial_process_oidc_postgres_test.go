@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nd4y/syn443-control-plane/internal/identity"
+	"github.com/nd4y/syn443-control-plane/internal/invitation"
 )
 
 const (
@@ -26,7 +27,7 @@ const (
 
 // The children discover this issuer using the lab CA in their own environment.
 // Keep its HTTPS key separate from the ephemeral access-token signing key.
-func trialProcessIssuer(t *testing.T, lab *trialProcessLab) (string, func(*fixture) string) {
+func trialProcessIssuer(t *testing.T, lab *trialProcessLab) (string, invitation.Verifier, func(*fixture) string) {
 	t.Helper()
 	peer := lab.peer(true)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -78,7 +79,7 @@ func trialProcessIssuer(t *testing.T, lab *trialProcessLab) (string, func(*fixtu
 	if err != nil {
 		t.Fatal("trial issuer discovery or JWKS rejected")
 	}
-	return issuer, func(f *fixture) string {
+	return issuer, provider, func(f *fixture) string {
 		t.Helper()
 		if f == nil || f.v == nil || f.key == nil {
 			t.Fatal("trial issuer requires an administrative fixture")

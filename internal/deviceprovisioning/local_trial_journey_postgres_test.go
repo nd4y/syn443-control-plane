@@ -237,9 +237,11 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool,
 	// Use a normal publication and a single advancing clock from the start.
 	started := time.Now()
 	var grant *fixture
+	var verifier invitation.Verifier
 	var access string
 	if isolated {
-		issuer, mint := trialProcessIssuer(t, process[0])
+		issuer, actual, mint := trialProcessIssuer(t, process[0])
+		verifier = actual
 		grant = newFixtureForIssuer(t, issuer)
 		// Synchronize the fixture with the advancing system clock of all six
 		// processes. Do not truncate a later observation or widen a deadline.
@@ -253,6 +255,10 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool,
 	// Sign the administrative preview and admission for the same HTTPS
 	// origin as service discovery and the enrolled device API.
 	control.Origin, publisher.Origin = n.publisher.Origin, n.publisher.Origin
+	if isolated {
+		// Use discovery and JWKS for both the public API and the preview worker.
+		control.Verifier, publisher.Verifier = verifier, verifier
+	}
 	f := newTrialDeviceSession(t, n, control, publisher, started)
 	f.processToken = access
 	installTrialPolicyDefinitions(t)
@@ -277,18 +283,6 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool,
 	if err != nil {
 		t.Fatal("derive administrator intent before witness creation")
 	}
-	if err = f.device.InstallLocalTrialBootstrapWitness(t.Context(), f.epoch); err != nil {
-		t.Fatal("install the device witness on this fixture only")
-	}
-	x.witness = trialBootstrapWitnessBody(t, f, profile)
-	post := func(path string) *httptest.ResponseRecorder {
-		return f.deviceCall(t, http.MethodPost, path, x.witness, n.f.phone, true)
-	}
-	witness := readTrialBootstrapWitnessReply(t, post(trialWitnessPath), 2)
-	if witness.ExpiresAtMs <= f.now().UnixMilli() || witness.ExpiresAtMs > min(descriptorUntil, f.baseline.OfflineUntilMs) {
-		t.Fatal("witness exceeded the installed descriptor or baseline")
-	}
-	f.request.WitnessID = witness.WitnessID
 	x.id = identity.Hash([]byte(localtrial.Action + "\x00" + n.actor.ID + "\x00" + f.requestID))
 	var peers *trialPreparationPeers
 	var services *trialProcesses
@@ -312,6 +306,19 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool,
 			t.Fatal("require explicit launch on peer-backed installation")
 		}
 	}
+
+	if err = f.device.InstallLocalTrialBootstrapWitness(t.Context(), f.epoch); err != nil {
+		t.Fatal("install the device witness on this fixture only")
+	}
+	x.witness = trialBootstrapWitnessBody(t, f, profile)
+	post := func(path string) *httptest.ResponseRecorder {
+		return f.deviceCall(t, http.MethodPost, path, x.witness, n.f.phone, true)
+	}
+	witness := readTrialBootstrapWitnessReply(t, post(trialWitnessPath), 2)
+	if witness.ExpiresAtMs <= f.now().UnixMilli() || witness.ExpiresAtMs > min(descriptorUntil, f.baseline.OfflineUntilMs) {
+		t.Fatal("witness exceeded the installed descriptor or baseline")
+	}
+	f.request.WitnessID = witness.WitnessID
 
 	// A genuine proof over a different request ID must not use the witness,
 	// even though every other field and both identities remain unchanged.

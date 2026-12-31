@@ -54,7 +54,7 @@ func startTrialProcesses(t *testing.T, lab *trialProcessLab, x *authenticatedTri
 		return map[string]string{"caFile": p.caFile, "certificateFile": p.certFile, "keyFile": p.keyFile, "peerPin": remote.pinText}
 	}
 	// No owner shares its TLS key with its verifier or another service.
-	node := func(address string, server, application trialProcessPeer) map[string]any {
+	node := func(server, application trialProcessPeer) (string, map[string]any) {
 		back, baseline := lab.peer(false), lab.peer(true)
 		verifier := lab.address()
 		config := lab.json(map[string]any{
@@ -66,7 +66,8 @@ func startTrialProcesses(t *testing.T, lab *trialProcessLab, x *authenticatedTri
 			"tlsKeyFile": baseline.keyFile, "configClientSpkiSha256": hex.EncodeToString(back.pin[:]),
 		})
 		lab.start("route-activation-verifier", "SYN443_LOCAL_TRIAL_BASELINE_CONFIG", config, verifier, back, baseline.pin)
-		return map[string]any{
+		address := lab.address()
+		return address, map[string]any{
 			"listen": address, "apiOrigin": f.control.Origin, "issuer": runtime.Configuration.Issuer, "publisherFile": publisher,
 			"baselineOrigin": "https://" + verifier, "server": endpoint(server, application),
 			"baseline": endpoint(back, baseline), "serviceAuthority": authority,
@@ -76,7 +77,7 @@ func startTrialProcesses(t *testing.T, lab *trialProcessLab, x *authenticatedTri
 	}
 	admin := lab.peer(false)
 	owner := func(role, env string, key *ecdsa.PrivateKey) (string, [32]byte, func()) {
-		server, address := lab.peer(true), lab.address()
+		server := lab.peer(true)
 		der, err := x509.MarshalPKCS8PrivateKey(key)
 		if err != nil {
 			t.Fatal("encode ephemeral owner key")
@@ -84,7 +85,8 @@ func startTrialProcesses(t *testing.T, lab *trialProcessLab, x *authenticatedTri
 		defer clear(der)
 		data := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
 		defer clear(data)
-		file := lab.json(map[string]any{"schemaVersion": 1, "role": role, "node": node(address, server, admin),
+		address, config := node(server, admin)
+		file := lab.json(map[string]any{"schemaVersion": 1, "role": role, "node": config,
 			"kid": "joined-" + role, "keyFile": lab.file(data)})
 		stop := lab.start("local-trial-owner", env, file, address, admin, server.pin)
 		return "https://" + address, server.pin, stop
@@ -96,9 +98,10 @@ func startTrialProcesses(t *testing.T, lab *trialProcessLab, x *authenticatedTri
 		t.Fatal("connect independent preparation owners")
 	}
 
-	device, reader, address := lab.peer(false), lab.peer(true), lab.address()
+	device, reader := lab.peer(false), lab.peer(true)
+	address, readerConfig := node(reader, device)
 	file := lab.json(map[string]any{
-		"schemaVersion": 1, "purpose": "delivery", "node": node(address, reader, device),
+		"schemaVersion": 1, "purpose": "delivery", "node": readerConfig,
 		"controlFile": lab.json(map[string]string{"database": fixtureControlDSN}),
 	})
 	stopReader := lab.start("local-trial-reader", "SYN443_LOCAL_TRIAL_DELIVERY_FILE", file, address, device, reader.pin)

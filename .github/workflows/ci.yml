@@ -1589,6 +1589,7 @@ jobs:
           mkdir -m 700 -- "$root"
           for name in route-activation-verifier local-trial-owner local-trial-reader; do
             go build -trimpath -ldflags='-s -w -buildid=' -o "$root/$name" "./cmd/$name"
+            chmod 700 -- "$root/$name"
             test -x "$root/$name"
           done
       - name: Run complete invitation and provisioning race suites with country evidence

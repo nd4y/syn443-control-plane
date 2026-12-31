@@ -133,7 +133,7 @@ func (f *trialAdmissionFixture) acknowledgeTrialBaseline(t *testing.T, roots map
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.api, err = catalog.NewAPI(n.api, n.f.v, c.Origin, c.AssuranceACR, false)
+	f.api, err = catalog.NewAPI(n.api, c.Verifier, c.Origin, c.AssuranceACR, false)
 	if err != nil {
 		t.Fatal(err)
 	}

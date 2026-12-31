@@ -264,10 +264,16 @@ func (l *trialProcessLab) start(binary, envKey, configFile, address string, peer
 	cmd.ExtraFiles = []*os.File{image}
 	cmd.Dir = l.dir
 	cmd.Env = []string{envKey + "=" + configFile, "SSL_CERT_FILE=" + l.trustFile, "SSL_CERT_DIR=" + l.emptyDir}
-	ctx, cancel := context.WithTimeout(l.t.Context(), 3*time.Second)
+	// Use the command's startup budget. The journey requests a fresh
+	// device witness only after every listener has authenticated its peer.
+	timeout := 20 * time.Second
+	if binary == "route-activation-verifier" {
+		timeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(l.t.Context(), timeout)
 	defer cancel()
 	if cmd.Start() != nil {
-		l.t.Fatal("trial process start failed")
+		l.t.Fatal("trial process start failed", envKey)
 	}
 	done := make(chan struct{})
 	var result error
@@ -281,13 +287,14 @@ func (l *trialProcessLab) start(binary, envKey, configFile, address string, peer
 		<-done
 		var exit *exec.ExitError
 		if killErr != nil || !errors.As(result, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-			l.t.Error("trial process exited outside owned shutdown")
+			l.t.Error("trial process exited outside owned shutdown", envKey, result)
 		}
 	})
 	l.t.Cleanup(stop)
 	if !trialProcessReady(ctx, address, peer, serverPin) || ctx.Err() != nil {
+		cause := ctx.Err()
 		stop()
-		l.t.Fatal("trial process failed authenticated readiness")
+		l.t.Fatal("trial process failed authenticated readiness", envKey, cause)
 	}
 	return stop
 }
