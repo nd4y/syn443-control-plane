@@ -4,7 +4,8 @@ import tempfile
 import unittest
 
 from check_local_trial_admission import (
-    CONTROL_BINDINGS, CONTROL_ENTRY, CONTROL_MAIN, ENROLLMENT_MAIN, STARTUP_BINDINGS, STARTUP_BLOCKS, STARTUP_ENTRY,
+    CONTROL_BINDINGS, CONTROL_ENTRY, CONTROL_MAIN, ENROLLMENT_MAIN, PROTOCOL_DISPATCH, PROTOCOL_OWNER,
+    PROTOCOL_REPLY, STARTUP_BINDINGS, STARTUP_BLOCKS, STARTUP_ENTRY,
 )
 from check_local_trial_signing import COVERAGE, FACTORY_BINDINGS, FACTORY_ENTRY, OWNER_DDL, OWNER_ENTRY, PREFIX, PREPARATION, PREPARATION_COMMAND, READER_BINDINGS, READER_ENTRY, REQUIRED, verify, verify_coverage, verify_read_wiring, verify_source
 
@@ -39,7 +40,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
     def test_one_package_pass_cannot_replace_any_source_inventory(self):
         for stage in REQUIRED:
             expected = {path: names for path, names in REQUIRED[stage].items() if '/deviceprovisioning/' in path}
-            self.assertEqual({'ordinary': 6, 'postgres': 8}[stage], len(expected))
+            self.assertEqual({'ordinary': 7, 'postgres': 9}[stage], len(expected))
             for omitted in expected.values():
                 source = [row for row in rows(stage) if row.get('Test') not in omitted]
                 with self.assertRaises(AssertionError):
@@ -231,7 +232,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                 with self.subTest(name=name, other=other), self.assertRaises(AssertionError):
                     verify_read_wiring(other, source)
             for ref in ('loadControlTrial', 'newConfigurationWithLocalTrial', 'owner.NewLocalTrialAdmissionControl',
-                        'service.EnableLocalTrialPreflight', 'owner.NewLocalTrialPreparationClients',
+                        'service.EnableLocalTrialPreflight', 'service.EnableLocalTrialLaunch', 'owner.NewLocalTrialPreparationClients',
                         'service.InstallLocalTrialPreparation', 'service.LocalTrialAdmission', 'service.ControlAction'):
                 with self.subTest(name=name, ref=ref), self.assertRaises(AssertionError):
                     verify_read_wiring(name, source + f'\nvar extra = {ref}\n')
@@ -243,6 +244,60 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                         with self.subTest(binding=binding), self.assertRaises(AssertionError):
                             verify_read_wiring(name, changed)
 
+    def test_launch_protocol_binds_the_original_control_and_both_stages(self):
+        root = Path(__file__).resolve().parent.parent
+        for name, changes in (
+            (PROTOCOL_OWNER, (
+                ('o.control != c', 'false'),
+                ('slices.Equal(o.verifiers, verifiers)', 'true'),
+                ('d.installed != c.localTrialPreparation', 'false'),
+                ('p.owner == c.localTrialPreflight', 'true'),
+                ('distinctTrialStages(p.config, p.policy) && *p == d.bound', 'true'),
+                ('installed: p, bound: *p', 'installed: p'),
+                ('!declaration.matches(c) || ctx.Err() != nil', 'false'),
+                ('c.localTrialPreflight = nil\n\tc.localTrialLaunch = nil', 'c.localTrialPreflight = nil'),
+                ('TargetKind: "ownDevice"', 'TargetKind: "anyDevice"'),
+                ('WitnessVersion: 2', 'WitnessVersion: 1'),
+            )),
+            (PROTOCOL_DISPATCH, (
+                ('localTrialLaunch            *localTrialLaunchDeclaration', 'localTrialLaunch bool'),
+                ('c.protocolInformation(ctx, envelope.Payload, authorityUntil,', 'c.protocolInformation(ctx, envelope.Payload, other,'),
+            )),
+            (PROTOCOL_REPLY, (
+                ('string(input.IncludeLocalTrialLaunch) != "true"', 'false'),
+                ('|| input.IncludeLocalTrialPreflight != nil ||', '|| false ||'),
+                ('input.IncludeLocalTrialLaunch != nil && version == 2', 'version == 2'),
+                ('c.localTrialLaunch.matches(c)', 'c.localTrialPreflight.matches(c)'),
+                ('result.LocalTrialPreflight = trialProtocolMode("checkOnly")',
+                 'result.LocalTrialLaunch = trialProtocolMode("confirmAfterReview")'),
+                ('trialProtocolMode("confirmAfterReview")', 'trialProtocolMode("checkOnly")'),
+                ('json:"localTrialLaunch,omitempty"', 'json:"localTrialLaunch"'),
+            )),
+        ):
+            source = (root / name).read_text(encoding='utf-8')
+            verify_read_wiring(name, source)
+            for before, after in changes:
+                self.assertEqual(source.count(before), 1, before)
+                with self.subTest(name=name, before=before), self.assertRaises(AssertionError):
+                    verify_read_wiring(name, source.replace(before, after))
+
+    def test_launch_declaration_has_no_extra_installation_or_reader_effect(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in (PROTOCOL_OWNER, PROTOCOL_REPLY, PROTOCOL_DISPATCH, CONTROL_ENTRY, STARTUP_ENTRY,
+                     'cmd/local-trial-reader/main.go', 'internal/misplaced.go'):
+            source = (root / name).read_text(encoding='utf-8') if name != 'internal/misplaced.go' else 'package other\n'
+            verify_read_wiring(name, source)
+            for extra in ('var apply = service.EnableLocalTrialLaunch', 'service.EnableLocalTrialLaunch(ctx)',
+                          'c.localTrialLaunch = other', 'reply.LocalTrialLaunch = proposed',
+                          'var declare = trialProtocolMode'):
+                with self.subTest(name=name, extra=extra), self.assertRaises(AssertionError):
+                    verify_read_wiring(name, source + '\n' + extra + '\n')
+            if name in (PROTOCOL_OWNER, PROTOCOL_REPLY):
+                for effect in ('PrepareLocalTrial', 'DeliverLocalTrial', 'Issue', 'ExecContext', 'Publish'):
+                    with self.subTest(name=name, effect=effect), self.assertRaisesRegex(
+                            AssertionError, 'Unexpected trial protocol effect'):
+                        verify_read_wiring(name, source + f'\nvar capture = owner.{effect}\n')
+
     def test_control_startup_never_installs_a_signer_reader_or_listener(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)
@@ -253,7 +308,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
             startup.unlink()
             with self.assertRaisesRegex(AssertionError, 'Missing trial Control startup'):
                 verify_source(target)
-            for ref in ('NewLocalTrialPreparationClients', 'InstallLocalTrialPreparation',
+            for ref in ('NewLocalTrialPreparationClients', 'InstallLocalTrialPreparation', 'EnableLocalTrialLaunch',
                         'NewLocalTrialConfigPreparation', 'NewLocalTrialPolicyPreparation',
                         'NewLocalTrialPreparationServer', 'NewLocalTrialDeliveryServer',
                         'NewLocalTrialConfigSignerFactory', 'NewLocalTrialPolicyIssuerFactory',
@@ -482,7 +537,7 @@ class TrialSigningEvidenceTest(unittest.TestCase):
                 verify_source(target)
 
     def test_old_and_new_hosted_invocations_are_additive_and_mandatory(self):
-        self.assertEqual({'ordinary': 51, 'postgres': 40},
+        self.assertEqual({'ordinary': 54, 'postgres': 43},
                          {stage: sum(map(len, group.values())) for stage, group in REQUIRED.items()})
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)

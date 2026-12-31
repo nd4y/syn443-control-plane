@@ -12,6 +12,8 @@ import (
 )
 
 const (
+	trialLaunchOptIn   = `{"includeLocalTrialLaunch":true}`
+	trialLaunchWire    = `{"version":1,"configurationRequestVersion":2,"localTrialLaunch":{"version":1,"witnessVersion":2,"admissionVersion":1,"reviewVersion":1,"deliveryVersion":1,"targetKind":"ownDevice","mode":"confirmAfterReview"}}`
 	trialProtocolOptIn = `{"includeLocalTrialPreflight":true}`
 	trialProtocolV1    = `{"version":1,"configurationRequestVersion":1}`
 	trialProtocolV2    = `{"version":1,"configurationRequestVersion":2}`
@@ -82,5 +84,52 @@ func TestLocalTrialProtocolRequiresExplicitOwner(t *testing.T) {
 	c := &ConfigurationControl{ConfigurationRequestVersion: 2}
 	if _, err := c.protocolInformation(ctx, json.RawMessage(trialProtocolOptIn), now.Unix()+60, func() time.Time { return now }); !errors.Is(err, enrollment.ErrDenied) {
 		t.Fatal("cancelled protocol read")
+	}
+}
+
+func TestLocalTrialLaunchProtocolClosedOptIn(t *testing.T) {
+	var missing *ConfigurationControl
+	if !errors.Is(missing.EnableLocalTrialLaunch(t.Context()), enrollment.ErrDenied) {
+		t.Fatal("nil installation enabled launch")
+	}
+	now := time.Unix(1_800_000_000, 0)
+	read := func(c *ConfigurationControl, body string) (ConfigurationProtocol, error) {
+		return c.protocolInformation(t.Context(), json.RawMessage(body), now.Unix()+60, func() time.Time { return now })
+	}
+	for _, version := range []int{0, 1, 2} {
+		c := &ConfigurationControl{ConfigurationRequestVersion: version}
+		if !errors.Is(c.EnableLocalTrialLaunch(t.Context()), enrollment.ErrDenied) {
+			t.Fatal("incomplete installation enabled launch")
+		}
+		got, err := read(c, trialLaunchOptIn)
+		wire, marshalErr := json.Marshal(got)
+		want := trialProtocolV1
+		if version == 2 {
+			want = trialProtocolV2
+		}
+		if err != nil || marshalErr != nil || string(wire) != want {
+			t.Fatal("default launch reply changed")
+		}
+	}
+	c := &ConfigurationControl{ConfigurationRequestVersion: 2}
+	invalid := []string{
+		`{"IncludeLocalTrialLaunch":true}`,
+		`{"includeLocalTrialLaunch":true,"includeLocalTrialLaunch":true}`,
+		`{"includeLocalTrialLaunch":true,"includeLocalTrialLaunc\u0068":true}`,
+		`{"includeLocalTrialLaunch":true,"includeLocalTrialPreflight":true}`,
+		`{"includeLocalTrialLaunch":true,"includePublicationComment":true}`,
+		`{"includeLocalTrialLaunch":true,"includePromotionPrepare":true}`,
+		`{"includeLocalTrialLaunch":true,"includePromotionDraftCreate":true}`,
+		`{"includeLocalTrialLaunch":true,"targetKind":"ownDevice"}`,
+		`{"includeLocalTrialLaunch":true,"mode":"confirmAfterReview"}`,
+		trialLaunchOptIn + "{}",
+	}
+	for _, value := range []string{"false", "null", "0", "1", `"true"`, "{}", "[true]"} {
+		invalid = append(invalid, `{"includeLocalTrialLaunch":`+value+`}`)
+	}
+	for i, body := range invalid {
+		if got, err := read(c, body); !errors.Is(err, enrollment.ErrDenied) || got != (ConfigurationProtocol{}) {
+			t.Fatalf("ambiguous launch query accepted at %d", i)
+		}
 	}
 }

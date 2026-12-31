@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -17,17 +18,18 @@ import (
 const controlTrialEnvironment = "SYN443_LOCAL_TRIAL_CONTROL_CONFIG"
 
 type controlTrialConfig struct {
-	SchemaVersion   int    `json:"schemaVersion"`
-	Origin          string `json:"apiOrigin"`
-	Issuer          string `json:"issuer"`
-	ConfigOrigin    string `json:"configOrigin"`
-	PolicyOrigin    string `json:"policyOrigin"`
-	ConfigPin       string `json:"configPin"`
-	PolicyPin       string `json:"policyPin"`
-	EpochFile       string `json:"epochFile"`
-	CAFile          string `json:"caFile"`
-	CertificateFile string `json:"certificateFile"`
-	KeyFile         string `json:"keyFile"`
+	SchemaVersion          int             `json:"schemaVersion"`
+	Origin                 string          `json:"apiOrigin"`
+	Issuer                 string          `json:"issuer"`
+	ConfigOrigin           string          `json:"configOrigin"`
+	PolicyOrigin           string          `json:"policyOrigin"`
+	ConfigPin              string          `json:"configPin"`
+	PolicyPin              string          `json:"policyPin"`
+	EpochFile              string          `json:"epochFile"`
+	CAFile                 string          `json:"caFile"`
+	CertificateFile        string          `json:"certificateFile"`
+	KeyFile                string          `json:"keyFile"`
+	EnableLocalTrialLaunch json.RawMessage `json:"enableLocalTrialLaunch,omitempty"`
 }
 
 func (controlTrialConfig) String() string     { return "controlTrialConfig([redacted])" }
@@ -37,6 +39,7 @@ type controlTrialStartup struct {
 	origin, issuer string
 	head           supportstatusauthority.EpochHead
 	config, policy deviceprovisioning.LocalTrialPreparationStage
+	launch         bool
 }
 
 func (*controlTrialStartup) String() string     { return "controlTrialStartup([redacted])" }
@@ -61,6 +64,12 @@ func loadControlTrial(ctx context.Context, path, configurationPath string, c cat
 	if identity.Decode(raw, &cfg, true) != nil || cfg.SchemaVersion != 1 ||
 		cfg.Origin != c.Origin || cfg.Issuer != c.Issuer || cfg.ConfigOrigin == cfg.PolicyOrigin ||
 		!trialtransport.Paths(path, configurationPath, cfg.EpochFile, cfg.CAFile, cfg.CertificateFile, cfg.KeyFile) {
+		return nil, identity.ErrInvalid
+	}
+	// A missing switch keeps a legacy installation check-only. JSON null
+	// must not be interpreted as an absent boolean.
+	launch := string(cfg.EnableLocalTrialLaunch) == "true"
+	if cfg.EnableLocalTrialLaunch != nil && !launch && string(cfg.EnableLocalTrialLaunch) != "false" {
 		return nil, identity.ErrInvalid
 	}
 	for _, endpoint := range []string{cfg.ConfigOrigin, cfg.PolicyOrigin} {
@@ -88,7 +97,7 @@ func loadControlTrial(ctx context.Context, path, configurationPath string, c cat
 	if err != nil || config == nil || policy == nil || ctx.Err() != nil {
 		return nil, identity.ErrInvalid
 	}
-	return &controlTrialStartup{origin: cfg.Origin, issuer: cfg.Issuer, head: head, config: config, policy: policy}, nil
+	return &controlTrialStartup{origin: cfg.Origin, issuer: cfg.Issuer, head: head, config: config, policy: policy, launch: launch}, nil
 }
 
 // Construct in private. Do not expose an admission route or advertise the
@@ -117,6 +126,9 @@ func newConfigurationWithLocalTrial(ctx context.Context, layers *enrollment.Stor
 	service.LocalTrialAdmission = admission
 	if service.EnableLocalTrialPreflight(check) != nil ||
 		service.InstallLocalTrialPreparation(trial.config, trial.policy) != nil || check.Err() != nil {
+		return nil, identity.ErrInvalid
+	}
+	if trial.launch && (service.EnableLocalTrialLaunch(check) != nil || check.Err() != nil) {
 		return nil, identity.ErrInvalid
 	}
 	return service, nil

@@ -2,9 +2,10 @@
 
 This source stage extends the [CONFIG compilation owner](local-trial-config-approval.md)
 with a distinct internal signature and an isolated POLICY owner. The
-[POLICY custody component](local-trial-policy-custody.md) implements the permit
-boundary for tests. Production services do not install it. EDIT-03/EDIT-11
-and AC31 have partial component coverage.
+[POLICY custody component](local-trial-policy-custody.md) retains the first
+permit. The private services require explicit installation. This change
+leaves trial launch disabled in the pilot. EDIT-03/EDIT-11 and AC31 have
+partial component coverage.
 
 ## Exact signed purposes
 
@@ -71,21 +72,26 @@ advancing the trusted owner clock with local monotonic elapsed time.
 
 ## Mandatory hosted evidence and remaining boundaries
 
-The signing gate checks 55 exact top-level Go tests in two stages.
+The signing gate checks 97 top-level Go tests across two stages.
 
-| Stage | Required tests | Total |
-| --- | --- | ---: |
-| Ordinary | 4 approval model, 5 crypto, 5 POLICY issuer, 3 [POLICY reader](local-trial-policy-reader.md), 3 [POLICY custody](local-trial-policy-custody.md), 1 clock plan, 2 authority, 1 Android interop specimen, 2 source checks, 1 explicit owner command | 27 |
-| PostgreSQL | 4 CONFIG signer, 3 POLICY reader, 5 POLICY custody, 4 restricted store, 4 clock verification, 5 authority, 4 source checks, 1 atomic owner upgrade | 30 |
+| Scope | Ordinary | PostgreSQL |
+| --- | ---: | ---: |
+| Approval, signing, issuer, [reader](local-trial-policy-reader.md), [custody](local-trial-policy-custody.md), storage, clock, authority, interop, sources and owner upgrade | 27 | 30 |
+| Private preparation owners, transport and SQL role checks | 15 | 7 |
+| Private delivery startup | 9 | 3 |
+| Mobile check and launch declarations | 3 | 3 |
+| Total | 54 | 43 |
 
-The deviceprovisioning package includes six ordinary test files and seven
-PostgreSQL test files. The checker requires a single package pass plus one
-run and pass for every required test in the relevant stage. Both pure crypto files retain their separate 90 percent statement
-coverage thresholds. Contract and CONFIG gates, race runs, role assertions
-and privacy checks remain mandatory.
+The deviceprovisioning package contributes seven ordinary test files and
+nine PostgreSQL test files. The checker requires a single package pass plus
+one run and pass for every required test in the relevant stage. Both pure
+crypto files retain their separate 90 percent statement coverage thresholds.
+Contract and CONFIG gates, race runs, role assertions and privacy checks
+remain mandatory.
 
-Eleven Python checker tests cover missing, duplicate, foreign, skipped, failed,
-reordered and unbound outcomes, missing coverage, weakened workflow invocations
+The 24 signing checker tests cover missing, duplicate, foreign, skipped,
+failed, reordered and unbound outcomes, missing coverage, weakened workflow
+invocations, changes to the launch declaration or the installed stages
 and unexpected installation. The checker rejects references to
 `NewLocalTrialPolicyCustody` in any non-test Go file outside
 `internal/deviceprovisioning/local_trial_policy_custody.go`, including the
@@ -168,25 +174,43 @@ separate acceptance.
 
 ## Discovering the mobile check
 
-Before offering the check, an editor requests `configuration.protocol.get`
-with `{"includeLocalTrialPreflight":true}`. The response includes
-`localTrialPreflight` only after a separate installation declaration and
-only for the version-two configuration service. The closed descriptor
-selects witness version two, admission, review and delivery version one,
-the enrolled device as target and a check without activation. Clients hide
-the action on an absent, incompatible or unverified response. An empty
-request payload still receives the original two fields.
+The editor uses the existing authenticated `configuration.protocol.get`
+action. Send version 1 of the request envelope with an exact DPoP proof.
+A version 2 configuration service can declare two different capabilities.
 
-An owner calls `EnableLocalTrialPreflight` before serving the configured
-instance. It checks the runtime role, original admission database, epoch
-source, trust roots, verifier set and configured origin. Reads compare the
-installation in memory. The declaration cannot prove that the downstream
-workers are currently reachable. An actual operation still needs fresh
-MFA, the enrolled proof, a current preview, authorization for the same
-device, and separate CONFIG and POLICY decisions.
+| Request payload | Optional response field | Mode | Client behavior |
+| --- | --- | --- | --- |
+| `{"includeLocalTrialPreflight":true}` | `localTrialPreflight` | `checkOnly` | Offer a route check without starting a temporary VPN. |
+| `{"includeLocalTrialLaunch":true}` | `localTrialLaunch` | `confirmAfterReview` | Offer a separate confirmation step after a successful review. |
 
-Only isolated tests enable the descriptor in this revision. Existing
-production commands and gateways keep it disabled.
+The launch request takes no other fields. Control rejects a mixed request,
+a duplicate field or a value other than the boolean `true`. The original
+preflight request still returns only `checkOnly` for the local trial, even
+on a launch-enabled installation. An empty payload still returns only
+`version` and `configurationRequestVersion`.
+
+Both descriptors use `version: 1`, `witnessVersion: 2`, `admissionVersion: 1`,
+`reviewVersion: 1`, `deliveryVersion: 1` and `targetKind: "ownDevice"`.
+Clients must hide launch if the server rejects the request or the separate
+response is absent, unverified or incompatible. An independently verified
+`checkOnly` response can still offer the route check.
+
+At startup, `EnableLocalTrialPreflight` checks the restricted role, admission
+database, epoch source, public roots, verifier set and origin. Control then
+installs the distinct CONFIG and POLICY preparation clients. Control calls
+`EnableLocalTrialLaunch` only after both steps succeed and the operator
+[explicitly opts in](#trial-admission-startup). Discovery checks the
+original Control instance and the same preparation pair in memory. A copied
+control, a replaced stage or a new preflight declaration cannot inherit the
+launch declaration.
+
+Reading the protocol grants no access, creates no admission and contacts
+neither preparation service. It cannot establish current availability.
+Admission still requires fresh MFA, an enrolled device proof, the original
+preview and authorization for the same device. The device must independently
+verify the review and delivery, obtain explicit foreground confirmation
+and enforce bounded restoration. Discovery alone makes no VPN or publication
+change.
 
 ## Finding a committed admission
 
@@ -211,7 +235,8 @@ check after the read and clears the original candidate on error. Enrollment
 retains its own final session, signature and bootstrap checks.
 
 Both the fixed reader and the router run in isolated HTTP journeys.
-No production command installs the router or starts a signing worker.
+The [private delivery process](#private-delivery-process) installs the
+router only after its own startup checks.
 
 ## Opening the first records without a signer
 
@@ -230,7 +255,8 @@ does not create a new database role.
 
 The source gate permits the reviewed bindings exactly once inside this
 factory. It rejects a second constructor, a signer or automatic startup.
-No command enables the factory. The HTTP tests run in isolation.
+The private reader opens the factory only on explicit configuration.
+The HTTP tests run in isolation.
 
 ## Optional preparation after admission
 
@@ -383,11 +409,11 @@ database permissions for existing requests.
 
 ## Trial admission startup
 
-Control only loads trial admission when SYN443_LOCAL_TRIAL_CONTROL_CONFIG
-points to a separate private configuration file. Without this setting
-the existing configuration service does not offer a trial. Enabling this
-option does not enable temporary traffic in Android. The only advertised
-operation remains a check of the signed-in device's own route.
+Control loads trial admission only when `SYN443_LOCAL_TRIAL_CONTROL_CONFIG`
+points to a separate private configuration file. Without this setting,
+the service advertises neither trial mode. The original file format offers
+only `checkOnly`. The optional launch flag adds a separate declaration.
+Keep launch disabled in the pilot. This change supplies no deployment settings.
 
 Require a matching, upgraded configuration service and version 2 requests.
 Use independent mTLS client certificates for Control and Enrollment.
@@ -410,13 +436,18 @@ path must be absolute, normalized, distinct and owner-only.
 | caFile | One PEM CA certificate for both servers, up to 16384 bytes |
 | certificateFile | One PEM client certificate with client authentication only, up to 32768 bytes |
 | keyFile | One matching PEM PKCS#8 private key, up to 8192 bytes |
+| `enableLocalTrialLaunch` | Optional JSON boolean. Omission or `false` keeps the check-only mode. Only `true` declares confirmation after review. |
 
-Control uses its existing restricted database role and the configuration
-service's public verification roots. It retains neither signer key. It
-constructs the candidate service privately and makes the handlers
-available only after both preparation clients are installed. Any error
-aborts startup. Disable the option by removing its setting and restarting
-Control. Preserve the epoch and receipt history during rollback.
+Reject `null`, strings, numbers, duplicate flags and case variants. Control
+uses its existing restricted database role and public verification roots.
+It retains neither signer key. Any error during preparation or opt-in
+aborts startup before the handlers become available. Enrollment needs
+no additional permission or setting for this declaration.
+
+To withdraw the launch declaration while preserving the original check,
+omit the flag or set it to `false` and restart Control. To disable admission
+entirely, remove the environment setting and restart Control. Preserve the
+epoch and receipt history during rollback.
 
 ## Private delivery process
 
