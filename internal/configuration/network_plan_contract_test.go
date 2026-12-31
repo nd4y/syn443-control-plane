@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/nd4y/syn443-control-plane/contracts"
@@ -79,6 +80,66 @@ func TestNetworkPlanOpenAPIReferencePlans(t *testing.T) {
 			plan, err := DecodeNetworkPlan(examples[name])
 			if err != nil {
 				t.Fatal(err)
+			}
+			check(t, marshal(t, plan), true)
+		})
+	}
+
+	label := strings.Repeat("a", 63)
+	longest := strings.Repeat(label+".", 3) + strings.Repeat("a", 61)
+	for _, tc := range []struct {
+		name, field string
+		values      []string
+		accept      bool
+	}{
+		{"match_blank", "domains", []string{""}, false},
+		{"match_repeat", "domains", []string{"a.invalid", "a.invalid"}, false},
+		{"match_upper", "domains", []string{"Site.invalid"}, false},
+		{"match_ip", "domains", []string{"192.0.2.1"}, false},
+		{"match_empty_suffix", "domainSuffixes", []string{""}, false},
+		{"match_ip_suffix", "domainSuffixes", []string{".192.0.2.1"}, false},
+		{"match_repeated_suffix", "domainSuffixes", []string{".a.invalid", ".a.invalid"}, false},
+		{"match_long_suffix", "domainSuffixes", []string{"." + longest}, true},
+		{"match_long_domain", "domains", []string{longest}, true},
+		{"match_too_long_domain", "domains", []string{longest + "a"}, false},
+		{"match_too_long_suffix", "domainSuffixes", []string{longest + "a"}, false},
+		{"match_empty_keyword", "domainKeywords", []string{""}, false},
+		{"match_keyword_repeat", "domainKeywords", []string{"foo", "foo"}, false},
+		{"match_keyword_upper", "domainKeywords", []string{"Key"}, false},
+		{"match_keywords", "domainKeywords", []string{"abc", "xyz"}, true},
+		{"match_regex_repeat", "domainRegex", []string{"^a", "^a"}, false},
+		{"match_regex_empty", "domainRegex", []string{""}, false},
+		{"match_regex", "domainRegex", []string{"^a", "^b"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value := networkValue(t, examples["invited"])
+			value["network"].(object)["dnsRules"] = []any{
+				object{"id": "host", "match": object{tc.field: tc.values}, "server": "resolver"},
+			}
+			check(t, marshal(t, value), tc.accept)
+		})
+	}
+
+	for _, name := range []string{"missing_collections", "legacy_null_collections", "invalid_collection"} {
+		t.Run(name, func(t *testing.T) {
+			value := networkValue(t, examples["invited"])
+			graph := object{"final": "direct"}
+			value["graph"] = graph
+			dns := value["network"].(object)["dnsServers"].(object)["resolver"].(object)
+			delete(dns, "outbound")
+			switch name {
+			case "legacy_null_collections":
+				graph["profiles"], graph["chains"], graph["balancers"] = nil, nil, nil
+			case "invalid_collection":
+				graph["chains"] = []any{}
+				check(t, marshal(t, value), false)
+				return
+			}
+			raw := marshal(t, value)
+			check(t, raw, true)
+			plan, err := DecodeNetworkPlan(raw)
+			if err != nil || plan.Graph.Profiles == nil || plan.Graph.Chains == nil || plan.Graph.Balancers == nil {
+				t.Fatal("empty graph maps were not normalized")
 			}
 			check(t, marshal(t, plan), true)
 		})
@@ -244,6 +305,8 @@ func TestNetworkPlanOpenAPIReferencePlans(t *testing.T) {
 		{"netbird_without_overlay_id", false, func(p object) { delete(peer(p), "overlayId") }},
 		{"netbird_without_mode", false, func(p object) { delete(peer(p), "mode") }},
 		{"direct_with_detour", false, func(p object) { peer(p)["detour"] = "internet" }},
+		{"direct_with_empty_detour", false, func(p object) { peer(p)["detour"] = "" }},
+		{"direct_with_null_detour", false, func(p object) { peer(p)["detour"] = nil }},
 		{"vless", true, func(p object) {
 			peer(p)["mode"] = "vless"
 			peer(p)["detour"] = "internet"

@@ -44,6 +44,9 @@ func (n *NetBirdNode) UnmarshalJSON(raw []byte) error {
 		return ErrInvalid
 	}
 	next := NetBirdNode(decoded)
+	if _, present := members["detour"]; present && next.Mode == "direct" {
+		return ErrInvalid
+	}
 	if _, present := members["directIceTimeoutSeconds"]; present && !next.validDirectICETimeout() {
 		return ErrInvalid
 	}

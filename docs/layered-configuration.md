@@ -201,6 +201,13 @@ check can omit the unused port and banner. A TCP banner check needs both.
 An SDK DNS server names its NetBird outbound directly. The six other network
 transports can reach a numeric resolver through eligible groups.
 
+The three graph collections can be omitted when empty. The plan reader
+normalizes missing maps and legacy null maps to empty objects. An array
+in place of a map is invalid. The direct NetBird mode forbids a fixed
+detour even when a client supplies an empty string or null. Host lists
+reject empty and duplicate entries. The Go compiler additionally checks
+regular expression syntax, UTF-8 byte lengths and destination ownership.
+
 The automatic cellular alternative belongs to the same NetBird identity.
 It requires an adaptive plan and a cellular detection grant. The HOME_WIFI
 mode needs a home proof. The schema describes these structural constraints.

@@ -32,7 +32,7 @@ class AdaptiveEvidenceTest(unittest.TestCase):
                         self.check(invalid, 'core')
     def test_full_portable_network_contract_needs_complete_schema_and_compiler_pairs(self):
         names = {name for name in REQUIRED['core'] if name.startswith('TestNetworkPlanOpenAPIReferencePlans')}
-        self.assertEqual(len(names), 55)
+        self.assertEqual(len(names), 78)
         rows = self.rows('core')
         for name in sorted(names):
             with self.subTest(case=name):
