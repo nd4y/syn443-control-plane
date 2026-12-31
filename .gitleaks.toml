@@ -764,3 +764,24 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^contracts/lock[.]json$''']
 regexes = ['''^\s*"control-openapi[.]json": "601e7a49e8bdf1c56eade41129d45a97a6bf86fc13ee96b1631ebe65fa6bc36c",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public control-openapi.json portable network plan contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "a541a70a1bec00efa1bbeb30970c5ae0134b76eb3c0cbd5b7da304438c33677e",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public control-openapi.json empty graph and host matcher contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "79c7ebe4f4c8e571e5d77ce2c43fb9fde10233b40444f32ee8353d870ed55b3b",?\s*$''']
+
+[[rules.allowlists]]
+description = "Verified SHA-256 of the public control-openapi.json non-null graph collections contract"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^contracts/lock[.]json$''']
+regexes = ['''^\s*"control-openapi[.]json": "99d3be6b69894565bccd1d0732b116499e5d9a5ba7d19cc17e508fdc1f391844",?\s*$''']

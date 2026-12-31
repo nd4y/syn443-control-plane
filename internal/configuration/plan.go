@@ -50,6 +50,18 @@ func DecodeNetworkPlan(raw []byte) (NetworkPlan, error) {
 	if !ok {
 		return NetworkPlan{}, ErrInvalid
 	}
+	// A direct graph needs no proxy collections. Explicit null is
+	// invalid above. Replace omitted maps so the normalized plan can
+	// be read again and edited without creating a nil map.
+	if plan.Graph.Profiles == nil {
+		plan.Graph.Profiles = make(map[string]ProfileReference)
+	}
+	if plan.Graph.Chains == nil {
+		plan.Graph.Chains = make(map[string]Chain)
+	}
+	if plan.Graph.Balancers == nil {
+		plan.Graph.Balancers = make(map[string]Balancer)
+	}
 	networkRaw, e := json.Marshal(root["network"])
 	if e != nil {
 		return NetworkPlan{}, ErrInvalid

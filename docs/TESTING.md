@@ -55,6 +55,21 @@ graph. It does not expand the supported subscription format. A compiled
 policy is only one part of acceptance. The device still needs end-to-end
 checks for overlay name resolution, route selection and network changes.
 
+## Network plan contract
+
+The core report must contain all 81 outcomes of the full-plan contract test.
+The test validates the raw first-device examples and their Go round trips
+against the OpenAPI schema and the actual policy compiler. It also checks
+the adaptive fallback, home verification, permitted manual modes and both
+valid and invalid private resolvers across the six network transports. They
+include rules that select only query types, empty selectors, reserved DNS
+names, invalid addresses and an unconditional routing rule.
+Empty and repeated host conditions fail. A leading dot on a suffix is
+separate from its 253-character limit. Tests also cover a direct graph
+with omitted maps, explicit nulls, invalid collection types and attempts to
+supply an empty or null detour for a direct NetBird node.
+Missing cases and outcomes from a different package fail the evidence check.
+
 ## Numeric DNS through NetBird selectors
 
 An explicit domain on a DNS rule needs private coverage if any selection
