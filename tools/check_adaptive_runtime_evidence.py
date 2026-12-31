@@ -23,6 +23,19 @@ for name in (
     REQUIRED['core'][name] = 'github.com/nd4y/syn443-control-plane/internal/deviceprovisioning'
 
 
+DNS_BASE = 'TestAdaptiveDNSRejectsManagedBootstrapAcrossRoutesAndIssue'
+DNS_SPLIT = 'TestAdaptiveDNSChecksSeparateXHTTPDownload'
+DNS_CASES = [DNS_BASE, DNS_SPLIT]
+for kind in ('selected_https', 'unused_named_tcp', 'selected_udp'):
+    DNS_CASES.append(f'{DNS_BASE}/{kind}')
+    for target in ('adaptive-foreign', 'behind', 'alias', 'mixed', 'outer'):
+        DNS_CASES.append(f'{DNS_BASE}/{kind}/{target}')
+for path in ('independent', 'download_only', 'upload_only'):
+    DNS_CASES.append(f'{DNS_SPLIT}/{path}')
+for name in (*DNS_CASES, 'TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughReachableSOCKS4Exit'):
+    REQUIRED['core'][name] = 'github.com/nd4y/syn443-control-plane/internal/configuration'
+
+
 def verify(lines, stage):
     assert stage in REQUIRED, 'Unknown evidence stage'
     required = REQUIRED[stage]

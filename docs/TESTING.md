@@ -39,6 +39,22 @@ A fourth synthetic preview shows both active filters at 320 by 740 pixels
 with keyboard focus on the favorite control. The narrow card preview checks
 the VPN state independently of the most recent policy activation.
 
+## DNS bootstrap and adaptive routing
+
+Before publication, both the network compiler and the independent issued
+document verifier reject DNS paths that need an adaptive group to start.
+The phone needs its resolvers before it can verify a group. This applies to
+literal resolvers, unused resolvers, selector alternatives and separate XHTTP
+download paths. An independent resolver keeps its requested detour. The
+compiler never silently routes it directly.
+
+The core evidence requires every positive and negative DNS case under
+`TestAdaptiveDNSRejectsManagedBootstrapAcrossRoutesAndIssue` and
+`TestAdaptiveDNSChecksSeparateXHTTPDownload`. The latter exercises an emitted
+graph. It does not expand the supported subscription format. A compiled
+policy is only one part of acceptance. The device still needs end-to-end
+checks for overlay name resolution, route selection and network changes.
+
 ## Managed NetBird recovery
 
 The enrollment release gate requires the actual SQL roles and a TLS provider

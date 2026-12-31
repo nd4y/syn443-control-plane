@@ -259,6 +259,11 @@ func emitDNSServer(tag string, server DNSServer, graph CompiledGraph) (map[strin
 	if !graphTag(tag) || tag == "system" {
 		return nil, ErrInvalid
 	}
+	// The Android preflight checks every resolver, even an unused one or a
+	// literal IP. Never drop the requested detour to make the plan start.
+	if server.Outbound != "" && adaptiveGraphDependency(graph.Outbounds, server.Outbound) {
+		return nil, ErrInvalid
+	}
 	result := map[string]any{"tag": tag, "type": server.Transport}
 	if server.Transport == "netbird" {
 		if server.Address != "" || server.Port != 0 || server.ServerName != "" || server.Path != "" || server.Outbound == "" {

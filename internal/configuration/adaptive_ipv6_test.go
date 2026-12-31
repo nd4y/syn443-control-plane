@@ -168,14 +168,24 @@ func TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughReachableSOCKS4Exit(t *
 			}
 			plan.Adaptive.MetadataB64 = base64.RawURLEncoding.EncodeToString(adaptiveIssuedMarshal(t, graph))
 			plan.Network.Rules = []RouteRule{{ID: "family", IPPrefixes: []string{"192.0.2.0/24"}, Networks: []string{"tcp"}, Action: "route", Outbound: tag}}
-			plan.Network.DNSServers = map[string]DNSServer{"owned-resolver": {Transport: "tcp", Address: "192.0.2.53", Port: 53, Outbound: tag}}
+			// The adaptive route and the independent bootstrap resolver have
+			// separate address-family requirements, even in the same policy.
+			ref := graphRef("socks")
+			resolver := graphNode("socks")
+			resolver["server"] = "192.0.2.87"
+			if tc.version != "" {
+				resolver["version"] = tc.version
+			}
+			profiles[ref] = subscriptions.Profile{ID: ref.ProfileID, Kind: "socks", Outbound: adaptiveIssuedMarshal(t, resolver)}
+			plan.Graph.Profiles["dns-exit"] = ref
+			plan.Network.DNSServers = map[string]DNSServer{"owned-resolver": {Transport: "tcp", Address: "192.0.2.53", Port: 53, Outbound: "dns-exit"}}
 			plan.Network.DNSFinal = "owned-resolver"
 			resolve := adaptiveCompilerResolver(profiles)
 			base, err := CompileNetworkPlan(t.Context(), plan, resolve)
 			if err != nil || ValidateAdaptiveIssuedEngine(base.EngineConfig) != nil || ValidateIssuedCheckPlans(base.EngineConfig) != nil {
 				t.Fatal("valid IPv4 rule and DNS baseline rejected", err)
 			}
-			check := func(label, old, next string) {
+			check := func(label, old, next string, blocked bool) {
 				t.Helper()
 				if bytes.Count(base.EngineConfig, []byte(old)) != 1 {
 					t.Fatal("ambiguous fixture field", label)
@@ -183,18 +193,18 @@ func TestAdaptiveCompilerRejectsExplicitIPv6RoutesThroughReachableSOCKS4Exit(t *
 				forged := bytes.Replace(base.EngineConfig, []byte(old), []byte(next), 1)
 				_, compileErr := CompileNetworkPlan(t.Context(), plan, resolve)
 				for _, decision := range []error{compileErr, ValidateAdaptiveIssuedEngine(forged), ValidateIssuedCheckPlans(forged)} {
-					if tc.blocked && decision != ErrInvalid || !tc.blocked && decision != nil {
+					if blocked && decision != ErrInvalid || !blocked && decision != nil {
 						t.Fatal("IPv6 publication boundary diverged", label, decision)
 					}
 				}
 			}
 			plan.Network.Rules[0].IPPrefixes[0] = "2001:db8::/32"
-			check("route", "192.0.2.0/24", "2001:db8::/32")
+			check("route", "192.0.2.0/24", "2001:db8::/32", tc.blocked)
 			plan.Network.Rules[0].IPPrefixes[0] = "192.0.2.0/24"
 			dns := plan.Network.DNSServers["owned-resolver"]
 			dns.Address = "2001:db8::53"
 			plan.Network.DNSServers["owned-resolver"] = dns
-			check("DNS", "192.0.2.53", "2001:db8::53")
+			check("DNS", "192.0.2.53", "2001:db8::53", tc.version == "4" || tc.version == "4a")
 		})
 	}
 }
