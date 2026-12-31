@@ -29,7 +29,7 @@ import (
 )
 
 var fixtureOwner, fixtureControl, fixtureDevice, fixtureSigner, fixtureSourceWorker, fixtureOverlayWorker *sql.DB
-var fixtureControlDSN, fixtureSignerDSN string
+var fixtureControlDSN, fixtureSignerDSN, fixtureDeviceDSN string
 
 func TestMain(m *testing.M) {
 	u, e := url.Parse(os.Getenv("SYN443_TEST_DATABASE"))
@@ -67,6 +67,9 @@ func TestMain(m *testing.M) {
 		copy.User = url.UserPassword(item.name, password)
 		if item.target == &fixtureControl {
 			fixtureControlDSN = copy.String()
+		}
+		if item.target == &fixtureDevice {
+			fixtureDeviceDSN = copy.String()
 		}
 		if item.target == &fixtureSigner {
 			fixtureSignerDSN = copy.String()

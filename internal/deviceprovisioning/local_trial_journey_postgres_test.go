@@ -221,20 +221,40 @@ func TestLocalTrialJourneyWithOwnerFactories(t *testing.T) {
 	runConfirmedTrialJourney(t, true, true, trialOwnerFactoryStages, true, true)
 }
 
+func TestLocalTrialJourneyWithPrivateProcesses(t *testing.T) {
+	runConfirmedTrialJourney(t, false, false, nil, false, false, newTrialProcessLab(t))
+}
+
 func runConfirmedTrialJourney(t *testing.T, routed, independent bool,
 	owners func(*testing.T, *authenticatedTrialPolicyFixture) (LocalTrialPreparationStage, LocalTrialPreparationStage),
-	transport, deliveryTransport bool) {
+	transport, deliveryTransport bool, process ...*trialProcessLab) {
 	t.Helper()
-	automatic := owners != nil
+	isolated := len(process) == 1
+	if len(process) > 1 || isolated && (process[0] == nil || routed || independent || transport || deliveryTransport || owners != nil) {
+		t.Fatal("independent process journey cannot install in-process owners")
+	}
+	automatic := owners != nil || isolated
 	// Use a normal publication and a single advancing clock from the start.
 	started := time.Now()
-	grant := newFixture(t)
+	var grant *fixture
+	var access string
+	if isolated {
+		issuer, mint := trialProcessIssuer(t, process[0])
+		grant = newFixtureForIssuer(t, issuer)
+		// Synchronize the fixture with the advancing system clock of all six
+		// processes. Do not truncate a later observation or widen a deadline.
+		started = grant.now
+		access = mint(grant)
+	} else {
+		grant = newFixture(t)
+	}
 	grant.grantEpoch, grant.grantFloor = 7, 1
 	n, control, proposal, publisher := layerPublisherForNetwork(t, networkFixtureWithGrant(t, grant))
 	// Sign the administrative preview and admission for the same HTTPS
 	// origin as service discovery and the enrolled device API.
 	control.Origin, publisher.Origin = n.publisher.Origin, n.publisher.Origin
 	f := newTrialDeviceSession(t, n, control, publisher, started)
+	f.processToken = access
 	installTrialPolicyDefinitions(t)
 	x := &authenticatedTrialPolicyFixture{f: f, policyKey: trialOwnerKey(t)}
 	defer x.policyKey.D.SetInt64(0)
@@ -271,15 +291,25 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool,
 	f.request.WitnessID = witness.WitnessID
 	x.id = identity.Hash([]byte(localtrial.Action + "\x00" + n.actor.ID + "\x00" + f.requestID))
 	var peers *trialPreparationPeers
+	var services *trialProcesses
 	if automatic {
 		x.bindTrialPolicyOwners(t, trialClockPolicyForTest(1, 30_000, 60_000), authority, nil)
 		enableTrialReady(t, control)
-		config, policy := owners(t, x)
+		var config, policy LocalTrialPreparationStage
+		if isolated {
+			services = startTrialProcesses(t, process[0], x, authority)
+			config, policy = services.config, services.policy
+		} else {
+			config, policy = owners(t, x)
+		}
 		if transport {
 			config, policy, peers = startTrialPreparationPeers(t, f.now, config, policy, false)
 		}
 		if err := control.InstallLocalTrialPreparation(config, policy); err != nil {
 			t.Fatal("install distinct owners", err)
+		}
+		if isolated && control.EnableLocalTrialLaunch(t.Context()) != nil {
+			t.Fatal("require explicit launch on peer-backed installation")
 		}
 	}
 
@@ -324,15 +354,38 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool,
 	if x.ordinary != ordinary {
 		t.Fatal("the preview or admission altered active configuration")
 	}
-	c := &trialDeliveryCase{x: x, approval: x.approve(t)}
-	x.signer.key.D.SetInt64(0)
-	c.issuer, _ = x.issuer(t, control.Verifier)
-	c.issue(t)
+	c := &trialDeliveryCase{x: x}
+	if isolated {
+		services.stopSigners()
+		// Only the two external roles may issue in this test. Never repair
+		// missing output via the in-process signing helpers used by other cases.
+		c.issuer, _ = x.issuer(t, control.Verifier)
+		x.signer.key.D.SetInt64(0)
+		c.issuer.key.D.SetInt64(0)
+		x.policyKey.D.SetInt64(0)
+		saved, readErr := c.issuer.owner.Current(t.Context(), x.id, f.now())
+		if readErr != nil || saved.Approval.Compact == "" || saved.Permit.Compact == "" || saved.Permit.Compact == saved.Approval.Compact {
+			t.Fatal("expected independently retained first signatures")
+		}
+		c.approval.Compact = saved.Approval.Compact
+		c.permit = saved.Permit.Compact
+	} else {
+		c.approval = x.approve(t)
+		x.signer.key.D.SetInt64(0)
+		c.issuer, _ = x.issuer(t, control.Verifier)
+		c.issue(t)
+	}
 	if automatic && trialReviewAudit(t) != committed {
 		t.Fatal("owners did not finish in the admitting call")
 	}
-	reader := c.reader(t)
-	var source enrollment.LocalTrialDeliverySource = reader
+	var reader *LocalTrialDelivery
+	var source enrollment.LocalTrialDeliverySource
+	if isolated {
+		source = services.delivery
+	} else {
+		reader = c.reader(t)
+		source = reader
+	}
 	var opened atomic.Int32
 	var deliveryPeer *trialDeliveryTransportPeer
 	if routed {
@@ -489,6 +542,34 @@ func runConfirmedTrialJourney(t *testing.T, routed, independent bool,
 	}
 	if deliveryTransport {
 		deliveryPeer.check(t, 2, false)
+	}
+	if isolated {
+		// Confirmation needs a fresh proof and a second closed read. The
+		// exact bytes and deadlines cannot change when the signers are offline.
+		for _, check := range []struct {
+			path     string
+			original []byte
+		}{
+			{trialReviewPath, review.Body.Bytes()}, {trialDeliveryPath, delivery.Body.Bytes()},
+		} {
+			repeated := post(check.path)
+			defer clear(repeated.Body.Bytes())
+			if repeated.Code != http.StatusOK || repeated.Header().Get("Cache-Control") != "no-store" ||
+				!bytes.Equal(check.original, repeated.Body.Bytes()) {
+				t.Fatal("fresh read changed the original response", repeated.Code)
+			}
+		}
+		services.stopReader()
+		for _, path := range []string{trialReviewPath, trialDeliveryPath} {
+			lost := post(path)
+			var failure map[string]string
+			if lost.Code != http.StatusServiceUnavailable || identity.DecodeConfiguration(lost.Body.Bytes(), &failure) != nil ||
+				len(failure) != 1 || failure["code"] != "temporarily_unavailable" {
+				t.Fatal("missing reader returned a route or an unexpected status", lost.Code)
+			}
+		}
+		f.counts(t, 1, 1, 2)
+		c.checkReviewUnchanged(t, audit)
 	}
 	if routed && opened.Load() != 2 {
 		t.Fatal("review and delivery did not independently resolve their admission", opened.Load())

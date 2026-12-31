@@ -4022,6 +4022,7 @@
         "internal/deviceprovisioning/local_trial_owner_factories_test.go#TestLocalTrialOwnerFactoryPinsAdaptersAndRejectsLateSubstitution",
         "internal/deviceprovisioning/local_trial_owner_factories_test.go#TestLocalTrialOwnerFactoryRejectsUnboundRequestAndRedactsInputs",
         "internal/deviceprovisioning/local_trial_journey_postgres_test.go#TestLocalTrialJourneyWithOwnerFactories",
+        "internal/deviceprovisioning/local_trial_journey_postgres_test.go#TestLocalTrialJourneyWithPrivateProcesses",
         "internal/deviceprovisioning/local_trial_owner_factories_postgres_test.go#TestLocalTrialOwnerFactoriesOwnKeysRootsAndAdmissionScopes",
         "internal/deviceprovisioning/local_trial_owner_factories_postgres_test.go#TestLocalTrialOwnerFactoriesRequirePublisherRoleAndLiveInstallation",
         "internal/deviceprovisioning/local_trial_owner_factories_postgres_test.go#TestLocalTrialOwnerFactoriesRecheckRevocationAndEpoch",
