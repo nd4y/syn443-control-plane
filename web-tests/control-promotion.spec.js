@@ -65,8 +65,10 @@ async function open(page,request,options={}){
   return route.continue();
  });
  await page.route('**/control/group-network-impact',route=>{
-  const {effectiveHash,bundles}=route.request().postDataJSON();
-  return route.fulfill({json:{effectiveHash,recipients:bundles.map(b=>({device:b.device,netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,literalNetworks:{dnsAddress:false,routePrefix:false}}))}});
+  const {effectiveHash,bundles,includePrivateProbeTargets}=route.request().postDataJSON();
+  expect(includePrivateProbeTargets).toBe(true);
+  return route.fulfill({json:{effectiveHash,recipients:bundles.map(b=>({device:b.device,netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,
+   privateProbeTargets:false,literalNetworks:{dnsAddress:false,routePrefix:false}}))}});
  });
  await page.goto(origin);
  await expect(page.locator('#load-inventory')).toBeEnabled();
@@ -128,6 +130,7 @@ for(const kind of ['group','template']){
   expect(seen.previews).toBe(0);expect(seen.publishes).toBe(0);
   await page.locator('#layer-preview').click();await page.locator('#layer-poll').click();
   await expect(page.locator('#layer-impact')).toContainText('device-b');
+  await expect(page.locator('#layer-impact')).not.toContainText('проверки по частным адресам');
   await expect(page.locator('#layer-publish')).toBeDisabled();
   await page.locator('#layer-confirm').check();await page.locator('#layer-publish').click();
   await page.locator('#layer-poll').click();

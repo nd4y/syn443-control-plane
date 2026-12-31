@@ -310,6 +310,16 @@ for root, package, paths in (
             'changed_recipient',
     )),
     ('TestGroupReviewInternalRoutesPerRecipient', 'chatweb', ()),
+    ('TestPrivateProbeTargets', 'configuration', (
+        'empty', 'activation_https', 'activation_banner', 'activation_path_only',
+        'activation_expected_only', 'route_tcp', 'route_ssh', 'route_tls',
+        'route_https_204', 'route_exit_ip', 'route_exit_country', 'route_status',
+        'route_body', 'route_expected_ip_only', 'route_path_only', 'route_later_check',
+        'route_padded_ipv4', 'route_numeric_domain', 'route_profile_stage', 'route_profile_path_only',
+        'urltest_mapped', 'urltest_path_only', 'urltest_nonprivate', 'other_categories',
+    )),
+    ('TestGroupReviewPrivateProbeTargetsPerDevice', 'configuration', ()),
+    ('TestGroupReviewProbeTargetsPerRecipient', 'chatweb', ()),
 ):
     for name in (root, *(root + '/' + child for child in paths)):
         REQUIRED['core'][name] = 'github.com/nd4y/syn443-control-plane/internal/' + package

@@ -68,12 +68,13 @@ func inspectEffectivePlans(ctx context.Context, bundles []LayerBundle, inspect f
 // GroupNetworkImpact contains categories only. It is derived from the effective
 // documents presented by the caller. It cannot grant access to any resource.
 type GroupNetworkImpact struct {
-	Device          string                `json:"device"`
-	NetBird         bool                  `json:"netbird"`
-	OverlayDNS      bool                  `json:"overlayDns"`
-	HomeProof       bool                  `json:"homeProof"`
-	LiteralNetworks *LiteralNetworkImpact `json:"literalNetworks,omitempty"`
-	InternalRoutes  *bool                 `json:"internalRoutes,omitempty"`
+	Device              string                `json:"device"`
+	NetBird             bool                  `json:"netbird"`
+	OverlayDNS          bool                  `json:"overlayDns"`
+	HomeProof           bool                  `json:"homeProof"`
+	LiteralNetworks     *LiteralNetworkImpact `json:"literalNetworks,omitempty"`
+	InternalRoutes      *bool                 `json:"internalRoutes,omitempty"`
+	PrivateProbeTargets *bool                 `json:"privateProbeTargets,omitempty"`
 }
 
 // A configured resolver may use a mesh hop even when a group can also
@@ -117,8 +118,9 @@ func reviewOverlayDNS(plan NetworkPlan) bool {
 
 // NetworkImpactOptions lets an older console keep its exact response shape.
 type NetworkImpactOptions struct {
-	IncludeLiteralNetworks bool
-	IncludeInternalRoutes  bool
+	IncludeLiteralNetworks     bool
+	IncludeInternalRoutes      bool
+	IncludePrivateProbeTargets bool
 }
 
 // Report a declared internal intent, including a group that may be selected
@@ -182,6 +184,10 @@ func ReviewNetworkImpact(ctx context.Context, bundles []LayerBundle, expected st
 				return err
 			}
 			impact.InternalRoutes = &internal
+		}
+		if features.IncludePrivateProbeTargets {
+			private := privateProbeTargets(plan)
+			impact.PrivateProbeTargets = &private
 		}
 		impacts = append(impacts, impact)
 		return nil

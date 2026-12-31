@@ -6451,13 +6451,13 @@ function reviewLayerSections(layer){
  return Array.from(labels);
 }
 async function groupNetworkImpact(preview,proposal){
- const result=await request('/control/group-network-impact',{bundles:proposal.bundles,effectiveHash:preview.effectiveHash,includeLiteralNetworks:true,includeInternalRoutes:true});
+ const result=await request('/control/group-network-impact',{bundles:proposal.bundles,effectiveHash:preview.effectiveHash,includeLiteralNetworks:true,includeInternalRoutes:true,includePrivateProbeTargets:true});
  if(!result||result.effectiveHash!==preview.effectiveHash||!Array.isArray(result.recipients)||
     result.recipients.length!==preview.recipients.length)throw Error('groupImpact');
  const impacts=new Map();
  for(const entry of result.recipients){
-  if(!entry||Object.keys(entry).sort().join(',')!=='device,homeProof,internalRoutes,literalNetworks,netbird,overlayDns'||
-     !['homeProof','internalRoutes','netbird','overlayDns'].every(key=>typeof entry[key]==='boolean')||
+  if(!entry||Object.keys(entry).sort().join(',')!=='device,homeProof,internalRoutes,literalNetworks,netbird,overlayDns,privateProbeTargets'||
+     !['homeProof','internalRoutes','netbird','overlayDns','privateProbeTargets'].every(key=>typeof entry[key]==='boolean')||
      impacts.has(entry.device)||!entry.literalNetworks||
      Object.keys(entry.literalNetworks).sort().join(',')!=='dnsAddress,routePrefix'||
      !['dnsAddress','routePrefix'].every(key=>typeof entry.literalNetworks[key]==='boolean'))throw Error('groupImpact');
@@ -6492,6 +6492,7 @@ function showLayerImpact(result,proposal,impacts){
    if(impact.literalNetworks.dnsAddress)names.push('DNS по частному адресу');
    if(impact.literalNetworks.routePrefix)names.push('маршруты к частным подсетям');
    if(impact.internalRoutes)names.push('путь к внутренней сети');
+   if(impact.privateProbeTargets)names.push('проверки по частным адресам');
    element(item,'p',names.length?'В итоговой конфигурации: '+names.join(', '):
      'В этих категориях частные зависимости не заданы.');
   }

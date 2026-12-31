@@ -134,3 +134,80 @@ func TestGroupReviewInternalRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestGroupReviewPrivateProbeTargetsPerDevice(t *testing.T) {
+	ctx := t.Context()
+	set := func(path string, value any) Change {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal("cannot encode probe fixture")
+		}
+		return Change{Path: path, Operation: "set", Value: raw}
+	}
+	base := planBase()
+	template := layer("base", "template", set("/schemaVersion", base.SchemaVersion),
+		set("/graph", base.Graph), set("/network", base.Network), set("/activation", base.Activation))
+	// Check arrays are replaced as a whole. Only device-b overrides the group.
+	shared := planBase().Activation.Checks
+	shared[0].Target = "https://[fd00:1::7]:8443/private-probe"
+	group := layer("team", "group", set("/activation/checks", shared))
+	override := layer("device-b", "device", set("/activation/checks", base.Activation.Checks))
+	bundles := []LayerBundle{
+		{Device: "device-a", Layers: []Layer{template, group}},
+		{Device: "device-b", Layers: []Layer{override, group, template}},
+	}
+	if err := ValidateNetworkPlanProposal(ctx, bundles); err != nil {
+		t.Fatal("probe fixture failed proposal validation")
+	}
+	for i, bundle := range bundles {
+		_, plan, err := MergeNetworkPlan(ctx, bundle.Layers)
+		if err != nil {
+			t.Fatalf("cannot merge probe fixture for recipient %d", i)
+		}
+		compiled, err := CompileNetworkPlan(ctx, plan, defaultGraphResolver())
+		want := shared
+		if i == 1 {
+			want = base.Activation.Checks
+		}
+		if err != nil || !reflect.DeepEqual(compiled.Activation.Checks, want) {
+			t.Fatalf("unexpected compiled activation for recipient %d", i)
+		}
+	}
+	digest, err := EffectiveNetworkPlanHash(ctx, bundles)
+	if err != nil {
+		t.Fatal("cannot hash probe fixture")
+	}
+	options := NetworkImpactOptions{IncludeLiteralNetworks: true, IncludeInternalRoutes: true}
+	for _, requestProbes := range []bool{false, true} {
+		options.IncludePrivateProbeTargets = requestProbes
+		got, err := ReviewNetworkImpact(ctx, bundles, digest, options)
+		if err != nil || len(got) != len(bundles) {
+			t.Fatal("missing recipient review")
+		}
+		// Check the complete JSON to catch both leaked targets and explicit
+		// nulls where older clients require the optional key to be absent.
+		raw, err := json.Marshal(got)
+		var entries []map[string]any
+		if err != nil || json.Unmarshal(raw, &entries) != nil || len(entries) != len(bundles) {
+			t.Fatal("invalid review response")
+		}
+		for i, entry := range entries {
+			want := map[string]any{
+				"device": bundles[i].Device, "netbird": false, "overlayDns": false, "homeProof": false,
+				"internalRoutes": false, "literalNetworks": map[string]any{"dnsAddress": false, "routePrefix": false},
+			}
+			if requestProbes {
+				want["privateProbeTargets"] = i == 0
+			}
+			if !reflect.DeepEqual(entry, want) {
+				t.Fatalf("unexpected review fields for recipient %d with probe review %t", i, requestProbes)
+			}
+		}
+	}
+
+	bundles[1].Layers = []Layer{template, group}
+	if got, err := ReviewNetworkImpact(ctx, bundles, digest, options); err != ErrInvalid || got != nil {
+		t.Fatal("removing a probe override must invalidate the previous review")
+	}
+}
