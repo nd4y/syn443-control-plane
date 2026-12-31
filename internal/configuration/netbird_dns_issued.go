@@ -3,6 +3,7 @@ package configuration
 import (
 	"encoding/json"
 	"strings"
+	"unicode"
 )
 
 // ValidateStaticMeshDNS rechecks the actual static engine bytes at issuance,
@@ -57,6 +58,15 @@ func ValidateStaticMeshDNS(root map[string]json.RawMessage) error {
 	return validateMeshDNS(graph, settings)
 }
 
+// A blank tag anywhere prevents the native bridge from identifying the owner
+// of every numeric mesh resolver, even on an unrelated branch. Match both
+// Go's TrimSpace and the JVM's additional whitespace control characters.
+func validStaticMeshTag(tag string) bool {
+	return len(tag) <= 256 && strings.TrimFunc(tag, func(r rune) bool {
+		return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
+	}) != ""
+}
+
 // Static engines can include URL tests and broker-only NetBird nodes. Derive
 // the transport capabilities needed by the shared issued route and DNS readers
 // without requiring an adaptive catalogue or trusting producer metadata.
@@ -69,14 +79,14 @@ func staticMeshDNSGraph(raw []byte) (CompiledGraph, error) {
 	for _, raw := range graph.Outbounds {
 		node, ok := adaptiveIssuedObject(raw)
 		tag, valid := adaptiveIssuedString(node, "tag", true)
-		if !ok || !valid || nodes[tag] != nil {
+		if !ok || !valid || !validStaticMeshTag(tag) || nodes[tag] != nil {
 			return CompiledGraph{}, ErrInvalid
 		}
 		// validateMeshDNS and emitDNSServer read typed structs. Reject
 		// alternate spellings that encoding/json could fold onto those
 		// fields after the exact tag or membership was already checked.
 		for key := range node {
-			for _, field := range []string{"type", "tag", "outbounds"} {
+			for _, field := range []string{"type", "tag", "outbounds", "default", "detour"} {
 				if key != field && strings.EqualFold(key, field) {
 					return CompiledGraph{}, ErrInvalid
 				}
@@ -94,16 +104,36 @@ func staticMeshDNSGraph(raw []byte) (CompiledGraph, error) {
 			return cached, nil
 		}
 		result := GraphCapability{TCP: true, UDP: true}
+		detour, valid := adaptiveIssuedString(node, "detour", false)
+		if !valid {
+			return GraphCapability{}, ErrInvalid
+		}
 		switch node["type"] {
 		case "direct":
+			// A legacy direct wrapper does not add a proxy hop or restore
+			// transports that are missing from its underlying path.
+			if detour != "" {
+				child, err := visit(detour, depth+1)
+				if err != nil {
+					return GraphCapability{}, ErrInvalid
+				}
+				result = child
+			}
 		case "netbird":
 			result.IPv4Only = true
 		case "selector", "urltest":
 			members, ok := adaptiveIssuedStrings(node["outbounds"], 1, len(nodes))
-			if !ok {
+			selected, valid := adaptiveIssuedString(node, "default", false)
+			_, hasDefault := node["default"]
+			if !ok || detour != "" || !valid || node["type"] == "urltest" && hasDefault {
 				return GraphCapability{}, ErrInvalid
 			}
+			seen := make(map[string]bool, len(members))
 			for _, member := range members {
+				if seen[member] {
+					return GraphCapability{}, ErrInvalid
+				}
+				seen[member] = true
 				child, err := visit(member, depth+1)
 				if err != nil {
 					return GraphCapability{}, ErrInvalid
@@ -112,9 +142,12 @@ func staticMeshDNSGraph(raw []byte) (CompiledGraph, error) {
 				result.UDP = result.UDP && child.UDP
 				result.IPv4Only = result.IPv4Only || child.IPv4Only
 			}
+			if selected != "" && !seen[selected] {
+				return GraphCapability{}, ErrInvalid
+			}
 		case "http", "socks", "ssh", "vless":
 			result = graphProfile(node, map[string]bool{})
-			if detour, _ := node["detour"].(string); detour != "" {
+			if detour != "" {
 				prefix, err := visit(detour, depth+1)
 				if err != nil {
 					return GraphCapability{}, ErrInvalid

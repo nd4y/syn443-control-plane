@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -267,5 +268,103 @@ func TestAdaptiveIssuedMeshDNSNumericSelector(t *testing.T) {
 	altered := bytes.Replace(compiled.EngineConfig, private, []byte(`"detour":"mixed"`), 1)
 	if err != ErrInvalid || len(rejected.EngineConfig) != 0 || ValidateAdaptiveIssuedEngine(altered) != ErrInvalid {
 		t.Fatal("a mixed DNS selector could use an independent exit", err)
+	}
+}
+
+func TestStaticMeshDNSResolverPaths(t *testing.T) {
+	// All rows use the same graph. A proxy after the peer supplies a new
+	// exit, while a legacy direct wrapper inherits the prefix's limits.
+	const outbounds = `[
+		{"type":"netbird","tag":"mesh"},
+		{"type":"direct","tag":"direct"},
+		{"type":"selector","tag":"alias","outbounds":["mesh"],"default":"mesh"},
+		{"type":"selector","tag":"mixed","outbounds":["alias","direct"],"default":"direct"},
+		{"type":"direct","tag":"wrapped","detour":"mesh"},
+		{"type":"direct","tag":"wrapped-mixed","detour":"mixed"},
+		{"type":"selector","tag":"outer","outbounds":["alias","wrapped"],"default":"alias"},
+		{"type":"urltest","tag":"pool","outbounds":["outer","mesh"],"url":"https://health.example.invalid/"},
+		{"type":"http","tag":"proxy","detour":"mesh","server":"192.0.2.3","server_port":8080},
+		{"type":"direct","tag":"via-proxy","detour":"proxy"}
+	]`
+	graph, err := staticMeshDNSGraph([]byte(outbounds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := HostMatch{Domains: []string{"files.home.example.invalid"}}
+	for _, tc := range []struct {
+		name, route, resolver     string
+		wantIPv4Only, wantUDP, ok bool
+	}{
+		{"physical", "direct", "", false, true, true},
+		{"wrapped_public", "wrapped", "", true, true, false},
+		{"wrapped_private", "wrapped", "alias", true, true, true},
+		{"wrapped_mixed_public", "wrapped-mixed", "", true, true, false},
+		{"wrapped_mixed_private", "wrapped-mixed", "mesh", true, true, true},
+		{"outer_public", "outer", "", true, true, false},
+		{"pool_public", "pool", "", true, true, false},
+		{"pool_private", "pool", "alias", true, true, true},
+		{"separate_exit", "via-proxy", "", false, false, true},
+		{"wrapped_dns_only", "direct", "wrapped", false, true, false},
+		{"nested_dns_only", "direct", "outer", false, true, false},
+		{"pool_dns_only", "direct", "pool", false, true, false},
+		{"mixed_dns_only", "direct", "wrapped-mixed", false, true, false},
+		{"separate_dns_only", "direct", "via-proxy", false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := graph.Capabilities[tc.route]
+			if !path.TCP || path.UDP != tc.wantUDP || path.IPv4Only != tc.wantIPv4Only {
+				t.Fatal("incorrect effective transport", path)
+			}
+			settings := NetworkSettings{
+				Rules:    []RouteRule{{ID: "files", Action: "route", HostMatch: host, Outbound: tc.route, Networks: []string{"tcp"}}},
+				DNSFinal: "system",
+			}
+			if tc.resolver != "" {
+				server := DNSServer{Transport: "tcp", Address: "192.0.2.53", Port: 53, Outbound: tc.resolver}
+				if _, err := emitDNSServer("resolver", server, graph); err != nil {
+					t.Fatal("invalid transport in test", err)
+				}
+				settings.DNSServers = map[string]DNSServer{"resolver": server}
+				settings.DNSRules = []DNSRule{{ID: "files", Server: "resolver", HostMatch: host}}
+			}
+			var want error
+			if !tc.ok {
+				want = ErrInvalid
+			}
+			if err := validateMeshDNS(graph, settings); err != want {
+				t.Fatal("unexpected mesh DNS scope", err)
+			}
+		})
+	}
+}
+
+func TestStaticMeshDNSGroupAndTagBounds(t *testing.T) {
+	// URLTest's native options have no selector default. Legacy selectors
+	// can omit their default or specify an empty string.
+	for _, tc := range []struct {
+		name, extra string
+		ok          bool
+	}{
+		{"urltest", `{"type":"urltest","tag":"group","outbounds":["mesh","direct"]}`, true},
+		{"urltest_duplicate", `{"type":"urltest","tag":"group","outbounds":["mesh","mesh"]}`, false},
+		{"urltest_default", `{"type":"urltest","tag":"group","outbounds":["mesh"],"default":"mesh"}`, false},
+		{"selector_empty_default", `{"type":"selector","tag":"group","outbounds":["mesh"],"default":""}`, true},
+		{"selector_null_default", `{"type":"selector","tag":"group","outbounds":["mesh"],"default":null}`, false},
+		{"selector_detour", `{"type":"selector","tag":"group","outbounds":["mesh"],"detour":"direct"}`, false},
+		{"direct_non_text_detour", `{"type":"direct","tag":"extra","detour":42}`, false},
+		{"max_tag_bytes", `{"type":"direct","tag":"` + strings.Repeat("x", 256) + `"}`, true},
+		{"excess_tag_bytes", `{"type":"direct","tag":"` + strings.Repeat("x", 255) + `\u00e9"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`[{"type":"netbird","tag":"mesh"},{"type":"direct","tag":"direct"},` + tc.extra + `]`)
+			graph, err := staticMeshDNSGraph(raw)
+			if tc.ok {
+				if err != nil || len(graph.Capabilities) != 3 {
+					t.Fatal("valid static group rejected", err)
+				}
+			} else if err != ErrInvalid || len(graph.Outbounds) != 0 || len(graph.Capabilities) != 0 {
+				t.Fatal("ambiguous static group returned a usable graph", err)
+			}
+		})
 	}
 }

@@ -35,8 +35,11 @@ class AdaptiveEvidenceTest(unittest.TestCase):
             'TestMeshDNSNumericResolverSelectorCoverage',
             'TestPreparedStaticMeshDNSFollowsNumericResolverSelectors',
             'TestAdaptiveIssuedMeshDNSNumericSelector',
+            'TestStaticMeshDNSResolverPaths',
+            'TestStaticMeshDNSGroupAndTagBounds',
+            'TestPreparedStaticMeshDNSOwnerIntegrity',
         ))}
-        self.assertEqual(len(names), 29)
+        self.assertEqual(len(names), 70)
         rows = self.rows('core')
         for name in sorted(names):
             with self.subTest(case=name):

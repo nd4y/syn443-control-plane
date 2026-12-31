@@ -64,13 +64,21 @@ one-member alias qualifies. A mixed selector can choose a physical exit,
 even if it starts on the mesh. Native SDK DNS still requires a direct
 reference to the NetBird outbound.
 
-The core gate checks 29 outcomes for this distinction. Source compilation,
+The core gate checks 70 outcomes for this distinction. Source compilation,
 static issuance and adaptive validation must agree. Cases include query-type
 limits, a public HTTPS exception before the private zone, an independent
 control, default resolvers, hostname bootstrap and nested alternatives.
 Accepted static engine bytes must remain identical. These checks cover
 resolver selection. They do not prove numeric application traffic after
 the response or a real device handover.
+
+A legacy direct wrapper inherits the capabilities of its carrier. It can
+put a route on the mesh, but cannot own a DNS assignment. A proxy carried
+by the same peer still has a separate exit. Issuance rejects duplicate
+members, conflicting defaults and a tag made entirely of whitespace even
+when it belongs to a different outbound. A malformed unrelated tag would
+otherwise prevent the client from associating the valid DNS server with
+its owner. Positive controls keep the accepted policy bytes unchanged.
 
 ## Managed NetBird recovery
 
