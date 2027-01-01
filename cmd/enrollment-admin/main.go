@@ -111,6 +111,9 @@ func runArgumentsWithTelemetryWorkers(args []string, aggregate, summary func(tim
 	if command == "fingerprint-grants" {
 		return fingerprintGrants(os.Stdin, os.Stdout, time.Now)
 	}
+	if command == "fingerprint-overlay-review" {
+		return fingerprintOverlayReview(os.Stdin, os.Stdout, time.Now)
+	}
 	if command == "bootstrap-profile" {
 		return runBootstrapProfile()
 	}

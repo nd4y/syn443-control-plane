@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 // A separate owner-only process file. No enrollment encryption key, grants,
 // invitation authority, overlay token or compiled-policy fallback is accepted.
 type ConfigurationWorkerRuntimeConfig struct {
+	OverlayReviewFile      string                     `json:"overlayReviewFile,omitempty"`
 	Database               string                     `json:"database"`
 	Configuration          ConfigurationRuntimeConfig `json:"configuration"`
 	SupportStatusEpochFile string                     `json:"supportStatusEpochFile,omitempty"`
@@ -42,6 +44,14 @@ func ParseConfigurationWorkerRuntime(raw []byte) (ConfigurationWorkerRuntimeConf
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || bytes.Equal(bytes.TrimSpace(fields["supportStatusEpochFile"]), []byte("null")) {
 		return ConfigurationWorkerRuntimeConfig{}, enrollment.ErrDenied
+	}
+	if _, ok := fields["overlayReviewFile"]; ok {
+		if c.OverlayReviewFile == "" {
+			return ConfigurationWorkerRuntimeConfig{}, enrollment.ErrDenied
+		}
+		if _, err := readOverlayReviewFile(c.OverlayReviewFile); err != nil {
+			return ConfigurationWorkerRuntimeConfig{}, enrollment.ErrDenied
+		}
 	}
 	if c.SupportStatusEpochFile != "" {
 		if _, err := supportstatusauthority.FileEpochHead(c.SupportStatusEpochFile); err != nil {
@@ -68,6 +78,18 @@ func ParseConfigurationWorkerRuntime(raw []byte) (ConfigurationWorkerRuntimeConf
 	}
 	_ = s.DB.Close()
 	return c, nil
+}
+
+func readOverlayReviewFile(path string) (*enrollment.OverlayReview, error) {
+	if len(path) > 4096 || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, enrollment.ErrDenied
+	}
+	raw, err := enrollment.PrivateFile(path, 49153)
+	if err != nil {
+		return nil, enrollment.ErrDenied
+	}
+	defer clear(raw)
+	return enrollment.ParseOverlayReview(raw)
 }
 
 func ReadConfigurationWorkerRuntime(path string) (ConfigurationWorkerRuntimeConfig, error) {
@@ -162,6 +184,14 @@ func OpenConfigurationWorker(ctx context.Context, c ConfigurationWorkerRuntimeCo
 	if e != nil {
 		_ = initial.DB.Close()
 		return nil, e
+	}
+	if c.OverlayReviewFile != "" {
+		_, e = readOverlayReviewFile(c.OverlayReviewFile)
+		if e != nil {
+			_ = worker.Close()
+			return nil, enrollment.ErrDenied
+		}
+		worker.publisher.overlayReviewFile = c.OverlayReviewFile
 	}
 	if c.SupportStatusEpochFile != "" {
 		worker.supportStatusEpoch, e = supportstatusauthority.FileEpochHead(c.SupportStatusEpochFile)

@@ -44,6 +44,31 @@ Running embedded and standalone administrative consumers together is unsupported
 use external mode on the enrollment processes. This slice does not repair the
 embedded clock or enforce ownership across independently configured processes.
 
+## Managed NetBird publication
+
+For each recipient, the review checks the active account and the exact NetBird
+resource, network and management origin after applying device overrides. The
+publisher checks those assignments again before committing the desired policy.
+A changed broker revision invalidates the signed preview. The enrollment
+worker still checks the independent broker before issuing a device policy.
+
+For an embedded publisher, the enrollment worker builds the review from its
+loaded grants and broker catalog. Apply changes to those inputs through the
+ordinary worker configuration and restart process.
+
+For the standalone worker, run `enrollment-admin fingerprint-overlay-review`
+with an owner-only document on stdin. The fields are `serviceId`, `resources`
+and `grants`. Use the same values the enrollment worker uses. The command
+outputs the version and the assignment digests. It makes no network or
+database requests. Save the output in a regular owner-only file and put its
+absolute clean path in `overlayReviewFile` in the worker configuration.
+Replace the file atomically when broker metadata or assignments change.
+The worker validates the file at startup and reads one snapshot per review
+or publication containing NetBird. Without a verified assignment the
+worker refuses the affected NetBird proposal. Ordinary policies can proceed
+without this file. Keep upstream grants in sync with the digest document.
+Local trial admission and delivery continue through their own authority.
+
 ## Per-device migration from classic publishing
 
 `SYN443_CONFIGURATION_DEVICE_MODE` is independent of queue ownership. With a

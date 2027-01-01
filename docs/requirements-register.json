@@ -2442,10 +2442,14 @@
         "web-tests/control-fixture.js",
         "tools/check_web_evidence.py",
         "internal/configuration/group_probe_targets.go",
-        "internal/configuration/group_probe_targets_test.go"
+        "internal/configuration/group_probe_targets_test.go",
+        "internal/enrollment/overlay_review.go",
+        "internal/deviceprovisioning/network_overlay_delivery_postgres_test.go",
+        "cmd/enrollment-admin/overlay_review_test.go",
+        "docs/configuration-worker.md"
       ],
-      "implementationScope": "The blank single-device editor creates separate invited and personal plans. An invited plan uses only its chosen internet profile and resolver. A personal plan adds expressly assigned NetBird, private DNS and routing references. Local inputs and recipient bindings are per draft. Before group publication the console flags possible DNS use of NetBird through chains or nested groups for each effective recipient, including a device-specific override. This does not grant resource access. Raw and normalized invited and personal reference plans pass through the same schema and compiler checks in CI. The web console also checks each device and user publication. The per-recipient projection detects explicit INTERNAL intent in static failover and adaptive groups after inheritance. Unknown intent fields and cross-owner user previews block confirmation. Effective activation checks, route health plans and URLTest groups receive a separate per-device indicator for literal private probe destinations. The preview does not resolve names or return the targets.",
-      "remainingScope": "Review name-based private dependencies, confirm least-privilege grants at each upstream and review publication from real operator devices."
+      "implementationScope": "The blank single-device editor creates separate invited and personal plans. An invited plan uses only its chosen internet profile and resolver. A personal plan adds expressly assigned NetBird, private DNS and routing references. Local inputs and recipient bindings are per draft. Before group publication the console flags possible DNS use of NetBird through chains or nested groups for each effective recipient, including a device-specific override. This does not grant resource access. Raw and normalized invited and personal reference plans pass through the same schema and compiler checks in CI. The web console also checks each device and user publication. The per-recipient projection detects explicit INTERNAL intent in static failover and adaptive groups after inheritance. Unknown intent fields and cross-owner user previews block confirmation. Effective activation checks, route health plans and URLTest groups receive a separate per-device indicator for literal private probe destinations. The preview does not resolve names or return the targets. Device and shared policy publications verify each effective NetBird assignment against the active owner and grant. The signed preview binds the broker revision. The installer can derive an owner-only digest input for the standalone configuration worker, which checks it again before publishing.",
+      "remainingScope": "Review name-based private dependencies and verify real operator-device publication and live upstream NetBird assignment."
     },
     {
       "id": "OWN-02",

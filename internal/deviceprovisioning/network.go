@@ -320,7 +320,7 @@ func (a *NetworkAuthority) Prepare(ctx context.Context, target enrollment.Config
 		MeasurementContext:    measurements,
 		SubscriptionExpiresMs: subscriptionExpiresMs,
 		RequiredCapabilities:  required, AlgorithmRevision: algorithmRevision, DecisionProgram: decisionProgram, UntilMs: until, Source: approved.Source,
-		Fence: &networkFence{layers: approved.Fence, sources: selection, origins: origins, untilMs: until}}, nil
+		Fence: &networkFence{overlay: plan.Graph.NetBird, layers: approved.Fence, sources: selection, origins: origins, untilMs: until}}, nil
 }
 
 // The restricted option commits the device to both transports. Never trim an
@@ -353,6 +353,7 @@ func networkMode(mode string) bool {
 }
 
 type networkFence struct {
+	overlay *configuration.NetBirdNode
 	layers  enrollment.ApprovalFence
 	sources *catalog.PreparedSelection
 	origins profileOrigins

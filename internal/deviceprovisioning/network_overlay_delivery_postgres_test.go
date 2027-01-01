@@ -6,8 +6,11 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -23,17 +26,21 @@ import (
 )
 
 func TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice(t *testing.T) {
-	checkRestrictedNetBirdDelivery(t, false)
+	checkRestrictedNetBirdDelivery(t, false, false)
 }
 
 func TestSQLRestrictedNetBirdDeviceLayerChangesReserveWithoutRotatingIdentity(t *testing.T) {
-	checkRestrictedNetBirdDelivery(t, true)
+	checkRestrictedNetBirdDelivery(t, true, false)
+}
+
+func TestSQLNetBirdReviewFencesRecipientBeforePublication(t *testing.T) {
+	checkRestrictedNetBirdDelivery(t, false, true)
 }
 
 // Two independently approved SQL layer revisions for the same installation.
 // The policy publisher reads the signed previews through SQLNetworkLayers.
 // No prepared engine, broker reference or HTTP response is injected.
-func checkRestrictedNetBirdDelivery(t *testing.T, deviceLayer bool) {
+func checkRestrictedNetBirdDelivery(t *testing.T, deviceLayer, reviewOnly bool) {
 	t.Helper()
 	const (
 		service    = "service-a"
@@ -110,13 +117,19 @@ func checkRestrictedNetBirdDelivery(t *testing.T, deviceLayer bool) {
 	authority := &NetworkAuthority{Sources: publisher.Sources,
 		Layers: &SQLNetworkLayers{Store: publisher.Store, ControlOrigin: control.Origin, Roots: publisher.Roots}}
 	n.publisher.Configurations = authority
-	n.publisher.Brokers, err = enrollment.NewBrokerPolicies(n.publisher.Store, service, []enrollment.BrokerPolicyResource{{
+	broker := enrollment.BrokerPolicyResource{
 		ResourceID: resource, Revision: 1, AccountID: "account-a", ManagementOrigin: origin, NetworkID: "tenant",
 		Groups: []string{"group-a"},
-	}})
+	}
+	n.publisher.Brokers, err = enrollment.NewBrokerPolicies(n.publisher.Store, service, []enrollment.BrokerPolicyResource{broker})
 	if err != nil {
 		t.Fatal("configure broker metadata", err)
 	}
+	review, err := n.publisher.OverlayReview()
+	if err != nil || review == nil {
+		t.Fatal("prepare recipient overlay review", err)
+	}
+	publisher.OverlayReview = review
 	plan := adaptiveAuthorityPlan(t, []configuration.ProfileReference{n.ref})
 	plan.Graph.Profiles["exit"] = n.ref
 	plan.Graph.NetBird = &configuration.NetBirdNode{Tag: "home", OverlayID: "home", ResourceID: resource, NetworkID: "tenant",
@@ -167,6 +180,10 @@ func checkRestrictedNetBirdDelivery(t *testing.T, deviceLayer bool) {
 			}
 		}
 		bundle := &proposal.Bundles[0]
+		if reviewOnly {
+			checkNetBirdRecipientReview(t, n, control, proposal, publisher, service, broker)
+			return
+		}
 		preview := prepareLayerPreview(t, n, control, proposal, publisher, "preview return "+address)
 		queueLayerPublish(t, n, control, preview, "publish return "+address)
 		if err := publisher.RunOnce(ctx, f.now.Add(time.Second)); err != nil {
@@ -239,6 +256,116 @@ func checkRestrictedNetBirdDelivery(t *testing.T, deviceLayer bool) {
 			proposal.TargetKind, proposal.TargetID = "template", bundle.Layers[0].ID
 		}
 	}
+}
+
+func checkNetBirdRecipientReview(t *testing.T, n networkFixture, control *ConfigurationControl, proposal LayerProposal, publisher *ConfigurationPublisher, service string, broker enrollment.BrokerPolicyResource) {
+	t.Helper()
+	ctx := t.Context()
+	assertUnpublished := func() {
+		t.Helper()
+		var changed bool
+		err := fixtureOwner.QueryRowContext(ctx, `SELECT
+			EXISTS (SELECT 1 FROM managed_configuration_heads WHERE device=$1) OR
+			EXISTS (SELECT 1 FROM managed_configuration_versions WHERE device=$1) OR
+			EXISTS (SELECT 1 FROM managed_configuration_assignments WHERE device=$1) OR
+			EXISTS (SELECT 1 FROM identity_overlay_reference_heads WHERE device=$1) OR
+			EXISTS (SELECT 1 FROM identity_overlay_broker WHERE device=$1) OR
+			EXISTS (SELECT 1 FROM identity_overlay_grants WHERE device=$1)`, n.target.Device).Scan(&changed)
+		if err != nil || changed {
+			t.Fatal("review changed the desired configuration or reserved an overlay identity", err)
+		}
+	}
+	denyPreview := func(name string, review *enrollment.OverlayReview) {
+		t.Helper()
+		candidate := *publisher
+		candidate.OverlayReview = review
+		got, err := candidate.compile(ctx, n.actor.ID, "configuration.preview", proposal, n.f.now)
+		if got != nil || !errors.Is(err, enrollment.ErrDenied) {
+			t.Fatal(name, "expected recipient denial before preview", err)
+		}
+		assertUnpublished()
+	}
+	denyPreview("missing review", nil)
+	// Preserve the same broker, groups and resource. Only another owner has
+	// the assignment in this snapshot. Leave the actual recipient untouched.
+	other := n.publisher
+	grant, ok := other.Grants[n.target.Owner]
+	if !ok || grant.Hash() != n.target.GrantHash || !slices.Equal(grant.OverlayGroups[broker.ResourceID], broker.Groups) {
+		t.Fatal("missing recipient grant in fixture")
+	}
+	grant.Subject = "other-overlay-user"
+	owner := enrollment.Owner(grant.Issuer, grant.Subject)
+	if owner == n.target.Owner {
+		t.Fatal("expected distinct owners")
+	}
+	other.Grants = map[string]enrollment.Grant{owner: grant}
+	foreign, err := other.OverlayReview()
+	if err != nil || foreign == nil {
+		t.Fatal("prepare alternate owner review", err)
+	}
+	denyPreview("assignment for another owner", foreign)
+
+	actualGrant := n.publisher.Grants[n.target.Owner]
+	compile := func(worker *ConfigurationPublisher, action string, now time.Time) *compiledLayerProposal {
+		t.Helper()
+		compiled, err := worker.compile(ctx, n.actor.ID, action, proposal, now)
+		if err != nil || compiled == nil {
+			t.Fatal("assigned overlay plan refused", err)
+		}
+		return compiled
+	}
+	writeReview := func() {
+		t.Helper()
+		blob, err := enrollment.FingerprintOverlayReview(service, []enrollment.BrokerPolicyResource{broker}, []enrollment.Grant{actualGrant}, n.f.now)
+		if err != nil {
+			t.Fatal("build standalone review snapshot", err)
+		}
+		next := publisher.overlayReviewFile + ".next"
+		if err := os.WriteFile(next, blob, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(next, publisher.overlayReviewFile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	embedded := *publisher
+	publisher.OverlayReview = nil
+	publisher.overlayReviewFile = filepath.Join(t.TempDir(), "overlay-review.json")
+	writeReview()
+	if compile(&embedded, "configuration.preview", n.f.now).dependencyHash != compile(publisher, "configuration.preview", n.f.now).dependencyHash {
+		t.Fatal("embedded and standalone workers did not bind the same assignment")
+	}
+	preview := prepareLayerPreview(t, n, control, proposal, publisher, "preview assigned overlay")
+	assertUnpublished()
+	job := queueLayerPublish(t, n, control, preview, "publish before broker revision change")
+	broker.Revision++
+	n.publisher.Brokers, err = enrollment.NewBrokerPolicies(n.publisher.Store, service, []enrollment.BrokerPolicyResource{broker})
+	if err != nil {
+		t.Fatal("advance broker revision", err)
+	}
+	embedded.OverlayReview, err = n.publisher.OverlayReview()
+	if err != nil || embedded.OverlayReview == nil {
+		t.Fatal("refresh embedded overlay review", err)
+	}
+	writeReview()
+	// The same grant still authorizes the plan. Only the dependency changed.
+	at := n.f.now.Add(time.Second)
+	next, err := publisher.compile(ctx, n.actor.ID, "configuration.publish", proposal, at)
+	if err != nil || next == nil || next.effectiveHash != preview.Preview.EffectiveHash ||
+		next.draftHash != preview.Preview.DraftHash || next.dependencyHash == preview.Preview.DependencyHash ||
+		next.dependencyHash != compile(&embedded, "configuration.publish", at).dependencyHash {
+		t.Fatal("resource revision was not bound independently of the unchanged draft", err)
+	}
+	if err = publisher.RunOnce(ctx, at); !errors.Is(err, enrollment.ErrConflict) {
+		t.Fatal("expected rejection of stale resource revision", err)
+	}
+	var rejected bool
+	err = fixtureOwner.QueryRowContext(ctx, `SELECT state='rejected' AND error_code='configuration_conflict'
+		AND result IS NULL AND lease='' AND lease_until_ms=0 FROM managed_configuration_requests WHERE id=$1`, job.ID).Scan(&rejected)
+	if err != nil || !rejected {
+		t.Fatal("stale publication did not end in a terminal conflict", err)
+	}
+	assertUnpublished()
 }
 
 func deviceReserveDraft(t *testing.T, n networkFixture, control *ConfigurationControl, proposal LayerProposal, plan configuration.NetworkPlan) LayerProposal {

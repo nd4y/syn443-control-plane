@@ -20,6 +20,9 @@ import (
 // receipts. The API cannot supply a compiled profile or an approval result.
 // Publication advances desired configuration heads; it is not a device ACK.
 type ConfigurationPublisher struct {
+	// Optional for ordinary layers. Required for every effective managed peer.
+	OverlayReview               *enrollment.OverlayReview
+	overlayReviewFile           string
 	Store                       *enrollment.Store
 	Sources                     *catalog.Store
 	Verifier                    invitation.Verifier
@@ -56,6 +59,7 @@ type compiledLayerProposal struct {
 // This is the actual preview dependency record, not a display DTO. Even equal
 // engine bytes cannot authorize an unreviewed decision-algorithm replacement.
 type configurationLayerDependency struct {
+	OverlayDependency                                     string `json:",omitempty"`
 	Device, EngineHash, ActivationHash, AlgorithmRevision string
 	Capabilities                                          []string
 	Sources                                               []catalog.SelectionDependency
@@ -106,6 +110,8 @@ func (p *ConfigurationPublisher) compileCaptured(ctx context.Context, actor, act
 	proposal = snapshot.proposal
 	authority := NetworkAuthority{Layers: proposedNetworkLayers{snapshot}, Sources: p.Sources}
 	dependencies := []configurationLayerDependency{}
+	overlayReview := p.OverlayReview
+	loadOverlayReview := p.overlayReviewFile != ""
 	c := &compiledLayerProposal{snapshot: snapshot, until: proposal.ApprovalUntilMs}
 	for _, target := range snapshot.Targets {
 		prepared, e := authority.Prepare(ctx, target, now)
@@ -127,6 +133,20 @@ func (p *ConfigurationPublisher) compileCaptured(ctx context.Context, actor, act
 		d, e := layerDependency(target, prepared)
 		if e != nil {
 			return nil, e
+		}
+		// Local trials use their own compiler admission and do not publish a desired head.
+		if peer := f.overlay; peer != nil && capture == nil {
+			if loadOverlayReview {
+				overlayReview, e = readOverlayReviewFile(p.overlayReviewFile)
+				if e != nil {
+					return nil, enrollment.ErrDenied
+				}
+				loadOverlayReview = false
+			}
+			d.OverlayDependency, e = overlayReview.Check(target, peer.ResourceID, peer.NetworkID, peer.ManagementURL)
+			if e != nil {
+				return nil, enrollment.ErrDenied
+			}
 		}
 		dependencies = append(dependencies, d)
 		c.fences = append(c.fences, f)
