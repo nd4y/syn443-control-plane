@@ -91,8 +91,8 @@ const server=http.createServer(async(req,res)=>{
   send(response.status,await response.json());return;
  }
  if(req.url==='/control/group-network-impact'){
-  if(req.method!=='POST'||!body||Object.keys(body).sort().join(',')!=='bundles,effectiveHash,includeInternalRoutes,includeLiteralNetworks'||
-     body.includeLiteralNetworks!==true||body.includeInternalRoutes!==true||!Array.isArray(body.bundles)||
+  if(req.method!=='POST'||!body||Object.keys(body).sort().join(',')!=='bundles,effectiveHash,includeInternalRoutes,includeLiteralNetworks,includePrivateProbeTargets'||
+     body.includeLiteralNetworks!==true||body.includeInternalRoutes!==true||body.includePrivateProbeTargets!==true||!Array.isArray(body.bundles)||
      body.bundles.length<1||body.bundles.length>64){send(400,{});return;}
   // Use the immutable preview request, never a later draft or a client-supplied recipient list.
   const ready=[...configurationJobs.values()].reverse().find(job=>job.state==='ready'&&job.result.preview.effectiveHash===body.effectiveHash);
@@ -106,7 +106,7 @@ const server=http.createServer(async(req,res)=>{
   if(!scoped||new Set(recipients.map(r=>r.device)).size!==recipients.length){send(400,{});return;}
   send(200,{effectiveHash:preview.effectiveHash,recipients:recipients.map(({device})=>({
    device,netbird:false,overlayDns:false,homeProof:false,internalRoutes:options.internalRoutes===true,
-   literalNetworks:{dnsAddress:false,routePrefix:false},
+   privateProbeTargets:options.privateProbeTargets===true,literalNetworks:{dnsAddress:false,routePrefix:false},
   }))});return;
  }
  if((!importing&&req.url!=='/control/action')||body.version!==1){send(404,{});return;}

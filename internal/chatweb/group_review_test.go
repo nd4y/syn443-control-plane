@@ -44,7 +44,7 @@ func TestGroupReviewChecksEffectivePlansAndNeverFetchesPrivateResources(t *testi
 	}
 	checkGroupReviewEndpoint(t, template, override,
 		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false}]`,
-		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":true,"routePrefix":true}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, false)
+		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":true,"routePrefix":true}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, false, false)
 }
 
 func TestGroupReviewNumericMeshResolverPerRecipient(t *testing.T) {
@@ -78,7 +78,7 @@ func TestGroupReviewNumericMeshResolverPerRecipient(t *testing.T) {
 	}
 	checkGroupReviewEndpoint(t, template, override,
 		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false},{"device":"device-b","netbird":true,"overlayDns":false,"homeProof":false}]`,
-		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}},{"device":"device-b","netbird":true,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, false)
+		`[{"device":"device-a","netbird":true,"overlayDns":true,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}},{"device":"device-b","netbird":true,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, false, false)
 }
 
 func TestGroupReviewInternalRoutesPerRecipient(t *testing.T) {
@@ -100,7 +100,30 @@ func TestGroupReviewInternalRoutesPerRecipient(t *testing.T) {
 	}
 	checkGroupReviewEndpoint(t, template, override,
 		`[{"device":"device-a","netbird":false,"overlayDns":false,"homeProof":false},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false}]`,
-		`[{"device":"device-a","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, true)
+		`[{"device":"device-a","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, true, false)
+}
+
+func TestGroupReviewProbeTargetsPerRecipient(t *testing.T) {
+	plans, _ := groupReviewReference(t)
+	invited := plans["invited"]
+	network, err := configuration.DecodeNetworkSettings(invited["network"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := invited["activation"]
+	invited["activation"] = json.RawMessage(strings.Replace(string(original), "health.example.invalid", "[fd12::7]", 1))
+	if string(original) == string(invited["activation"]) {
+		t.Fatal("missing probe fixture")
+	}
+	template := groupReviewTemplate(t, invited, network)
+	override := configuration.Layer{ID: "device-b", Kind: "device", Revision: 1,
+		Changes: []configuration.Change{{
+			Path: "/activation", Operation: "set", Value: original,
+		}},
+	}
+	checkGroupReviewEndpoint(t, template, override,
+		`[{"device":"device-a","netbird":false,"overlayDns":false,"homeProof":false},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false}]`,
+		`[{"device":"device-a","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}},{"device":"device-b","netbird":false,"overlayDns":false,"homeProof":false,"literalNetworks":{"dnsAddress":false,"routePrefix":false}}]`, false, true)
 }
 
 func groupReviewTemplate(t *testing.T, personal map[string]json.RawMessage, network configuration.NetworkSettings) configuration.Layer {
@@ -117,7 +140,7 @@ func groupReviewTemplate(t *testing.T, personal map[string]json.RawMessage, netw
 	return template
 }
 
-func checkGroupReviewEndpoint(t *testing.T, template, override configuration.Layer, recipients, withLiterals string, firstInternal bool) {
+func checkGroupReviewEndpoint(t *testing.T, template, override configuration.Layer, recipients, withLiterals string, firstInternal, firstProbe bool) {
 	t.Helper()
 	bundles := []configuration.LayerBundle{
 		{Device: "device-a", Layers: []configuration.Layer{template}},
@@ -187,12 +210,31 @@ func checkGroupReviewEndpoint(t *testing.T, template, override configuration.Lay
 	if got := webCall(s, path, strings.TrimSuffix(extended, "}")+`,"includeInternalRoutes":"true"}`, session); got.Code != 400 {
 		t.Fatal("non-boolean projection flag", got.Code)
 	}
+	probed := strings.TrimSuffix(internal, "}") + `,"includePrivateProbeTargets":true}`
+	extendedRecipients := strings.ReplaceAll(annotated, `"internalRoutes":false}`, `"internalRoutes":false,"privateProbeTargets":false}`)
+	extendedRecipients = strings.ReplaceAll(extendedRecipients, `"internalRoutes":true}`, `"internalRoutes":true,"privateProbeTargets":false}`)
+	if firstProbe {
+		extendedRecipients = strings.Replace(extendedRecipients, `"privateProbeTargets":false`, `"privateProbeTargets":true`, 1)
+	}
+	want = `{"effectiveHash":"` + digest + `","recipients":` + extendedRecipients + `}`
+	if got := webCall(s, path, probed, session); got.Code != 200 || strings.TrimSpace(got.Body.String()) != want {
+		t.Fatalf("unexpected probe impact: %d %s", got.Code, got.Body.String())
+	}
+	if got := webCall(s, path, strings.Replace(probed, digest, strings.Repeat("a", 64), 1), session); got.Code != 400 {
+		t.Fatal("mismatched probe review", got.Code)
+	}
+	if got := webCall(s, path, strings.TrimSuffix(internal, "}")+`,"includePrivateProbeTargets":"true"}`, session); got.Code != 400 {
+		t.Fatal("non-boolean probe flag", got.Code)
+	}
 	if got := webCall(s, path, body(strings.Repeat("a", 64)), session); got.Code != 400 {
 		t.Fatal("mismatched manifest", got.Code)
 	}
 	bundles[1].Layers = []configuration.Layer{template}
 	if got := webCall(s, path, body(digest), session); got.Code != 400 {
 		t.Fatal("changed effective plan", got.Code)
+	}
+	if got := webCall(s, path, probed, nil); got.Code != 401 {
+		t.Fatal("missing session for probes", got.Code)
 	}
 	if got := webCall(s, path, internal, nil); got.Code != 401 {
 		t.Fatal("missing session for internal routes", got.Code)
@@ -201,6 +243,9 @@ func checkGroupReviewEndpoint(t *testing.T, template, override configuration.Lay
 		t.Fatal("missing session", got.Code)
 	}
 	s.sessions[session.Value].principal.Scope = "openid"
+	if got := webCall(s, path, probed, session); got.Code != 403 {
+		t.Fatal("missing scope for probes", got.Code)
+	}
 	if got := webCall(s, path, internal, session); got.Code != 403 {
 		t.Fatal("missing scope for internal routes", got.Code)
 	}

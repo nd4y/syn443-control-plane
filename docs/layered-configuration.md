@@ -717,8 +717,16 @@ or an adaptive group with that intent. An ordinary-looking name can still
 be private. Names and tags alone never set the indicator. A device override
 can remove it. This review describes potential use before route activation.
 
-The control client requests the optional internal route flag as well as
-the literal network fields. A missing or malformed requested field blocks
+The console also asks whether an activation, route health or URLTest probe
+targets a literal private or local address. The review examines every check
+in the effective plan, including optional stages. It examines the destination
+host only. Expected exit addresses, URL paths and names that might resolve
+to a private address do not set this indicator. Home network proof has its own
+indicator. The review does not resolve names or contact the probe targets.
+
+The optional request field `includePrivateProbeTargets` adds a
+`privateProbeTargets` boolean to each recipient. The console requests this
+field alongside the internal route and literal network fields. A missing or malformed requested field blocks
 confirmation. Older clients that omit the new flag receive the same fields
 as before. The projection contains identifiers and booleans only. The server
 uses the same ordered layer merge and digest as the publisher without contacting

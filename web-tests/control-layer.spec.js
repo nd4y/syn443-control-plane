@@ -18,9 +18,10 @@ async function preview(page){await page.locator('#layer-preview').click();await 
 
 test('publication preview shows server reviewed before and after and clears on editing',async({page,request})=>{
  await page.setViewportSize({width:390,height:844});
- await start(page,request,{publicationReview:true,internalRoutes:true});
+ await start(page,request,{publicationReview:true,internalRoutes:true,privateProbeTargets:true});
  await save(page);await preview(page);
  await expect(page.locator('#layer-impact > ul > li')).toContainText('путь к внутренней сети');
+ await expect(page.locator('#layer-impact > ul > li')).toContainText('проверки по частным адресам');
  const diff=page.getByRole('region',{name:'До и после публикации'});
  await expect(diff.getByRole('heading',{name:/Устройство device-a .*версия/})).toBeVisible();
  await expect(diff.getByText('До: Предпочитать IPv4 · После: Только IPv4')).toBeVisible();
@@ -227,9 +228,10 @@ test('user impact preview validates device owners before showing private routes'
    await expect(rows.nth(index)).toContainText(id+' · владелец '+owner);
    await expect(rows.nth(index)).toContainText('путь к внутренней сети');
    await expect(rows.nth(index)).not.toContainText('DNS может использовать NetBird');
+   await expect(rows.nth(index)).not.toContainText('проверки по частным адресам');
   }
   expect(reads).toHaveLength(1);
-  expect(reads[0]).toMatchObject({includeInternalRoutes:true,includeLiteralNetworks:true,bundles:proposal.bundles});
+  expect(reads[0]).toMatchObject({includeInternalRoutes:true,includeLiteralNetworks:true,includePrivateProbeTargets:true,bundles:proposal.bundles});
   await expect(page.locator('#layer-confirm')).not.toBeChecked();
   await expect(page.locator('#layer-publish')).toBeDisabled();
   expect((await state(request)).calls).not.toContain('configuration.publish');
@@ -239,13 +241,14 @@ test('user impact preview validates device owners before showing private routes'
 test('group publication review shows each owner and the network dependencies declared for that device',async({page,request})=>{
  const proposal=await start(page,request,{publicationReview:true});
  await page.route('**/control/group-network-impact',route=>{
-  const {effectiveHash,bundles,includeLiteralNetworks,includeInternalRoutes}=route.request().postDataJSON();
+  const {effectiveHash,bundles,includeLiteralNetworks,includeInternalRoutes,includePrivateProbeTargets}=route.request().postDataJSON();
+  expect(includePrivateProbeTargets).toBe(true);
   expect(includeInternalRoutes).toBe(true);
   expect(includeLiteralNetworks).toBe(true);
   expect(bundles.map(bundle=>bundle.device)).toEqual(['device-a','device-b']);
   return route.fulfill({json:{effectiveHash,recipients:[
-   {device:'device-b',netbird:true,overlayDns:true,homeProof:false,internalRoutes:true,literalNetworks:{dnsAddress:true,routePrefix:true}},
-   {device:'device-a',netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,literalNetworks:{dnsAddress:false,routePrefix:false}},
+   {device:'device-b',netbird:true,overlayDns:true,homeProof:false,internalRoutes:true,privateProbeTargets:true,literalNetworks:{dnsAddress:true,routePrefix:true}},
+   {device:'device-a',netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,privateProbeTargets:false,literalNetworks:{dnsAddress:false,routePrefix:false}},
   ]}});
  });
  await page.setViewportSize({width:360,height:800});
@@ -267,6 +270,8 @@ test('group publication review shows each owner and the network dependencies dec
  await expect(rows.nth(0)).toContainText('В этих категориях частные зависимости не заданы.');
  await expect(rows.nth(0)).not.toContainText('DNS может использовать NetBird');
  await expect(rows.nth(0)).not.toContainText('путь к внутренней сети');
+ await expect(rows.nth(0)).not.toContainText('проверки по частным адресам');
+ await expect(rows.nth(1)).toContainText('проверки по частным адресам');
  await expect(rows.nth(1)).toContainText('путь к внутренней сети');
  await expect(rows.nth(1)).toContainText('В итоговой конфигурации: NetBird, DNS может использовать NetBird, DNS по частному адресу, маршруты к частным подсетям');
  await expect(rows.nth(0)).toContainText('device-a · владелец synthetic-user · исходная версия 7');
@@ -287,32 +292,44 @@ test('group review can retry a mismatched impact without publishing or recreatin
  const proposal=await start(page,request);
  proposal.targetKind='group';proposal.targetId='guest-group';
  await page.locator('#layer-proposal').fill(JSON.stringify(proposal));
- let attempt=0;
+ const reads=[];
+ const recipient={device:'device-a',netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,
+  privateProbeTargets:true,literalNetworks:{dnsAddress:false,routePrefix:false}};
+ const invalid=[
+  {...recipient,device:'another-device'},
+  {...recipient,literalNetworks:{dnsAddress:'private-address',routePrefix:false}},
+  {...recipient,internalRoutes:'false'},
+  {...recipient,internalRoutes:undefined},
+  {...recipient,privateProbeTargets:'false'},
+  {...recipient,privateProbeTargets:undefined},
+ ];
  await page.route('**/control/group-network-impact',route=>{
-  const {effectiveHash}=route.request().postDataJSON();
-  const recipient={device:'device-a',netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,literalNetworks:{dnsAddress:false,routePrefix:false}};
-  attempt++;
+  const body=route.request().postDataJSON();
+  reads.push(body);
+  const attempt=reads.length;
+  if(attempt===1)return route.fulfill({json:{effectiveHash:'0'.repeat(64),recipients:[recipient]}});
   // A previous server can reject an unknown option before projecting recipients.
-  if(attempt===6)return route.fulfill({status:400,json:{}});
-  return route.fulfill({json:{effectiveHash:attempt===1?'0'.repeat(64):effectiveHash,
-   recipients:[attempt===2?{...recipient,device:'another-device'}:
-    attempt===3?{...recipient,literalNetworks:{dnsAddress:'private-address',routePrefix:false}}:
-    attempt===4?{...recipient,internalRoutes:'false'}:
-    attempt===5?{...recipient,internalRoutes:undefined}:recipient]}});
+  if(attempt===invalid.length+2)return route.fulfill({status:400,json:{}});
+  return route.fulfill({json:{effectiveHash:body.effectiveHash,recipients:[invalid[attempt-2]??recipient]}});
  });
  await save(page);await preview(page);
- for(let failure=1;failure<=6;failure++){
+ for(let failure=1;failure<=invalid.length+2;failure++){
   await expect(page.getByText('Не удалось сверить итоговые настройки устройств.',{exact:false})).toBeVisible();
   await expect(page.locator('#layer-review')).toBeHidden();
   await expect(page.locator('#layer-publish')).toBeDisabled();
   await expect(page.locator('#layer-poll')).toBeEnabled();
-  expect(attempt).toBe(failure);
+  expect(reads).toHaveLength(failure);
   await page.locator('#layer-poll').click();
  }
  await expect(page.locator('#layer-review')).toBeVisible();
- expect(attempt).toBe(7);
+ await expect(page.locator('#layer-impact > ul > li')).toContainText('В итоговой конфигурации: проверки по частным адресам');
+ expect(reads).toHaveLength(invalid.length+3);
+ expect(reads[0]).toMatchObject({includePrivateProbeTargets:true,includeInternalRoutes:true,includeLiteralNetworks:true,bundles:proposal.bundles});
+ for(const retry of reads.slice(1))expect(retry).toEqual(reads[0]);
  await expect(page.locator('#layer-confirm')).not.toBeChecked();
+ await expect(page.locator('#layer-publish')).toBeDisabled();
  const observed=await state(request);
+ expect(observed.calls.filter(call=>call==='configuration.layers.draft.put')).toHaveLength(1);
  expect(observed.calls.filter(call=>call==='configuration.preview.request')).toHaveLength(1);
  expect(observed.calls).not.toContain('configuration.publish');
 });
@@ -1190,9 +1207,10 @@ async function prepareRolloutGroup(page,request,options={}){
  first.layers.splice(1,0,{id:proposal.targetId,kind:'group',priority:12,revision:2,changes:[],permissions:[]});
  for(const device of ['device-b','device-c','device-d'])proposal.bundles.push({...structuredClone(first),device,baseRevision:0,baseHash:''});
  await page.route('**/control/group-network-impact',route=>{
-  const {effectiveHash,bundles}=route.request().postDataJSON();
+  const {effectiveHash,bundles,includePrivateProbeTargets}=route.request().postDataJSON();
+  expect(includePrivateProbeTargets).toBe(true);
   return route.fulfill({json:{effectiveHash,recipients:bundles.map(({device})=>({device,netbird:false,overlayDns:false,homeProof:false,internalRoutes:false,
-   literalNetworks:{dnsAddress:false,routePrefix:false}}))}});
+   privateProbeTargets:false,literalNetworks:{dnsAddress:false,routePrefix:false}}))}});
  });
  await page.locator('#layer-proposal').fill(JSON.stringify(proposal));
  await save(page);await preview(page);

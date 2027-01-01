@@ -19,6 +19,23 @@ class AdaptiveEvidenceTest(unittest.TestCase):
                 [dict(r,Action='skip')if i==1 else r for i,r in enumerate(original)],
                 [dict(r,Package='foreign/package')if i==0 else r for i,r in enumerate(original)]):
                 with self.assertRaises(AssertionError):self.check(rows,stage)
+    def test_private_probe_targets_require_each_leaf_and_the_authorized_response(self):
+        names = {name for name in REQUIRED['core'] if name.startswith((
+            'TestPrivateProbeTargets', 'TestGroupReviewPrivateProbeTargetsPerDevice',
+            'TestGroupReviewProbeTargetsPerRecipient',
+        ))}
+        self.assertEqual(len(names), 27)
+        rows = self.rows('core')
+        for name in sorted(names):
+            with self.subTest(case=name):
+                pkg = 'chatweb' if name == 'TestGroupReviewProbeTargetsPerRecipient' else 'configuration'
+                self.assertEqual(REQUIRED['core'][name], 'github.com/nd4y/syn443-control-plane/internal/' + pkg)
+                for invalid in (
+                    [row for row in rows if row.get('Test') != name],
+                    [dict(row, Package='wrong/package') if row.get('Test') == name else row for row in rows],
+                ):
+                    with self.assertRaises(AssertionError):
+                        self.check(invalid, 'core')
     def test_dns_checks_require_every_path_and_an_independent_positive_control(self):
         names = {name for name in REQUIRED['core'] if name.startswith('TestAdaptiveDNS')}
         self.assertEqual(len(names), 23)

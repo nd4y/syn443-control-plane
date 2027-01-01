@@ -55,6 +55,19 @@ graph. It does not expand the supported subscription format. A compiled
 policy is only one part of acceptance. The device still needs end-to-end
 checks for overlay name resolution, route selection and network changes.
 
+## Private probe destinations in publication review
+
+The core suite requires 27 outcomes for activation, URLTest and all eight
+route check methods. Controls include a private IP in a URL path, an expected
+IP that is not the destination and an override that removes a group probe.
+The session tests compare complete response bodies with and without the new
+field, reject stale input and require the control scope.
+
+The browser tests reverse the order of the recipients, associate each warning
+with its device and reject missing or malformed indicators. The last retry
+after a failed review must reuse the original preview without publishing or
+creating a second draft. This suite uses synthetic inputs only.
+
 ## Internal routes in publication review
 
 The core suite requires 16 package-bound outcomes for the internal route
