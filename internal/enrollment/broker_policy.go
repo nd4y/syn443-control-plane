@@ -41,10 +41,23 @@ type BrokerPolicies struct {
 func (*BrokerPolicies) String() string   { return "OverlayBrokerPolicies([redacted])" }
 func (*BrokerPolicies) GoString() string { return "OverlayBrokerPolicies([redacted])" }
 func NewBrokerPolicies(store *Store, service string, resources []BrokerPolicyResource) (*BrokerPolicies, error) {
-	if store == nil || store.DB == nil || !brokerIdentifier.MatchString(service) || len(service) > 64 || len(resources) < 1 || len(resources) > 16 {
+	if store == nil || store.DB == nil {
 		return nil, identity.ErrInvalid
 	}
-	result := &BrokerPolicies{store: store, service: service, resources: map[string]BrokerPolicyResource{}}
+	catalog, err := brokerPolicyMetadata(service, resources)
+	if err != nil {
+		return nil, err
+	}
+	catalog.store = store
+	return catalog, nil
+}
+
+// Share validation with the offline projection without a synthetic store.
+func brokerPolicyMetadata(service string, resources []BrokerPolicyResource) (*BrokerPolicies, error) {
+	if !brokerIdentifier.MatchString(service) || len(service) > 64 || len(resources) < 1 || len(resources) > 16 {
+		return nil, identity.ErrInvalid
+	}
+	result := &BrokerPolicies{service: service, resources: map[string]BrokerPolicyResource{}}
 	for _, r := range resources {
 		origin, e := overlay.ManagementOrigin(r.ManagementOrigin)
 		if e != nil || origin != r.ManagementOrigin || !brokerIdentifier.MatchString(r.ResourceID) || len(r.ResourceID) > 64 || !brokerIdentifier.MatchString(r.AccountID) || !brokerIdentifier.MatchString(r.NetworkID) || len(r.NetworkID) > 64 || r.Revision < 1 || r.Revision > 9007199254740991 || len(r.Groups) < 1 || len(r.Groups) > 16 {
@@ -100,15 +113,22 @@ func sameGroups(a, b []string) bool {
 func (m *BrokerPolicies) metadata(b BrokerScope) error {
 	r, ok := m.resources[b.Binding.Address.ResourceID]
 	management, e := overlay.ManagementOrigin(b.Binding.Address.ManagementURL)
-	if !ok || e != nil || r.Revision != b.ResourceRevision || r.AccountID != b.Account || r.ManagementOrigin != management || r.NetworkID != b.Binding.Address.NetworkID || len(b.Groups) < 1 || len(b.Groups) > 16 {
+	if !ok || e != nil || r.Revision != b.ResourceRevision || r.AccountID != b.Account || r.ManagementOrigin != management || r.NetworkID != b.Binding.Address.NetworkID || !permittedOverlayGroups(r.Groups, b.Groups) {
 		return ErrDenied
 	}
-	for _, g := range b.Groups {
-		if !slices.Contains(r.Groups, g) {
-			return ErrDenied
+	return nil
+}
+
+func permittedOverlayGroups(allowed, assigned []string) bool {
+	if len(assigned) < 1 || len(assigned) > 16 {
+		return false
+	}
+	for i, g := range assigned {
+		if !slices.Contains(allowed, g) || slices.Contains(assigned[:i], g) {
+			return false
 		}
 	}
-	return nil
+	return true
 }
 func (m *BrokerPolicies) readHead(ctx context.Context, namespace string) (*brokerPolicyHead, error) {
 	h := &brokerPolicyHead{namespace: namespace}

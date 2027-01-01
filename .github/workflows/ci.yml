@@ -172,6 +172,10 @@ jobs:
           SYN443_OPERATION_OWNED="$(mktemp -d "$RUNNER_TEMP/syn443-operation-wire.XXXXXXXX")"
           export SYN443_SUBSCRIPTION_EXPIRY_INTEROP_OUTPUT="$SYN443_OPERATION_OWNED/subscription-expiry.json"
           go test -race -count=1 -json -coverprofile=coverage.out ./... | tee exit-country-core-tests.jsonl
+          for suffix in "" /metadata-only /strict-document /invalid-assignment /bounded-stdin /clock-after-eof /io-failures /early-dispatch; do
+            jq -es --arg name "TestOverlayReviewCommand$suffix" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/cmd/enrollment-admin" and .Test == $name and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
+          done
+          jq -es '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == "TestConfigurationWorkerOverlayReviewFile" and .Action != "output") | .Action] == ["run","pass"]' exit-country-core-tests.jsonl
           test -s "$SYN443_SUBSCRIPTION_EXPIRY_INTEROP_OUTPUT"
           test "$(stat -c '%a:%h' "$SYN443_SUBSCRIPTION_EXPIRY_INTEROP_OUTPUT")" = 600:1
           unset SYN443_SUBSCRIPTION_EXPIRY_INTEROP_OUTPUT SYN443_OPERATION_OWNED
@@ -1640,7 +1644,7 @@ jobs:
           for scenario in TestSQLNetworkAuthorityPublishesOnlyNegotiatedHTTPSBody TestSQLRequiredStatusOnlyCannotReplacePublishedPolicy TestSQLApprovedInvitationPublishesAndRetrievesBoundPolicyWhenIdPFailsAfterApproval; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
-          for scenario in TestSQLInvitationLostRepliesReserveOneNetBirdKeyAndPeer TestRevocationStatusRequiresDeviceReadAndReturnsOnlyFiveFields TestRevocationStatusSummarizesEveryBrokerOperation TestRevocationStatusRejectsExpiredAuthorityAndUnsafeRole TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice TestSQLRestrictedNetBirdDeviceLayerChangesReserveWithoutRotatingIdentity; do
+          for scenario in TestSQLInvitationLostRepliesReserveOneNetBirdKeyAndPeer TestRevocationStatusRequiresDeviceReadAndReturnsOnlyFiveFields TestRevocationStatusSummarizesEveryBrokerOperation TestRevocationStatusRejectsExpiredAuthorityAndUnsafeRole TestSQLNetworkAuthorityRejectsIncompleteRestrictedNetBirdTargets TestSQLApprovedRestrictedNetBirdReturnTargetReachesOnlyOptedInDevice TestSQLRestrictedNetBirdDeviceLayerChangesReserveWithoutRotatingIdentity TestSQLNetBirdReviewFencesRecipientBeforePublication; do
             jq -es --arg scenario "$scenario" '[.[] | select(.Package == "github.com/nd4y/syn443-control-plane/internal/deviceprovisioning" and .Test == $scenario and .Action != "output") | .Action] == ["run","pass"]' exit-country-postgres-tests.jsonl
           done
           for target in control-api:TestControlArchiveStartupRequiresStatusReadAuthorityPostgres enrollment-api:TestEnrollmentArchiveStartupRequiresDeviceSessionAuthorityPostgres; do

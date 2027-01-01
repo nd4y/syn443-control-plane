@@ -104,6 +104,12 @@ func (s *configurationStartup) install(ctx context.Context, publisher *enrollmen
 	if err != nil {
 		return nil, err
 	}
+	if queue != nil {
+		queue.OverlayReview, err = publisher.OverlayReview()
+		if err != nil {
+			return nil, identity.ErrInvalid
+		}
+	}
 	publisher.Configurations = authority
 	publisher.DeviceCanary = s.deviceCanary
 	return queue, nil

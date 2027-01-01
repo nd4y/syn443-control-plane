@@ -92,6 +92,46 @@ func TestConfigurationWorkerRuntimeClosedKeysAndExistingDSNGuards(t *testing.T) 
 	}
 }
 
+func TestConfigurationWorkerOverlayReviewFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX owner-only file permissions")
+	}
+	config, _ := configurationWorkerFixture(t)
+	path := filepath.Join(t.TempDir(), "overlay-review.json")
+	config.OverlayReviewFile = path
+	raw, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+	dep := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	doc := []byte(`{"version":1,"assignments":[{"binding":"` + binding + `","dependency":"` + dep + `"}]}`)
+	if _, err := ParseConfigurationWorkerRuntime(raw); err == nil {
+		t.Fatal("missing review file accepted")
+	}
+	if err := os.WriteFile(path, doc, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ParseConfigurationWorkerRuntime(raw); err != nil || got.OverlayReviewFile != path {
+		t.Fatal("valid owner-only review was rejected", err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseConfigurationWorkerRuntime(raw); err == nil {
+		t.Fatal("review readable by other users accepted")
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"version":1,"assignments":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseConfigurationWorkerRuntime(raw); err == nil {
+		t.Fatal("empty replacement accepted")
+	}
+}
+
 func TestConfigurationWorkerRuntimeStatusEpochIsOptionalAndAbsolute(t *testing.T) {
 	c, _ := configurationWorkerFixture(t)
 	var worker ConfigurationWorker
